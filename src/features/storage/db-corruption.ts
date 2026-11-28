@@ -189,6 +189,8 @@ const GUEST_OPS: readonly string[] = [
   'closeSqliteExport',
   // PKC3 入り HTML の DB の写しを読む口(#1416)── 客の画像を一時の DB で読むだけ
   'readImageArchive',
+  // ノート内データフロー(#2115 PR-3)── 使い捨ての :memory: の器だけを触る(主の DB の話ではない)
+  'runNoteDataflow',
 ];
 
 /**

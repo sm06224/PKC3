@@ -152,7 +152,70 @@ export const EMBED_VIEW_FIND_ATTR = 'data-pkc-embed-find';
 export function isSqlEmbedInfo(info: string | null | undefined): boolean {
   if (!info) return false;
   const words = info.trim().split(/\s+/);
+  // 🔴 `view=` の在る見出しはノート内の仮想ビュー(#2115 PR-3)── 主 DB への埋め込みにはしない
+  if (parseSqlViewInfo(info) !== null) return false;
   return words[0]?.toLowerCase() === 'sql' && words[1]?.toLowerCase() === 'embed';
+}
+
+/** 見出しの `view=` の前置き。 */
+const VIEW_PREFIX = 'view=';
+
+/** ビューの見出しの読み(#2115)。 */
+export interface SqlViewInfo {
+  /** 書かれたままの名前(使えるかは見ない ── 断る理由を言うため)。 */
+  readonly name: string;
+  readonly embed: boolean;
+}
+
+/**
+ * 囲みの見出しがノート内の SQL の仮想ビューの定義か(#2115)。
+ * @returns 先頭語が `sql` で、2 語目以降に `view=` があれば読み。無ければ `null`(既存の ` ```sql ` には触れない)。
+ * ⚠ `view=` が 2 つあれば先の方を読む。`embed` は語順を問わない(` ```sql view=x embed ` / ` ```sql embed view=x `)。
+ */
+export function parseSqlViewInfo(info: string | null | undefined): SqlViewInfo | null {
+  if (typeof info !== 'string') return null;
+  const words = info.trim().split(/\s+/);
+  if (words[0]?.toLowerCase() !== 'sql') return null;
+  const rest = words.slice(1);
+  const view = rest.find((w) => w.toLowerCase().startsWith(VIEW_PREFIX));
+  if (view === undefined) return null;
+  return {
+    name: view.slice(VIEW_PREFIX.length),
+    embed: rest.some((w) => w.toLowerCase() === 'embed'),
+  };
+}
+
+/** 🔴 ノート内の仮想ビューの枠の印(値 = ビューの名前。#2115 PR-3)。 */
+export const SQL_VIEW_ATTR = 'data-pkc-sql-view';
+/** 最初から結果の表を開いて出す枠(` ```sql view=x embed `)。 */
+export const SQL_VIEW_OPEN_ATTR = 'data-pkc-sql-view-open';
+/** 「結果表を見る / 閉じる」の押し所の `data-pkc-field`。 */
+export const SQL_VIEW_TOGGLE_FIELD = 'sql-view-toggle';
+/** 状態の 1 行(名前・依存元・件数)の `data-pkc-field`。 */
+export const SQL_VIEW_STATUS_FIELD = 'sql-view-status';
+/** 評価できなかった理由の 1 行の `data-pkc-field`。 */
+export const SQL_VIEW_ERROR_FIELD = 'sql-view-error';
+/** 結果の表の器の `data-pkc-field`。 */
+export const SQL_VIEW_TABLE_FIELD = 'sql-view-table';
+
+/**
+ * 仮想ビューの枠(描くときに置く物)。⚠ **中身は空** ── 評価して埋めるのは adapter(`sql-embed-hydrate.ts`)。
+ * 🔑 `markdown-render.ts` はこれを**コード枠の末尾**に足す(枠そのものは ` ```sql ` と同じ)。
+ */
+export function sqlViewHostHtml(name: string, open: boolean): string {
+  return `<div ${SQL_VIEW_ATTR}="${escapeSqlEmbedHtml(name)}"${open ? ` ${SQL_VIEW_OPEN_ATTR}="1"` : ''}></div>`;
+}
+
+/** 仮想ビューの状態の 1 行の字(`売上比較 ← 売上, 目標 · 12 行 × 4 列`)。 */
+export function sqlViewStatusText(
+  name: string,
+  deps: readonly string[],
+  answer: { readonly columns: readonly string[]; readonly rows: readonly unknown[]; readonly truncated: boolean } | null,
+): string {
+  const from = deps.length === 0 ? '' : ` ← ${deps.join(', ')}`;
+  if (answer === null) return `ビュー ${name}${from}`;
+  const rows = `${String(answer.rows.length)}${answer.truncated ? ' 行以上' : ' 行'}`;
+  return `ビュー ${name}${from} · ${rows} × ${String(answer.columns.length)} 列`;
 }
 
 /** HTML の字を逃がす。⚠ `markdown-render.ts` の `md.utils.escapeHtml` と同じ 4 つ。 */

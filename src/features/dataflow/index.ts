@@ -25,6 +25,7 @@ export {
   assetKeyWhy,
   collectExplicitDatasets,
   collectImplicitAssetDatasets,
+  delimitedTextDataset,
   extractNoteDatasets,
   type NoteDatasetExtraction,
 } from './note-datasets';
@@ -39,3 +40,17 @@ export {
   type DataflowNames,
 } from './dataflow-dag';
 export { foldName } from './names';
+export {
+  DATAFLOW_RESERVED_HINT,
+  DATAFLOW_VIEW_LIMITS,
+  buildDataflowEvalRequest,
+  dataflowFailureText,
+  missingAssetText,
+  quoteSqlIdent,
+  type DataflowEvalLimits,
+  type DataflowEvalRequest,
+  type DataflowEvalResult,
+  type DataflowWireAssetTable,
+  type DataflowWireInlineTable,
+  type DataflowWireTable,
+} from './eval-request';

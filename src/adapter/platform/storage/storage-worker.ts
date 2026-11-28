@@ -172,6 +172,8 @@ import { WORK_LOG_LIMITS, workRunsOf, type WorkLogScan, type WorkRun } from '@fe
 import { createQueryScan, FRONTMATTER_SCAN_CHARS } from '@features/query/group-by';
 import { capCellText } from '@features/query/sql-cell';
 import { decodeImportTextInfo } from '@features/import/text-decode';
+import { delimitedTextDataset } from '@features/dataflow/note-datasets';
+import { quoteSqlIdent } from '@features/dataflow/eval-request';
 import {
   FTS_VIRTUAL_NAMES_SQL,
   NOT_FTS_BACKSTAGE,
@@ -4417,6 +4419,129 @@ const handlers: Handlers = {
    *   終わらない 1 行で**保存ごと固まる**(このワーカーは DB の lease を握っている)。
    *   ⚠ 「たぶん軽いから」で通さない ── 軽いかどうかは打つ前に分からない。
    */
+  /**
+   * 🔴 **ノート内データフローを、使い捨ての `:memory:` SQLite で評価する**(#2115 PR-3)。
+   *
+   * ⚠ **主の DB(`need()`)には 1 文も打たない** ── 器は毎回 `new oo1.DB(':memory:')` で開き、`finally` で必ず閉じる。
+   *   主の接続の `query_only` / 見張り / 値の天井にも触れない(保存の接続を巻き込まない)。
+   * 🔑 だから user のビューが `entries` を引いても、器には `entries` が無く `no such table` で断られる
+   *   (案内の字に直すのは呼び側 ── `dataflowFailureText`)。
+   * ⚠ 見張りを張れない版では走らせない(`runReadOnlySql` と同じ ── 終わらない 1 文で worker ごと固まる)。
+   */
+  runNoteDataflow: (req) => {
+    const api = sqliteApi;
+    if (api === null) throw new Error('sqlite が初期化されていません');
+    const input = req.input;
+    const install = api.wasm['installFunction'] as unknown as
+      | ((sig: string, fn: () => number) => number)
+      | undefined;
+    const uninstall = api.wasm['uninstallFunction'] as unknown as
+      | ((p: number) => void)
+      | undefined;
+    const setProgress = api.capi['sqlite3_progress_handler'] as unknown as
+      | ((db: unknown, n: number, fn: number, arg: number) => void)
+      | undefined;
+    const setLimit = api.capi['sqlite3_limit'] as unknown as
+      | ((db: unknown, id: number, v: number) => number)
+      | undefined;
+    if (install === undefined || setProgress === undefined) {
+      throw new Error('このバージョンでは問い合わせを止められないので実行しません');
+    }
+    const started = Date.now();
+    const oo1 = (api as unknown as { oo1: { DB: new (name: string) => Database } }).oo1;
+    const mem = new oo1.DB(':memory:');
+    const pointer = (mem as unknown as { pointer: unknown }).pointer;
+    let fn: number | null = null;
+    try {
+      // ① データセットを表にする(⚠ 升の数は組み立てる前に断る ── 見張りでは切れない)
+      const built: Array<{ name: string; columns: readonly string[]; rows: readonly (readonly string[])[]; blocks: number }> = [];
+      for (const t of input.tables) {
+        let columns: readonly string[];
+        let types: readonly ('REAL' | 'TEXT')[];
+        let rows: readonly (readonly string[])[];
+        if (t.kind === 'asset') {
+          const decoded = decodeImportTextInfo(t.bytes);
+          const ds = delimitedTextDataset(t.name, decoded.text, t.format, t.noHeader);
+          if (!ds.ok) throw new Error(ds.why);
+          ({ columns, types, rows } = ds);
+        } else {
+          ({ columns, types, rows } = t);
+        }
+        // 🔴 升の数は**ノート全体の合計**で見る(表ごとでは、20 万升の表を 10 枚並べた回が素通りする)
+        built.push({ name: t.name, columns, rows, blocks: 1 });
+        const over = csvCellsOverBudget(built);
+        if (over !== null) throw new Error(over);
+        const table = quoteSqlIdent(t.name);
+        const cols = columns.map((c, i) => `${quoteSqlIdent(c)} ${types[i] === 'REAL' ? 'REAL' : 'TEXT'}`).join(', ');
+        mem.exec({ sql: `CREATE TABLE ${table} (${cols})` });
+        const numeric = types.map((x) => x === 'REAL');
+        const marks = columns.map(() => '?').join(', ');
+        const insert = `INSERT INTO ${table} VALUES (${marks})`;
+        mem.exec({ sql: 'BEGIN' });
+        for (const row of rows) mem.exec({ sql: insert, bind: rowForInsert(row, numeric) });
+        mem.exec({ sql: 'COMMIT' });
+      }
+      // ② ビューを評価の順に定める(⚠ 中身はどれも読み取り専用の門を通った字)
+      for (const v of input.views) {
+        mem.exec({ sql: `CREATE VIEW ${quoteSqlIdent(v.name)} AS ${v.sql}` });
+      }
+      // ③ 読むだけにして、見張りと値の天井を張る(⚠ この器だけ ── 主の接続ではない)
+      mem.exec({ sql: 'PRAGMA query_only = ON' });
+      let steps = 0;
+      fn = install('i(p)', () => {
+        steps += 1;
+        if (Date.now() - started > input.limits.maxMs) return 1;
+        return steps > input.limits.maxSteps ? 1 : 0;
+      });
+      setProgress(pointer, PROGRESS_EVERY, fn, 0);
+      if (setLimit !== undefined) setLimit(pointer, SQLITE_LIMIT_LENGTH, SQL_MAX_VALUE_BYTES);
+      // ④ 1 行多く取って、まだ続くかを知る
+      const columns: string[] = [];
+      const rows: Array<Array<string | number | null>> = [];
+      const columnTypes: Array<'REAL' | 'INTEGER' | 'TEXT' | null> = [];
+      let chars = 0;
+      let overBudget = false;
+      let more = false;
+      mem.exec({
+        sql: `SELECT * FROM ${quoteSqlIdent(input.target)} LIMIT ${String(Math.max(0, Math.floor(input.limits.maxRows)) + 1)}`,
+        rowMode: 'array',
+        columnNames: columns,
+        callback: (row: unknown[]) => {
+          if (rows.length >= input.limits.maxRows) {
+            more = true;
+            return false;
+          }
+          const wire = row.map((v) => cellForWire(v));
+          let cost = 0;
+          for (const v of wire) cost += typeof v === 'string' ? Math.max(1, v.length) : 1;
+          if (chars + cost > SQL_MAX_TOTAL_CHARS) {
+            overBudget = true;
+            return false;
+          }
+          chars += cost;
+          wire.forEach((v, i) => {
+            if (columnTypes[i] !== undefined && columnTypes[i] !== null) return;
+            columnTypes[i] =
+              v === null ? null : typeof v === 'number' ? (Number.isInteger(v) ? 'INTEGER' : 'REAL') : 'TEXT';
+          });
+          rows.push(wire);
+          return undefined;
+        },
+      } as unknown as Parameters<Database['exec']>[0]);
+      while (columnTypes.length < columns.length) columnTypes.push(null);
+      return { columns, rows, columnTypes, truncated: more || overBudget, ms: Date.now() - started };
+    } finally {
+      // ⚠ 外してから枠を解く(逆にすると宙を指す)。⚠ 器は何があっても閉じる(使い捨て)
+      try {
+        if (fn !== null) {
+          setProgress(pointer, 0, 0, 0);
+          uninstall?.(fn);
+        }
+      } finally {
+        mem.close();
+      }
+    }
+  },
   runReadOnlySql: (req) => {
     /**
      * 🔴 **打つ先は 1 か所で決める**(#681 段③ の 2 つ目)。

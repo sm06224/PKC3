@@ -243,11 +243,29 @@ describe('Markdown の表', () => {
     expect(named).toBe(plain);
   });
 
-  it('⚠ いまの描画は html: false なので、HTML コメントの名前は字のまま見える(隠すのは PR-3)', () => {
-    const named = renderMarkdown(body('<!-- dataset: 地域表 -->', ...table));
-    expect(named).toContain('&lt;!-- dataset: 地域表 --&gt;');
-    // 表そのものは壊れない
-    expect(named).toContain('<table');
+  it('🔴 データセットの名前のコメント単独の行は描画で隠れる(<!-- --> も %% %% も。PR-3)', () => {
+    for (const label of ['<!-- dataset: 地域表 -->', '<!-- name=地域表 -->', '%% dataset: 地域表 %%', '%% name=地域表 %%']) {
+      const named = renderMarkdown(body(label, ...table));
+      expect(named).not.toContain('地域表');
+      expect(named).not.toContain('&lt;!--');
+      // 表そのものは壊れない
+      expect(named).toContain('<table');
+    }
+    // 引用の中でも隠れる(引用は残る)
+    const quoted = renderMarkdown(body('> <!-- dataset: 引用表 -->', '> 本文'));
+    expect(quoted).not.toContain('引用表');
+    expect(quoted).toContain('<blockquote');
+  });
+
+  it('⚠ ほかの HTML コメント・タグは今までどおり字のまま出る(html: false を保つ)', () => {
+    const other = renderMarkdown(body('<!-- ただのメモ -->', '<b>太字</b>', '<!-- dataset: a --> あとがき -->'));
+    expect(other).toContain('&lt;!-- ただのメモ --&gt;');
+    expect(other).toContain('&lt;b&gt;太字&lt;/b&gt;');
+    // 閉じた後ろに字のある行は名前のコメント単独の行ではない(隠さない)
+    expect(other).toContain('あとがき');
+    // 囲みの中の名前のコメントは字のまま
+    const fenced = renderMarkdown(body('```text', '<!-- dataset: 囲み -->', '```'));
+    expect(fenced).toContain('&lt;!-- dataset: 囲み --&gt;');
   });
 });
 

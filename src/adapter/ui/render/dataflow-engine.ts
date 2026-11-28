@@ -1,0 +1,227 @@
+/**
+ * 🔴 **ノート内データフローを評価する共通の窓口**(#2115 Phase 1 / PR-3)。
+ *
+ * 本文の下見(PR-3 の ` ```sql view= `)・グラフの `source: "view:…"`(PR-4)・Widget Bridge(PR-5)・
+ * 書き出しの焼き込み(PR-6)が**同じ 1 本**を呼ぶ:
+ *
+ * 1. `buildNoteDataflow(body)` → `planViewEvaluation(graph, target)`。断られたら **SQLite を起動せず**そのまま返す
+ * 2. 計画に添付が在れば、その bytes を読んで指紋(SHA-256)を作る(無ければ断る)
+ * 3. `computeDataflowHash(plan, 指紋)` + 上限 を鍵にキャッシュを引く(無関係な段落の編集では走らせない)
+ * 4. 外れたときだけ、直列の列(`embed-queue.ts`)から worker の `runNoteDataflow`(使い捨ての `:memory:`)へ
+ *
+ * ## ⚠ 寿命
+ *
+ * キャッシュは {@link DataflowEngine} が持ち、`release()` で即座に捨てる(ノートを離れるとき)。
+ * 器は**ビューの在るノートでだけ**作る(`sql-embed-hydrate.ts` が遅延で作る)── 無いノートでは何も起動しない。
+ */
+import {
+  buildDataflowEvalRequest,
+  dataflowFailureText,
+  DATAFLOW_VIEW_LIMITS,
+  missingAssetText,
+  type DataflowEvalLimits,
+  type DataflowEvalRequest,
+  type DataflowEvalResult,
+} from '@features/dataflow/eval-request';
+import {
+  buildNoteDataflow,
+  computeDataflowHash,
+  formatMissingSourceError,
+  planViewEvaluation,
+} from '@features/dataflow/dataflow-dag';
+import { sha256HexOfBytes } from '@features/sync/sha256';
+import type { NoteDataflowGraph } from '@features/dataflow/types';
+import { enqueueEmbedJob } from './embed-queue';
+
+/** worker の `runNoteDataflow` を呼ぶ口。 */
+export type DataflowRunner = (input: DataflowEvalRequest) => Promise<DataflowEvalResult>;
+/** 添付の bytes を読む口(無ければ `null`)。 */
+export type DataflowAssetReader = (assetKey: string) => Promise<Uint8Array | null>;
+
+let globalRunner: DataflowRunner | null = null;
+let globalAssetReader: DataflowAssetReader | null = null;
+
+/** 評価の口を差す(`main.ts` が 1 度、test が自分の物を)。⚠ 差さなければ「この版では評価できません」。 */
+export function setDataflowRunner(fn: DataflowRunner | null): void {
+  globalRunner = fn;
+}
+/** 添付を読む口を差す(`main.ts` が 1 度)。 */
+export function setDataflowAssetReader(fn: DataflowAssetReader | null): void {
+  globalAssetReader = fn;
+}
+
+/** 走る前に止められた(別のノートへ移った等)。⚠ 画面には出さない。 */
+export class DataflowCancelled extends Error {
+  constructor() {
+    super('cancelled');
+  }
+}
+
+/** キャッシュの鍵 → 答え。 */
+export type DataflowCache = Map<string, Promise<DataflowEvalResult>>;
+
+export interface DataflowEngineDeps {
+  /** 省略 = `setDataflowRunner` で差した口。 */
+  readonly run?: DataflowRunner | null;
+  /** 省略 = `setDataflowAssetReader` で差した口。 */
+  readonly readAsset?: DataflowAssetReader | null;
+  /** 省略 = キャッシュしない(毎回走る)。 */
+  readonly cache?: DataflowCache;
+}
+
+export interface DataflowEvalOptions {
+  readonly limits?: DataflowEvalLimits;
+  /** 走らせる**直前**に問う。`false` なら走らずに {@link DataflowCancelled}。 */
+  readonly alive?: () => boolean;
+  /** すでに組んだ DAG(同じ本文で何度も呼ぶとき)。 */
+  readonly graph?: NoteDataflowGraph;
+}
+
+export type DataflowTargetResult =
+  | {
+      readonly ok: true;
+      readonly target: string;
+      readonly targetKind: 'dataset' | 'view';
+      /** 対象の直の依存元(ビューなら SQL が引く名前。データセットなら空)。 */
+      readonly deps: readonly string[];
+      readonly answer: DataflowEvalResult;
+      readonly hash: string;
+      /** キャッシュから返したか(test と計測のため)。 */
+      readonly cached: boolean;
+    }
+  | { readonly ok: false; readonly error: string; readonly deps: readonly string[] };
+
+/** キャッシュに持つ件数の天井(同じノートを編集し続けても積み上がらない)。 */
+export const DATAFLOW_CACHE_MAX = 32;
+
+/** bytes の指紋(SHA-256 の hex)。⚠ 使えれば `crypto.subtle`(主スレッドを塞がない)。 */
+async function fingerprint(bytes: Uint8Array): Promise<string> {
+  const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
+  if (subtle !== undefined) {
+    try {
+      const d = new Uint8Array(await subtle.digest('SHA-256', bytes as unknown as BufferSource));
+      return [...d].map((b) => b.toString(16).padStart(2, '0')).join('');
+    } catch {
+      // 下の同期の 1 本へ
+    }
+  }
+  return sha256HexOfBytes(bytes);
+}
+
+/**
+ * 🔴 **本文の 1 つの名前(ビュー / データセット)を評価する**(全消費者の唯一の入口)。
+ * ⚠ 投げない(`DataflowCancelled` だけは投げる ── 画面に出さない印)。断りは `{ ok: false, error }`。
+ */
+export async function evaluateNoteDataflowTarget(
+  body: string,
+  targetName: string,
+  deps: DataflowEngineDeps = {},
+  opts: DataflowEvalOptions = {},
+): Promise<DataflowTargetResult> {
+  const graph = opts.graph ?? buildNoteDataflow(body);
+  const plan = planViewEvaluation(graph, targetName);
+  const view = graph.views.get(plan.ok ? plan.target : targetName);
+  const direct = view?.deps ?? [];
+  if (!plan.ok) {
+    // ⚠ ビューの定義が断られていれば(名前・門・重複)、その理由を先に言う(「見つかりません」より正直)
+    const own = graph.diagnostics.find((d) => d.name === targetName && d.kind !== 'missing-ref');
+    return { ok: false, error: own?.why ?? plan.error, deps: direct };
+  }
+  // ⚠ 上流のビューが、このノートに無い名前を引いていれば、走らせる前に断る(SQLite を起動しない)
+  for (const v of plan.views) {
+    const m = v.missingRefs[0];
+    if (m !== undefined) {
+      return { ok: false, error: `ビュー「${v.name}」: ${formatMissingSourceError(m, graph)}`, deps: direct };
+    }
+  }
+  // 添付の bytes と指紋
+  const assets = new Map<string, Uint8Array>();
+  const prints = new Map<string, string>();
+  const readAsset = deps.readAsset === undefined ? globalAssetReader : deps.readAsset;
+  for (const d of plan.datasets) {
+    if (d.kind !== 'asset' || assets.has(d.assetKey)) continue;
+    if (readAsset === null) {
+      return { ok: false, error: 'このタブの PKC3 では添付のデータセットを読めません。再読み込みしてください', deps: direct };
+    }
+    const bytes = await readAsset(d.assetKey);
+    if (bytes === null) return { ok: false, error: missingAssetText(d.name, d.assetKey), deps: direct };
+    assets.set(d.assetKey, bytes);
+    prints.set(d.assetKey, await fingerprint(bytes));
+  }
+  const limits = opts.limits ?? DATAFLOW_VIEW_LIMITS;
+  const hash = computeDataflowHash(plan, prints);
+  const key = `${hash}:${String(limits.maxRows)}:${String(limits.maxSteps)}:${String(limits.maxMs)}`;
+  const cache = deps.cache;
+  const hit = cache?.get(key);
+  let cached = true;
+  let pending = hit;
+  if (pending === undefined) {
+    cached = false;
+    const request = buildDataflowEvalRequest(plan, assets, limits);
+    if (typeof request === 'string') return { ok: false, error: request, deps: direct };
+    const run = deps.run === undefined ? globalRunner : deps.run;
+    pending = enqueueEmbedJob(async () => {
+      if (opts.alive !== undefined && !opts.alive()) throw new DataflowCancelled();
+      if (run === null) throw new Error('このタブの PKC3 が古いままのため、ビューを評価できません。再読み込みしてください');
+      return run(request);
+    });
+    if (cache !== undefined) {
+      cache.set(key, pending);
+      // 古い物から捨てる(Map は入れた順)
+      while (cache.size > DATAFLOW_CACHE_MAX) {
+        const oldest = cache.keys().next().value;
+        if (oldest === undefined) break;
+        cache.delete(oldest);
+      }
+      // ⚠ 失敗はキャッシュに残さない(直して保存したら、同じ鍵でも引き直せるように ── 止めた回も)
+      const mine = pending;
+      mine.catch(() => {
+        if (cache.get(key) === mine) cache.delete(key);
+      });
+    }
+  }
+  try {
+    const answer = await pending;
+    return { ok: true, target: plan.target, targetKind: plan.targetKind, deps: direct, answer, hash, cached };
+  } catch (e) {
+    if (e instanceof DataflowCancelled) throw e;
+    const raw = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: dataflowFailureText(raw, graph), deps: direct };
+  }
+}
+
+/**
+ * 🔴 **1 つの面(1 つのノートを描いている間)の評価器**。キャッシュを持ち、`release()` で即座に捨てる。
+ * ⚠ 本文が変わっても(同じノートの編集)捨てない ── 鍵は入力の指紋なので、無関係な段落の編集は当たる。
+ */
+export class DataflowEngine {
+  private readonly cache: DataflowCache = new Map();
+  /** 本文 → DAG(直近の 1 つだけ。枠が何個あっても DAG は 1 回組む)。 */
+  private graphFor: { body: string; graph: NoteDataflowGraph } | null = null;
+
+  constructor(private readonly deps: Omit<DataflowEngineDeps, 'cache'> = {}) {}
+
+  evaluate(body: string, targetName: string, opts: Omit<DataflowEvalOptions, 'graph'> = {}): Promise<DataflowTargetResult> {
+    return evaluateNoteDataflowTarget(body, targetName, { ...this.deps, cache: this.cache }, {
+      ...opts,
+      graph: this.graph(body),
+    });
+  }
+
+  /** 本文の DAG(直近の本文なら組み直さない)。 */
+  graph(body: string): NoteDataflowGraph {
+    if (this.graphFor?.body !== body) this.graphFor = { body, graph: buildNoteDataflow(body) };
+    return this.graphFor.graph;
+  }
+
+  /** 全部手放す(キャッシュ・DAG)。 */
+  release(): void {
+    this.cache.clear();
+    this.graphFor = null;
+  }
+
+  /** test 用 ── いまキャッシュに持っている件数。 */
+  get cacheSizeForTest(): number {
+    return this.cache.size;
+  }
+}
