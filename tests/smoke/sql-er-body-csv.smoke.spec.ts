@@ -605,11 +605,14 @@ test('🔴 本文の名前つき csv が図の四角として出て引ける。�
   // ⚠ ビューは主 DB の埋め込みの器にしない(`sql embed view=` の語順でも)
   await expect(page.locator('[data-pkc-field="detail-body"] [data-pkc-sql-embed]')).toHaveCount(0);
   const compare = viewHosts.nth(0);
+  // ⚠ 評価は「見えたとき」(仕様)── 本文が長いので、枠を画面へ送ってから待つ
+  await compare.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await expect(compare.locator('tbody tr'), 'JOIN の結果の表が出ない').toHaveCount(2, { timeout: 15_000 });
   await expect(compare.locator('thead th')).toHaveText(['地域', '実績', '目標']);
   await expect(compare.locator('tbody td')).toHaveText(['東', '150', '120', '西', '250', '300']);
   await expect(compare.locator('[data-pkc-field="sql-view-status"]')).toContainText('2 行 × 3 列');
   const count = viewHosts.nth(1);
+  await count.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await expect(count.locator('[data-pkc-field="sql-view-status"]'), '畳んだビューの件数が出ない').toContainText('1 行 × 1 列', {
     timeout: 15_000,
   });
@@ -617,6 +620,7 @@ test('🔴 本文の名前つき csv が図の四角として出て引ける。�
   await clickReal(page, count.locator('[data-pkc-field="sql-view-toggle"]'));
   await expect(count.locator('tbody td'), '「結果表を見る」で表が開かない').toHaveText(['2']);
   const broken = viewHosts.nth(2);
+  await broken.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   await expect(broken.locator('[data-pkc-field="sql-view-error"]'), '不正な参照の理由が出ない').toContainText('売り上げ', {
     timeout: 15_000,
   });
