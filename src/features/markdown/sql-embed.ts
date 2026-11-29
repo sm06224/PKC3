@@ -394,3 +394,79 @@ export async function bakeSqlEmbeds(
     return `<div ${SQL_EMBED_ATTR} ${SQL_EMBED_SRC_ATTR}="${src}" data-pkc-sql-embed-state="baked">${inner}</div>`;
   });
 }
+
+/** 仮想ビューの枠の HTML を取り出す正規表現。⚠ `sqlViewHostHtml` が組む形と**同じ綴り**(門は test)。 */
+const VIEW_HOST_RE = new RegExp(`<div ${SQL_VIEW_ATTR}="([^"]*)"( ${SQL_VIEW_OPEN_ATTR}="1")?></div>`, 'g');
+
+/** 書き出しの `<details>` の開き手の字(画面の「結果表を見る」と同じ字)。 */
+export const SQL_VIEW_BAKED_SUMMARY = '結果表を見る';
+
+/** 仮想ビューの評価の答え(`DataflowTargetResult` の一部 ── features 同士で adapter の型を結ばない)。 */
+export type SqlViewEvalAnswer =
+  | {
+      readonly ok: true;
+      readonly deps: readonly string[];
+      readonly answer: {
+        readonly columns: string[];
+        readonly rows: Array<Array<string | number | null>>;
+        readonly truncated: boolean;
+      };
+    }
+  | { readonly ok: false; readonly error: string; readonly deps: readonly string[] };
+
+/**
+ * 🔴 **書き出す HTML へ、ノート内の仮想ビュー(` ```sql view=名前 `)の答えを焼く**(v4.2 PR-6、#2115)。
+ *
+ * - ` ```sql view=x embed ` ── 状態の 1 行 + 結果の表(押し所なし・残りの行数の注記)。
+ * - ` ```sql view=x ` ── 状態の 1 行 + HTML 標準の `<details>`(閉じた形)の中に結果の表。配る側に JS が無くても開ける。
+ * - 評価できなかった ── 状態の 1 行 + 理由の 1 行(`sql-view-error`)。黙って空にしない。
+ *
+ * ⚠ 枠が 0 個なら**何も呼ばない**(ビューの無いノートの書き出しは 1 バイトも変わらない)。
+ * ⚠ 同じ名前は 1 回しか評価しない。評価は直列(1 本ずつ待つ)。
+ * @param evaluateView 本文と名前を受けて答える(書き出しの評価器 ── 呼び側が `release()` まで持つ)
+ */
+export async function bakeSqlViews(
+  html: string,
+  body: string,
+  evaluateView: (body: string, name: string) => Promise<SqlViewEvalAnswer>,
+): Promise<string> {
+  if (!html.includes(SQL_VIEW_ATTR)) return html;
+  const hits = [...html.matchAll(VIEW_HOST_RE)];
+  if (hits.length === 0) return html;
+  const answers = new Map<string, SqlViewEvalAnswer>();
+  for (const m of hits) {
+    const name = unescapeSqlEmbedHtml(m[1] ?? '');
+    if (answers.has(name)) continue;
+    let r: SqlViewEvalAnswer;
+    try {
+      r = await evaluateView(body, name);
+    } catch (e) {
+      r = { ok: false, error: e instanceof Error ? e.message : String(e), deps: [] };
+    }
+    answers.set(name, r);
+  }
+  const status = (text: string): string =>
+    `<div data-pkc-field="${SQL_VIEW_STATUS_FIELD}"><span>${escapeSqlEmbedHtml(text)}</span></div>`;
+  return html.replace(VIEW_HOST_RE, (whole, escaped: string, openAttr: string | undefined) => {
+    const name = unescapeSqlEmbedHtml(escaped);
+    const r = answers.get(name);
+    if (r === undefined) return whole;
+    const open = openAttr !== undefined && openAttr !== '';
+    const head = `<div ${SQL_VIEW_ATTR}="${escaped}"${open ? ` ${SQL_VIEW_OPEN_ATTR}="1"` : ''}`;
+    if (!r.ok) {
+      return (
+        `${head} data-pkc-sql-view-state="failed">` +
+        status(sqlViewStatusText(name, r.deps, null)) +
+        `<p data-pkc-field="${SQL_VIEW_ERROR_FIELD}" role="alert">${escapeSqlEmbedHtml(`ビューを評価できませんでした: ${r.error}`)}</p></div>`
+      );
+    }
+    const answer: SqlEmbedAnswer = { columns: r.answer.columns, rows: r.answer.rows, truncated: r.answer.truncated };
+    const table = `<div data-pkc-field="${SQL_VIEW_TABLE_FIELD}">${sqlEmbedAnswerHtml(answer, SQL_EMBED_PAGE_ROWS, false)}</div>`;
+    return (
+      `${head} data-pkc-sql-view-state="baked">` +
+      status(sqlViewStatusText(name, r.deps, answer)) +
+      (open ? table : `<details><summary>${SQL_VIEW_BAKED_SUMMARY}</summary>${table}</details>`) +
+      '</div>'
+    );
+  });
+}

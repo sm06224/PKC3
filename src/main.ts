@@ -3556,7 +3556,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
           kind === 'chart' || kind === 'gpu-chart' || kind === 'plotly' ? null : renderToSvg(source, paper === true ? PRINT_PALETTE : readPalette()),
         // 🔴 本文のアイコン(`:home:`)を PNG に焼く(#853。Word に画像で埋める)
         renderIcon: (name) => rasterizeIcon(name),
-        renderFigure: async (kind, source, paper, size) => {
+        renderFigure: async (kind, source, paper, size, data) => {
           // 🔴 ` ```svg ` の囲み(#1163 依頼 235)── 原文が SVG そのもの。EMF にできなかった回の PNG(描く器は図と同じ `rasterize`)
           if (kind === 'svg') {
             const drawn = await rasterize(source, 720, 2);
@@ -3570,6 +3570,10 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
               theme: paper === true ? PAPER_CHART_THEME : readChartTheme(document.documentElement),
               // 🔴 囲みに書いた縦横(v4.2 PR-1)── JSON の明示が優先(`parseGpuChartSpec`)
               ...(size === undefined ? {} : { size }),
+              // 🔴 添付の CSV・同じノートのビュー / データセット(v4.2 PR-6)── 書き出し 1 回ぶんの口と評価器
+              ...(data?.getAssetBlob === undefined ? {} : { getAssetBlob: data.getAssetBlob }),
+              ...(data?.noteBody === undefined ? {} : { noteBody: data.noteBody }),
+              ...(data?.dataflowEngine === undefined ? {} : { dataflowEngine: data.dataflowEngine }),
             });
           }
           const diagram = kind === 'chart' ? CHART_KIND : kind === 'plotly' ? PLOTLY_KIND : MERMAID_KIND;

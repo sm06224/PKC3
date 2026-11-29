@@ -610,10 +610,26 @@ describe('書き出しの焼き込み', () => {
     const r = await renderGpuChartPng('{"type":"heatmap","matrix":[[1,2],[3,4]]}');
     expect(r.cssWidth).toBe(720);
     expect(calls.fillRect).toBeGreaterThanOrEqual(4);
+    // 🔴 v4.2 PR-6: 添付・ノート内データの口を渡さない呼び手(読む口が無い)では、理由を付けて断る(器は原文のまま残る)
     await expect(renderGpuChartPng('{"type":"line","source":"asset:k"}')).rejects.toThrow('添付の CSV');
-    // 🔴 v4.2 PR-4: ノート内データフローの参照も、まだ焼かない(PR-6 まで原文のまま)
     await expect(renderGpuChartPng('{"source":"view:売上"}')).rejects.toThrow('ノート内のデータ(view: / dataset:)');
-    await expect(renderGpuChartPng('{"type":"bar","source":"dataset:売上"}')).rejects.toThrow('まだ書き出すファイル');
+    await expect(renderGpuChartPng('{"type":"bar","source":"dataset:売上"}')).rejects.toThrow('この書き出しでは画像にできません');
+  });
+  it('🔴 添付の CSV(`"source": "asset:…"`)は読む口を渡せば PNG に焼く・添付が無ければ理由を付けて断る(v4.2 PR-6)', async () => {
+    const { ctx: c2, calls } = fake2d();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => c2 as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb: BlobCallback) => cb(new Blob(['png'], { type: 'image/png' })));
+    const asked: string[] = [];
+    const getAssetBlob = async (k: string) => {
+      asked.push(k);
+      return k === 'k' ? { blob: new Blob(['x,y\n1,2\n2,5\n3,4\n']) } : null;
+    };
+    const r = await renderGpuChartPng('{"type":"line","source":"asset:k"}', { getAssetBlob });
+    expect(r.cssWidth).toBe(720);
+    expect(await r.blob.text()).toBe('png');
+    expect(asked).toEqual(['k']);
+    expect(calls.fillRect).toBeGreaterThanOrEqual(1);
+    await expect(renderGpuChartPng('{"type":"line","source":"asset:none"}', { getAssetBlob })).rejects.toThrow('添付(none)が見つかりません');
   });
 });
 

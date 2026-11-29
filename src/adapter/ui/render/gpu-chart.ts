@@ -434,22 +434,48 @@ function canvasToPng(canvas: HTMLCanvasElement): Promise<Blob | null> {
 }
 
 /**
- * 書き出し(閲覧用 HTML・Word / PowerPoint)へ焼く PNG(本文に直に書いたデータだけ。添付の CSV は呼び側が読めないので断る)。
- * @returns 描けなければ例外(呼び側が「描けませんでした」の器のまま残す)
+ * 書き出し(閲覧用 HTML・配布パッケージ・Word / PowerPoint)へ焼く PNG。
+ * 🔴 v4.2 PR-6 ── 添付の CSV(`"source": "asset:…"`)は `getAssetBlob` で、同じノートのビュー / データセット
+ *   (`"view:…"` / `"dataset:…"`)は `noteBody` + `dataflowEngine` で確定してから、同じ 2D の 1 本(`paintChart2d`)で焼く。
+ *   ⚠ 解く口は画面と同じ(`resolveGpuChartSource` / `resolveGpuChartDataflow`)── 2 つ目の評価器・描画器を作らない。
+ * @returns 描けなければ例外(呼び側が「描けませんでした」の器のまま残し、件数の注意に数える)
  */
 export async function renderGpuChartPng(
   source: string,
-  opts: { width?: number; dpr?: number; theme?: ChartTheme; doc?: Document; size?: FenceSize } = {},
+  opts: {
+    width?: number;
+    dpr?: number;
+    theme?: ChartTheme;
+    doc?: Document;
+    size?: FenceSize;
+    /** 添付の CSV を読む口(`"source": "asset:…"`)。 */
+    getAssetBlob?: GetAssetBlob;
+    /** そのノートの全文(`"source": "view:…"` / `"dataset:…"`)。 */
+    noteBody?: string;
+    /** 書き出し 1 回ぶんの評価器(呼び手が終わりに `release()` する)。 */
+    dataflowEngine?: DataflowEngine;
+  } = {},
 ): Promise<{ blob: Blob; cssWidth: number }> {
   // 🔴 囲みに書いた縦横(v4.2 PR-1)も同じ門(`parseGpuChartSpec`)で JSON と合わせる
   const parsed = parseGpuChartSpec(source, opts.size ?? {});
   if (!parsed.ok) throw new Error(parsed.error);
-  const spec = parsed.spec;
-  // ⚠ 外のデータを待つグラフは、まだ焼かない(原文のまま残す ── PR-6 で asset: と view: / dataset: をまとめて焼く)
+  let spec = parsed.spec;
   if (spec.source?.kind === 'dataflow') {
-    throw new Error('ノート内のデータ(view: / dataset:)を参照するグラフは、まだ書き出すファイルに画像で入れられません');
+    if (opts.dataflowEngine === undefined || opts.noteBody === undefined) {
+      throw new Error('ノート内のデータ(view: / dataset:)を参照するグラフは、この書き出しでは画像にできません');
+    }
+    const r = await resolveGpuChartDataflow(spec, opts.noteBody, opts.dataflowEngine);
+    if (r === null) throw new Error('グラフの評価が止められました');
+    if (typeof r === 'string') throw new Error(r);
+    spec = r.spec;
+  } else if (spec.source?.kind === 'asset') {
+    if (opts.getAssetBlob === undefined) throw new Error('添付の CSV を参照するグラフは、この書き出しでは画像にできません');
+    const r = await resolveGpuChartSource(spec, opts.getAssetBlob);
+    if (typeof r === 'string') throw new Error(r);
+    spec = r;
+  } else if (spec.source !== null) {
+    throw new Error('このデータの参照は、書き出すファイルに画像で入れられません');
   }
-  if (spec.source !== null) throw new Error('添付の CSV を参照するグラフは、書き出すファイルに画像で入れられません');
   const base = opts.width ?? 720;
   // 🔑 横幅の固定: px はその幅、% は基準の幅に対する割合で焼く
   const width =
