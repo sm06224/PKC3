@@ -8,6 +8,8 @@
  * 2. 計画に添付が在れば、その bytes を読んで指紋(SHA-256)を作る(無ければ断る)
  * 3. `computeDataflowHash(plan, 指紋)` + 上限 を鍵にキャッシュを引く(無関係な段落の編集では走らせない)
  * 4. 外れたときだけ、直列の列(`embed-queue.ts`)から worker の `runNoteDataflow`(使い捨ての `:memory:`)へ
+ *    ── 🔴 ただし Parquet / JSON / NDJSON の添付や大きいデータは DuckDB(`setDataflowDuckDbRunner`)へ振り分ける
+ *    (`selectDataflowEngine`。v4.2 PR-7)。ふつうの規模のノートでは DuckDB を 1 バイトも読まない
  *
  * ## ⚠ 寿命
  *
@@ -29,6 +31,8 @@ import {
   formatMissingSourceError,
   planViewEvaluation,
 } from '@features/dataflow/dataflow-dag';
+import { selectDataflowEngine } from '@features/dataflow/engine-select';
+import { duckRunFailureText } from '@features/query/sql-guard';
 import { sha256HexOfBytes } from '@features/sync/sha256';
 import type { NoteDataflowGraph } from '@features/dataflow/types';
 import { enqueueEmbedJob } from './embed-queue';
@@ -40,6 +44,31 @@ export type DataflowAssetReader = (assetKey: string) => Promise<Uint8Array | nul
 
 let globalRunner: DataflowRunner | null = null;
 let globalAssetReader: DataflowAssetReader | null = null;
+let globalDuckRunner: DataflowRunner | null = null;
+let globalDuckRelease: (() => void) | null = null;
+
+/**
+ * 🔴 **DuckDB で評価する口を差す**(v4.2 PR-7。`main.ts` が 1 度、test が自分の物を)。
+ * ⚠ 差しても DuckDB は起きない ── 起きるのは Parquet / JSON / 大きいデータの依頼が来たときだけ(`selectDataflowEngine`)。
+ * @param release 面を離れるとき(`DataflowEngine.release`)に器を畳む口(飛んでいる間は何もしない)
+ */
+export function setDataflowDuckDbRunner(fn: DataflowRunner | null, release: (() => void) | null = null): void {
+  globalDuckRunner = fn;
+  globalDuckRelease = release;
+}
+
+/** 🔴 DuckDB の口が無い版の断り(Parquet / JSON / 大きいデータ)。 */
+export const DATAFLOW_DUCKDB_MISSING =
+  'このデータ(Parquet / JSON / 大容量データ)を評価するには DuckDB が必要です。このタブの PKC3 では DuckDB を使えません。再読み込みしてください';
+
+/**
+ * DuckDB の断りを画面の字へ直す。⚠ 見つからない表は SQLite と同じ案内(このノートで使える名前)にそろえる。
+ */
+function duckFailureText(raw: string, graph: NoteDataflowGraph): string {
+  const missing = /Table with name "?([^"\s]+)"? does not exist/i.exec(raw);
+  if (missing !== null) return dataflowFailureText(`no such table: ${missing[1] ?? ''}`, graph);
+  return duckRunFailureText(raw.replace(/^Error:\s*/, ''));
+}
 
 /** 評価の口を差す(`main.ts` が 1 度、test が自分の物を)。⚠ 差さなければ「この版では評価できません」。 */
 export function setDataflowRunner(fn: DataflowRunner | null): void {
@@ -65,6 +94,8 @@ export interface DataflowEngineDeps {
   readonly run?: DataflowRunner | null;
   /** 省略 = `setDataflowAssetReader` で差した口。 */
   readonly readAsset?: DataflowAssetReader | null;
+  /** 省略 = `setDataflowDuckDbRunner` で差した口(v4.2 PR-7)。 */
+  readonly runDuck?: DataflowRunner | null;
   /** 省略 = キャッシュしない(毎回走る)。 */
   readonly cache?: DataflowCache;
 }
@@ -155,15 +186,32 @@ export async function evaluateNoteDataflowTarget(
   const hit = cache?.get(key);
   let cached = true;
   let pending = hit;
+  /** この回を DuckDB へ振り分けたか(断り文の直し方が違う)。⚠ キャッシュに当たった回は答えの印で分かる。 */
+  let duck = false;
   if (pending === undefined) {
     cached = false;
     const request = buildDataflowEvalRequest(plan, assets, limits);
     if (typeof request === 'string') return { ok: false, error: request, deps: direct };
-    const run = deps.run === undefined ? globalRunner : deps.run;
+    // 🔴 器を選ぶのはここ 1 か所(本文の下見・グラフ・Widget Bridge・書き出しの焼き込みが全部通る)
+    const choice = selectDataflowEngine(request.tables);
+    duck = choice.engine === 'duckdb';
+    const run = duck
+      ? deps.runDuck === undefined
+        ? globalDuckRunner
+        : deps.runDuck
+      : deps.run === undefined
+        ? globalRunner
+        : deps.run;
     pending = enqueueEmbedJob(async () => {
       if (opts.alive !== undefined && !opts.alive()) throw new DataflowCancelled();
-      if (run === null) throw new Error('このタブの PKC3 が古いままのため、ビューを評価できません。再読み込みしてください');
-      return run(request);
+      if (run === null) {
+        throw new Error(
+          duck ? DATAFLOW_DUCKDB_MISSING : 'このタブの PKC3 が古いままのため、ビューを評価できません。再読み込みしてください',
+        );
+      }
+      const answer = await run(request);
+      // ⚠ DuckDB の答えには必ず印を付ける(画面の「· DuckDB」)── SQLite の答えは触らない(字を 1 文字も変えない)
+      return duck && answer.engine !== 'duckdb' ? { ...answer, engine: 'duckdb' as const } : answer;
     });
     if (cache !== undefined) {
       cache.set(key, pending);
@@ -186,7 +234,7 @@ export async function evaluateNoteDataflowTarget(
   } catch (e) {
     if (e instanceof DataflowCancelled) throw e;
     const raw = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: dataflowFailureText(raw, graph), deps: direct };
+    return { ok: false, error: duck ? duckFailureText(raw, graph) : dataflowFailureText(raw, graph), deps: direct };
   }
 }
 
@@ -214,10 +262,11 @@ export class DataflowEngine {
     return this.graphFor.graph;
   }
 
-  /** 全部手放す(キャッシュ・DAG)。 */
+  /** 全部手放す(キャッシュ・DAG・DuckDB の器)。⚠ DuckDB は飛んでいる間は畳まない(`DuckDbLease.release`)。 */
   release(): void {
     this.cache.clear();
     this.graphFor = null;
+    globalDuckRelease?.();
   }
 
   /** test 用 ── いまキャッシュに持っている件数。 */

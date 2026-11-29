@@ -52,11 +52,13 @@ import {
   validCsvTableName,
   widenHeader,
 } from '@features/query/csv-tables';
+import { looksLikeJsonName, looksLikeParquetName } from '@features/query/sql-guest-source';
 import { NameBook, foldName } from './names';
 import type {
   DataflowDiagnostic,
   DatasetColumnType,
   NoteAssetDataset,
+  NoteAssetFormat,
   NoteDataset,
   NoteInlineDataset,
 } from './types';
@@ -77,8 +79,50 @@ const ASSET_DECL_RE = /^([^\s=]*)\s*=\s*asset:(.*)$/;
 const ASSET_KEY_RE = /^[A-Za-z0-9_.-]{1,200}$/;
 /** 本文の添付リンク `[売上.csv](asset:<key>)`。⚠ 画像(`![…]`)は数えない。 */
 const ASSET_LINK_RE = /(^|[^!\\])\[([^\]\n]+)\]\(asset:([^)\s]+)\)/g;
-/** 自動の候補にする拡張子。 */
-const LINK_EXT_RE = /\.(csv|tsv)$/i;
+/** 自動の候補にする拡張子(v4.2 PR-7 で parquet / json / ndjson / jsonl を足した)。 */
+const LINK_EXT_RE = /\.(csv|tsv|parquet|json|ndjson|jsonl)$/i;
+
+/** 区切りの字の形式(内蔵の SQLite で読める形)。 */
+export type DelimitedAssetFormat = 'csv' | 'tsv' | 'psv';
+
+/** 🔴 その形式は区切りの字か(`false` = DuckDB でだけ読む形式)。⚠ 振り分け(`engine-select.ts`)と worker が同じ 1 本を使う。 */
+export function isDelimitedAssetFormat(f: NoteAssetFormat): f is DelimitedAssetFormat {
+  return f === 'csv' || f === 'tsv' || f === 'psv';
+}
+
+/**
+ * 🔑 **添付の題名(リンクの表示名)から形式を決める**(v4.2 PR-7)。⚠ parquet / json の見分けは SQL で調べる画面と
+ * 同じ 1 本(`looksLikeParquetName` / `looksLikeJsonName`)── `.jsonl` も `ndjson` に読む。
+ * @returns 知らない拡張子なら `null`
+ */
+export function assetFormatOfName(name: string): NoteAssetFormat | null {
+  if (looksLikeParquetName(name)) return 'parquet';
+  const json = looksLikeJsonName(name);
+  if (json !== null) return json;
+  const lower = name.trim().toLowerCase();
+  if (lower.endsWith('.tsv')) return 'tsv';
+  if (lower.endsWith('.csv')) return 'csv';
+  return null;
+}
+
+/** 明示の宣言の末尾に書ける形式の語(`%% dataset: 売上=asset:k parquet %%`)。 */
+const DECL_FORMAT_WORDS: Readonly<Record<string, NoteAssetFormat>> = {
+  csv: 'csv',
+  tsv: 'tsv',
+  psv: 'psv',
+  parquet: 'parquet',
+  json: 'json',
+  ndjson: 'ndjson',
+  jsonl: 'ndjson',
+};
+
+/** 囲みの言語として受ける DuckDB 専用の形式(` ```parquet name=センサー asset:<key> `)。 */
+const FENCE_DUCK_LANGS: Readonly<Record<string, NoteAssetFormat>> = {
+  parquet: 'parquet',
+  json: 'json',
+  ndjson: 'ndjson',
+  jsonl: 'ndjson',
+};
 
 export interface NoteDatasetExtraction {
   /** 有効なデータセット(定義順 = 行の順)。 */
@@ -149,7 +193,7 @@ function inlineDataset(
 export function delimitedTextDataset(
   name: string,
   text: string,
-  format: 'csv' | 'tsv' | 'psv',
+  format: DelimitedAssetFormat,
   noHeader: boolean,
 ):
   | { readonly ok: true; readonly columns: readonly string[]; readonly types: readonly DatasetColumnType[]; readonly rows: readonly (readonly string[])[] }
@@ -171,6 +215,10 @@ function fenceCandidates(map: BodyMap, out: Candidate[], diags: DataflowDiagnost
     const openLead = quoteLead(openRaw, span.quote);
     const info = fenceInfo(openLead === null ? openRaw : openRaw.slice(openLead));
     const lang = detectCsvLang(info);
+    if (lang === null && info !== null) {
+      duckFenceCandidate(info, span.start, out, diags);
+      continue;
+    }
     if (lang === null || info === null) continue;
     const name = csvTableNameRaw(info);
     if (name === null) continue;
@@ -216,17 +264,73 @@ function fenceCandidates(map: BodyMap, out: Candidate[], diags: DataflowDiagnost
   }
 }
 
+/**
+ * 🔑 **` ```parquet name=センサー asset:<key> ` / ` ```json name=ログ asset:<key> `**(v4.2 PR-7)。
+ * ⚠ `name=` と `asset:` の**両方**がある囲みだけを拾う ── ふつうの ` ```json ` のコードブロックには一切触れない
+ *   (名前だけ・添付だけの囲みも、今までどおりただのコード)。
+ */
+function duckFenceCandidate(info: string, line: number, out: Candidate[], diags: DataflowDiagnostic[]): void {
+  const words = info.trim().split(/\s+/);
+  const format = FENCE_DUCK_LANGS[(words[0] ?? '').toLowerCase()];
+  if (format === undefined) return;
+  const name = csvTableNameRaw(info);
+  if (name === null) return;
+  const asset = takeFenceAsset(words.slice(1).join(' '));
+  if (asset.kind === 'none') return;
+  if (asset.kind === 'invalid') {
+    diags.push({ kind: 'invalid-asset', name, line, why: asset.why });
+    return;
+  }
+  out.push({
+    line,
+    name,
+    build: () => {
+      const why = assetKeyWhy(asset.key);
+      if (why !== '') return { kind: 'invalid-asset', why };
+      const ds: NoteAssetDataset = { kind: 'asset', name, line, assetKey: asset.key, format, noHeader: false, implicit: false };
+      return ds;
+    },
+  });
+}
+
 /** 名前のコメントを読む。@returns 名前のコメントでなければ `null`。 */
-function readLabel(text: string): { readonly name: string; readonly assetKey: string | null } | null {
+function readLabel(
+  text: string,
+): { readonly name: string; readonly assetKey: string | null; readonly format: NoteAssetFormat | null } | null {
   const m = LABEL_RE.exec(text);
   if (m === null) return null;
   const isDataset = (m[1] ?? m[3] ?? '').toLowerCase().startsWith('dataset');
   const content = m[2] ?? m[4] ?? '';
   if (isDataset) {
     const a = ASSET_DECL_RE.exec(content);
-    if (a !== null) return { name: a[1] ?? '', assetKey: (a[2] ?? '').trim() };
+    if (a !== null) {
+      // 🔑 末尾の 1 語が形式の語なら形式として読む(`センサー=asset:k parquet`)── 鍵には空白が入らない
+      const rest = (a[2] ?? '').trim().split(/\s+/);
+      const last = rest.length > 1 ? DECL_FORMAT_WORDS[(rest[rest.length - 1] ?? '').toLowerCase()] : undefined;
+      const key = last === undefined ? rest.join(' ') : rest.slice(0, -1).join(' ');
+      return { name: a[1] ?? '', assetKey: key, format: last ?? null };
+    }
   }
-  return { name: content, assetKey: null };
+  return { name: content, assetKey: null, format: null };
+}
+
+/**
+ * 🔑 **本文の添付リンクから、鍵 → 形式を引く**(明示の宣言が形式を書かなかったときの補い)。
+ * ⚠ 同じ鍵を別の形式で指すリンクが在れば決められないので補わない(`csv` のまま)。
+ */
+function linkFormatsByKey(map: BodyMap): ReadonlyMap<string, NoteAssetFormat | null> {
+  const out = new Map<string, NoteAssetFormat | null>();
+  for (let j = map.fm; j < map.lines.length; j += 1) {
+    if (!isProse(map, j)) continue;
+    for (const m of maskInlineCode(map.lines[j] ?? '').matchAll(ASSET_LINK_RE)) {
+      const f = assetFormatOfName((m[2] ?? '').trim());
+      const key = m[3] ?? '';
+      if (f === null) continue;
+      const prev = out.get(key);
+      out.set(key, prev === undefined || prev === f ? f : null);
+    }
+  }
+  return out;
 }
 
 /** 引用の前置きを剥がした字と深さ。 */
@@ -299,6 +403,8 @@ function proseCandidates(map: BodyMap, body: string, out: Candidate[], diags: Da
   }
 
   // 添付の宣言と、表に付かなかった名前のコメント
+  /** 形式を書かなかった宣言のために、添付リンクの拡張子を引く表(要るときだけ 1 回組む)。 */
+  let linkFormats: ReadonlyMap<string, NoteAssetFormat | null> | undefined;
   for (let j = fm; j < lines.length; j += 1) {
     if (!isProse(map, j)) continue;
     const label = readLabel(unquote(lines[j] ?? '').rest);
@@ -316,6 +422,7 @@ function proseCandidates(map: BodyMap, body: string, out: Candidate[], diags: Da
     }
     const key = label.assetKey;
     const name = label.name;
+    const declared = label.format;
     out.push({
       line: j,
       name,
@@ -327,7 +434,7 @@ function proseCandidates(map: BodyMap, body: string, out: Candidate[], diags: Da
           name,
           line: j,
           assetKey: key,
-          format: 'csv',
+          format: declared ?? (linkFormats ??= linkFormatsByKey(map)).get(key) ?? 'csv',
           noHeader: false,
           implicit: false,
         };
@@ -388,7 +495,7 @@ function maskInlineCode(line: string): string {
 /**
  * 🔑 **添付リンクからの自動の候補**(`[売上.csv](asset:<key>)`)。
  *
- * 名前は表示名から拡張子(`.csv` / `.tsv`)を除いた字。次のどれかなら**静かに譲る**(診断を出さない ──
+ * 名前は表示名から拡張子(`.csv` / `.tsv` / `.parquet` / `.json` / `.ndjson` / `.jsonl`)を除いた字。次のどれかなら**静かに譲る**(診断を出さない ──
  * user が名前のつもりで書いた物ではないので):
  * - 名前が SQL に打てない(`validCsvTableName` が通さない)/ 鍵が読めない
  * - `taken`(明示のデータセット・ビュー)と同じ名前
@@ -419,7 +526,7 @@ export function collectImplicitAssetDatasets(
         name,
         line: j,
         assetKey: key,
-        format: (ext[1] ?? 'csv').toLowerCase() === 'tsv' ? 'tsv' : 'csv',
+        format: assetFormatOfName(label) ?? 'csv',
         noHeader: false,
         implicit: true,
       };

@@ -16,7 +16,7 @@ import { CSV_TABLE_RESERVED } from '@features/query/csv-tables';
 import { sqlRunFailureText } from '@features/query/sql-guard';
 import { formatMissingSourceError, type DataflowNames } from './dataflow-dag';
 import { foldName } from './names';
-import type { DatasetColumnType, ViewEvaluationPlanOk } from './types';
+import type { DatasetColumnType, NoteAssetFormat, ViewEvaluationPlanOk } from './types';
 
 /** 評価の上限。⚠ 呼び手が決める(本文の下見は小さく・グラフ〔PR-4〕は大きく渡せる)。 */
 export interface DataflowEvalLimits {
@@ -60,7 +60,7 @@ export interface DataflowWireAssetTable {
   readonly name: string;
   readonly assetKey: string;
   readonly bytes: Uint8Array;
-  readonly format: 'csv' | 'tsv' | 'psv';
+  readonly format: NoteAssetFormat;
   readonly noHeader: boolean;
 }
 
@@ -85,6 +85,11 @@ export interface DataflowEvalResult {
   /** `maxRows + 1` 行目が在った(= まだ続く)。 */
   readonly truncated: boolean;
   readonly ms: number;
+  /**
+   * 🔴 評価した器(v4.2 PR-7)。`'duckdb'` のときだけ画面の 1 行が「· DuckDB」と言う。
+   * ⚠ 省略 = 内蔵の SQLite(worker の答えは今までどおり付けない ── 表示の字を 1 文字も変えない)。
+   */
+  readonly engine?: 'sqlite' | 'duckdb';
 }
 
 /** SQL の識別子として引用する(`"…"`。中の `"` は `""`)。 */

@@ -569,7 +569,7 @@ export class SqlEmbedHydrator {
     const toggle = `<button type="button" data-pkc-field="${SQL_VIEW_TOGGLE_FIELD}" aria-expanded="${String(open)}">${open ? '閉じる' : '結果表を見る'}</button>`;
     const answer: SqlEmbedAnswer = { columns: r.answer.columns, rows: r.answer.rows, truncated: r.answer.truncated };
     host.innerHTML =
-      status(sqlViewStatusText(name, r.deps, answer), toggle) +
+      status(sqlViewStatusText(name, r.deps, { ...answer, engine: r.answer.engine }), toggle) +
       (open
         ? `<div data-pkc-field="${SQL_VIEW_TABLE_FIELD}">${sqlEmbedAnswerHtml(answer, this.shown.get(host) ?? SQL_EMBED_PAGE_ROWS, true)}</div>`
         : '');
