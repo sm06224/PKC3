@@ -545,7 +545,8 @@ import { CHART_KIND, chartRasterSize } from '@adapter/ui/render/chart-raster';
 import { PAPER_CHART_THEME, readChartTheme, renderGpuChartPng } from '@adapter/ui/render/gpu-chart';
 import { PLOTLY_KIND } from '@adapter/ui/render/plotly-raster';
 import { askSqlEmbed, connectEmbedViewStale, setEmbedViewRunner, setSqlEmbedRunner } from '@adapter/ui/render/sql-embed-hydrate';
-import { setDataflowAssetReader, setDataflowRunner } from '@adapter/ui/render/dataflow-engine';
+import { setDataflowAssetReader, setDataflowDuckDbRunner, setDataflowRunner } from '@adapter/ui/render/dataflow-engine';
+import { createDuckDbDataflowRunner } from '@adapter/platform/duckdb/duckdb-dataflow';
 import { createEmbedViewRunner } from '@adapter/ui/render/embed-view-runner';
 import { SameOriginGate } from '@adapter/platform/same-origin-grants';
 import { appExtensionGrants } from '@adapter/platform/extension-grants';
@@ -7372,6 +7373,18 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     if (!run) throw new Error('このタブの PKC3 が古いままのため、ビューを評価できません。再読み込みしてください');
     return run(input);
   });
+  /**
+   * 🔴 **Parquet / JSON / 大きいデータのノート内ビューは DuckDB で評価する**(v4.2 PR-7)。⚠ 判断(振り分け・写して塞ぐ順番・
+   *   掃除)は `engine-select.ts` と `duckdb-dataflow.ts` ── ここは繋ぐだけ。器は SQL で調べる画面と分ける(`newLease`)。
+   * 🔑 作るだけでは DuckDB を読まない(呼ばれるまで起こさない・30 秒使わなければ畳む)。
+   */
+  const dataflowDuck = createDuckDbDataflowRunner(duckDbRunner.newLease());
+  setDataflowDuckDbRunner(
+    (input) => dataflowDuck.run(input),
+    () => {
+      void dataflowDuck.release();
+    },
+  );
   setDataflowAssetReader(async (assetKey) => {
     const blob = await blobs.get(cid, assetKey);
     return blob === null ? null : new Uint8Array(await blob.arrayBuffer());

@@ -271,6 +271,19 @@ export class DuckDbLease {
     });
   }
 
+  /**
+   * 🔴 **1 回の仕事の中で、取っ手に何文か打つ**(v4.2 PR-7。ノート内データフローの評価)。
+   *
+   * ⚠ 器を起こす / 相手を差し込む / 飛んでいる間は畳まない、は `run` と**同じ 1 本**(`exec`)を通る。
+   * 🔑 時間の門(`maxMs`)は **body 全体**に掛ける(ビューを定める文・引く文・片づける文が時計の外に出ない)。
+   * ⚠ `hold` は立てない(読むだけ ── 30 秒使わなければ畳む規律のまま)。
+   */
+  async runWith<T>(job: Omit<DuckDbJob, 'sql' | 'hold'>, body: (h: DuckDbHandle) => Promise<T>): Promise<T> {
+    return this.exec({ ...job, sql: '' }, async (h) =>
+      job.maxMs === undefined ? await body(h) : await this.race(h, body(h), job.maxMs, DUCKDB_TOO_LONG),
+    );
+  }
+
   private async exec<T>(job: DuckDbJob, body: (h: DuckDbHandle) => Promise<T>): Promise<T> {
     this.cancelIdle();
     this.flying += 1;

@@ -210,12 +210,19 @@ export function sqlViewHostHtml(name: string, open: boolean): string {
 export function sqlViewStatusText(
   name: string,
   deps: readonly string[],
-  answer: { readonly columns: readonly string[]; readonly rows: readonly unknown[]; readonly truncated: boolean } | null,
+  answer: {
+    readonly columns: readonly string[];
+    readonly rows: readonly unknown[];
+    readonly truncated: boolean;
+    /** 🔴 `'duckdb'` のときだけ末尾に「· DuckDB」(v4.2 PR-7)。SQLite の字は 1 文字も変えない。 */
+    readonly engine?: 'sqlite' | 'duckdb';
+  } | null,
 ): string {
   const from = deps.length === 0 ? '' : ` ← ${deps.join(', ')}`;
   if (answer === null) return `ビュー ${name}${from}`;
   const rows = `${String(answer.rows.length)}${answer.truncated ? ' 行以上' : ' 行'}`;
-  return `ビュー ${name}${from} · ${rows} × ${String(answer.columns.length)} 列`;
+  const engine = answer.engine === 'duckdb' ? ' · DuckDB' : '';
+  return `ビュー ${name}${from} · ${rows} × ${String(answer.columns.length)} 列${engine}`;
 }
 
 /** HTML の字を逃がす。⚠ `markdown-render.ts` の `md.utils.escapeHtml` と同じ 4 つ。 */
@@ -410,6 +417,7 @@ export type SqlViewEvalAnswer =
         readonly columns: string[];
         readonly rows: Array<Array<string | number | null>>;
         readonly truncated: boolean;
+        readonly engine?: 'sqlite' | 'duckdb';
       };
     }
   | { readonly ok: false; readonly error: string; readonly deps: readonly string[] };
@@ -464,7 +472,7 @@ export async function bakeSqlViews(
     const table = `<div data-pkc-field="${SQL_VIEW_TABLE_FIELD}">${sqlEmbedAnswerHtml(answer, SQL_EMBED_PAGE_ROWS, false)}</div>`;
     return (
       `${head} data-pkc-sql-view-state="baked">` +
-      status(sqlViewStatusText(name, r.deps, answer)) +
+      status(sqlViewStatusText(name, r.deps, { ...answer, engine: r.answer.engine })) +
       (open ? table : `<details><summary>${SQL_VIEW_BAKED_SUMMARY}</summary>${table}</details>`) +
       '</div>'
     );

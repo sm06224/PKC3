@@ -433,7 +433,17 @@ export class DuckDbRunner {
   }
 
   constructor(private readonly deps: DuckDbRunnerDeps) {
-    this.lease = new DuckDbLease({
+    this.lease = this.newLease();
+  }
+
+  /**
+   * 🔴 **同じ起こし方(目録の検め・端末の一式・拡張)の、別の貸し出しを作る**(v4.2 PR-7)。
+   * ⚠ ノート内データフローは SQL で調べる画面と**器を分ける** ── 同じ器を使うと、データフローの評価が鍵を替えるたびに
+   *   画面で作った表(`hold`)ごと器を作り直してしまう。🔑 作るだけでは何も起きない(呼ばれるまで起こさない)。
+   */
+  newLease(): DuckDbLease {
+    const deps = this.deps;
+    return new DuckDbLease({
       open: async () => {
         const { urls, dispose } = await this.resolveUrls();
         /**

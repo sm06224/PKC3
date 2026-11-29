@@ -26,14 +26,20 @@ export interface NoteInlineDataset {
   readonly implicit: false;
 }
 
-/** 添付(csv / tsv)を中身とするデータセット。⚠ 実バイトは adapter 層(PR-3)が読む ── ここは鍵と名前だけ。 */
+/**
+ * 添付の形式。区切りの字(`csv` / `tsv` / `psv`)は内蔵の SQLite で読み、
+ * `parquet` / `json` / `ndjson` は DuckDB でだけ読む(v4.2 PR-7。振り分けは `engine-select.ts`)。
+ */
+export type NoteAssetFormat = 'csv' | 'tsv' | 'psv' | 'parquet' | 'json' | 'ndjson';
+
+/** 添付(csv / tsv / parquet / json …)を中身とするデータセット。⚠ 実バイトは adapter 層(PR-3)が読む ── ここは鍵と名前だけ。 */
 export interface NoteAssetDataset {
   readonly kind: 'asset';
   readonly name: string;
   readonly line: number;
   readonly assetKey: string;
-  /** 区切り字の見当(リンクの拡張子 / 囲みの言語。明示コメントは `csv`)。 */
-  readonly format: 'csv' | 'tsv' | 'psv';
+  /** 形式の見当(リンクの拡張子 / 囲みの言語 / 明示コメントの末尾の語。どれも無ければ `csv`)。 */
+  readonly format: NoteAssetFormat;
   /** ⚠ 囲みの `noheader` を運ぶ(コメント / リンクは常に `false`)。 */
   readonly noHeader: boolean;
   /** 添付リンクからの自動候補なら `true`(明示宣言に静かに譲る側)。 */

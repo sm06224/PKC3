@@ -322,3 +322,85 @@ describe('添付の csv', () => {
     expect(r.diagnostics).toEqual([]);
   });
 });
+
+describe('🔴 Parquet / JSON / NDJSON の添付(v4.2 PR-7)', () => {
+  it('リンク [売上.parquet] / [ログ.json] / [記録.ndjson] / [記録2.jsonl] は自動の候補(形式は拡張子)', () => {
+    const r = extractNoteDatasets(
+      body('[売上.parquet](asset:k1) [ログ.JSON](asset:k2)', '[記録.ndjson](asset:k3) [記録2.jsonl](asset:k4)'),
+    );
+    expect(r.datasets.map((d) => [d.name, asset(d).assetKey, asset(d).format, asset(d).implicit])).toEqual([
+      ['売上', 'k1', 'parquet', true],
+      ['ログ', 'k2', 'json', true],
+      ['記録', 'k3', 'ndjson', true],
+      ['記録2', 'k4', 'ndjson', true],
+    ]);
+  });
+
+  it('明示の宣言の末尾に形式を書ける(%% と <!-- --> の両方・語は大小を問わない)', () => {
+    const r = extractNoteDatasets(
+      body(
+        '%% dataset: センサー=asset:k1 parquet %%',
+        '<!-- dataset: ログ=asset:k2 JSON -->',
+        '%% dataset: 記録=asset:k3 jsonl %%',
+        '%% dataset: 表=asset:k4 tsv %%',
+      ),
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.datasets.map((d) => [d.name, asset(d).assetKey, asset(d).format])).toEqual([
+      ['センサー', 'k1', 'parquet'],
+      ['ログ', 'k2', 'json'],
+      ['記録', 'k3', 'ndjson'],
+      ['表', 'k4', 'tsv'],
+    ]);
+  });
+
+  it('🔑 形式を書かない宣言は、同じ鍵を指す本文のリンクの拡張子で補う(無ければ csv)', () => {
+    const r = extractNoteDatasets(body('%% dataset: センサー=asset:k1 %%', '%% dataset: 他=asset:k9 %%', '元は [foo.parquet](asset:k1)'));
+    const byName = new Map(r.datasets.map((d) => [d.name, asset(d).format]));
+    expect(byName.get('センサー')).toBe('parquet');
+    expect(byName.get('他')).toBe('csv');
+    // 自動の候補 foo も別の名前として並ぶ(明示とは名前が違う)
+    expect(byName.get('foo')).toBe('parquet');
+  });
+
+  it('同じ鍵を別の形式で指すリンクが在れば補わない(csv のまま)・書いた形式が勝つ', () => {
+    const r = extractNoteDatasets(
+      body('%% dataset: x=asset:k1 %%', '%% dataset: y=asset:k1 json %%', '[a.parquet](asset:k1) [b.csv](asset:k1)'),
+    );
+    const byName = new Map(r.datasets.map((d) => [d.name, asset(d).format]));
+    expect(byName.get('x')).toBe('csv');
+    expect(byName.get('y')).toBe('json');
+  });
+
+  it('形式の語でない末尾は鍵の一部として読む(空白入りの鍵は今までどおり invalid-asset)', () => {
+    const r = extractNoteDatasets(body('%% dataset: x=asset:k1 xlsx %%'));
+    expect(r.datasets).toEqual([]);
+    expect(r.diagnostics.map((d) => d.kind)).toEqual(['invalid-asset']);
+  });
+
+  it('🔴 囲み ```parquet name=x asset:k / ```json name=y asset:k / ```ndjson はデータセット', () => {
+    const r = extractNoteDatasets(
+      body(`${F}parquet name=センサー asset:k1`, F, `${F}json name=ログ asset:k2`, F, `${F}jsonl asset:k3 name=記録`, F),
+    );
+    expect(r.diagnostics).toEqual([]);
+    expect(r.datasets.map((d) => [d.name, asset(d).assetKey, asset(d).format, asset(d).implicit])).toEqual([
+      ['センサー', 'k1', 'parquet', false],
+      ['ログ', 'k2', 'json', false],
+      ['記録', 'k3', 'ndjson', false],
+    ]);
+  });
+
+  it('🔴 ふつうの ```json のコードブロック(名前だけ・添付だけ・どちらも無い)には一切触れない', () => {
+    const r = extractNoteDatasets(
+      body(`${F}json`, '{"a":1}', F, `${F}json name=x`, '{"a":1}', F, `${F}json asset:k`, F, `${F}js name=y asset:k`, F),
+    );
+    expect(r.datasets).toEqual([]);
+    expect(r.diagnostics).toEqual([]);
+  });
+
+  it('囲みの asset: が 2 つなら invalid-asset(黙って片方を選ばない)', () => {
+    const r = extractNoteDatasets(body(`${F}parquet name=x asset:a asset:b`, F));
+    expect(r.datasets).toEqual([]);
+    expect(r.diagnostics.map((d) => [d.kind, d.name])).toEqual([['invalid-asset', 'x']]);
+  });
+});

@@ -172,7 +172,7 @@ import { WORK_LOG_LIMITS, workRunsOf, type WorkLogScan, type WorkRun } from '@fe
 import { createQueryScan, FRONTMATTER_SCAN_CHARS } from '@features/query/group-by';
 import { capCellText } from '@features/query/sql-cell';
 import { decodeImportTextInfo } from '@features/import/text-decode';
-import { delimitedTextDataset } from '@features/dataflow/note-datasets';
+import { delimitedTextDataset, isDelimitedAssetFormat } from '@features/dataflow/note-datasets';
 import { quoteSqlIdent } from '@features/dataflow/eval-request';
 import {
   FTS_VIRTUAL_NAMES_SQL,
@@ -4460,6 +4460,10 @@ const handlers: Handlers = {
         let types: readonly ('REAL' | 'TEXT')[];
         let rows: readonly (readonly string[])[];
         if (t.kind === 'asset') {
+          // ⚠ Parquet / JSON は内蔵の SQLite では読めない(窓口が DuckDB へ振り分ける ── ここへ来たら断る)
+          if (!isDelimitedAssetFormat(t.format)) {
+            throw new Error(`データセット「${t.name}」(${t.format})を評価するには DuckDB が必要です`);
+          }
           const decoded = decodeImportTextInfo(t.bytes);
           const ds = delimitedTextDataset(t.name, decoded.text, t.format, t.noHeader);
           if (!ds.ok) throw new Error(ds.why);
