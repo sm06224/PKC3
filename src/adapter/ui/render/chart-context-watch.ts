@@ -78,6 +78,36 @@ type IoCtor = new (
 export const CHART_CONTEXT_BAND = { top: 0.05, bottom: 0.5 } as const;
 export const CHART_CONTEXT_ROOT_MARGIN = '-5% 0px -50% 0px';
 
+/** 固定したグラフの真下からの見出しの着地位置(px)。 */
+export const CHART_CONTEXT_LAND_GAP = 8;
+
+/**
+ * 🔴 **固定したグラフの真下までを「読んでいる所」にする**(v4.2 PR-9 ③)。
+ *
+ * 直す前: 帯は常に画面の上 5%〜50% で、`scrollToChartContext` は見出しを帯の中へ押し込むために
+ *   着地位置を `Math.min(offset + 8, 帯の下端 − 24)` で切り詰めていた ── 固定したグラフ(実サイズで広げた等)が
+ *   帯の下端より高いと、**移動先の見出しと表の先頭行がグラフの裏に隠れた**。
+ * 🔑 直し方: 着地はいつも「グラフの真下」(`offset + 8`)。帯の**下端**をグラフの真下の 1 段
+ *   (`offset + max(48px, 画面の 10%)`)まで下げる ── 着地した見出しは帯に入り、現在地がその節に留まる。
+ * ⚠ 帯の**上端は動かさない**(5% のまま)。上端をグラフの下端へずらすと帯が細くなり、一気に飛んだとき
+ *   (見出しへ移る・Home キー)に帯を跨ぐ目印が 1 つも無く、`IntersectionObserver` の報告が来ないまま
+ *   現在地が古いまま残った(実ブラウザ smoke で判明)。グラフの裏の見出しは帯の中 = 読み過ぎた所として数える。
+ * @param offset 上端に固定したグラフの高さ(グラフの真下が 50% より上なら従来どおりの帯)
+ * @param viewH スクロールの器の見えている高さ
+ */
+export function chartContextRootMargin(offset: number, viewH: number): string {
+  if (!(offset > 0) || !(viewH > 0)) return CHART_CONTEXT_ROOT_MARGIN;
+  const bottomLine = Math.min(viewH - 1, offset + Math.max(48, viewH * 0.1));
+  if (bottomLine <= viewH * CHART_CONTEXT_BAND.bottom) return CHART_CONTEXT_ROOT_MARGIN;
+  return `-${CHART_CONTEXT_BAND.top * 100}% 0px -${Math.max(0, Math.round(viewH - bottomLine))}px 0px`;
+}
+
+/** 見出しの着地位置(器の上端から px)。⚠ グラフが画面より高いときだけ、画面の中に収まる所で止める。 */
+export function chartContextLanding(offset: number, viewH: number): number {
+  const land = offset + CHART_CONTEXT_LAND_GAP;
+  return viewH > 0 && land > viewH - 24 ? Math.max(CHART_CONTEXT_LAND_GAP, viewH - 24) : land;
+}
+
 class ContextWatch {
   readonly listeners = new Set<ChartContextListener>();
   private io: InstanceType<IoCtor> | null = null;
@@ -85,6 +115,9 @@ class ContextWatch {
   private anchors: ChartAnchor[] = [];
   private readonly states = new Map<Element, AnchorState>();
   private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 聞き手ごとの「上端に固定したグラフの高さ」(帯をずらす量は一番高い物)。 */
+  private readonly offsets = new Map<ChartContextListener, number>();
+  private appliedOffset = 0;
   last: ChartContextSignal | null = null;
 
   constructor(
@@ -95,11 +128,42 @@ class ContextWatch {
     private readonly onEmpty: () => void,
   ) {}
 
-  start(): void {
+  private viewHeight(): number {
+    const sr = this.scrollRoot as HTMLElement | null;
+    if (sr !== null) return sr.clientHeight || 0;
+    return (globalThis as { innerHeight?: number }).innerHeight ?? 0;
+  }
+
+  private makeIo(): void {
     const Io = (globalThis as { IntersectionObserver?: IoCtor }).IntersectionObserver;
-    if (Io !== undefined) {
-      this.io = new Io((entries) => this.onEntries(entries), { root: this.scrollRoot, rootMargin: CHART_CONTEXT_ROOT_MARGIN, threshold: 0 });
-    }
+    if (Io === undefined) return;
+    const rootMargin =
+      this.appliedOffset > 0 ? chartContextRootMargin(this.appliedOffset, this.viewHeight()) : CHART_CONTEXT_ROOT_MARGIN;
+    this.io = new Io((entries) => this.onEntries(entries), { root: this.scrollRoot, rootMargin, threshold: 0 });
+  }
+
+  /** 🔴 聞き手の固定したグラフの高さを受ける(変わったら帯をずらして見張り直す ── v4.2 PR-9 ③)。 */
+  setOffset(fn: ChartContextListener, px: number): void {
+    if (px > 0) this.offsets.set(fn, px);
+    else this.offsets.delete(fn);
+    this.applyOffset();
+  }
+
+  private applyOffset(): void {
+    const next = Math.round(Math.max(0, ...this.offsets.values()));
+    if (next === this.appliedOffset) return;
+    this.appliedOffset = next;
+    if (this.io === null) return;
+    // ⚠ `rootMargin` は作るときにしか渡せない ── 作り直して同じ目印を見る(最初の報告で今の位置が届く)
+    this.io.disconnect();
+    this.io = null;
+    this.makeIo();
+    const io = this.io as InstanceType<IoCtor> | null; // ⚠ `makeIo` が置き直す(TS は null のままと読む)
+    for (const a of this.anchors) io?.observe(a.el);
+  }
+
+  start(): void {
+    this.makeIo();
     this.collect();
     // 本文の塊が差し替わったら目印を集め直す(⚠ スクロールでは動かない ── DOM が変わったときだけ)
     const MO = (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
@@ -217,6 +281,7 @@ class ContextWatch {
 
   remove(fn: ChartContextListener): void {
     this.listeners.delete(fn);
+    if (this.offsets.delete(fn) && this.listeners.size > 0) this.applyOffset();
     if (this.listeners.size > 0) return;
     this.stop();
     this.onEmpty();
@@ -282,11 +347,25 @@ export function subscribeChartContext(opts: ChartContextWatchOptions, fn: ChartC
   }
   const watch = w;
   let done = false;
+  offsetSetters.set(fn, (px) => {
+    if (!done) watch.setOffset(fn, px);
+  });
   return () => {
+    offsetSetters.delete(fn);
     if (done) return;
     done = true;
     watch.remove(fn);
   };
+}
+
+const offsetSetters = new WeakMap<ChartContextListener, (px: number) => void>();
+
+/**
+ * 🔴 **聞き手の上端に固定したグラフの高さを知らせる**(v4.2 PR-9 ③)── 現在地の帯をグラフの真下へずらす。
+ * `0` で元の帯へ戻す。⚠ `subscribeChartContext` に渡したのと同じ `fn` で呼ぶ(抜けた後は何もしない)。
+ */
+export function setChartContextOffset(fn: ChartContextListener, px: number): void {
+  offsetSetters.get(fn)?.(px);
 }
 
 /**
@@ -310,10 +389,9 @@ export function scrollToChartContext(
   const sr = opts.scrollRoot ?? null;
   const offset = opts.offset ?? 0;
   if (sr !== null && typeof (sr as HTMLElement).scrollTo === 'function') {
-    // 🔑 見出しは「読んでいる所」の帯の中へ置く(固定したグラフが帯より高くても、帯の下端より下へは送らない ──
-    //    送ると現在地が 1 つ前の節のままになり、グラフが元へ戻る)
-    const h = (sr as HTMLElement).clientHeight;
-    const land = h > 0 ? Math.min(offset + 8, Math.max(h * CHART_CONTEXT_BAND.top + 2, h * CHART_CONTEXT_BAND.bottom - 24)) : offset + 8;
+    // 🔴 見出しは**いつも固定したグラフの真下**へ置く(v4.2 PR-9 ③ ── 帯の下端で切り詰めるとグラフの裏に隠れた)。
+    //    現在地が 1 つ前の節に戻らないのは、帯のほうをグラフの下端へずらしているから(`chartContextRootMargin`)
+    const land = chartContextLanding(offset, (sr as HTMLElement).clientHeight);
     const top = a.el.getBoundingClientRect().top - sr.getBoundingClientRect().top + sr.scrollTop - land;
     (sr as HTMLElement).scrollTo({ top: Math.max(0, top), behavior });
     return true;

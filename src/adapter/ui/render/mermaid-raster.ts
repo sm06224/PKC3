@@ -25,6 +25,7 @@
  */
 
 import { MERMAID_VERSION } from '@runtime/mermaid-version';
+import { isConnectionClosingError } from '@adapter/platform/storage/idb-connection';
 import { retryableImport } from '@adapter/platform/render/retryable-import';
 
 /** 焼いた PNG の置き場(添付とは別の DB ── 捨ててよいものを混ぜない)。 */
@@ -342,7 +343,15 @@ function db(): Promise<IDBDatabase> {
  */
 export async function withCache<T>(run: (d: IDBDatabase) => Promise<T>, fallback: T): Promise<T> {
   try {
-    return await run(await db());
+    const d = await db();
+    try {
+      return await run(d);
+    } catch (e) {
+      // 🔴 閉じた接続を掴んだ回(`close` イベントより先に呼ばれた)は 1 回だけ開き直す(v4.2 PR-9 ①)
+      if (!isConnectionClosingError(e)) throw e;
+      if (dbPromise !== null) dbPromise = null;
+      return await run(await db());
+    }
   } catch {
     return fallback;
   }

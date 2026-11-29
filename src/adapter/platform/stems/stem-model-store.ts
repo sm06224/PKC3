@@ -9,6 +9,8 @@
  */
 
 const DB_NAME = 'pkc3-stem-model';
+import { IdbConnection } from '../storage/idb-connection';
+
 const FILES = 'files';
 const META = 'meta';
 
@@ -31,17 +33,17 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-function read<T>(db: IDBDatabase, store: string, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
+function read<T>(conn: IdbConnection, store: string, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, 'readonly');
     const req = run(t.objectStore(store));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error('idb read failed'));
-  });
+  }));
 }
 
-function write(db: IDBDatabase, run: (t: IDBTransaction) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
+function write(conn: IdbConnection, run: (t: IDBTransaction) => void): Promise<void> {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction([FILES, META], 'readwrite');
     const fail = (e: unknown): void =>
       reject(e instanceof Error ? e : new Error('この端末にモデルを保存できませんでした(IndexedDB)'));
@@ -53,7 +55,7 @@ function write(db: IDBDatabase, run: (t: IDBTransaction) => void): Promise<void>
     } catch (e) {
       fail(e);
     }
-  });
+  }));
 }
 
 function isMeta(v: unknown): v is StemModelMeta {
@@ -71,16 +73,12 @@ export interface StemModelStorePort {
 }
 
 export class StemModelStore implements StemModelStorePort {
-  private db: IDBDatabase | null = null;
-
-  private async need(): Promise<IDBDatabase> {
-    if (!this.db) this.db = await openDb();
-    return this.db;
-  }
+  /** 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`。v4.2 PR-9 ①)。 */
+  private readonly conn = new IdbConnection(openDb);
 
   /** 入っているモデルの控え。⚠ Blob が無ければ「入っていない」(片方だけは入っていると言わない)。 */
   async readMeta(id: string): Promise<StemModelMeta | null> {
-    const db = await this.need();
+    const db = this.conn;
     const raw = await read(db, META, (s) => s.get(id));
     if (!isMeta(raw)) return null;
     const key = await read(db, FILES, (s) => s.getKey(id));
@@ -89,12 +87,12 @@ export class StemModelStore implements StemModelStorePort {
 
   /** 重み(Blob のまま。heap に載せない)。 */
   async readBlob(id: string): Promise<Blob | null> {
-    const v = await read(await this.need(), FILES, (s) => s.get(id));
+    const v = await read(this.conn, FILES, (s) => s.get(id));
     return v instanceof Blob ? v : null;
   }
 
   async put(id: string, blob: Blob, meta: StemModelMeta): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await write(db, (t) => {
       t.objectStore(FILES).put(blob, id);
       t.objectStore(META).put(meta, id);
@@ -102,7 +100,7 @@ export class StemModelStore implements StemModelStorePort {
   }
 
   async remove(id: string): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await write(db, (t) => {
       t.objectStore(FILES).delete(id);
       t.objectStore(META).delete(id);

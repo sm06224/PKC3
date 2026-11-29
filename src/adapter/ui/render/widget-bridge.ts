@@ -749,6 +749,9 @@ export function installWidgetBridge(targetWindow: Window = window): () => void {
  * - **状態を初期化**: 端末の保存か本文の状態ブロックが在るときに押せる。確認してから端末の保存を消し、
  *   本文に状態ブロックが在れば**それも消す**(端末だけ消して、置き直したときに本文から古い値が戻る矛盾を作らない)。
  */
+/** 🔴 ウィジェットの行に添える識別名(v4.2 PR-9 ⑤)。 */
+export const WIDGET_NAME_ATTR = 'data-pkc-widget-name';
+
 export function attachWidgetBar(
   host: HTMLElement,
   opts: {
@@ -769,6 +772,20 @@ export function attachWidgetBar(
   bar.className = 'pkc-widget-bar';
   bar.setAttribute('data-pkc-field', 'widget-bar');
   const permKey = opts.assetKey ?? null;
+  /**
+   * 🔴 **識別名**(v4.2 PR-9 ⑤)── 行の左の `HTML` を `HTML · tracker` にする(`app.css` が属性を読む)。
+   *   `id=` が在れば id、無い添付の HTML は添付のファイル名(引けたら後から添える)。どちらも無ければ `HTML` のまま。
+   */
+  if (opts.widgetId !== null && opts.widgetId !== '') bar.setAttribute(WIDGET_NAME_ATTR, opts.widgetId);
+  else if (permKey !== null && permKey !== '' && noteHost?.listNoteAssets !== undefined) {
+    void noteHost
+      .listNoteAssets(opts.lid)
+      .then((list) => {
+        const name = list.find((a) => a.key === permKey)?.name ?? '';
+        if (name !== '' && !bar.hasAttribute(WIDGET_NAME_ATTR)) bar.setAttribute(WIDGET_NAME_ATTR, name);
+      })
+      .catch(() => undefined); // ⚠ 名前が引けなくても `HTML` のまま(壊れない)
+  }
   const perm = permKey === null || permKey === '' ? null : doc.createElement('button');
   const syncPerm = (): void => {
     if (perm === null || permKey === null) return;

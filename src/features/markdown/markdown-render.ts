@@ -651,6 +651,9 @@ function copyMenuButtonHtml(): string {
   );
 }
 
+/** 🔴 HTML ツールの識別名(` ```html id="…" `)を枠に添える属性(v4.2 PR-9 ⑤。言語バッジが読む)。 */
+export const RENDER_NAME_ATTR = 'data-pkc-render-name';
+
 function buildRenderableBlockHtml(
   fence: RenderableFence,
   slotHtml: string,
@@ -676,7 +679,13 @@ function buildRenderableBlockHtml(
       `<label for="${id}" class="pkc-render-toggle" title="原文 / 表示の切り替え">‹/›</label>`;
   }
   const sourceHtml = `<pre class="pkc-render-source"><code class="language-${fence.lang}">${highlightCode(content, fence.lang)}</code></pre>`;
-  return `<div class="pkc-md-block" data-pkc-md-block-kind="code" data-pkc-render-lang="${fence.lang}" data-pkc-render-mode="${fence.mode}"${sourceLineAttrs}>` +
+  /**
+   * 🔴 **HTML ツールの識別名**(v4.2 PR-9 ⑤)── ` ```html id="tracker" ` は枠のラベルを `html · tracker` にする
+   *   (言語バッジ `code-lang.ts` が読む)。⚠ `id=` の無い素の ` ```html ` は属性を足さない(出力は不変)。
+   */
+  const toolName = fence.lang === 'html' ? parseWidgetId(fence.rest) : null;
+  const nameAttr = toolName === null ? '' : ` ${RENDER_NAME_ATTR}="${md.utils.escapeHtml(toolName)}"`;
+  return `<div class="pkc-md-block" data-pkc-md-block-kind="code" data-pkc-render-lang="${fence.lang}" data-pkc-render-mode="${fence.mode}"${nameAttr}${sourceLineAttrs}>` +
     copyButtonHtml('code') +
     // ⚠ 表を出す囲み(csv / tsv / psv)だけ ── 図や HTML には選べる形が無い
     (detectCsvLang(fence.lang) !== null ? copyMenuButtonHtml() : '') +

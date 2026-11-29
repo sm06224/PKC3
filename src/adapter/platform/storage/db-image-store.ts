@@ -22,6 +22,7 @@
  * 変えると、**閉じたときだけ静かに壊れる**(いちばん気づけない形)。
  */
 import { bundleDbName, type StoredImageMeta } from '@features/portable/bundle';
+import { IdbConnection } from './idb-connection';
 
 const STORE = 'image';
 const KEY = 'db';
@@ -156,18 +157,16 @@ export function releaseImage(image: Uint8Array): void {
  * 片方だけ名前空間を切り忘れて**別のバンドルを上書きする**(CLAUDE.md §7)。
  */
 export class DbImageStore {
-  private db: IDBDatabase | null = null;
+  /** 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`)。 */
+  private readonly conn: IdbConnection;
 
-  constructor(private readonly bundleId: string) {}
-
-  private async need(): Promise<IDBDatabase> {
-    if (!this.db) this.db = await openDb(bundleDbName(this.bundleId));
-    return this.db;
+  constructor(private readonly bundleId: string) {
+    this.conn = new IdbConnection(() => openDb(bundleDbName(bundleId)));
   }
 
   /** @returns 無ければ `null`。⚠ 形が壊れていたら**投げる**(無いことにしない)。 */
   async read(): Promise<StoredImage | null> {
-    const raw = await tx<unknown>(await this.need(), 'readonly', (s) => s.get(KEY));
+    const raw = await this.conn.run((db) => tx<unknown>(db, 'readonly', (s) => s.get(KEY)));
     return decodeStoredImage(raw);
   }
 
@@ -186,17 +185,20 @@ export class DbImageStore {
     snapshotSeq?: number;
   }): Promise<void> {
     assertWritableImage(rec.image);
-    await tx(await this.need(), 'readwrite', (s) => {
+    // ⚠ やり直しの回に手放し済み(0 バイト)の画像を書かない ── 中でもう一度検める
+    await this.conn.run((db) => {
+      assertWritableImage(rec.image);
+      return tx(db, 'readwrite', (s) => {
       const req = s.put({ bundleId: this.bundleId, ...rec }, KEY);
       // ⚠ `put` は値をその場で複製する(仕様の手順)── 返った後なら送り元は要らない。commit を待つ間に
       //   画像 1 枚ぶんを握り続けない(#1416)
       releaseImage(rec.image);
       return req;
+      });
     });
   }
 
   close(): void {
-    this.db?.close();
-    this.db = null;
+    this.conn.close();
   }
 }

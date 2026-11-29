@@ -2860,6 +2860,8 @@ export class DetailRenderer {
        *   `[x]` に変わる(保存はいつもどおり「保存」)。押しても何も出ない灰色にしない。
        */
       interactiveTasks: true,
+      /** 🔴 編集のプレビュー(v4.2 PR-9 ④)── 添付 HTML の追加権限が効かない旨を枠の上に書く(`fence-asset-hydrate.ts`)。 */
+      editPreview: true,
     };
     /**
      * 🔴 **添付ノートは、設定の行を畳んで説明だけ編集させる**(#1220 穴②)。
@@ -3132,6 +3134,7 @@ export class DetailRenderer {
       allowExternalImages: boolean;
       currentContainerId: string;
       interactiveTasks: boolean;
+      editPreview?: boolean;
     },
     /**
      * 🔴 **入った瞬間に開く行**(#395 段③)。`null` = どこも開かない(既定)。
@@ -4184,7 +4187,7 @@ export class DetailRenderer {
   private hydrateAssetRefs(
     rootEls: HTMLElement | readonly Element[],
     token: number,
-    env: { readonly allowExternalImages: boolean; readonly currentContainerId: string; readonly liveWidgets?: boolean },
+    env: { readonly allowExternalImages: boolean; readonly currentContainerId: string; readonly liveWidgets?: boolean; readonly editPreview?: boolean },
   ): Promise<void> {
     return this.tracked(this.hydrateAssetRefsInner(rootEls, token, env));
   }
@@ -4204,7 +4207,7 @@ export class DetailRenderer {
      * ⚠ 値は**その面が `renderMarkdown` に渡したのと同じ物**でなければならない
      *   ── 違えると、囲みの中の画像だけが設定と逆に振る舞う。
      */
-    env: { readonly allowExternalImages: boolean; readonly currentContainerId: string; readonly liveWidgets?: boolean },
+    env: { readonly allowExternalImages: boolean; readonly currentContainerId: string; readonly liveWidgets?: boolean; readonly editPreview?: boolean },
   ): Promise<void> {
     // 🔴 **囲みの中身も添付から来る**(#444 段①)── 同じ lender・同じ世代で埋める
     void this.tracked(this.hydrateFenceAssets(rootEls, token, env));
@@ -4429,7 +4432,7 @@ export class DetailRenderer {
   private async hydrateFenceAssets(
     rootEls: HTMLElement | readonly Element[],
     token: number,
-    env: { readonly allowExternalImages: boolean; readonly currentContainerId: string; readonly liveWidgets?: boolean },
+    env: { readonly allowExternalImages: boolean; readonly currentContainerId: string; readonly liveWidgets?: boolean; readonly editPreview?: boolean },
   ): Promise<void> {
     const roots: readonly Element[] = Array.isArray(rootEls)
       ? (rootEls as readonly Element[])

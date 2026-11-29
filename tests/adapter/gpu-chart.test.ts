@@ -1305,4 +1305,28 @@ describe('🔴 「別ウィンドウで開く」(v4.1 PR-9)', () => {
     expect(rec.opened).toHaveLength(1);
     scope.dispose();
   });
+
+  it('🔴 縮小中の入口(v4.2 PR-9 ②)── 連動の行にも「別ウィンドウ」を置き、押すと同じ口で開く', () => {
+    const rec = recordingHost();
+    const { scope, chart } = boundNote();
+    const c = chart.querySelector<HTMLButtonElement>('[data-pkc-field="gpu-chart-bind"] [data-pkc-field="gpu-chart-popout-compact"]');
+    expect(c).not.toBeNull();
+    expect(c!.classList.contains('pkc-gpu-chart-popout-compact')).toBe(true); // 縮小中だけ見せる印(app.css)
+    expect(c!.getAttribute('data-pkc-gpu-chart-op')).toBe('popout');
+    c!.click();
+    expect(rec.opened).toHaveLength(1);
+    expect(rec.opened[0]!.url).toMatch(/#pkc\?chart=/);
+    scope.dispose();
+    expect(chart.querySelector('[data-pkc-field="gpu-chart-popout-compact"]')).toBeNull();
+  });
+
+  it('⚠ 連動していないグラフには縮小中の入口を置かない(縮小しないので上の行で足りる)', () => {
+    recordingHost();
+    const root = document.createElement('div');
+    root.innerHTML = renderMarkdown('```chart live\n{"type":"line","datasets":[{"data":[1,3,2]}]}\n```\n');
+    host.append(root);
+    const scope = hydrateGpuChart(root);
+    expect(root.querySelector('[data-pkc-field="gpu-chart-popout-compact"]')).toBeNull();
+    scope.dispose();
+  });
 });

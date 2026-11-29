@@ -37,7 +37,9 @@ export function applyCodeLangBadges(host: HTMLElement): void {
     const badge = block.ownerDocument.createElement('span');
     badge.className = 'pkc-code-lang';
     badge.setAttribute('aria-hidden', 'true');
-    badge.textContent = lang;
+    // 🔴 HTML ツールの識別名(` ```html id="tracker" ` → `html · tracker`。v4.2 PR-9 ⑤)── 並べても見分けられる
+    const name = block.getAttribute('data-pkc-render-name');
+    badge.textContent = name === null || name === '' ? lang : `${lang} · ${name}`;
 
     block.prepend(badge);
   }

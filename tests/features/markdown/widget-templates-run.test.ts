@@ -171,3 +171,24 @@ describe('ビュー集計(v4.2 PR-5)', () => {
     expect($('out').textContent).toContain('このノートには名前付きの表やビューがありません');
   });
 });
+
+describe('チェックリスト(v4.2 PR-9 ⑥-3)', () => {
+  it('🔴 項目の字を押しても完了が切り替わる(箱と字を <label> で包んで当たり判定を広げる)', () => {
+    mount('checklist');
+    ($('text') as HTMLInputElement).value = '見積を送る';
+    $('add').click();
+    const li = $('list').querySelector('li')!;
+    const wrap = li.querySelector('label')!;
+    const cb = wrap.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(wrap.contains(cb)).toBe(true);
+    expect(wrap.textContent).toBe('見積を送る');
+    expect(cb.style.minWidth).toBe('16px');
+    expect(cb.style.minHeight).toBe('16px');
+    expect(cb.style.cursor).toBe('pointer');
+    // 字(span)を押す ── <label> が箱へ渡す
+    wrap.querySelector('span')!.click();
+    expect(JSON.parse(window.localStorage.getItem('items') ?? '[]')).toEqual([{ text: '見積を送る', done: true }]);
+    // ⚠ 削除ボタンは <label> の外(押しても完了が切り替わらない)
+    expect(wrap.contains(li.querySelector('button'))).toBe(false);
+  });
+});

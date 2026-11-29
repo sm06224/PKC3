@@ -27,6 +27,7 @@
  */
 import { ASR_PARTS, type AsrPartId } from '@features/asr/asr-parts';
 import { AsrPackError } from './asr-pack-acquire';
+import { IdbConnection } from '../storage/idb-connection';
 
 const DB_NAME = 'pkc3-asr-pack';
 const FILES = 'files';
@@ -67,21 +68,21 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-function read<T>(db: IDBDatabase, store: string, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
+function read<T>(conn: IdbConnection, store: string, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, 'readonly');
     const req = run(t.objectStore(store));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error('idb read failed'));
-  });
+  }));
 }
 
 /**
  * 🔴 **`oncomplete` まで待つ。** request success は commit の**前**に起きるので、
  * そこで resolve すると「書けた」と言った直後に tx が abort しうる(quota で実際に起きる)。
  */
-function write(db: IDBDatabase, stores: string[], run: (t: IDBTransaction) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
+function write(conn: IdbConnection, stores: string[], run: (t: IDBTransaction) => void): Promise<void> {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(stores, 'readwrite');
     const fail = (e: unknown): void =>
       reject(e instanceof Error ? e : new Error('この端末に一式を保存できませんでした(IndexedDB)'));
@@ -93,7 +94,7 @@ function write(db: IDBDatabase, stores: string[], run: (t: IDBTransaction) => vo
     } catch (e) {
       fail(e);
     }
-  });
+  }));
 }
 
 function isGroupMeta(v: unknown): v is AsrGroupMeta {
@@ -115,15 +116,11 @@ function isGroupMeta(v: unknown): v is AsrGroupMeta {
 }
 
 export class AsrPackStore {
-  private db: IDBDatabase | null = null;
-
-  private async need(): Promise<IDBDatabase> {
-    if (!this.db) this.db = await openDb();
-    return this.db;
-  }
+  /** 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`。v4.2 PR-9 ①)。 */
+  private readonly conn = new IdbConnection(openDb);
 
   private async readGroup(key: string): Promise<AsrGroupMeta | null> {
-    const raw = await read(await this.need(), META, (s) => s.get(key));
+    const raw = await read(this.conn, META, (s) => s.get(key));
     return isGroupMeta(raw) ? raw : null;
   }
 
@@ -160,7 +157,7 @@ export class AsrPackStore {
       totalBytes += blob.size;
     }
     const meta: AsrGroupMeta = { version, installedAt: Date.now(), totalBytes, files: metaFiles };
-    const db = await this.need();
+    const db = this.conn;
     await write(db, [FILES, META], (t) => {
       const fs = t.objectStore(FILES);
       for (const [path, blob] of files) fs.put(blob, path);
@@ -179,7 +176,7 @@ export class AsrPackStore {
     const stale = (before.runtime?.files ?? []).map((f) => f.path).filter((p) => !files.has(p));
     const meta = await this.writeGroup(RUNTIME_KEY, files, expect, version);
     if (stale.length > 0) {
-      const db = await this.need();
+      const db = this.conn;
       await write(db, [FILES], (t) => {
         for (const p of stale) t.objectStore(FILES).delete(p);
       });
@@ -208,7 +205,7 @@ export class AsrPackStore {
     const installed = await this.readInstalled();
     const part = installed.parts[id];
     if (installed.runtime === null || part === undefined) return null;
-    const db = await this.need();
+    const db = this.conn;
     const out = new Map<string, Blob>();
     for (const f of [...installed.runtime.files, ...part.files]) {
       const blob = await read(db, FILES, (s) => s.get(f.path));
@@ -236,7 +233,7 @@ export class AsrPackStore {
     const installed = await this.readInstalled();
     const others = Object.keys(installed.parts).filter((k) => k !== id);
     const dropRuntime = others.length === 0 && installed.runtime !== null;
-    const db = await this.need();
+    const db = this.conn;
     await write(db, [FILES, META], (t) => {
       t.objectStore(META).delete(partKey(id));
       if (dropRuntime) t.objectStore(META).delete(RUNTIME_KEY);
@@ -250,7 +247,7 @@ export class AsrPackStore {
   async removeRuntimeIfAlone(): Promise<void> {
     const installed = await this.readInstalled();
     if (installed.runtime === null || Object.keys(installed.parts).length > 0) return;
-    const db = await this.need();
+    const db = this.conn;
     await write(db, [FILES, META], (t) => {
       t.objectStore(META).delete(RUNTIME_KEY);
       for (const f of installed.runtime?.files ?? []) t.objectStore(FILES).delete(f.path);
@@ -258,7 +255,6 @@ export class AsrPackStore {
   }
 
   close(): void {
-    this.db?.close();
-    this.db = null;
+    this.conn.close();
   }
 }

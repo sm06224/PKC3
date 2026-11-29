@@ -9,6 +9,8 @@
  *
  * main thread で動く(IDB は worker 不要)。sqlite worker とは独立。
  */
+import { IdbConnection } from './idb-connection';
+
 const DB_NAME = 'pkc3-assets';
 const STORE = 'blobs';
 
@@ -119,28 +121,24 @@ const key = (cid: string, assetKey: string): string => {
 };
 
 export class AssetBlobStore {
-  private db: IDBDatabase | null = null;
-
-  private async need(): Promise<IDBDatabase> {
-    if (!this.db) this.db = await openDb();
-    return this.db;
-  }
+  /** 🔴 接続切れ(`The database connection is closing.`)は開き直して 1 回やり直す(`idb-connection.ts`)。 */
+  private readonly conn = new IdbConnection(openDb);
 
   /** Blob をそのまま格納(base64 経由禁止 ── bytes を heap に通さない)。 */
   async put(cid: string, assetKey: string, blob: Blob): Promise<void> {
     const k = key(cid, assetKey); // assert は IDB を触る前に
-    await tx(await this.need(), 'readwrite', (s) => s.put(blob, k));
+    await this.conn.run((db) => tx(db, 'readwrite', (s) => s.put(blob, k)));
   }
 
   async get(cid: string, assetKey: string): Promise<Blob | null> {
     const k = key(cid, assetKey);
-    const v = await tx(await this.need(), 'readonly', (s) => s.get(k));
+    const v = await this.conn.run((db) => tx(db, 'readonly', (s) => s.get(k)));
     return v instanceof Blob ? v : null;
   }
 
   async delete(cid: string, assetKey: string): Promise<void> {
     const k = key(cid, assetKey);
-    await tx(await this.need(), 'readwrite', (s) => s.delete(k));
+    await this.conn.run((db) => tx(db, 'readwrite', (s) => s.delete(k)));
   }
 
   /** cid 配下の asset key 一覧(GC の候補集めに使う。Blob 値は読まない)。 */
@@ -149,9 +147,9 @@ export class AssetBlobStore {
     const prefix = `${cid}:`;
     // 上界は「':' の次の code unit ';'」の exclusive bound ── `cid:` で始まる
     // key を全部含む(U+FFFF 始まりの asset key も漏らさない。review F3)
-    const keys = await tx<IDBValidKey[]>(await this.need(), 'readonly', (s) =>
+    const keys = await this.conn.run((db) => tx<IDBValidKey[]>(db, 'readonly', (s) =>
       s.getAllKeys(IDBKeyRange.bound(prefix, `${cid};`, false, true)),
-    );
+    ));
     return keys
       .filter((k): k is string => typeof k === 'string')
       .map((k) => k.slice(prefix.length));
@@ -173,7 +171,7 @@ export class AssetBlobStore {
    *   これで一意に戻せる(asset key 側に `:` が入っても壊れない)。
    */
   async listAll(): Promise<Array<{ storeKey: string; cid: string; assetKey: string }>> {
-    const keys = await tx<IDBValidKey[]>(await this.need(), 'readonly', (s) => s.getAllKeys());
+    const keys = await this.conn.run((db) => tx<IDBValidKey[]>(db, 'readonly', (s) => s.getAllKeys()));
     const out: Array<{ storeKey: string; cid: string; assetKey: string }> = [];
     for (const k of keys) {
       if (typeof k !== 'string') continue;
@@ -186,7 +184,7 @@ export class AssetBlobStore {
 
   /** `listAll` が返した key をそのまま消す。⚠ 器の綴りを組み立て直さない。 */
   async deleteStoreKey(storeKey: string): Promise<void> {
-    await tx(await this.need(), 'readwrite', (s) => s.delete(storeKey));
+    await this.conn.run((db) => tx(db, 'readwrite', (s) => s.delete(storeKey)));
   }
 
   /**
@@ -204,7 +202,6 @@ export class AssetBlobStore {
   }
 
   close(): void {
-    this.db?.close();
-    this.db = null;
+    this.conn.close();
   }
 }

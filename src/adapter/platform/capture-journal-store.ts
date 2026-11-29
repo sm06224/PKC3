@@ -8,6 +8,7 @@
  */
 import type { JournalChunkInfo, JournalMeta } from '@features/capture/capture-journal';
 import type { JournalWritePort } from '@features/capture/capture-journal-writer';
+import { IdbConnection } from './storage/idb-connection';
 
 export interface JournalChunk {
   readonly idx: number;
@@ -101,12 +102,12 @@ function openDb(): Promise<IDBDatabase> {
 
 /** `oncomplete` まで待つ(request の success は commit の前に起きる)。 */
 function tx<T>(
-  db: IDBDatabase,
+  conn: IdbConnection,
   stores: string[],
   mode: IDBTransactionMode,
   run: (t: IDBTransaction, done: (v: T) => void) => void,
 ): Promise<T | undefined> {
-  return new Promise((resolve, reject) => {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(stores, mode);
     let out: T | undefined;
     t.oncomplete = () => resolve(out);
@@ -119,7 +120,7 @@ function tx<T>(
     } catch (e) {
       reject(e instanceof Error ? e : new Error('idb failed'));
     }
-  });
+  }));
 }
 
 /** 収録 `rec` の区間 `seg` の断片すべて(番号は 0 以上の数 → Infinity まで)。 */
@@ -131,45 +132,37 @@ function recRange(rec: string): IDBKeyRange {
 }
 
 export class IdbJournalStore implements JournalStore {
-  private db: Promise<IDBDatabase> | null = null;
-  private need(): Promise<IDBDatabase> {
-    if (this.db === null) {
-      this.db = openDb().catch((e: unknown) => {
-        this.db = null; // 次に呼ばれたらまた開く
-        throw e;
-      });
-    }
-    return this.db;
-  }
+  /** 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`。v4.2 PR-9 ①)。 */
+  private readonly conn = new IdbConnection(openDb);
 
   async putMeta(meta: JournalMeta): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await tx(db, [META], 'readwrite', (t) => {
       t.objectStore(META).put(meta);
     });
   }
   async putChunk(c: { rec: string; seg: number; idx: number; elapsedMs: number; blob: Blob }): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     // ⚠ Blob をそのまま渡す(`arrayBuffer()` を経由しない)
     await tx(db, [CHUNKS], 'readwrite', (t) => {
       t.objectStore(CHUNKS).put({ rec: c.rec, seg: c.seg, idx: c.idx, elapsedMs: c.elapsedMs, blob: c.blob });
     });
   }
   async dropSegment(rec: string, seg: number): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await tx(db, [CHUNKS], 'readwrite', (t) => {
       t.objectStore(CHUNKS).delete(segRange(rec, seg));
     });
   }
   async dropRec(rec: string): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await tx(db, [META, CHUNKS], 'readwrite', (t) => {
       t.objectStore(CHUNKS).delete(recRange(rec));
       t.objectStore(META).delete(rec);
     });
   }
   async listMetas(): Promise<JournalMeta[]> {
-    const db = await this.need();
+    const db = this.conn;
     const out = await tx<JournalMeta[]>(db, [META], 'readonly', (t, done) => {
       const r = t.objectStore(META).getAll();
       r.onsuccess = () => done(r.result as JournalMeta[]);
@@ -177,7 +170,7 @@ export class IdbJournalStore implements JournalStore {
     return out ?? [];
   }
   async listChunkInfos(): Promise<JournalChunkInfo[]> {
-    const db = await this.need();
+    const db = this.conn;
     const out = await tx<JournalChunkInfo[]>(db, [CHUNKS], 'readonly', (t, done) => {
       const infos: JournalChunkInfo[] = [];
       const r = t.objectStore(CHUNKS).openCursor();
@@ -195,7 +188,7 @@ export class IdbJournalStore implements JournalStore {
     return out ?? [];
   }
   async readSegment(rec: string, seg: number): Promise<JournalChunk[]> {
-    const db = await this.need();
+    const db = this.conn;
     const out = await tx<JournalChunk[]>(db, [CHUNKS], 'readonly', (t, done) => {
       const r = t.objectStore(CHUNKS).getAll(segRange(rec, seg));
       r.onsuccess = () =>

@@ -429,6 +429,41 @@ async function viewExplorer(page: Page): Promise<void> {
   await f!.locator('#pick').selectOption('売上');
   await expect(f!.locator('#meta')).toHaveAttribute('data-view-rows', '3', { timeout: 10_000 });
   await expect(f!.locator('td[data-col="金額"]')).toHaveAttribute('data-sum', '400');
+  /**
+   * 🔴 v4.2 PR-9 ⑥-4 ── `<select>` を**マウスで**切り替えられる(箱の外の層・箱の中の styles が押下を奪っていない)。
+   *   ① 選択欄の真ん中の点に在るのは箱(iframe)で、箱の中のその点は選択欄 ② 実クリックで選択欄に焦点が入る
+   *   ③ 開いた一覧を矢印 + Enter で選ぶと、ツールが切り替わる(`change` が届く)
+   */
+  // ⚠ 起動時のお知らせ(浮いたカード)が重なっていれば先に閉じる(user も閉じてから押す ── 重なりは選択欄の故障ではない)
+  const band = page.locator('[data-pkc-region="announce"]');
+  if (await band.isVisible()) {
+    await clickReal(page, '[data-pkc-action="dismiss-announce"]');
+    await expect(band).toBeHidden();
+  }
+  // ⚠ 箱(iframe)ごと画面の中ほどへ ── 選択欄そのものへの scrollIntoViewIfNeeded は箱の高さ追従で「安定」を待ち続ける
+  await vf.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }));
+  await page.waitForTimeout(300);
+  const pickBox = (await f!.locator('#pick').boundingBox())!;
+  const cx = pickBox.x + pickBox.width / 2;
+  const cy = pickBox.y + pickBox.height / 2;
+  expect(
+    await page.evaluate(([x, y]) => (document.elementFromPoint(x!, y!) as Element | null)?.tagName ?? '', [cx, cy]),
+    '選択欄の上に別の物が重なっている',
+  ).toBe('IFRAME');
+  const fb = (await vf.boundingBox())!;
+  expect(await f!.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.id ?? '', [cx - fb.x, cy - fb.y]), '箱の中で選択欄が押せない').toBe('pick');
+  await page.mouse.click(cx, cy);
+  await expect.poll(() => f!.evaluate(() => document.activeElement?.id ?? ''), { message: 'マウスで押しても選択欄に焦点が入らない' }).toBe('pick');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(f!.locator('#pick')).toHaveValue('目標', { timeout: 5_000 });
+  await expect(f!.locator('#meta')).toContainText('表「目標」', { timeout: 10_000 });
+  await expect(f!.locator('td[data-col="目標"]')).toHaveAttribute('data-sum', '420');
+  /** 🔴 v4.2 PR-9 ⑤ ── 枠の行の左に識別名(`HTML · view-explorer`)。 */
+  const label = await host
+    .locator('[data-pkc-field="widget-bar"]')
+    .evaluate((el) => getComputedStyle(el, '::before').content);
+  expect(label).toBe('"HTML · view-explorer"');
 }
 
 /** 添付する HTML(`id=` で状態を持つカウンター。⚠ 直書きの COUNTER と別の id 名で、保存の鍵を混ぜない)。 */

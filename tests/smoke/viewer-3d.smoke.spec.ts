@@ -460,6 +460,68 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
     const st = (await stuck.boundingBox())!;
     expect(h.y - (st.y + st.height), '見出しが固定の塊から離れすぎ').toBeLessThan(40);
   }
+  /**
+   * 🔴 v4.2 PR-9 ③ ── 実サイズで広げた(帯の下端より高い)固定グラフでも、「次へ」の移動先の見出しはグラフの真下に見え、
+   *   現在地はその節に留まる。⚠ 直す前は着地位置を帯の下端(画面の 50% − 24px)で切り詰め、見出しがグラフの裏に隠れた。
+   * 🔴 v4.2 PR-9 ② ── 縮小中にだけ見える連動の行の「別ウィンドウ」は、実サイズでは隠れる(上の行の本来のボタンが見える)。
+   */
+  await page.waitForTimeout(900);
+  await clickReal(page, bChart.locator('[data-pkc-field="gpu-chart-expand"]'));
+  await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'false');
+  await expect(bChart.locator('[data-pkc-field="gpu-chart-popout-compact"]')).toBeHidden();
+  await expect(bChart.locator('[data-pkc-field="gpu-chart-bar"] [data-pkc-field="gpu-chart-popout"]')).toBeVisible();
+  await expect.poll(async () => Math.round((await bStage.boundingBox())?.height ?? 0)).toBe(220);
+  {
+    const st = (await stuck.boundingBox())!;
+    const rb2 = (await scroller.boundingBox())!;
+    // 対照: 広げた固定の塊は「読んでいる所」の既定の帯の下端(器の 50%)より高い ── 直す前に隠れた条件
+    expect(st.y + st.height - rb2.y, '広げた固定グラフが帯の下端より低い(対照にならない)').toBeGreaterThan(rb2.height * 0.5 - 24);
+  }
+  await clickReal(page, bChart.locator('[data-pkc-gpu-chart-op="bind-next"]'));
+  await expect(bLabel).toHaveText('連動: Q3 (3 / 3)', { timeout: 5_000 });
+  await expect
+    .poll(
+      async () => {
+        // ⚠ 滑らかなスクロールの途中(まだ下にある)で満たさない ── 着いた範囲で待つ
+        const h = (await heads.nth(2).boundingBox())!;
+        const st = (await stuck.boundingBox())!;
+        const d = Math.round(h.y - (st.y + st.height));
+        return d >= -2 && d < 40 ? 'グラフの真下' : `ずれ ${String(d)}px`;
+      },
+      { message: '移動先の見出しが広げた固定グラフの真下に来ない(裏に隠れた / 離れた)', timeout: 8_000 },
+    )
+    .toBe('グラフの真下');
+  {
+    const h = (await heads.nth(2).boundingBox())!;
+    const st = (await stuck.boundingBox())!;
+    expect(h.y - (st.y + st.height), '見出しが固定グラフから離れすぎ').toBeLessThan(40);
+    // 見出しの真下に表の先頭行も見える(グラフの裏ではない)
+    const firstRow = page.locator('[data-pkc-field="detail-body"] table').nth(2).locator('tr').first();
+    expect((await firstRow.boundingBox())!.y, '表の先頭行が固定グラフの裏に隠れた').toBeGreaterThanOrEqual(st.y + st.height - 2);
+  }
+  // 現在地は選んだ節に留まる(1 つ前の節へ戻らない)
+  await page.waitForTimeout(800);
+  await expect(bLabel).toHaveText('連動: Q3 (3 / 3)');
+  await expect(bStage).toHaveAttribute('aria-label', /返品/);
+  // 🔴 縮小に戻しても現在地は Q3 のまま ── 見出しは縮小した固定グラフの真下へ置き直される(帯の下へ取り残さない)
+  await clickReal(page, bChart.locator('[data-pkc-field="gpu-chart-expand"]'));
+  await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'true');
+  await expect
+    .poll(
+      async () => {
+        const h = (await heads.nth(2).boundingBox())!;
+        const st = (await stuck.boundingBox())!;
+        const d = Math.round(h.y - (st.y + st.height));
+        return d >= -2 && d < 40 ? 'グラフの真下' : `ずれ ${String(d)}px`;
+      },
+      { message: '縮小に戻した後、見出しが縮小した固定グラフの真下に来ない', timeout: 8_000 },
+    )
+    .toBe('グラフの真下');
+  await page.waitForTimeout(600);
+  await expect(bLabel).toHaveText('連動: Q3 (3 / 3)');
+  // 「前へ」で Q2 へ(⑧ は縮小のまま、縮小した固定グラフの真下に Q2 が在る所から始める)
+  await clickReal(page, bChart.locator('[data-pkc-gpu-chart-op="bind-prev"]'));
+  await expect(bLabel).toHaveText('連動: Q2 (2 / 3)', { timeout: 5_000 });
 
   // ⑧ 🔴 別ウィンドウ(v4.1 PR-9、#2095 後半)── 「別ウィンドウで開く」で noopener の窓が開き、グラフだけの軽い起動で描く。
   //    メインウィンドウを読み進めると別ウィンドウも切り替わる / 別ウィンドウだけ固定中 → 解除で最新へ / 別ウィンドウの次へで本文が動く
@@ -472,11 +534,16 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   };
   await toTop();
   await expect(bLabel).toHaveText('連動: Q1 (1 / 3)', { timeout: 5_000 });
-  // 🔑 縮小中は上の行(別ウィンドウで開く を含む)を隠している ── 実サイズで表示してから押す(v4.2 PR-1)
-  await clickReal(page, bChart.locator('[data-pkc-field="gpu-chart-expand"]'));
-  await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'false');
+  /**
+   * 🔴 v4.2 PR-9 ② ── 縮小中は上の行(別ウィンドウで開く を含む)が隠れる ── 連動の行の「別ウィンドウ」から、
+   *   縮小のまま 1 クリックで開ける。⚠ 直す前は実サイズへ広げないと別ウィンドウへ届かなかった。
+   */
+  await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'true');
+  await expect(bChart.locator('[data-pkc-field="gpu-chart-bar"]')).toBeHidden();
+  const compactPop = bChart.locator('[data-pkc-field="gpu-chart-bind"] [data-pkc-field="gpu-chart-popout-compact"]');
+  await expect(compactPop).toBeVisible();
   const nextPage = page.context().waitForEvent('page');
-  await clickReal(page, bChart.locator('[data-pkc-field="gpu-chart-popout"]'));
+  await clickReal(page, compactPop);
   const pop = await nextPage;
   const popErrors = collectPageErrors(pop);
   expect(pop.url()).toMatch(/#pkc\?chart=[A-Za-z0-9_-]{8,64}$/);

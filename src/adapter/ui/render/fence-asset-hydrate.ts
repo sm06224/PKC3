@@ -12,6 +12,23 @@
  */
 import { readFenceAssetText } from '@features/asset/fence-asset-read';
 import { renderFenceFromAsset } from '@features/markdown/markdown-render';
+import { grantedWidgetPermissions } from '@features/markdown/widget-permissions';
+import { widgetPermissionGate } from './widget-bridge';
+
+/**
+ * 🔴 **編集プレビューの注記**(v4.2 PR-9 ④)── 編集プレビューは保存つきの器を出さない(`liveWidgets: false`)ので、
+ *   添付 HTML ウィジェットに許可した追加権限(外部スクリプト・通信)が効かず、箱の中に `BLOCKED: …` が出て故障に見えた。
+ *   仕様であることを枠の上に控えめに書く。⚠ 閲覧画面・書き出し・埋め込みには出さない(そこは権限が効く / 別の話)。
+ */
+export const WIDGET_PREVIEW_NOTE_TEXT =
+  '編集プレビューでは外部スクリプト・通信の追加権限は適用されません(保存後の閲覧で有効になります)';
+
+/** 注記を出すか(判定はここ 1 か所)。添付の HTML で、許可した権限が 1 つ以上あるときだけ。 */
+export function needsWidgetPreviewNote(info: string, key: string, env: FenceHydrateOptions['env']): boolean {
+  if (env.editPreview !== true || env.liveWidgets === true) return false;
+  if ((info.trim().split(/\s+/)[0] ?? '').toLowerCase() !== 'html') return false;
+  return grantedWidgetPermissions(widgetPermissionGate().get(key)).length > 0;
+}
 
 /**
  * 添付から中身を取るコード枠が読めなかったときの断り文。
@@ -39,6 +56,8 @@ export interface FenceHydrateOptions {
     readonly liveWidgets?: boolean;
     /** 保存しない面の箱の初期値(本文の状態ブロック)。 */
     readonly widgetStates?: ReadonlyMap<string, Readonly<Record<string, string>>>;
+    /** 🔴 編集のプレビュー(v4.2 PR-9 ④)── 添付 HTML の追加権限が効かない旨の注記を出す。 */
+    readonly editPreview?: boolean;
   };
   /** 待っている間に世代が変わった / 器が捨てられた = 真。真なら何も触らない。 */
   readonly stale: () => boolean;
@@ -149,6 +168,13 @@ export async function hydrateFenceHosts(o: FenceHydrateOptions): Promise<void> {
           for (const name of ['data-pkc-source-line', 'data-pkc-source-end']) {
             const v = h.getAttribute(name);
             if (v !== null) next.setAttribute(name, v);
+          }
+          if (needsWidgetPreviewNote(info, key, env)) {
+            const note = next.ownerDocument.createElement('p');
+            note.className = 'pkc-widget-preview-note';
+            note.setAttribute('data-pkc-field', 'widget-preview-note');
+            note.textContent = WIDGET_PREVIEW_NOTE_TEXT;
+            next.prepend(note);
           }
           h.replaceWith(next);
           o.onReplaced?.(next);

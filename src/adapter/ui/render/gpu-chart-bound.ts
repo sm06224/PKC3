@@ -17,7 +17,13 @@ import {
 } from '@features/chart/gpu-chart-bind';
 import type { ChartBindSpec, GpuChartSpec } from '@features/chart/gpu-chart-spec';
 import { compactLayoutOf, type CompactLayout } from '@features/chart/gpu-chart-floating';
-import { scrollToChartContext, subscribeChartContext } from './chart-context-watch';
+import {
+  collectChartAnchors,
+  scrollToChartContext,
+  setChartContextOffset,
+  subscribeChartContext,
+  type ChartContextListener,
+} from './chart-context-watch';
 import type { GpuChartView } from './gpu-chart';
 
 /** 上端に固定したときに付ける印(`app.css`)。 */
@@ -140,6 +146,8 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
   /** 🔴 上端に固定したまま実描画の大きさへ広げているか(v4.2 PR-1)。固定し直すたびに縮小から始める。 */
   let expanded = false;
   let compact: CompactLayout | null = null;
+  /** 縮小に戻した直後、見出しを置き直すまで帯を動かさない(`setExpanded`)。 */
+  let relanding = false;
   let lastSignal: ChartContextSignal | null = null;
   let disposed = false;
 
@@ -288,10 +296,10 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
   };
 
   /** 本文の該当場所へ(上端に固定していればそのぶん下げる)。 */
-  const jumpTo = (i: number, instant = false): void => {
+  const jumpTo = (i: number, instant = false, offsetOverride?: number): void => {
     const f = data.frames[i];
     if (f === undefined) return;
-    const offset = sticky ? stickyEl.getBoundingClientRect().height : 0;
+    const offset = offsetOverride ?? (sticky ? stickyEl.getBoundingClientRect().height : 0);
     const target = bind.mode === 'log-day' ? { key: f.key } : { index: i };
     scrollToChartContext(bodyRoot, bind, target, { scrollRoot, offset, instant });
   };
@@ -315,11 +323,77 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     // 🔑 固定し直したら縮小から始める / 解除したら(広げていても)本文の中の実描画の大きさへ戻る
     expanded = false;
     syncButtons();
+    watchStickyHeight();
   };
   const setExpanded = (on: boolean): void => {
     if (!sticky || expanded === on) return;
+    // 🔴 縮小に戻すとき、いまの節の見出しが広げたグラフの真下に在れば、縮小したグラフの真下へ置き直す(v4.2 PR-9 ③)
+    //    ── 置き直さないと見出しが「読んでいる所」の帯の下へ取り残され、グラフが 1 つ前の節へ戻る(実ブラウザ smoke で判明)
+    const keep = !on && following && index >= 0 && headingRightBelowChart();
     expanded = on;
     syncButtons();
+    if (!keep) {
+      pushOffset();
+      return;
+    }
+    // ⚠ 置き直すまでは帯を縮めない ── 縮めると見出しが帯の下に出て、置き直す前に現在地が 1 つ前の節へ戻る
+    relanding = true;
+    const at = index;
+    const finish = (): void => {
+      relanding = false;
+      if (!disposed && sticky && !expanded && index === at) jumpTo(at, true);
+      pushOffset();
+    };
+    /**
+     * ⚠ 縮む動き(0.18s)が終わってから測って置く ── 途中で測ると広げたときの高さぶん下へ置く。
+     *   縮む間はスクロールの固定(`overflow-anchor`)が見えている字を動かさないので、置き直しは縮み終わってから。
+     *   高さが 2 コマ続けて変わらなくなるまで待つ(最大 1 秒)。
+     */
+    const settle = (prev: number, tries: number): void => {
+      requestAnimationFrame(() => {
+        if (disposed) return;
+        const h = stickyEl.getBoundingClientRect().height;
+        if (Math.abs(h - prev) < 0.5 || tries > 60) finish();
+        else settle(h, tries + 1);
+      });
+    };
+    setTimeout(() => settle(-1, 0), 200);
+  };
+  /** いまの節の見出しが固定したグラフのすぐ下(48px 以内)に見えているか。 */
+  const headingRightBelowChart = (): boolean => {
+    const f = data.frames[index];
+    if (f === undefined) return false;
+    const anchors = collectChartAnchors(bodyRoot, bind);
+    const a = bind.mode === 'log-day' ? anchors.find((x) => x.key === f.key) : anchors[index];
+    if (a === undefined) return false;
+    const gap = a.el.getBoundingClientRect().top - stickyEl.getBoundingClientRect().bottom;
+    return gap >= -4 && gap <= 48;
+  };
+
+  /**
+   * 🔴 **固定したグラフの高さを現在地の見張りへ知らせる**(v4.2 PR-9 ③)── 帯をグラフの真下へずらし、
+   *   「見出しがグラフの真下に見える」と「現在地がその節に留まる」を両立させる。
+   * 🔑 高さは縮小 ⇄ 実サイズの動き(0.18s)の後に決まる ── 固定している間だけ `ResizeObserver` で聞く
+   *   (固定していなければ見張らない ── 定常コスト 0)。
+   */
+  let onSignal: ChartContextListener | null = null;
+  let stickyRo: ResizeObserver | null = null;
+  const pushOffset = (): void => {
+    if (onSignal === null || disposed || relanding) return;
+    setChartContextOffset(onSignal, sticky ? stickyEl.getBoundingClientRect().height : 0);
+  };
+  const watchStickyHeight = (): void => {
+    pushOffset();
+    if (sticky && stickyRo === null) {
+      const RO = (globalThis as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+      if (RO !== undefined) {
+        stickyRo = new RO(() => pushOffset());
+        stickyRo.observe(stickyEl);
+      }
+    } else if (!sticky && stickyRo !== null) {
+      stickyRo.disconnect();
+      stickyRo = null;
+    }
   };
 
   const onPrev = (): void => step(-1);
@@ -389,7 +463,7 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     return { signal: lastSignal, index: r.index, total: d.frames.length, frame: r.frame, mode: bind.mode };
   };
 
-  const unsubscribe = subscribeChartContext({ root: bodyRoot, scrollRoot, lid, bind }, (s) => {
+  const listener: ChartContextListener = (s) => {
     lastSignal = s;
     if (disposed) return;
     let changed = false;
@@ -401,7 +475,10 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     }
     if (!following) return;
     applySignal(s, true, changed);
-  });
+  };
+  const unsubscribe = subscribeChartContext({ root: bodyRoot, scrollRoot, lid, bind }, listener);
+  onSignal = listener;
+  watchStickyHeight();
 
   return {
     get following() {
@@ -438,6 +515,8 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
       if (disposed) return;
       disposed = true;
       readers.clear();
+      stickyRo?.disconnect();
+      stickyRo = null;
       unsubscribe();
       prev.removeEventListener('click', onPrev);
       next.removeEventListener('click', onNext);
