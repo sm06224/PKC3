@@ -49,6 +49,12 @@ export interface FigureBakers {
 type FigureKind = 'mermaid' | 'chart' | 'plotly' | 'gpu-chart';
 
 /**
+ * 書き出しでグラフを焼く基準の幅(CSS px。紙の本文幅なり ── `main.ts` の `renderFigure` が渡す 720)。
+ * 🔑 焼いた幅がこれと違う = どこかで幅を指定した印(v4.2 PR-8)。
+ */
+export const FIGURE_BASE_WIDTH = 720;
+
+/**
  * `markdown-render.ts` が出す器(mermaid / chart)。属性の値は HTML の escape 済み。
  * 🔴 3 つ目の組 = 縦横の固定の属性(`data-pkc-fixed-width` / `-height`。v4.2 PR-1)── 無ければ空。
  */
@@ -116,7 +122,11 @@ async function bakeOne(
   if (bytes.length === 0) return null;
   const alt = kind === 'mermaid' ? '図' : 'グラフ';
   // 🔴 縦横を固定したグラフは、焼いた幅で見せ、本文の幅を超えない(v4.2 PR-1)。⚠ 無指定は今までの字のまま
-  const style = fixed ? ` style="width:${String(Math.round(drawn.cssWidth))}px;max-width:100%;height:auto"` : '';
+  // 🔴 囲みに書かず JSON の `"width": 320` だけで幅を決めたグラフも同じ(v4.2 PR-8)── 焼いた幅が基準(720)と
+  //   違えば幅を添える。⚠ 添えないと PNG の画素(dpr 2 倍 = 640px)の幅で出て、指定の 2 倍に広がる。
+  //   ⚠ 図(mermaid の PNG の代わり)は今までの字のまま(グラフの幅の指定ではない)。
+  const sized = fixed || (kind !== 'mermaid' && Math.round(drawn.cssWidth) !== FIGURE_BASE_WIDTH);
+  const style = sized ? ` style="width:${String(Math.round(drawn.cssWidth))}px;max-width:100%;height:auto"` : '';
   return `<img alt="${alt}"${style} src="data:image/png;base64,${toBase64(bytes)}">`;
 }
 

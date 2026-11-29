@@ -46,7 +46,7 @@ const bakers = (log: string[]): FigureBakers => ({
   },
   raster: async (kind) => {
     log.push(`raster:${kind}`);
-    return { blob: new Blob([new Uint8Array([137, 80, 78, 71])]), cssWidth: 100 };
+    return { blob: new Blob([new Uint8Array([137, 80, 78, 71])]), cssWidth: 720 }; // 無指定は実物と同じく書き出しの基準幅(720)で焼かれる
   },
 });
 

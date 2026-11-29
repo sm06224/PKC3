@@ -2502,6 +2502,31 @@ test('🔴 ▼ の合成メニュー: 種類を選ぶとその場で作り、次
   ).toBeVisible();
 
   /**
+   * 🔴 **フラグ画面の右の説明が潰れない・横スクロールが出ない**(#2120。起動は増やさない)。
+   * ⚠ 直す前は設定と同じ 2 列(`dt` が `nowrap` で長い日本語の説明 1 行分の幅)を共用していて、
+   *   `dd`(名前・廃止する条件)が 85〜95px、950px 幅では 20px に潰れ、横スクロールが出ていた。
+   * 🔑 幅 1920 / 950 の両方で実測する(950 は 2 列の版面に切り替わる幅)。
+   */
+  for (const width of [1920, 950]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const body = document.querySelector<HTMLElement>('[data-pkc-region="flags-body"]');
+            const dds = [...document.querySelectorAll<HTMLElement>('[data-pkc-region="flags-body"] dd[data-pkc-field="flag-detail"]')];
+            if (body === null || dds.length === 0) return 'no-flags';
+            const minDd = Math.min(...dds.map((d) => d.getBoundingClientRect().width));
+            const overflow = body.scrollWidth - body.clientWidth;
+            return minDd >= 400 && overflow <= 0 ? 'ok' : `dd=${Math.round(minDd)} overflow=${overflow}`;
+          }),
+        { message: `フラグ画面(幅 ${width}px)の説明が潰れている / 横スクロールが出ている (#2120)`, timeout: 10_000 },
+      )
+      .toBe('ok');
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  /**
    * ⑦ 🔴 **編集中に「読み込み直しが要るフラグ」を切り替える**(#1087。起動は増やさない)。
    * 確認が出て(「再読み込みしてフラグを反映する」)、やめると**ページはそのまま**で、
    * 設定は保存済みであることを 1 行で伝える。

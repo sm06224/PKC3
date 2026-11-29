@@ -174,6 +174,29 @@ describe('🔴 書き出しの焼き(figure-bake)', () => {
     expect(plain).not.toContain('max-width:100%');
   });
 
+  it('🔴 囲みに書かず JSON の "width": 320 だけのグラフも焼いた幅で見せる(2 倍の 640px に広がらない)', async () => {
+    // ⚠ 焼く幅は本物の解き方(`chartRasterSize`)で出す ── 期待値を実装と同じ盲点で作らない
+    const bakers: FigureBakers = {
+      vector: async () => null,
+      raster: async (_kind, source, _paper, size) => ({
+        blob: new Blob([new Uint8Array([1, 2, 3])]),
+        cssWidth: chartRasterSize(source, size ?? {}, 720).width,
+      }),
+    };
+    const narrow = '{"type":"bar","width":320,"labels":["a","b"],"datasets":[{"data":[1,2]}]}';
+    const out = await bakeFigures(renderMarkdown(`\`\`\`chart\n${narrow}\n\`\`\``), bakers, new Map());
+    expect(out).toContain('<img alt="グラフ" style="width:320px;max-width:100%;height:auto" src="data:image/png;base64,AQID">');
+    // 対照群: 無指定のグラフは今までの字と 1 バイトも違わない
+    const plain = await bakeFigures(renderMarkdown(`\`\`\`chart\n${BAR}\n\`\`\``), bakers, new Map());
+    expect(plain).toContain('<img alt="グラフ" src="data:image/png;base64,AQID">');
+    // 対照群: 図(mermaid の PNG の代わり)は焼いた幅によらず今までの字
+    const fig = await bakeFigures(renderMarkdown('```mermaid\ngraph TD; A-->B\n```'), {
+      vector: async () => null,
+      raster: async () => ({ blob: new Blob([new Uint8Array([1, 2, 3])]), cssWidth: 300 }),
+    }, new Map());
+    expect(fig).toContain('<img alt="図" src="data:image/png;base64,AQID">');
+  });
+
   it('同じ原文でも大きさが違えば別の絵(使い回しの鍵に大きさが入る)', async () => {
     const seen: unknown[] = [];
     const bakers: FigureBakers = {

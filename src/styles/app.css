@@ -12395,7 +12395,6 @@ mark[data-pkc-diff-char='del'] {
 [data-pkc-region='flags-body'] {
   padding: var(--s4);
 }
-[data-pkc-region='flags-body'] dl,
 [data-pkc-region='settings-body'] dl {
   margin: 0;
   display: grid;
@@ -12403,14 +12402,49 @@ mark[data-pkc-diff-char='del'] {
   gap: var(--s3) var(--s4);
   align-items: start;
 }
-[data-pkc-region='flags-body'] dt,
 [data-pkc-region='settings-body'] dt {
   color: var(--muted);
   white-space: nowrap;
 }
-[data-pkc-region='flags-body'] dd,
 [data-pkc-region='settings-body'] dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* 🔴 **フラグの画面は 1 列に縦へ積む**(#2120)。
+   ⚠ 直す前は設定と同じ 2 列(`auto minmax(0, 1fr)` + `dt` の `nowrap`)を共用していた ──
+   `dt` に長い日本語の説明(`f.summary`)を入れたので左の列が説明 1 行分の幅を取り、
+   右の `dd`(名前・再起動・廃止する条件)が 20〜95px に潰れて 1 文字ずつ縦に並び、
+   画面に横スクロールが出ていた。
+   🔑 説明(チェックボックス + 文)を 1 行目に折り返して置き、その下に少し字下げして
+   `dd` を並べる。項目の間は余白で区切る(枠は引かない)。 */
+[data-pkc-region='flags-body'] dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+[data-pkc-region='flags-body'] dt {
+  white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-top: var(--s5);
+}
+[data-pkc-region='flags-body'] dt:first-of-type {
+  margin-top: 0;
+}
+[data-pkc-region='flags-body'] dt label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+}
+[data-pkc-region='flags-body'] dt input {
+  flex: none;
+  margin: 0.2em 0 0;
+}
+[data-pkc-region='flags-body'] dd {
+  margin: var(--s2) 0 0;
+  padding-inline-start: 1.6em;
   min-width: 0;
   overflow-wrap: anywhere;
 }
