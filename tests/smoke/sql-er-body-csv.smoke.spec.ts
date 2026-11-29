@@ -597,6 +597,15 @@ test('🔴 本文の名前つき csv が図の四角として出て引ける。�
         'SELECT * FROM 売り上げ',
         '```',
         '',
+        // 🔴 v4.2 PR-4: グラフがビューを直に描く(type を省いた最小指定)/ 無い名前は理由と候補
+        '```chart',
+        '{ "source": "view:比較" }',
+        '```',
+        '',
+        '```chart',
+        '{ "source": "view:無い" }',
+        '```',
+        '',
       ].join('\n'),
     );
   await clickReal(page, '[data-pkc-action="commit-edit"]');
@@ -629,6 +638,32 @@ test('🔴 本文の名前つき csv が図の四角として出て引ける。�
   const detailBody = page.locator('[data-pkc-field="detail-body"]');
   await expect(detailBody).not.toContainText('dataset:');
   await expect(detailBody).toContainText('予算');
+
+  /**
+   * 🔴 **グラフの `"source": "view:…"`**(v4.2 PR-4、#2115 提案 3・4)。⚠ 新しい起動を増やさない ── 同じノートの続きで見る。
+   *   ① `type` を省いた最小指定が GPU の器になり、本物の worker の評価から自動表示のグラフが描ける(注記つき)
+   *   ② 無い名前は空白にせず、理由と「このノートで使える名前」を出す
+   */
+  const charts = page.locator('[data-pkc-field="detail-body"] [data-pkc-gpu-chart-src]');
+  await expect(charts, 'type を省いた view: のグラフが GPU の器にならない').toHaveCount(2);
+  const auto = charts.nth(0);
+  await auto.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect(auto).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
+  await expect(auto.locator('[data-pkc-gpu-chart]')).toHaveAttribute('data-pkc-gpu-chart-backend', /^(webgpu|webgl2|2d)$/, {
+    timeout: 30_000,
+  });
+  await expect(auto.locator('[data-pkc-gpu-chart-note]'), '自動表示の注記が出ない').toContainText(
+    '自動表示(棒グラフ: 横軸=地域, 縦軸=実績・目標)',
+  );
+  await expect(auto.locator('[data-pkc-gpu-chart-info="points"]')).toContainText('4 点');
+  const missing = charts.nth(1);
+  await missing.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect(missing).toHaveAttribute('data-pkc-gpu-chart-state', 'failed', { timeout: 15_000 });
+  const why = (await missing.getAttribute('data-pkc-gpu-chart-error')) ?? '';
+  expect(why, '無い名前の理由が出ない').toContain('「無い」が見つかりません');
+  expect(why, '使える名前の候補が出ない').toContain('比較');
+  // 原文は残る(黙って空の枠にしない)
+  await expect(missing).toContainText('view:無い');
 
   expect(errors, `想定外の console/pageerror が出た: ${JSON.stringify(errors)}`).toEqual([]);
 });

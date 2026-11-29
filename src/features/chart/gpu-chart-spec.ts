@@ -6,7 +6,8 @@
  * (`shouldUseGpuChart`)。⚠ どれにも当たらない ` ```chart ` は今までどおり Chart.js → PNG(`chart-raster.ts`)のまま 1 バイトも変えない。
  *
  * 1. 囲みの見出しに `live` か `gpu` がある(` ```chart live `)
- * 2. JSON に `"interactive": true` / `"engine": "gpu"` / `"type": "heatmap"` / `"source": "asset:鍵"` がある
+ * 2. JSON に `"interactive": true` / `"engine": "gpu"` / `"type": "heatmap"` / `"source": "asset:鍵"` /
+ *    `"source": "view:名前"` / `"source": "dataset:名前"`(ノート内データフロー。v4.2 PR-4、#2115)がある
  * 3. `line` / `scatter` / `bar` で、どれかの系列の点の数が Chart.js の上限(`MAX_POINTS` = 2,000)を超える
  *
  * ## chart-fence.ts と同じ規律
@@ -19,6 +20,7 @@
 import { MAX_DATASETS, MAX_LABEL_CHARS, MAX_POINTS } from '@features/markdown/chart-fence';
 import { parseCompactHeight, parseCompactScale } from './gpu-chart-floating';
 import { parseFenceWidth, type FenceSize, type FenceWidth } from '@features/markdown/fence-size';
+import { csvTableNameWhy } from '@features/query/csv-tables';
 
 /** GPU で描ける形。⚠ 一覧はここに 1 つだけ(adapter 側に 2 つ目を作らない)。 */
 export const GPU_CHART_TYPES = ['line', 'scatter', 'bar', 'heatmap'] as const;
@@ -62,12 +64,40 @@ export interface GpuChartHeatmap {
   readonly max: number;
 }
 
-/** CSV の添付を参照する指定(`"source": "asset:鍵"`)。 */
-export interface GpuChartAssetSource {
-  readonly key: string;
+/** 列の選び方(`xColumn` / `yColumns` / `seriesColumn`)── 添付の CSV とノート内データフローで同じ形。 */
+export interface GpuChartColumnPick {
   readonly xColumn?: string | number;
   readonly yColumns?: readonly (string | number)[];
   readonly seriesColumn?: string | number;
+}
+
+/** CSV の添付を参照する指定(`"source": "asset:鍵"`)。 */
+export interface GpuChartAssetSource extends GpuChartColumnPick {
+  readonly kind: 'asset';
+  readonly key: string;
+}
+
+/**
+ * 🔴 **同じノートの名前付きデータセット / SQL の仮想ビューを参照する指定**(`"source": "view:名前"` /
+ * `"source": "dataset:名前"`。v4.2 PR-4、#2115 提案 3・4)── 評価は adapter の `DataflowEngine`、形は `auto-chart.ts`。
+ */
+export interface GpuChartDataflowSource extends GpuChartColumnPick {
+  readonly kind: 'dataflow';
+  readonly refKind: 'view' | 'dataset';
+  readonly name: string;
+  /** `"type"` を省いた(列の型から形を決める)。⚠ そのとき `spec.type` は仮の `line`。 */
+  readonly autoType: boolean;
+}
+
+/** 外のデータを待っている指定。 */
+export type GpuChartSource = GpuChartAssetSource | GpuChartDataflowSource;
+
+/** `"source"` の接頭辞(ノート内データフロー)。 */
+export const GPU_CHART_DATAFLOW_PREFIXES = ['view:', 'dataset:'] as const;
+
+/** `"source"` の字がノート内データフローの参照か(`view:` / `dataset:`)。 */
+export function isDataflowSourceText(v: unknown): v is string {
+  return typeof v === 'string' && GPU_CHART_DATAFLOW_PREFIXES.some((p) => v.startsWith(p));
 }
 
 export interface GpuChartSpec {
@@ -86,8 +116,8 @@ export interface GpuChartSpec {
   readonly xIsIndex: boolean;
   readonly series: readonly GpuChartSeries[];
   readonly heatmap: GpuChartHeatmap | null;
-  /** 添付の CSV を待っている指定(読み込むと `series` / `heatmap` が埋まる)。 */
-  readonly source: GpuChartAssetSource | null;
+  /** 外のデータ(添付の CSV / ノート内データフロー)を待っている指定(読み込むと `series` / `heatmap` が埋まる)。 */
+  readonly source: GpuChartSource | null;
   /** 棒の幅(x の単位)。⚠ 系列をまとめた 1 区分の幅 ── 系列ごとの幅はこれを系列数で割る。 */
   readonly barSlot: number;
   /** 取りこぼした物(グラフの下に 1 行で見せる)。 */
@@ -183,6 +213,8 @@ export function shouldUseGpuChart(rest: string, source: string): boolean {
   // 🔑 スクロール連動(PR-8)は GPU の描画の口(`updateData`)で切り替える ── 指定があれば必ず GPU へ
   if (o.bind !== undefined) return true;
   if (typeof o.source === 'string' && o.source.startsWith('asset:')) return true;
+  // 🔑 ノート内データフロー(v4.2 PR-4)── `type` を省いた最小指定(`{ "source": "view:売上" }`)も GPU の経路へ
+  if (isDataflowSourceText(o.source)) return true;
   if (o.type !== 'line' && o.type !== 'scatter' && o.type !== 'bar') return false;
   if (!Array.isArray(o.datasets)) return false;
   return o.datasets.some((d) => rawPointCount(d) > MAX_POINTS);
@@ -384,32 +416,53 @@ export function parseFrameDefs(v: unknown): ChartFrameDefs | null | string {
  */
 export function parseGpuChartObject(o: Record<string, unknown>, fence: FenceSize = {}): GpuChartParseResult {
   const fail = (error: string): GpuChartParseResult => ({ ok: false, error: `グラフを描けません: ${error}` });
-  if (!isType(o.type)) return fail(`type は ${GPU_CHART_TYPES.join(' / ')} のどれかにしてください`);
-  const type = o.type;
+  // 🔴 ノート内データフロー(v4.2 PR-4)は `type` を省ける(列の型から形を決める ── `auto-chart.ts`)
+  const dataflow = isDataflowSourceText(o.source);
+  const autoType = dataflow && o.type === undefined;
+  if (!autoType && !isType(o.type)) return fail(`type は ${GPU_CHART_TYPES.join(' / ')} のどれかにしてください`);
+  const type: GpuChartType = isType(o.type) ? o.type : 'line';
   const notes: string[] = [];
   const title = o.title === undefined ? undefined : clampText(o.title);
   const { height, width } = gpuChartSizeOf(o, fence);
 
-  // 添付の CSV(大量データ)── 読むのは adapter(`parseGpuChartCsv`)
-  let assetSource: GpuChartAssetSource | null = null;
-  if (o.source !== undefined) {
-    if (typeof o.source !== 'string' || !o.source.startsWith('asset:') || o.source.length <= 'asset:'.length) {
-      return fail('source は "asset:添付の ID" の形で書いてください');
-    }
+  const pick = (): GpuChartColumnPick => {
     const xColumn = columnRef(o.xColumn);
     const seriesColumn = columnRef(o.seriesColumn);
     const yColumns = Array.isArray(o.yColumns)
       ? o.yColumns.map(columnRef).filter((v): v is string | number => v !== undefined).slice(0, GPU_CHART_MAX_DATASETS)
       : undefined;
-    assetSource = {
-      key: o.source.slice('asset:'.length).trim(),
+    return {
       ...(xColumn === undefined ? {} : { xColumn }),
       ...(yColumns === undefined || yColumns.length === 0 ? {} : { yColumns }),
       ...(seriesColumn === undefined ? {} : { seriesColumn }),
     };
+  };
+  const base = { type, ...(title === undefined ? {} : { title }), height, ...(width === undefined ? {} : { width }) };
+
+  // 🔴 ノート内データフロー ── 評価するのは adapter(`DataflowEngine`)、形を決めるのは `auto-chart.ts`
+  if (dataflow) {
+    const text = o.source as string;
+    const refKind = text.startsWith('view:') ? 'view' : 'dataset';
+    const name = text.slice(refKind.length + 1).trim();
+    const why = csvTableNameWhy(name);
+    if (why !== '') {
+      return fail(`source の名前「${clampText(name)}」は使えません: ${why}(例: "${refKind}:売上")`);
+    }
+    const dataflowSource: GpuChartDataflowSource = { kind: 'dataflow', refKind, name, ...pick(), autoType };
+    return {
+      ok: true,
+      spec: { ...base, labels: [], xIsIndex: false, series: [], heatmap: null, source: dataflowSource, barSlot: 0.8, notes },
+    };
   }
 
-  const base = { type, ...(title === undefined ? {} : { title }), height, ...(width === undefined ? {} : { width }) };
+  // 添付の CSV(大量データ)── 読むのは adapter(`parseGpuChartCsv`)
+  let assetSource: GpuChartAssetSource | null = null;
+  if (o.source !== undefined) {
+    if (typeof o.source !== 'string' || !o.source.startsWith('asset:') || o.source.length <= 'asset:'.length) {
+      return fail('source は "asset:添付の ID" / "view:ビュー名" / "dataset:データセット名" の形で書いてください');
+    }
+    assetSource = { kind: 'asset', key: o.source.slice('asset:'.length).trim(), ...pick() };
+  }
 
   if (type === 'heatmap') {
     if (assetSource !== null) {
@@ -613,7 +666,7 @@ const isNumericCell = (s: string): boolean => s.trim() !== '' && !Number.isNaN(t
  */
 export function parseGpuChartCsv(csvText: string, spec: GpuChartSpec): GpuChartParseResult {
   const fail = (error: string): GpuChartParseResult => ({ ok: false, error: `グラフを描けません: ${error}` });
-  const src = spec.source;
+  const src = spec.source?.kind === 'asset' ? spec.source : null;
   const label = src === null ? '' : `添付(${src.key})`;
   const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/);
   while (lines.length > 0 && lines[lines.length - 1]!.trim() === '') lines.pop();

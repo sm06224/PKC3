@@ -67,6 +67,9 @@ import { attachChartBinding, type ChartBindingHandle } from './gpu-chart-bound';
 import { extractBoundChartFrames } from '@features/chart/gpu-chart-bind';
 import { attachChartPopout, hasDetachedPopout, registerWaitingMount, type ChartPopoutLink } from './gpu-chart-popout-link';
 import type { GetAssetBlob } from './viewer-3d';
+import { autoChartFromTable, autoChartOverridesOf } from '@features/chart/auto-chart';
+import { DATAFLOW_CHART_LIMITS } from '@features/dataflow/eval-request';
+import { DataflowCancelled, DataflowEngine } from './dataflow-engine';
 
 type Three = typeof ThreeModule;
 
@@ -442,6 +445,10 @@ export async function renderGpuChartPng(
   const parsed = parseGpuChartSpec(source, opts.size ?? {});
   if (!parsed.ok) throw new Error(parsed.error);
   const spec = parsed.spec;
+  // ⚠ 外のデータを待つグラフは、まだ焼かない(原文のまま残す ── PR-6 で asset: と view: / dataset: をまとめて焼く)
+  if (spec.source?.kind === 'dataflow') {
+    throw new Error('ノート内のデータ(view: / dataset:)を参照するグラフは、まだ書き出すファイルに画像で入れられません');
+  }
   if (spec.source !== null) throw new Error('添付の CSV を参照するグラフは、書き出すファイルに画像で入れられません');
   const base = opts.width ?? 720;
   // 🔑 横幅の固定: px はその幅、% は基準の幅に対する割合で焼く
@@ -851,6 +858,8 @@ class ChartView implements GpuChartView {
     this.home = homeRangeOf(nextSpec);
     this.cur = range;
     this.total = gpuChartPointCount(nextSpec);
+    // 🔑 点の数は描く前に新しいデータへ揃える(描けない面でも古い数を残さない ── 描けば表示の数で上書きする)
+    this.updatePointsInfo(0);
     this.dataGen += 1;
     this.setNoteBase(nextSpec.notes.join('。'), this.mode === '2d' ? this.fallbackReason : '');
     this.stage.setAttribute('aria-label', `${gpuChartAltText(nextSpec)}。ドラッグで移動、Ctrl + ホイールかボタンで拡大・縮小、矢印キーでも移動できます`);
@@ -1346,6 +1355,17 @@ export interface HydrateGpuChartOptions {
   readonly scrollRoot?: Element | null;
   /** 表示中のノートの題名(別ウィンドウの題名に使う ── PR-9)。 */
   readonly getNoteTitle?: () => string | null;
+  /**
+   * 🔴 **ノート内データフローの評価器**(`"source": "view:…"` / `"dataset:…"`。v4.2 PR-4)── 同じノートの
+   * ` ```sql view= ` の下見と**同じ器**(`SqlEmbedHydrator`)を渡す(キャッシュを 2 つ作らない)。
+   * ⚠ 省略時は塊ごとに 1 つ作り、塊を畳むときに捨てる。
+   */
+  readonly getDataflowEngine?: () => DataflowEngine;
+  /**
+   * 評価する本文(`getNoteBody` を渡さない面 ── 編集のプレビュー等)。⚠ 読む面は `getNoteBody` が優先。
+   * 返せない(`null`)面では、データフローのグラフは理由を出して描かない。
+   */
+  readonly getDataflowBody?: () => string | null;
 }
 
 /** 本文の根(読む面の `detail-body`)。 */
@@ -1355,10 +1375,63 @@ export const GPU_CHART_SRC_ATTR = 'data-pkc-gpu-chart-src';
 const STATE_ATTR = 'data-pkc-gpu-chart-state';
 const ERROR_ATTR = 'data-pkc-gpu-chart-error';
 
+/**
+ * 🔴 **ノート内データフローのグラフを埋める**(`"source": "view:名前"` / `"dataset:名前"`。v4.2 PR-4、#2115 提案 3・4)。
+ * 評価は共通の窓口(`DataflowEngine` → `evaluateNoteDataflowTarget`)だけを通し、表 → 仕様は `auto-chart.ts`。
+ * ⚠ 断られたら理由の文(利用できる名前の一覧を含む)。止められた(別のノートへ移った)ときは `null`。
+ */
+export async function resolveGpuChartDataflow(
+  spec: GpuChartSpec,
+  body: string | null,
+  engine: DataflowEngine,
+  alive?: () => boolean,
+): Promise<{ spec: GpuChartSpec; hash: string } | string | null> {
+  const src = spec.source;
+  if (src === null || src.kind !== 'dataflow') return { spec, hash: '' };
+  if (body === null) return 'グラフを描けません: この画面ではノート内のデータ(view: / dataset:)を読めません。ノートを読む画面で表示します';
+  let r;
+  try {
+    r = await engine.evaluate(body, src.name, { limits: DATAFLOW_CHART_LIMITS, ...(alive === undefined ? {} : { alive }) });
+  } catch (e) {
+    if (e instanceof DataflowCancelled) return null;
+    return `グラフを描けません: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  if (!r.ok) return `グラフを描けません: ${r.error}`;
+  const label = r.targetKind === 'view' ? `ビュー「${r.target}」` : `データセット「${r.target}」`;
+  const built = autoChartFromTable(
+    r.answer,
+    autoChartOverridesOf(spec),
+    {
+      ...(spec.title === undefined ? {} : { title: spec.title }),
+      height: spec.height,
+      ...(spec.width === undefined ? {} : { width: spec.width }),
+      notes: spec.notes,
+      source: spec.source,
+    },
+    label,
+  );
+  return built.ok ? { spec: built.spec, hash: r.hash } : built.error;
+}
+
+/** データフローのグラフの器の印(引き直しの対象)。 */
+const DATAFLOW_ATTR = 'data-pkc-gpu-chart-dataflow';
+
+/** ノート内データフローのグラフの器 → 本文が変わったときに引き直す口(`refreshDataflowCharts`)。 */
+const dataflowRefreshers = new WeakMap<HTMLElement, () => void>();
+
+/**
+ * 🔴 **本文が変わったら、データフローのグラフを引き直す**(v4.2 PR-4)── 上流の表を直して保存しても、
+ * ` ```chart ` の塊そのものは変わらないので器は作り直されない。読む面は `sqlEmbeds.sync` の隣でこれを呼ぶ。
+ * ⚠ 引き直しても入力の指紋が同じならキャッシュから返り、描き直さない(無関係な段落の編集)。
+ */
+export function refreshDataflowCharts(root: ParentNode): void {
+  for (const host of root.querySelectorAll<HTMLElement>(`[${DATAFLOW_ATTR}]`)) dataflowRefreshers.get(host)?.();
+}
+
 /** 添付の CSV を読んで仕様を埋める。読めなければ理由の文。 */
 export async function resolveGpuChartSource(spec: GpuChartSpec, getAssetBlob: GetAssetBlob | undefined): Promise<GpuChartSpec | string> {
   const src = spec.source;
-  if (src === null) return spec;
+  if (src === null || src.kind !== 'asset') return spec;
   if (getAssetBlob === undefined) return 'この画面では添付の CSV を読み込めません';
   const got = await getAssetBlob(src.key).catch(() => null);
   if (got === null) return `グラフを描けません: 添付(${src.key})が見つかりません`;
@@ -1428,6 +1501,62 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
   const failHost = (host: HTMLElement, error: string): void => {
     host.setAttribute(STATE_ATTR, 'failed');
     host.setAttribute(ERROR_ATTR, error);
+  };
+  /** 塊ごとの評価器(呼び側が渡さないとき)。⚠ 畳むときに捨てる。 */
+  let ownEngine: DataflowEngine | null = null;
+  const engineOf = (): DataflowEngine => opts.getDataflowEngine?.() ?? (ownEngine ??= new DataflowEngine());
+  const bodyOf = (): string | null => opts.getNoteBody?.() ?? opts.getDataflowBody?.() ?? null;
+  /**
+   * 🔴 **ノート内データフローのグラフを置く・引き直す**(v4.2 PR-4)。
+   * - 器ごとに「最後に評価した本文」と「入力の指紋」を控え、本文が同じなら評価しない / 指紋が同じなら描き直さない
+   * - 描けていた器が断られたら、絵を畳んで理由を出す(古い絵を残さない)。断られていた器が描けたら置く
+   */
+  const dataflowState = new Map<HTMLElement, { body: string | null; hash: string | null; gen: number }>();
+  const mountDataflow = (host: HTMLElement, spec: GpuChartSpec): void => {
+    host.setAttribute(DATAFLOW_ATTR, '');
+    const run = (): void => {
+      if (disposed || !host.isConnected) return;
+      const body = bodyOf();
+      const st = dataflowState.get(host);
+      if (st !== undefined && st.body === body) return;
+      const gen = (st?.gen ?? 0) + 1;
+      dataflowState.set(host, { body, hash: st?.hash ?? null, gen });
+      const alive = (): boolean => !disposed && host.isConnected && dataflowState.get(host)?.gen === gen;
+      void resolveGpuChartDataflow(spec, body, engineOf(), alive).then((r) => {
+        if (r === null || !alive()) return;
+        const cur = dataflowState.get(host)!;
+        if (typeof r === 'string') {
+          dataflowState.set(host, { ...cur, hash: null });
+          const v = views.get(host);
+          if (v !== undefined) {
+            links.get(host)?.dispose();
+            links.delete(host);
+            v.dispose();
+            views.delete(host);
+          }
+          failHost(host, r);
+          return;
+        }
+        if (cur.hash === r.hash && views.has(host)) return;
+        dataflowState.set(host, { ...cur, hash: r.hash });
+        const v = views.get(host);
+        if (v !== undefined) {
+          // ⚠ 保存で上流が変わった差し替え ── 切り替えの補間はしない(連動グラフの時点送りとは別物)
+          v.updateData(r.spec, { resetViewport: true, animate: false });
+          // 別ウィンドウで開いていれば、新しいデータを送る(PR-9 の窓も古い絵のまま残さない)
+          links.get(host)?.refresh();
+          return;
+        }
+        host.removeAttribute(ERROR_ATTR);
+        const nv = mountGpuChart(host, r.spec);
+        views.set(host, nv);
+        host.setAttribute(STATE_ATTR, 'ready');
+        addPopout(host, nv);
+      });
+    };
+    dataflowRefreshers.set(host, run);
+    // 🔑 本文の印(`sqlEmbeds.sync`)を当てる同じ手番の後で読む(プレビューの面が本文を渡すのはその後)
+    void Promise.resolve().then(run);
   };
   /**
    * 🔴 **スクロール連動のグラフを置く**(PR-8)。本文から時点のデータを作り、最初にデータのある時点で器を置いてから、
@@ -1509,6 +1638,10 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
     const bound = parsed.spec;
     if (bound.bind !== undefined) {
       mountBound(host, bound as GpuChartSpec & { readonly bind: ChartBindSpec });
+      return;
+    }
+    if (parsed.spec.source?.kind === 'dataflow') {
+      mountDataflow(host, parsed.spec);
       return;
     }
     if (parsed.spec.source === null) {
@@ -1608,6 +1741,14 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
       for (const h of new Set([...bindings.keys(), ...links.keys(), ...waiting.keys()])) dropBinding(h);
       for (const v of views.values()) v.dispose();
       views.clear();
+      // 🔴 データフローの引き直しの口と、塊ごとの評価器を手放す(別のノートのデータを溜め込まない)
+      for (const h of dataflowState.keys()) {
+        dataflowRefreshers.delete(h);
+        h.removeAttribute(DATAFLOW_ATTR);
+      }
+      dataflowState.clear();
+      ownEngine?.release();
+      ownEngine = null;
       // 🔑 器の印を外す ── 同じ器を次の塊が埋め直せる(印が残ると「済み」と見て空のまま飛ばす)
       for (const h of hosts) {
         h.removeAttribute(STATE_ATTR);
@@ -1619,6 +1760,11 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
         if (host.isConnected) continue;
         off();
         waiting.delete(host);
+      }
+      for (const host of [...dataflowState.keys()]) {
+        if (host.isConnected) continue;
+        dataflowState.delete(host);
+        dataflowRefreshers.delete(host);
       }
       for (const [host, v] of views) {
         if (!host.isConnected) {

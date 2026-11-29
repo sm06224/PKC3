@@ -303,6 +303,20 @@ export class SqlEmbedHydrator {
     }
   }
 
+  /**
+   * 🔴 **ノート内データフローの評価器を貸す**(v4.2 PR-4)── グラフの `"source": "view:…"` も、` ```sql view= ` の下見と
+   * 同じキャッシュを引く(2 つ目のキャッシュを作らない)。⚠ 借りた側は呼ぶたびにこれを引く(`release()` で入れ替わる)。
+   */
+  dataflowEngine(): DataflowEngine {
+    this.dataflow ??= new DataflowEngine();
+    return this.dataflow;
+  }
+
+  /** いま面倒を見ている本文(`sync` に渡した最後の本文。手放した後は `null`)。 */
+  currentBody(): string | null {
+    return this.epoch;
+  }
+
   /** 全部手放す(観測・答え・待ち)。⚠ 手放した後も `sync` で再び使える。 */
   release(): void {
     this.watch?.disconnect();

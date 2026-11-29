@@ -35,6 +35,16 @@ export const DATAFLOW_VIEW_LIMITS: DataflowEvalLimits = {
   maxMs: SQL_EMBED_MAX_MS,
 };
 
+/**
+ * 🔴 **グラフ(` ```chart ` の `"source": "view:…"` / `"dataset:…"`)の評価の上限**(v4.2 PR-4)。
+ * 本文の下見(1,000 行)より多くの行を描き、追従のタイムアウト(10 秒)より十分手前で止める。
+ */
+export const DATAFLOW_CHART_LIMITS: DataflowEvalLimits = {
+  maxRows: 50_000,
+  maxSteps: 200_000,
+  maxMs: 4000,
+};
+
 /** 本文に値を持つ表(列の型は読む側〔`numericColumns`〕が決めた物をそのまま運ぶ)。 */
 export interface DataflowWireInlineTable {
   readonly kind: 'inline';
