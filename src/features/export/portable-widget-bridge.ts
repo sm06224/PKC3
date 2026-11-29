@@ -11,6 +11,10 @@
  * 2. テーマ連動(`pkc-widget-ready` → `pkc-widget-theme`)── OS の明暗の切り替え・親の `<html>` の属性の変化でも配り直す
  * 3. 同じノートの参照(`pkc-widget-context-req` → `pkc-widget-context-res`)── 答えはホストの `getFrameContext(iframe)` だけ
  * 4. 安全なファイルの入出力(`pkc-widget-dl-req` / `pkc-widget-file-req`)── 本体の確認バーと同じ契約
+ * 5. Widget Bridge v2(`pkc-widget-dataflow-req` → `pkc-widget-dataflow-res`。v4.2 PR-5)── 答えはホストの
+ *    `getFrameContext(iframe).views`(書き出し時に焼いた評価済みの結果セット。PR-6 で埋める枠)だけ。
+ *    無ければ一覧は空・読み取りは「この書き出しにはビューのデータが含まれていません」と**待たずに**返す。
+ *    ⚠ SQL は評価しない(書き出しには SQLite が無い)。答えの組み方は `answerFromBakedViews` と同じ(test が突き合わせる)。
  *
  * ## 🔴 セキュリティの不変条件(本体と同じ)
  *
@@ -69,6 +73,14 @@ import {
   WIDGET_IO_TIMEOUT_MS,
 } from '../markdown/widget-io';
 import { RESERVED_FILE_NAMES } from './file-name';
+import {
+  WIDGET_DATAFLOW_ERRORS,
+  WIDGET_DATAFLOW_NAME_MAX,
+  WIDGET_DATAFLOW_RATE_LIMIT,
+  WIDGET_DATAFLOW_RATE_WINDOW_MS,
+  WIDGET_DATAFLOW_REQ_MSG_TYPE,
+  WIDGET_DATAFLOW_RES_MSG_TYPE,
+} from '../markdown/widget-dataflow';
 
 /** 確認バーの印(本体の `WIDGET_IO_BAR_FIELD` と同じ綴り ── smoke・test が同じ選択子で引ける)。 */
 export const PORTABLE_WIDGET_IO_BAR_FIELD = 'widget-io-bar';
@@ -128,6 +140,12 @@ function bridgeConstants(guardMs: number): Record<string, unknown> {
     accRe: WIDGET_IO_ACCEPT_TOKEN_RE.source,
     reserved: RESERVED_FILE_NAMES,
     field: PORTABLE_WIDGET_IO_BAR_FIELD,
+    dfReq: WIDGET_DATAFLOW_REQ_MSG_TYPE,
+    dfRes: WIDGET_DATAFLOW_RES_MSG_TYPE,
+    dfMax: WIDGET_DATAFLOW_NAME_MAX,
+    dfRate: WIDGET_DATAFLOW_RATE_LIMIT,
+    dfWin: WIDGET_DATAFLOW_RATE_WINDOW_MS,
+    DFE: WIDGET_DATAFLOW_ERRORS,
   };
 }
 
@@ -410,6 +428,30 @@ function onIo(f,d){
   if(prev){if(prev.busy){rej(r.req.reqId,R.busy);return;}settle(prev,cancelMsg(prev,R.replaced));}
   if(isDl)showDl(f,r.req);else showF(f,r.req);
 }
+/* Widget Bridge v2: answers only from the baked ctx.views of that frame's note (no SQL here) */
+var dfStamps=[];
+function dfAllow(f,t){var rec=null;for(var i=0;i<dfStamps.length;i++){if(dfStamps[i].f===f){rec=dfStamps[i];break;}}
+  if(!rec){rec={f:f,s:[]};dfStamps.push(rec);}
+  while(rec.s.length>0&&t-rec.s[0]>=C.dfWin)rec.s.shift();
+  if(rec.s.length>=C.dfRate)return false;rec.s.push(t);return true;}
+function dfErr(m){return {ok:false,error:m};}
+function onDataflow(f,d){
+  var rid=d.reqId;if(typeof rid!=='number'||Math.floor(rid)!==rid)return;
+  function ans(r){post(f,{type:C.dfRes,reqId:rid,result:r});}
+  var isList=d.op==='list';
+  if(!dfAllow(f,now())){ans(dfErr(C.DFE.rateLimited));return;}
+  var c=null,gc=hook('getFrameContext');try{c=gc?gc(f):null;}catch(e){c=null;}
+  var v=c&&typeof c==='object'&&c.views&&typeof c.views==='object'?c.views:null;
+  if(isList){var items=[];if(v){for(var k in v){if(own(v,k)&&v[k]&&v[k].ok===true)items.push({name:k,kind:v[k].kind});}}
+    ans({items:items,diagnosticsCount:0});return;}
+  if(d.op!=='read'){ans(dfErr(C.DFE.badName));return;}
+  var name=typeof d.name==='string'?d.name.replace(/^\s+|\s+$/g,''):'';
+  if(name===''||name.length>C.dfMax){ans(dfErr(C.DFE.badName));return;}
+  if(!v||!own(v,name)){ans(dfErr(C.DFE.notExported));return;}
+  var r=v[name];
+  if(r&&r.ok===true&&d.expect==='dataset'&&r.kind==='view'){ans(dfErr('\u300c'+name+'\u300d'+C.DFE.notDataset));return;}
+  ans(r);
+}
 function onMessage(ev){
   var d=ev.data;if(!d||typeof d!=='object')return;
   var t=d.type;
@@ -419,8 +461,9 @@ function onMessage(ev){
     if(rf.hasAttribute(C.fixedH))return;
     rf.style.height=Math.max(0,Math.min(C.maxH,d.height))+'px';return;
   }
-  if(t!==C.ready&&t!==C.creq&&t!==C.dlReq&&t!==C.fReq)return;
+  if(t!==C.ready&&t!==C.creq&&t!==C.dlReq&&t!==C.fReq&&t!==C.dfReq)return;
   var f=senderOf(ev.source,d.id);if(!f)return;
+  if(t===C.dfReq){onDataflow(f,d);return;}
   if(t===C.ready){if(f.hasAttribute(C.frameAttr))post(f,themeMsg());return;}
   if(t===C.creq){
     var rid=d.reqId;if(typeof rid!=='number'||Math.floor(rid)!==rid)return;

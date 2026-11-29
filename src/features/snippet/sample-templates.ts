@@ -413,6 +413,58 @@ const SCENE_3D_BODY = [
   '',
 ].join('\n');
 
+/**
+ * 🔴 **表とグラフのスターター**(v4.2 PR-5、#2115 / #2119)── 名前付きの表 2 つ → SQL のビュー(JOIN と集計)→
+ * 最小指定のグラフ(`"source": "view:…"` だけで、列の型から形を推定して描く)までを 1 枚で体験する。
+ * ⚠ 囲みと隠しメモだけで組む(新しい記法を足さない)。`buildNoteDataflow` で診断 0 件を test が守る。
+ */
+const DATAFLOW_STARTER_BODY = [
+  '# 表とグラフのスターター',
+  '',
+  '表に名前を付けると、SQL のビューで集計し、そのままグラフにできます。表の数字を書き換えて保存すると、ビューとグラフも追従します。作成日: ${date}',
+  '',
+  '## 元の表',
+  '',
+  '```csv name=売上',
+  '月,地域,金額',
+  '2026-04,東日本,120',
+  '2026-04,西日本,95',
+  '2026-05,東日本,140',
+  '2026-05,西日本,110',
+  '2026-06,東日本,160',
+  '2026-06,西日本,130',
+  '```',
+  '',
+  '%% dataset: 目標 %%',
+  '| 地域 | 目標 |',
+  '|---|---|',
+  '| 東日本 | 400 |',
+  '| 西日本 | 360 |',
+  '',
+  '## 地域別の集計(SQL のビュー)',
+  '',
+  '```sql view=地域別 embed',
+  'SELECT s.地域, sum(s.金額) AS 実績, t.目標',
+  'FROM 売上 s JOIN 目標 t ON s.地域 = t.地域',
+  'GROUP BY s.地域',
+  'ORDER BY s.地域',
+  '```',
+  '',
+  '## グラフ',
+  '',
+  '```chart',
+  '{ "source": "view:地域別" }',
+  '```',
+  '',
+  ':::tip',
+  '- `csv name=名前` や、表の直前の隠しメモ `%% dataset: 名前 %%` で表に名前を付けます。',
+  '- `sql view=名前` のビューは、このノートの表とビューだけを参照します(`embed` を付けると結果の表も本文に出ます)。',
+  '- グラフは `"source": "view:名前"` だけで、列の型から棒・折れ線などの形を選びます。',
+  '- 書式バーの「HTML ツール」から **ビュー集計** を入れると、ビューの行数と合計をツールの中で確かめられます。',
+  ':::',
+  '',
+].join('\n');
+
 export const SAMPLE_TEMPLATES: readonly SampleTemplate[] = [
   { id: 'qa-regression', kind: 'record', title: '回帰テストの実施記録', summary: '実施のたびに表へ 1 行', body: QA_BODY },
   { id: 'ops-handoff', kind: 'record', title: '当番の引き継ぎ', summary: '交代のたびに表へ 1 行', body: HANDOFF_BODY },
@@ -422,6 +474,7 @@ export const SAMPLE_TEMPLATES: readonly SampleTemplate[] = [
   { id: 'idea-canvas-board', kind: 'note', title: 'アイデア整理ボード(無限キャンバス)', summary: '付箋と接続線ですぐ始められるボード', body: IDEA_BOARD_BODY },
   { id: 'table-widget-note', kind: 'note', title: '表＋集計ツール', summary: 'Markdown の表をツールで自動集計', body: TABLE_WIDGET_BODY },
   { id: 'scene-3d-layout', kind: 'note', title: '3D 配置メモ(3D の図)', summary: '立体で配置や構成をメモする', body: SCENE_3D_BODY },
+  { id: 'dataflow-starter', kind: 'note', title: '表とグラフのスターター', summary: '表を SQL で集計して自動でグラフ化', body: DATAFLOW_STARTER_BODY },
 ];
 
 /** 一覧の行の字。 */

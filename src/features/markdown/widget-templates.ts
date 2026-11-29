@@ -13,7 +13,14 @@ import { allFences, fenceInfo, splitLines } from './source-blocks';
 import { WIDGET_ID_RE } from './widget-bridge';
 import { widgetFenceId, widgetStateBlockId } from './widget-state-block';
 
-export type WidgetTemplateBaseId = 'tracker' | 'checklist' | 'calculator' | 'table-summary' | 'table-filter' | 'pomodoro';
+export type WidgetTemplateBaseId =
+  | 'tracker'
+  | 'checklist'
+  | 'calculator'
+  | 'table-summary'
+  | 'table-filter'
+  | 'pomodoro'
+  | 'view-explorer';
 
 export interface WidgetTemplate {
   readonly baseId: WidgetTemplateBaseId;
@@ -405,6 +412,112 @@ ${BASE_CSS}
 })();
 </script>`;
 
+/**
+ * 🔴 **ビュー集計**(v4.2 PR-5、Widget Bridge v2)── 同じノートの名前付きの表と SQL のビュー(` ```sql view=名前 `)を
+ * `listViews()` で並べ、選んだ物を `readView(name)` で読んで、行数・数値の列の合計 / 平均・先頭の行を出す。
+ * ⚠ 評価は親(隔離した SQLite)── 箱は名前を渡して結果を受け取るだけ。選んだ名前は `localStorage` に残す。
+ */
+const VIEW_EXPLORER_HTML = `<div class="pkc-tool" id="tool">
+  <div class="row">
+    <strong>ビュー集計</strong>
+    <select id="pick" aria-label="表またはビュー"></select>
+    <button type="button" id="reload">更新</button>
+  </div>
+  <div id="meta" class="muted"></div>
+  <div id="out" class="muted">読み込み中…</div>
+</div>
+${BASE_CSS}
+<style>
+.pkc-tool select{font:inherit;color:var(--pkc-fg,#222);background:var(--pkc-surface,#fff);border:1px solid var(--pkc-border,#ccc);border-radius:var(--pkc-radius,6px);padding:.2rem .4rem}
+.pkc-tool #out td{font-variant-numeric:tabular-nums}
+</style>
+<script>
+(function () {
+  var S = window.localStorage;
+  var $ = function (id) { return document.getElementById(id); };
+  var W = window.pkcWidget;
+  var items = [];
+  var pick = '';
+  try { pick = S.getItem('view') || ''; } catch (e) { pick = ''; }
+  var PREVIEW = 5;
+  function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString('ja-JP'); }
+  function put(text) { var out = $('out'); out.textContent = text; }
+  function cell(tag, text) { var c = document.createElement(tag); c.textContent = text === null || text === undefined ? '' : String(text); return c; }
+  function show(r) {
+    var out = $('out');
+    out.textContent = '';
+    if (!r || r.ok !== true) { $('meta').textContent = ''; put((r && r.error) || '読み込めませんでした'); return; }
+    $('meta').textContent = (r.kind === 'view' ? 'ビュー' : '表') + '「' + r.name + '」:' + r.rows.length + ' 行' + (r.truncated ? '(一部のみ)' : '');
+    $('meta').setAttribute('data-view-rows', String(r.rows.length));
+    var sums = document.createElement('table');
+    var any = false;
+    r.columns.forEach(function (name, c) {
+      var sum = 0, n = 0;
+      for (var i = 0; i < r.rows.length; i++) {
+        var v = r.rows[i][c];
+        if (typeof v === 'number' && isFinite(v)) { sum += v; n++; }
+      }
+      var typed = r.columnTypes[c] === 'REAL' || r.columnTypes[c] === 'INTEGER';
+      if (n === 0 || (!typed && n < r.rows.length)) return;
+      any = true;
+      var tr = document.createElement('tr');
+      tr.append(cell('th', name));
+      var td = cell('td', '合計 ' + fmt(sum));
+      td.setAttribute('data-sum', String(sum));
+      td.setAttribute('data-col', name);
+      tr.append(td, cell('td', '平均 ' + fmt(sum / n)));
+      sums.append(tr);
+    });
+    if (any) out.append(sums);
+    var head = document.createElement('div');
+    head.textContent = '先頭の ' + Math.min(PREVIEW, r.rows.length) + ' 行';
+    out.append(head);
+    var tbl = document.createElement('table');
+    var hr = document.createElement('tr');
+    r.columns.forEach(function (name) { hr.append(cell('th', name)); });
+    tbl.append(hr);
+    r.rows.slice(0, PREVIEW).forEach(function (row) {
+      var tr = document.createElement('tr');
+      row.forEach(function (v) { tr.append(cell('td', v)); });
+      tbl.append(tr);
+    });
+    out.append(tbl);
+  }
+  function read() {
+    if (pick === '') return;
+    put('読み込み中…');
+    W.readView(pick).then(show, function () { show(null); });
+  }
+  function fill() {
+    var sel = $('pick');
+    sel.textContent = '';
+    if (items.length === 0) {
+      $('meta').textContent = '';
+      put('このノートには名前付きの表やビューがありません。csv の表に name=名前 を付けるか、sql view=名前 でビューを作ると、ここで集計できます');
+      return;
+    }
+    var found = false;
+    items.forEach(function (it) {
+      var o = document.createElement('option');
+      o.value = it.name;
+      o.textContent = (it.kind === 'view' ? 'ビュー ' : '表 ') + it.name;
+      sel.append(o);
+      if (it.name === pick) found = true;
+    });
+    if (!found) pick = items[items.length - 1].name;
+    sel.value = pick;
+    read();
+  }
+  function load() {
+    if (!W || typeof W.listViews !== 'function') { items = []; fill(); return; }
+    W.listViews().then(function (l) { items = (l && l.items) || []; fill(); }, function () { items = []; fill(); });
+  }
+  $('pick').addEventListener('change', function () { pick = $('pick').value; try { S.setItem('view', pick); } catch (e) {} read(); });
+  $('reload').addEventListener('click', load);
+  load();
+})();
+</script>`;
+
 /** 一覧(並び順の正本)。 */
 export const WIDGET_TEMPLATES: readonly WidgetTemplate[] = [
   {
@@ -442,6 +555,12 @@ export const WIDGET_TEMPLATES: readonly WidgetTemplate[] = [
     label: '作業タイマー',
     hint: '25 分作業 / 5 分休憩の計測',
     html: POMODORO_HTML,
+  },
+  {
+    baseId: 'view-explorer',
+    label: 'ビュー集計',
+    hint: 'ノートのビューを表・合計で見る',
+    html: VIEW_EXPLORER_HTML,
   },
 ];
 

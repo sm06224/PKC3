@@ -13,7 +13,7 @@ import { renderMarkdown } from '../../../src/features/markdown/markdown-render';
 import { allFences } from '../../../src/features/markdown/source-blocks';
 
 describe('WIDGET_TEMPLATES', () => {
-  it('6 種(並び順も正本どおり)', () => {
+  it('7 種(並び順も正本どおり)', () => {
     expect(WIDGET_TEMPLATES.map((t) => t.baseId)).toEqual([
       'tracker',
       'checklist',
@@ -21,6 +21,7 @@ describe('WIDGET_TEMPLATES', () => {
       'table-summary',
       'table-filter',
       'pomodoro',
+      'view-explorer',
     ]);
     expect(WIDGET_TEMPLATES.map((t) => t.label)).toEqual([
       '進捗カウンター',
@@ -29,6 +30,7 @@ describe('WIDGET_TEMPLATES', () => {
       '表の集計',
       '表の絞り込み',
       '作業タイマー',
+      'ビュー集計',
     ]);
   });
 
@@ -72,6 +74,15 @@ describe('WIDGET_TEMPLATES', () => {
       });
     });
   }
+
+  it('🔴 ビュー集計は listViews / readView だけで読む(SQL を箱から送らない・選んだ名前を保存する)', () => {
+    const t = WIDGET_TEMPLATES.find((x) => x.baseId === 'view-explorer')!;
+    expect(t.hint).toBe('ノートのビューを表・合計で見る');
+    expect(t.html).toContain('W.listViews()');
+    expect(t.html).toContain('W.readView(pick)');
+    expect(t.html).toContain("S.setItem('view'");
+    expect(t.html).not.toMatch(/readTables|\bSELECT\s|\bFROM\s/);
+  });
 
   it('🔴 表の検索・絞り込みは readTables で同じノートの表を読み、語と選んだ表を保存する', () => {
     const t = WIDGET_TEMPLATES.find((x) => x.baseId === 'table-filter')!;

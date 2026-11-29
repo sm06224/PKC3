@@ -18,6 +18,8 @@ import { widgetFenceId } from '../../src/features/markdown/widget-state-block';
 import { parse3dSceneSpec } from '../../src/features/viewer3d/scene-spec';
 import { placeLineAnchorOf, placeLineTargetId } from '../../src/features/markdown/place-line';
 import { BANNED_TERMS } from '../../src/features/ui-terms';
+import { buildNoteDataflow, planViewEvaluation } from '../../src/features/dataflow';
+import { parseGpuChartSpec } from '../../src/features/chart/gpu-chart-spec';
 
 const NOW = new Date(2026, 10, 27, 9, 0);
 const make = (body: string): string => insertSnippet({ text: '', start: 0, end: 0 }, body, NOW).text;
@@ -41,6 +43,7 @@ describe('v4.0 実践サンプル 5 種', () => {
       'idea-canvas-board',
       'table-widget-note',
       'scene-3d-layout',
+      'dataflow-starter',
     ]);
     expect(NOTES.map((s) => s.summary)).toEqual([
       'A4 縦・改ページ入りの業務報告書',
@@ -48,6 +51,7 @@ describe('v4.0 実践サンプル 5 種', () => {
       '付箋と接続線ですぐ始められるボード',
       'Markdown の表をツールで自動集計',
       '立体で配置や構成をメモする',
+      '表を SQL で集計して自動でグラフ化',
     ]);
     expect(SAMPLE_TEMPLATES.filter((s) => s.kind === 'record').map((s) => s.id)).toEqual([
       'qa-regression',
@@ -184,5 +188,47 @@ describe('3D 配置メモ', () => {
     expect(objects).toHaveLength(7);
     expect(new Set(objects.map((o) => o.type))).toEqual(new Set(['box', 'cylinder', 'sphere']));
     expect(objects.every((o) => typeof o.label === 'string' && o.label !== '')).toBe(true);
+  });
+});
+
+describe('表とグラフのスターター(v4.2 PR-5)', () => {
+  const made = madeOf('dataflow-starter');
+  const graph = buildNoteDataflow(made);
+
+  it('🔴 診断 0 件・データセット 2 つ(売上 / 目標)・ビュー 1 つ(地域別 が 売上 と 目標 を引く)', () => {
+    expect(graph.diagnostics).toEqual([]);
+    expect([...graph.datasets.keys()]).toEqual(['売上', '目標']);
+    expect([...graph.views.keys()]).toEqual(['地域別']);
+    expect(graph.views.get('地域別')!.deps).toEqual(['売上', '目標']);
+    expect(graph.views.get('地域別')!.embed).toBe(true);
+    expect(graph.order).toEqual(['地域別']);
+    const plan = planViewEvaluation(graph, '地域別');
+    expect(plan.ok).toBe(true);
+  });
+
+  it('🔴 表の中身(売上 6 行・金額は数の列 / 目標 2 行)', () => {
+    const sales = graph.datasets.get('売上')!;
+    expect(sales.kind).toBe('csv');
+    if (sales.kind === 'asset') return;
+    expect(sales.columns).toEqual(['月', '地域', '金額']);
+    expect(sales.rows).toHaveLength(6);
+    expect(sales.types[2]).toBe('REAL');
+    const goal = graph.datasets.get('目標')!;
+    expect(goal.kind).toBe('markdown');
+    if (goal.kind === 'asset') return;
+    expect(goal.rows).toHaveLength(2);
+  });
+
+  it('🔴 グラフは最小指定の "source": "view:地域別"(読める仕様・データフローの接続)', () => {
+    const f = fences(made).find((x) => x.info === 'chart')!;
+    expect(JSON.parse(f.inner)).toEqual({ source: 'view:地域別' });
+    const r = parseGpuChartSpec(f.inner);
+    expect(r.ok, r.ok ? '' : r.error).toBe(true);
+  });
+
+  it('隠しメモ・名前の付いた囲みは描いた本文に字のまま出ない', () => {
+    const out = renderMarkdown(parseFrontmatter(made).body, { liveWidgets: true });
+    expect(out).not.toContain('%% dataset: 目標');
+    expect(out).toContain('<table');
   });
 });
