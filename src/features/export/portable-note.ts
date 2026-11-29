@@ -10,7 +10,8 @@
 import { parseFrontmatter, extractVars, type FrontmatterValue } from '../markdown/frontmatter';
 import { collectFenceAssetKeys, type RenderMarkdownOptions } from '../markdown/markdown-render';
 import { bakeFigures, type FigureBakers } from './figure-bake';
-import { bakeSqlEmbeds, type SqlEmbedAnswer } from '../markdown/sql-embed';
+import { bakeSqlEmbeds, bakeSqlViews, type SqlEmbedAnswer } from '../markdown/sql-embed';
+import { buildPortableViews, type PortableDataflow, type PortableViews } from './portable-dataflow';
 import { EXTERNAL_IMAGE_ATTR } from '../markdown/external-images';
 import { ADOPT_IMAGES_LABEL } from '@features/entry-actions';
 import { extractDocumentGlobals, extractHeadingNumberConfig, globalsToDataAttrs } from '../markdown/document-globals';
@@ -150,6 +151,12 @@ export function frontmatterAssets(body: string): {
   return { skip, refs };
 }
 
+/**
+ * 配る形のウィジェットの「同じノートのデータ」。🔴 `views` は名前付きの表・ビューの在るノートにだけ付く(v4.2 PR-6)
+ * ── 無いノートの `ctx` は今までと 1 バイトも変わらない。
+ */
+export type PortableWidgetContext = WidgetNoteContext & { readonly views?: PortableViews };
+
 /** ノート 1 件を描くのに要る物(書き出し 1 回ぶんで共通)。 */
 export interface PortableNoteDeps {
   readonly src: ArchiveSource;
@@ -157,6 +164,11 @@ export interface PortableNoteDeps {
   readonly allowExternalImages: boolean;
   readonly askSql?: (sql: string) => Promise<SqlEmbedAnswer>;
   readonly figures?: FigureBakers;
+  /**
+   * 🔴 **ノート内データフローの評価器**(v4.2 PR-6)。渡すと ` ```sql view= ` の答えを表にして焼き、
+   *   ウィジェットの箱の在るノートには `ctx.views` を添える。⚠ 渡さない(test 等)と今までどおり(枠は空・`views` 無し)。
+   */
+  readonly dataflow?: PortableDataflow;
   /** 包含の判定の候補(この入れ物の添付の key 全部)。 */
   readonly assetKeys: readonly string[];
   /** 板に置いたノートの題名を引く(入っていなければ `null`)。 */
@@ -176,7 +188,7 @@ export interface PortableNote {
   /** コードブロックが指している添付の key(` ```html asset:… ` のウィジェットを含む)。 */
   readonly fenceKeys: readonly string[];
   /** ウィジェットの箱が在るときだけ、その箱が読む「同じノートのデータ」。 */
-  readonly ctx: WidgetNoteContext | null;
+  readonly ctx: PortableWidgetContext | null;
   /** 本文の中のノート間リンク・札の行き先(lid)。 */
   readonly links: readonly string[];
   /** 開いた先で原文の字・空の枠になる物の数。 */
@@ -219,8 +231,12 @@ export async function renderPortableNote(body: string, deps: PortableNoteDeps): 
   });
   // 🔴 本文に埋め込んだ SQL の答えを、書き出した時点の表にして焼く(#1223 Q3 = B)
   const sqlBaked = deps.askSql ? await bakeSqlEmbeds(rendered, deps.askSql) : rendered;
+  // 🔴 ノート内の仮想ビュー(` ```sql view= `)の答えを焼く(v4.2 PR-6)── 枠の無いノートでは評価器を呼ばない
+  const dataflow = deps.dataflow;
+  const viewBaked = dataflow ? await bakeSqlViews(sqlBaked, body, (b, n) => dataflow.evaluate(b, n, 'view')) : sqlBaked;
   // 🔴 図とグラフを絵にして焼く(#1648)。同じ原文の表はノートごとに捨てる
-  const baked = deps.figures ? await bakeFigures(sqlBaked, deps.figures, new Map()) : sqlBaked;
+  // 🔑 本文を添える(v4.2 PR-6)── `"source": "view:…"` のグラフは、このノートのデータで焼く(鍵にも本文の指紋)
+  const baked = deps.figures ? await bakeFigures(viewBaked, deps.figures, new Map(), body) : viewBaked;
   // 🔴 板に置いたノートは、空の枠ではなく題名を出す(#1163 依頼 278 = A)
   const html = insertPlacedNoteTitles(baked, deps.titleOf, 'html');
   const attrs = globalsToDataAttrs(globals);
@@ -235,10 +251,21 @@ export async function renderPortableNote(body: string, deps: PortableNoteDeps): 
     refs,
     fenceKeys,
     // 🔴 ウィジェットの箱の在るノートにだけ焼く(#2097)── 正本は本体と同じ `extractWidgetNoteContext`
-    ctx: WIDGET_FRAME_IN_HTML.test(html) ? extractWidgetNoteContext(body) : null,
+    ctx: WIDGET_FRAME_IN_HTML.test(html) ? await widgetContextOf(body, dataflow) : null,
     links,
     counts: countContainers(html),
   };
+}
+
+/**
+ * ウィジェットの箱が読む「同じノートのデータ」。🔴 名前付きの表・ビューが在れば、評価済みの結果を `views` に添える
+ * (`readView` / `readDataset` が配る HTML の中だけで答えられる ── v4.2 PR-6)。
+ */
+async function widgetContextOf(body: string, dataflow: PortableDataflow | undefined): Promise<PortableWidgetContext> {
+  const ctx = extractWidgetNoteContext(body);
+  if (dataflow === undefined) return ctx;
+  const views = await buildPortableViews(body, dataflow);
+  return views === null ? ctx : { ...ctx, views };
 }
 
 /** 数の入れ物(0 件)。 */

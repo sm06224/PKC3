@@ -29,18 +29,22 @@ export interface FigureBakers {
    * グラフ等を PNG にする。`null` = 描けない。
    * 🔴 `size` = 囲みに書いた縦横(` ```chart width=640 height=300 `。v4.2 PR-1)。無指定なら `undefined`(今までどおり)。
    * ⚠ 3 つ目は紙の配色(`paper`)── 閲覧用 HTML は渡さない(`undefined`)。
+   * 🔴 5 つ目 = そのノートの全文(v4.2 PR-6)── GPU のグラフ(`gpu-chart`)にだけ渡す。`"source": "view:…"` /
+   *   `"dataset:…"` は同じノートの名前付きの表・ビューを評価して焼く。⚠ 渡さない呼び手(Word 等)では今までどおり。
    */
   readonly raster: (
     kind: string,
     source: string,
     paper?: boolean,
     size?: FenceSize,
+    noteBody?: string,
   ) => Promise<{ blob: Blob; cssWidth: number } | null>;
 }
 
 /**
  * 焼ける器の種類。🔑 `gpu-chart` は GPU で直接描くグラフ(v4.1 PR-7)── 書き出しでは同じ座標の 2D canvas で PNG に焼く
- * (本文に直に書いたデータだけ。添付の CSV を参照する物は焼けず、器のまま = 原文の字で残り、件数の注意に数えられる)。
+ * (本文に直に書いたデータ・添付の CSV・同じノートのビュー / データセット。v4.2 PR-6)。
+ * 焼けなかった物(添付が無い・循環・SQL の誤り)は器のまま = 原文の字で残り、件数の注意に数えられる。
  */
 type FigureKind = 'mermaid' | 'chart' | 'plotly' | 'gpu-chart';
 
@@ -84,7 +88,13 @@ function utf8Base64(text: string): string {
 }
 
 /** 描いた絵の `<img>`(原文は `alt` に入れない ── 長いので `data-pkc-figure-src` へ)。 */
-async function bakeOne(kind: FigureKind, source: string, bakers: FigureBakers, size: FenceSize = {}): Promise<string | null> {
+async function bakeOne(
+  kind: FigureKind,
+  source: string,
+  bakers: FigureBakers,
+  size: FenceSize = {},
+  noteBody?: string,
+): Promise<string | null> {
   if (kind === 'mermaid') {
     const svg = await bakers.vector('mermaid', source).catch(() => null);
     if (svg !== null && svg.trim() !== '') {
@@ -93,7 +103,14 @@ async function bakeOne(kind: FigureKind, source: string, bakers: FigureBakers, s
   }
   // グラフ(chart.js は canvas に描くのでベクタ源が無い)と、SVG にできなかった図は PNG で
   const fixed = !isFenceSizeEmpty(size);
-  const drawn = await (fixed ? bakers.raster(kind, source, undefined, size) : bakers.raster(kind, source)).catch(() => null);
+  // ⚠ 本文は GPU のグラフにだけ添える(他の産出器の呼び方は 1 つも変えない)
+  const drawn = await (
+    kind === 'gpu-chart' && noteBody !== undefined
+      ? bakers.raster(kind, source, undefined, fixed ? size : undefined, noteBody)
+      : fixed
+        ? bakers.raster(kind, source, undefined, size)
+        : bakers.raster(kind, source)
+  ).catch(() => null);
   if (drawn === null) return null;
   const bytes = new Uint8Array(await drawn.blob.arrayBuffer());
   if (bytes.length === 0) return null;
@@ -104,27 +121,52 @@ async function bakeOne(kind: FigureKind, source: string, bakers: FigureBakers, s
 }
 
 /**
+ * 本文の指紋(FNV-1a 32bit を 2 本 ── 鍵を短く保つため。暗号の強さは要らない)。
+ * 🔴 GPU のグラフの鍵に添える(v4.2 PR-6)── 同じ `{ "source": "view:地域別" }` でも、ノートが違えば上流のデータが違う。
+ */
+export function noteBodyFingerprint(body: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ body.length;
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+  }
+  return `${a.toString(16)}${b.toString(16)}:${String(body.length)}`;
+}
+
+/** 器の鍵(種類・原文・縦横、GPU のグラフは本文の指紋も)。 */
+function figureKey(kind: string, source: string, size: FenceSize, bodyPrint: string | null): string {
+  const base = `${kind}\n${source}${sizeKey(size)}`;
+  return kind === 'gpu-chart' && bodyPrint !== null ? `${base}\n@${bodyPrint}` : base;
+}
+
+/**
  * 本文の HTML の中の図・グラフの器を、絵にして置き換える。
  * @param cache 呼び出しをまたいで使い回す(同じ原文を 1 回しか描かない)。⚠ 値は絵の `<img>` か、描けなかった印(`null`)
+ * @param noteBody そのノートの全文(v4.2 PR-6)。渡すと GPU のグラフへ添え、鍵にも本文の指紋を入れる
+ *   (同じ `cache` を別のノートと共有しても、ノート内のデータを参照するグラフが混ざらない)。
  */
 export async function bakeFigures(
   html: string,
   bakers: FigureBakers,
   cache: Map<string, string | null>,
+  noteBody?: string,
 ): Promise<string> {
   if (!html.includes('-placeholder')) return html;
   const hits = [...html.matchAll(FIGURE_RE)];
   if (hits.length === 0) return html;
+  const bodyPrint = noteBody === undefined || !html.includes('pkc-gpu-chart-placeholder') ? null : noteBodyFingerprint(noteBody);
   for (const m of hits) {
     const kind = m[1] as FigureKind;
     const source = unescapeAttr(m[2] ?? '');
     const size = sizeOfAttrs(m[3] ?? '');
-    const key = `${kind}\n${source}${sizeKey(size)}`;
+    const key = figureKey(kind, source, size, bodyPrint);
     if (cache.has(key)) continue;
-    cache.set(key, await bakeOne(kind, source, bakers, size));
+    cache.set(key, await bakeOne(kind, source, bakers, size, kind === 'gpu-chart' ? noteBody : undefined));
   }
   return html.replace(FIGURE_RE, (whole, kind: string, escaped: string, attrs: string) => {
-    const img = cache.get(`${kind}\n${unescapeAttr(escaped)}${sizeKey(sizeOfAttrs(attrs))}`);
+    const img = cache.get(figureKey(kind, unescapeAttr(escaped), sizeOfAttrs(attrs), bodyPrint));
     if (img === undefined || img === null) return whole;
     return `<div class="pkc-${kind}-placeholder" data-pkc-figure-src="${escaped}" data-pkc-md-block-kind="${kind === 'gpu-chart' ? 'chart' : kind}" data-pkc-figure-baked="${kind}">${img}</div>`;
   });

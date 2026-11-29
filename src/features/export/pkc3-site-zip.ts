@@ -37,6 +37,7 @@
 import BODY_CSS from 'virtual:pkc-body-css';
 import { renderMarkdown, type RenderMarkdownOptions } from '../markdown/markdown-render';
 import type { FigureBakers } from './figure-bake';
+import type { PortableDataflow } from './portable-dataflow';
 import type { SqlEmbedAnswer } from '../markdown/sql-embed';
 import { createWarnCollector } from './warn-cap';
 import { PHONE_MAX_PX } from '../phone-layout';
@@ -90,6 +91,8 @@ export interface SiteOptions {
   readonly proseAlign?: ProseAlign;
   readonly askSql?: (sql: string) => Promise<SqlEmbedAnswer>;
   readonly figures?: FigureBakers;
+  /** 🔴 ノート内データフローの評価器(v4.2 PR-6 ── `writePortableHtml` と同じ)。 */
+  readonly dataflow?: PortableDataflow;
   /** ツールを単体で開いたときの配色(書き出した時点の画面の配色)。省略すると明るい既定。 */
   readonly toolTheme?: WidgetTheme;
 }
@@ -223,6 +226,7 @@ export async function writePortableSiteZip(
     allowExternalImages: opts.allowExternalImages === true,
     ...(opts.askSql ? { askSql: opts.askSql } : {}),
     ...(opts.figures ? { figures: opts.figures } : {}),
+    ...(opts.dataflow ? { dataflow: opts.dataflow } : {}),
     assetKeys,
     titleOf: (id) => metaOf.get(id)?.title ?? null,
     warn,

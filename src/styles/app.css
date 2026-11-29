@@ -3009,6 +3009,25 @@ button[data-pkc-variant='danger']:hover:not(:disabled),
   border-left: 3px solid var(--danger);
   color: var(--fg);
 }
+/* 🔴 **書き出しに焼いた枠**(v4.2 PR-6)── 本文の規則(`.pkc-md-rendered` 起点)なので閲覧用 HTML・配布パッケージにも焼かれる。
+ * 状態の 1 行は控えめに、理由の 1 行は危険の色の左端の線(画面と同じ見え方)。`<details>` は HTML 標準の開閉のまま。
+ * ⚠ 器の `data-pkc-field` は本文の CSS に焼けない(`tests/build/body-css.test.ts`)── 形(先頭の行・`role=alert`)で当てる。 */
+.pkc-md-rendered [data-pkc-sql-view-state='baked'] > div:first-child,
+.pkc-md-rendered [data-pkc-sql-view-state='failed'] > div:first-child {
+  margin-top: var(--s2);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.pkc-md-rendered [data-pkc-sql-view-state='baked'] summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+.pkc-md-rendered [data-pkc-sql-view-state='failed'] > p[role='alert'] {
+  margin: var(--s1) 0 0;
+  padding-left: var(--s2);
+  border-left: 3px solid var(--danger);
+}
 
 /* ── 入力欄(` ```yaml form `。#1456)──────────────────────────
  * 🔴 本文の規則(`.pkc-md-rendered` 起点)なので、書き出した HTML・章の別ウィンドウにも焼かれる。

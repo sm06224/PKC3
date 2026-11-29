@@ -41,6 +41,7 @@
  *
  * #2097 / #2098(v4.1 Phase 2 / PR-5)── 同じ起動の続き(起動を増やさない):
  * 22. ここまでのノートを全部「閲覧用 HTML」で書き出し、PKC3 の無いページとして開く(`blob:` の文書 ── 起動を足さない)
+ * 22b. ビュー集計のノートの view: のグラフが画像・sql view= の結果表が <details>・ビュー集計が ctx.views から行数と合計を出す(v4.2 PR-6)
  * 23. 表のノートの「表の集計」が、書き出した HTML の中でも `readTables()` で同じ行数・合計を出す
  *     / 箱は allow-scripts のみ / `getTheme()` に開いた先の配色が届き、OS を暗くすると箱を読み直さずに dark へ変わる
  * 24. 入出力のノートで素の `<a download>` → 確認バー(自動では保存しない)→「PC へ保存」で .csv がダウンロードされる
@@ -396,6 +397,11 @@ const VIEW_NOTE = [
   'SELECT s.地域, sum(s.金額) AS 合計, t.目標 FROM 売上 s JOIN 目標 t ON s.地域 = t.地域 GROUP BY s.地域 ORDER BY s.地域',
   '```',
   '',
+  // 🔴 v4.2 PR-6 ── 書き出した閲覧用 HTML で画像として焼かれるグラフ(22b で見る)
+  '```chart',
+  '{ "source": "view:地域別" }',
+  '```',
+  '',
 ].join('\n');
 
 async function viewExplorer(page: Page): Promise<void> {
@@ -719,6 +725,28 @@ async function exportedViewerWidgets(page: Page): Promise<void> {
       await el.scrollIntoViewIfNeeded();
       return (await (await el.elementHandle())!.contentFrame())!;
     };
+
+    /**
+     * 22b. 🔴 v4.2 PR-6 ── ビュー集計のノート(名前付きの表 + sql view= + view: のグラフ + ビュー集計)を、SQLite の無いページで開く。
+     * ① グラフは原文の字ではなく PNG の <img> ② sql view= の結果表が <details> で開ける ③ ビュー集計が ctx.views から行数・合計を出す
+     */
+    // ⚠ 配る HTML に wasm(SQLite / DuckDB)を載せない ── wasm の先頭 4 バイト(`\0asm`)の base64 が 1 つも無い
+    expect(text.includes('AGFzbQ'), '配る HTML に wasm が混ざった').toBe(false);
+    await openWhere('ビュー集計のノート');
+    const chartImg = v.locator('#pkc-body [data-pkc-figure-baked="gpu-chart"] img[alt="グラフ"]');
+    await expect(chartImg, 'view: のグラフが画像に焼かれていない').toHaveCount(1, { timeout: 10_000 });
+    await expect(v.locator('#pkc-body [data-pkc-gpu-chart-src]'), 'view: のグラフが原文の器のまま').toHaveCount(0);
+    expect(await chartImg.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0), 'グラフの画像が読めない').toBe(true);
+    const baked = v.locator('#pkc-body [data-pkc-sql-view="地域別"][data-pkc-sql-view-state="baked"]');
+    await expect(baked).toContainText('ビュー 地域別 ← 売上, 目標 · 2 行 × 3 列');
+    await clickReal(v, baked.locator('summary'));
+    await expect(baked.locator('table td').first()).toBeVisible();
+    await expect(baked.locator('table')).toContainText('東');
+    const xf = await frameIn('iframe[data-pkc-widget-frame]');
+    await expect(xf.locator('#pick option')).toHaveText(['表 売上', '表 目標', 'ビュー 地域別'], { timeout: 10_000 });
+    await expect(xf.locator('#meta'), '書き出した HTML でビュー集計が ctx.views を読めない').toHaveAttribute('data-view-rows', '2', { timeout: 15_000 });
+    await expect(xf.locator('td[data-col="合計"]')).toHaveAttribute('data-sum', '400');
+    await expect(xf.locator('td[data-col="目標"]')).toHaveAttribute('data-sum', '420');
 
     // 23. 表のノート ── 書き出した先でも readTables が同じノートの表を返す
     await openWhere('table-summary');

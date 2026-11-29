@@ -31,6 +31,8 @@ import {
 import { readFenceAssets } from '@features/asset/fence-asset-read';
 import { embedSourceNotice, mathSourceNotice, writePortableHtml } from '@features/export/pkc3-html';
 import { writePortableSiteZip } from '@features/export/pkc3-site-zip';
+import type { FigureBakers } from '@features/export/figure-bake';
+import { createExportDataflow, type ExportDataflow, type FigureDataContext } from './export-dataflow';
 import type { WidgetTheme } from '@features/markdown/widget-bridge';
 import { buildOoxmlFile } from '@adapter/platform/export/ooxml-client';
 import type { OoxmlMedia } from '@adapter/platform/export/ooxml-assemble';
@@ -149,6 +151,11 @@ export interface ExportDeps {
     paper?: boolean,
     /** 🔴 囲みに書いた縦横(` ```chart width=640 height=300 `。v4.2 PR-1)。省略 = 今までどおり。 */
     size?: FenceSize,
+    /**
+     * 🔴 **GPU のグラフが参照するデータ**(v4.2 PR-6)── 添付の CSV を読む口・そのノートの全文・書き出し 1 回ぶんの評価器。
+     * ⚠ `gpu-chart` にだけ渡す(他の産出器の呼び方は変えない)。省略 = 本文に直に書いたデータだけ(今までどおり)。
+     */
+    data?: FigureDataContext,
   ): Promise<{ blob: Blob; cssWidth: number } | null>;
   /**
    * 🔴 **図をベクタ(SVG)で起こす**(#238。user 指示 2026-08-17
@@ -568,6 +575,8 @@ export async function exportArchive(
   deps.notify?.(EXPORT_STARTING[kind]);
   progressShown = true;
   const token = deps.job?.start('export') ?? null;
+  /** 🔴 ノート内データフローの評価器(v4.2 PR-6)── 閲覧用 HTML・配布パッケージだけ。⚠ 終わりに必ず手放す(`finally`)。 */
+  let dataflow: ExportDataflow | null = null;
   try {
     // 🔴 直前の保存が disk に着いてから読む(読みは書込の chain の外に居る)
     await deps.settle();
@@ -593,6 +602,7 @@ export async function exportArchive(
     let out: ArchiveWriteOut;
     let name: string;
     let detail: string;
+    if (kind === 'html' || kind === 'site') dataflow = createExportDataflow((k) => src.getAssetBlob(k));
     if (kind === 'html') {
       out = await writePortableHtml(
         src,
@@ -603,7 +613,9 @@ export async function exportArchive(
         deps.proseAlign ?? DEFAULT_PROSE_ALIGN,
         deps.askSql,
         // 🔴 図とグラフは、Word / PowerPoint と同じ産出器で絵にして埋め込む(#1648)
-        { vector: deps.renderFigureVector, raster: deps.renderFigure },
+        portableFigures(deps, dataflow),
+        // 🔴 ` ```sql view= `・`ctx.views` は書き出した時点の答えで焼く(v4.2 PR-6)
+        dataflow?.portable,
       );
       name = `${base}.html`;
       // ⚠ **可逆ではない**ことをその場で言う(後から見分けられない形にしない ──
@@ -625,7 +637,8 @@ export async function exportArchive(
         pageFormat: deps.pageFormat ?? DEFAULT_PAGE_FORMAT,
         proseAlign: deps.proseAlign ?? DEFAULT_PROSE_ALIGN,
         askSql: deps.askSql,
-        figures: { vector: deps.renderFigureVector, raster: deps.renderFigure },
+        figures: portableFigures(deps, dataflow),
+        ...(dataflow !== null ? { dataflow: dataflow.portable } : {}),
         ...(deps.toolTheme ? { toolTheme: deps.toolTheme } : {}),
       });
       out = site;
@@ -718,8 +731,28 @@ export async function exportArchive(
     }
     return fail(`書き出しに失敗しました: ${errorText(e)}`);
   } finally {
+    // 🔴 評価器のキャッシュを即座に捨てる(v4.2 PR-6 ── 書き出しの後に答えを抱えたままにしない)
+    dataflow?.release();
     if (token !== null) deps.job?.finish(token);
   }
+}
+
+/**
+ * 🔴 **配る形へ渡す図とグラフの産出器**(v4.2 PR-6)── GPU のグラフにだけ、参照するデータ(添付の口・本文・評価器)を添える。
+ * ⚠ 他の産出器は受け取った引数のまま呼ぶ(呼び方を 1 つも変えない)。
+ */
+function portableFigures(deps: ExportDeps, dataflow: ExportDataflow | null): FigureBakers {
+  return {
+    vector: deps.renderFigureVector,
+    raster: (kind, source, paper, size, noteBody) =>
+      kind === 'gpu-chart' && dataflow !== null
+        ? deps.renderFigure(kind, source, paper, size, dataflow.figureData(noteBody))
+        : size !== undefined
+          ? deps.renderFigure(kind, source, paper, size)
+          : paper !== undefined
+            ? deps.renderFigure(kind, source, paper)
+            : deps.renderFigure(kind, source),
+  };
 }
 
 /**
@@ -1139,51 +1172,64 @@ async function collectOfficeBlocks(
    * ⚠ 大きさは **CSS px** で渡す ── 焼いた PNG は dpr 倍の画素を持つので、
    *   画素数をそのまま渡すと Retina の端末でだけ図が 2 倍で出る。
    */
-  for (const [i, fig] of figures.entries()) {
-    const what = fig.kind === 'chart' || fig.kind === 'gpu-chart' || fig.kind === 'plotly' ? 'グラフ' : '図';
-    /**
-     * 🔴 **まずベクタ(EMF)で試す**(#238)。⚠ これが本命 ── 拡大しても
-     * 粗くならず、図形として触れる。
-     * ⚠ **落ちたらラスタへ落とす**(下)。ベクタで書けない図のために
-     * 「図が消える」を作らない。
-     */
-    // 🔴 Word・PowerPoint は白いページ ── 画面の配色によらず明るい配色で描く(#1163 依頼 233。`true` = 紙の配色)
-    // 🔴 ` ```svg ` の囲み(`kind: 'svg'`)は原文がそのまま SVG ── 描かずに、その字を EMF にする(#1163 依頼 235)
-    const svg =
-      fig.kind === 'svg' ? fig.source : await deps.renderFigureVector(fig.kind, fig.source, true).catch(() => null);
-    if (svg !== null) {
-      try {
-        const emf = svgToEmf(svg);
-        const vname = `media/figure${i + 1}.emf`;
-        blocks[fig.at] = {
-          kind: 'image',
-          media: vname,
-          widthPx: emf.widthPx,
-          heightPx: emf.heightPx,
-          alt: what,
-        };
-        media.push({ name: vname, blob: new Blob([emf.bytes as BlobPart]) });
-        continue;
-      } catch {
-        // ⚠ 黙って消さない ── ラスタで入れ直す
+  /**
+   * 🔴 **GPU のグラフが参照するデータ**(v4.2 PR-6)── 添付の CSV・同じノートのビュー / データセットを、閲覧用 HTML と
+   *   同じ産出器・同じ評価器で解いて焼く。⚠ GPU のグラフが無ければ作らない。終わりに必ず手放す。
+   */
+  const figureData = figures.some((f) => f.kind === 'gpu-chart') ? createExportDataflow((k) => deps.source.getAssetBlob(k)) : null;
+  try {
+    for (const [i, fig] of figures.entries()) {
+      const what = fig.kind === 'chart' || fig.kind === 'gpu-chart' || fig.kind === 'plotly' ? 'グラフ' : '図';
+      /**
+       * 🔴 **まずベクタ(EMF)で試す**(#238)。⚠ これが本命 ── 拡大しても
+       * 粗くならず、図形として触れる。
+       * ⚠ **落ちたらラスタへ落とす**(下)。ベクタで書けない図のために
+       * 「図が消える」を作らない。
+       */
+      // 🔴 Word・PowerPoint は白いページ ── 画面の配色によらず明るい配色で描く(#1163 依頼 233。`true` = 紙の配色)
+      // 🔴 ` ```svg ` の囲み(`kind: 'svg'`)は原文がそのまま SVG ── 描かずに、その字を EMF にする(#1163 依頼 235)
+      const svg =
+        fig.kind === 'svg' ? fig.source : await deps.renderFigureVector(fig.kind, fig.source, true).catch(() => null);
+      if (svg !== null) {
+        try {
+          const emf = svgToEmf(svg);
+          const vname = `media/figure${i + 1}.emf`;
+          blocks[fig.at] = {
+            kind: 'image',
+            media: vname,
+            widthPx: emf.widthPx,
+            heightPx: emf.heightPx,
+            alt: what,
+          };
+          media.push({ name: vname, blob: new Blob([emf.bytes as BlobPart]) });
+          continue;
+        } catch {
+          // ⚠ 黙って消さない ── ラスタで入れ直す
+        }
       }
+      const drawn = await (
+        fig.kind === 'gpu-chart' && figureData !== null
+          ? deps.renderFigure(fig.kind, fig.source, true, undefined, figureData.figureData(body))
+          : deps.renderFigure(fig.kind, fig.source, true)
+      ).catch(() => null);
+      const size = drawn === null ? null : await imageSizeOf(drawn.blob);
+      if (drawn === null || size === null) {
+        blocks[fig.at] = { kind: 'skipped', what, why: '描けませんでした' };
+        continue;
+      }
+      const name = `media/figure${i + 1}.png`;
+      blocks[fig.at] = {
+        kind: 'image',
+        media: name,
+        widthPx: drawn.cssWidth,
+        // ⚠ 高さは**焼いた絵の比**から出す(器の高さではない)
+        heightPx: Math.max(1, Math.round((size.h * drawn.cssWidth) / size.w)),
+        alt: what,
+      };
+      media.push({ name, blob: drawn.blob });
     }
-    const drawn = await deps.renderFigure(fig.kind, fig.source, true).catch(() => null);
-    const size = drawn === null ? null : await imageSizeOf(drawn.blob);
-    if (drawn === null || size === null) {
-      blocks[fig.at] = { kind: 'skipped', what, why: '描けませんでした' };
-      continue;
-    }
-    const name = `media/figure${i + 1}.png`;
-    blocks[fig.at] = {
-      kind: 'image',
-      media: name,
-      widthPx: drawn.cssWidth,
-      // ⚠ 高さは**焼いた絵の比**から出す(器の高さではない)
-      heightPx: Math.max(1, Math.round((size.h * drawn.cssWidth) / size.w)),
-      alt: what,
-    };
-    media.push({ name, blob: drawn.blob });
+  } finally {
+    figureData?.release();
   }
   return { blocks, media, title, warnings, inlineSkipped };
 }

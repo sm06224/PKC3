@@ -32,6 +32,7 @@
 import BODY_CSS from 'virtual:pkc-body-css';
 import { renderMarkdown, type RenderMarkdownOptions } from '../markdown/markdown-render';
 import type { FigureBakers } from './figure-bake';
+import type { PortableDataflow } from './portable-dataflow';
 import type { SqlEmbedAnswer } from '../markdown/sql-embed';
 import { createWarnCollector } from './warn-cap';
 import { PHONE_MAX_PX } from '../phone-layout';
@@ -673,6 +674,11 @@ export async function writePortableHtml(
    *   `<img>` として焼く。⚠ 渡さない(test 等)と原文の字のまま出る(従来どおり)。アプリからは必ず渡す。
    */
   figures?: FigureBakers,
+  /**
+   * 🔴 **ノート内データフローの評価器**(v4.2 PR-6)。渡すと ` ```sql view= ` の答え・ウィジェットの `ctx.views` を焼く
+   *   (配る HTML に SQLite は載せない ── 答えだけ)。⚠ 渡さない(test 等)と今までどおり。呼び手が書き出しの後に手放す。
+   */
+  dataflow?: PortableDataflow,
 ): Promise<HtmlResult> {
   const warnings: string[] = [];
   /**
@@ -713,6 +719,7 @@ export async function writePortableHtml(
     allowExternalImages,
     ...(askSql ? { askSql } : {}),
     ...(figures ? { figures } : {}),
+    ...(dataflow ? { dataflow } : {}),
     assetKeys,
     titleOf: (id) => metaOf.get(id)?.title ?? null,
     warn,
