@@ -129,8 +129,10 @@ test('🔴 雛形を作って、短縮語 + Tab で本文に挿せる (#196)', a
   await clickReal(page, '[data-pkc-field="create-pick"]');
   await clickReal(page, '[data-pkc-region="create-menu"] [data-pkc-action="create-from-template"]');
   await expect(tplRows.first(), 'テンプレートの一覧が出ない').toBeVisible();
-  // 自分のテンプレート(addr)1 件 + 記録 3 本 + 実践サンプル 5 種
-  await expect(tplRows).toHaveCount(9);
+  // 自分のテンプレート(addr)1 件 + 記録 3 本 + 実践サンプル 6 種
+  // ⚠ v4.2 PR-5(#2123)で「表とグラフのスターター」が増えて 6 種になった ── 件数だけでなく在籍も見る
+  await expect(tplRows).toHaveCount(10);
+  await expect(tplRows.filter({ hasText: '表とグラフのスターター' }), 'v4.2 のスターターが一覧に無い').toHaveCount(1);
   await tplRows.filter({ hasText: 'アイデア整理ボード' }).click();
   await expect(taT).toHaveValue(/^---\nlayout: canvas\n---\n/);
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
