@@ -209,6 +209,8 @@ export const NOT_BROADCAST: ReadonlySet<StorageRequest['op']> = new Set([
   'readImageArchive',
   'revisionCounts',
   'revisionDiffStats',
+  // ノート内データフロー(#2115 PR-3)── 使い捨ての :memory: で評価するだけ(主の DB を読み書きしない)
+  'runNoteDataflow',
   'runReadOnlySql',
   'scanAssetRefs',
   'searchDetail',

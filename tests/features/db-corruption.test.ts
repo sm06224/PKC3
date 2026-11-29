@@ -152,6 +152,8 @@ describe('止める op の仕分け(#971)', () => {
     'storageProfile',
     'exportImage',
     'runReadOnlySql',
+    // ノート内データフロー(#2115 PR-3)── 使い捨ての :memory: で評価するだけで、うちの DB には触らない
+    'runNoteDataflow',
     'openSqlGuest',
     'closeSqlGuest',
     // 客の `.sqlite` を DuckDB 用の NDJSON にする 3 つの口(#682 段④d)── 開いて読んで閉じるだけで、うちの DB には触らない

@@ -43,11 +43,21 @@ import {
   sqlEmbedAnswerHtml,
   sqlEmbedFailureHtml,
   sqlEmbedPendingHtml,
+  escapeSqlEmbedHtml,
+  SQL_VIEW_ATTR,
+  SQL_VIEW_ERROR_FIELD,
+  SQL_VIEW_OPEN_ATTR,
+  SQL_VIEW_STATUS_FIELD,
+  SQL_VIEW_TABLE_FIELD,
+  SQL_VIEW_TOGGLE_FIELD,
+  sqlViewStatusText,
   type SqlEmbedAnswer,
 } from '@features/markdown/sql-embed';
+import { DataflowEngine, type DataflowTargetResult } from './dataflow-engine';
 import { copyButtonHtml } from '@features/markdown/markdown-render';
 import { embedViewTextOf, embedViewTitle, parseEmbedView } from '@features/markdown/embed-view';
 import { watchVisible, type VisibleWatch } from './visible-watch';
+import { enqueueEmbedJob } from './embed-queue';
 import { chordHint } from './shortcut-hint';
 
 /** 打っている途中の面で、SQL が止まってから引くまでの待ち(ms)。 */
@@ -94,10 +104,8 @@ export class SqlEmbedCancelled extends Error {
 }
 
 /**
- * 🔴 **直列の列**。⚠ 全体で 1 本 ── 前の 1 件が終わってから次を走らせる。
- * 列は**落ちない**(失敗は呼び側へ返し、列そのものは次へ進む)。
+ * 🔴 **直列の列**は `embed-queue.ts` の 1 本(ノート内の仮想ビューと共有する ── 全体で 1 本)。
  */
-let chain: Promise<unknown> = Promise.resolve();
 
 /**
  * 答えを 1 件引く。⚠ **ここが閲覧用の唯一の入口**(画面の埋め込みも、書き出しの焼き込みも)。
@@ -137,12 +145,7 @@ export function askSqlEmbed(src: string, alive: () => boolean = () => true): Pro
       throw new Error(sqlRunFailureText(e instanceof Error ? e.message : String(e)), { cause: e });
     }
   };
-  const p = chain.then(job);
-  chain = p.then(
-    () => undefined,
-    () => undefined,
-  );
-  return p;
+  return enqueueEmbedJob(job);
 }
 
 /**
@@ -245,6 +248,17 @@ export class SqlEmbedHydrator {
   private readonly viewHosts = new Set<HTMLElement>();
   /** 🔴 作り直しのとき、「さらに N 行」で広げた行数を保つ器(着地前レビュー ── 読んでいる最中に縮めない)。 */
   private readonly keepShown = new WeakSet<HTMLElement>();
+  /** 🔴 ノート内の仮想ビューの評価器(#2115 PR-3)。⚠ 枠が見えた本文でだけ作る ── 無いノートでは `null` のまま。 */
+  private dataflow: DataflowEngine | null = null;
+  /** 仮想ビューの枠 → 結果の表を開いているか(押して切り替えた値。無ければ見出しの `embed` の有無)。 */
+  private readonly viewOpen = new WeakMap<HTMLElement, boolean>();
+  /** 仮想ビューの枠 → いま出している評価の結果。 */
+  private readonly viewResults = new WeakMap<HTMLElement, DataflowTargetResult>();
+
+  /** test 用 ── 仮想ビューの評価器を作ったか / キャッシュの件数(作っていなければ `null`)。 */
+  get dataflowCacheSizeForTest(): number | null {
+    return this.dataflow?.cacheSizeForTest ?? null;
+  }
 
   /**
    * `root` の中の器を面倒みる。**描くたびに呼んでよい**(冪等)。
@@ -277,6 +291,16 @@ export class SqlEmbedHydrator {
       this.scheduled.set(host, epoch);
       this.observe(host);
     }
+    /**
+     * 🔴 **ノート内の仮想ビューの枠**(#2115 PR-3)。⚠ 枠の無い本文では評価器を作らない(定常コスト 0)。
+     * 🔑 鍵は本文そのもの(`epoch`)── 評価器は本文から DAG を組み、入力の指紋でキャッシュを引くので、
+     *   無関係な段落の編集で描き直しても再び走らない。
+     */
+    for (const host of root.querySelectorAll<HTMLElement>(`[${SQL_VIEW_ATTR}]`)) {
+      if (this.scheduled.get(host) === epoch) continue;
+      this.scheduled.set(host, epoch);
+      this.observe(host);
+    }
   }
 
   /** 全部手放す(観測・答え・待ち)。⚠ 手放した後も `sync` で再び使える。 */
@@ -286,6 +310,9 @@ export class SqlEmbedHydrator {
     this.watching.clear();
     this.cache.clear();
     this.viewHosts.clear();
+    // 🔴 ノート内の仮想ビューの答えも即座に捨てる(別のノートのデータを溜め込まない)
+    this.dataflow?.release();
+    this.dataflow = null;
     liveHydrators.delete(this);
     this.epoch = null;
     this.gen += 1;
@@ -341,6 +368,10 @@ export class SqlEmbedHydrator {
 
   private go(host: HTMLElement): void {
     if (this.epoch === null) return;
+    if (host.hasAttribute(SQL_VIEW_ATTR)) {
+      this.runView(host);
+      return;
+    }
     /**
      * 🔴 **打っている途中の SQL は、300 ms 止まってから引く**(#1223 の残り。2 列の下見・1 画面編集)。
      * ⚠ 直す前は打鍵のたびに「別の SQL」として引いていたので、`SELECT * FR` のような途中の字で
@@ -443,6 +474,11 @@ export class SqlEmbedHydrator {
      *   ここは「さらに N 行」で行を追加するので、並べ替えると**足した行の位置が食い違う**。
      *   付与済みの印を先に置いておけば、あちらは触らない(冪等の門が読む印)。
      */
+    this.decorateTable(host);
+  }
+
+  /** 答えの表の後始末(並べ替えを付けない印 + ⧉)── `sql embed` と仮想ビューの共通の 1 本。 */
+  private decorateTable(host: HTMLElement): void {
     const table = host.querySelector('table');
     table?.setAttribute('data-pkc-table-sort-ready', 'true');
     /**
@@ -469,6 +505,80 @@ export class SqlEmbedHydrator {
       table.replaceWith(block);
       block.append(table);
     }
+  }
+
+  /**
+   * 🔴 **ノート内の仮想ビューを評価して枠に出す**(#2115 PR-3)。
+   * ⚠ 前の答えがある枠は、新しい答えが来るまでそれを見せたまま(下の本文を揺らさない)。
+   */
+  private runView(host: HTMLElement): void {
+    const body = this.epoch;
+    if (body === null) return;
+    const at = this.gen;
+    const name = host.getAttribute(SQL_VIEW_ATTR) ?? '';
+    this.dataflow ??= new DataflowEngine();
+    const engine = this.dataflow;
+    this.bindView(host);
+    if (!this.viewResults.has(host)) {
+      const deps = engine.graph(body).views.get(name)?.deps ?? [];
+      host.innerHTML =
+        `<div data-pkc-field="${SQL_VIEW_STATUS_FIELD}"><span>${escapeSqlEmbedHtml(sqlViewStatusText(name, deps, null))}</span></div>` +
+        sqlEmbedPendingHtml();
+      host.setAttribute('data-pkc-sql-view-state', 'pending');
+    }
+    engine.evaluate(body, name, { alive: () => at === this.gen }).then(
+      (r) => {
+        if (at !== this.gen || !host.isConnected) return;
+        this.viewResults.set(host, r);
+        this.drawView(host);
+      },
+      () => {
+        // 止められた(別のノートへ移った等)── 画面には出さない
+      },
+    );
+  }
+
+  private drawView(host: HTMLElement): void {
+    const r = this.viewResults.get(host);
+    if (r === undefined) return;
+    const name = host.getAttribute(SQL_VIEW_ATTR) ?? '';
+    const status = (text: string, toggle: string): string =>
+      `<div data-pkc-field="${SQL_VIEW_STATUS_FIELD}"><span>${escapeSqlEmbedHtml(text)}</span>${toggle}</div>`;
+    if (!r.ok) {
+      host.innerHTML =
+        status(sqlViewStatusText(name, r.deps, null), '') +
+        `<p data-pkc-field="${SQL_VIEW_ERROR_FIELD}" role="alert">${escapeSqlEmbedHtml(`ビューを評価できませんでした: ${r.error}`)}</p>`;
+      host.setAttribute('data-pkc-sql-view-state', 'failed');
+      return;
+    }
+    const open = this.viewOpen.get(host) ?? host.hasAttribute(SQL_VIEW_OPEN_ATTR);
+    const toggle = `<button type="button" data-pkc-field="${SQL_VIEW_TOGGLE_FIELD}" aria-expanded="${String(open)}">${open ? '閉じる' : '結果表を見る'}</button>`;
+    const answer: SqlEmbedAnswer = { columns: r.answer.columns, rows: r.answer.rows, truncated: r.answer.truncated };
+    host.innerHTML =
+      status(sqlViewStatusText(name, r.deps, answer), toggle) +
+      (open
+        ? `<div data-pkc-field="${SQL_VIEW_TABLE_FIELD}">${sqlEmbedAnswerHtml(answer, this.shown.get(host) ?? SQL_EMBED_PAGE_ROWS, true)}</div>`
+        : '');
+    host.setAttribute('data-pkc-sql-view-state', 'ready');
+    if (open) this.decorateTable(host);
+  }
+
+  /** 仮想ビューの「結果表を見る / 閉じる」と「さらに N 行」(枠ごとに 1 回だけ付ける)。 */
+  private bindView(host: HTMLElement): void {
+    if (this.bound.has(host)) return;
+    this.bound.add(host);
+    host.addEventListener('click', (ev) => {
+      const t = ev.target;
+      if (!(t instanceof Element)) return;
+      if (t.closest(`[data-pkc-field="${SQL_VIEW_TOGGLE_FIELD}"]`) !== null) {
+        this.viewOpen.set(host, !(this.viewOpen.get(host) ?? host.hasAttribute(SQL_VIEW_OPEN_ATTR)));
+        this.drawView(host);
+        return;
+      }
+      if (t.closest(`[data-pkc-field="${SQL_EMBED_MORE_FIELD}"]`) === null) return;
+      this.shown.set(host, (this.shown.get(host) ?? SQL_EMBED_PAGE_ROWS) + SQL_EMBED_PAGE_ROWS);
+      this.drawView(host);
+    });
   }
 
   /** 「さらに N 行」を受ける(器ごとに 1 回だけ付ける ── 描き直しても積まない)。 */

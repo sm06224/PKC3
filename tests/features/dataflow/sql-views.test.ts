@@ -39,11 +39,14 @@ describe('見出しの読み(parseSqlViewInfo)', () => {
     expect(parseSqlViewInfo(undefined)).toBeNull();
   });
 
-  it('⚠ isSqlEmbedInfo の答えは変えていない(sql embed view=x は埋め込み / sql view=x embed はいまは色づけだけ)', () => {
+  it('🔴 view= の在る見出しは主 DB への埋め込み(isSqlEmbedInfo)にしない ── 語順を問わず仮想ビュー(PR-3)', () => {
     expect(isSqlEmbedInfo('sql embed')).toBe(true);
-    expect(isSqlEmbedInfo('sql embed view=集計')).toBe(true);
+    expect(isSqlEmbedInfo('SQL  Embed')).toBe(true);
+    expect(isSqlEmbedInfo('sql embed view=集計')).toBe(false);
     expect(isSqlEmbedInfo('sql view=集計 embed')).toBe(false);
     expect(isSqlEmbedInfo('sql view=集計')).toBe(false);
+    expect(parseSqlViewInfo('sql embed view=集計')).toEqual({ name: '集計', embed: true });
+    expect(parseSqlViewInfo('sql view=集計 embed')).toEqual({ name: '集計', embed: true });
   });
 });
 

@@ -89,6 +89,11 @@ export function createStorePort(client: StoreClientLike, cid: string): StorePort
      * ⚠ **`cid` を渡さない** ── ほかの op と違い、これは**この DB そのもの**への
      *   問い合わせである(器で絞らない)。
      */
+    /**
+     * 🔴 **ノート内データフローを使い捨ての `:memory:` で評価する**(#2115 PR-3)。⚠ ここも**渡すだけ** ──
+     *   器を開く・閉じる・見張るのは worker。⚠ `cid` を渡さない(主の DB には触れない op である)。
+     */
+    runNoteDataflow: (input) => client.request({ op: 'runNoteDataflow', input }),
     runReadOnlySql: (sql, limits) =>
       client.request({
         op: 'runReadOnlySql',

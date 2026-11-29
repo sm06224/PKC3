@@ -2,6 +2,7 @@
  * storage worker ⇄ main thread の message 契約(設計 doc §4.4)。
  * メインスレッドは query/command を投げるだけで、sqlite は worker 内に閉じる。
  */
+import type { DataflowEvalRequest, DataflowEvalResult } from '@features/dataflow/eval-request';
 import type {
   StorageProfileResult,
 } from '@features/storage/storage-profile';
@@ -408,6 +409,18 @@ export type StorageRequest =
        *   ── 真偽だけだと、worker には「誰の客か」が分からない。
        */
       guest?: string;
+    }
+  | {
+      /**
+       * 🔴 **ノート内データフロー(SQL の仮想ビュー)を、使い捨ての `:memory:` SQLite で評価する**(#2115 PR-3)。
+       *
+       * ⚠ **このワーカーの主の DB(`entries` / `relations` / `settings` …)には 1 文も打たない** ──
+       *   打つ先は毎回 `new oo1.DB(':memory:')` で開いた器だけで、`finally` で必ず閉じる。
+       *   主の DB の `query_only` / 見張り / 値の天井には触れないので、保存の接続を巻き込まない。
+       * 🔑 運ぶのはノート 1 件分のデータセットとビューの DAG だけ(`DataflowEvalRequest`)。
+       */
+      op: 'runNoteDataflow';
+      input: DataflowEvalRequest;
     }
   | {
       /**
@@ -1548,6 +1561,8 @@ export interface ResultMap {
   closeSqliteExport: null;
   /** PKC3 入り HTML の DB の写しから読んだバックアップの材料(#1416)。 */
   readImageArchive: ImageArchiveData;
+  /** ノート内データフローの答え(#2115 PR-3)。 */
+  runNoteDataflow: DataflowEvalResult;
   runReadOnlySql: {
     columns: string[];
     rows: Array<Array<string | number | null>>;

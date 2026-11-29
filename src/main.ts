@@ -545,6 +545,7 @@ import { CHART_KIND, chartRasterSize } from '@adapter/ui/render/chart-raster';
 import { PAPER_CHART_THEME, readChartTheme, renderGpuChartPng } from '@adapter/ui/render/gpu-chart';
 import { PLOTLY_KIND } from '@adapter/ui/render/plotly-raster';
 import { askSqlEmbed, connectEmbedViewStale, setEmbedViewRunner, setSqlEmbedRunner } from '@adapter/ui/render/sql-embed-hydrate';
+import { setDataflowAssetReader, setDataflowRunner } from '@adapter/ui/render/dataflow-engine';
 import { createEmbedViewRunner } from '@adapter/ui/render/embed-view-runner';
 import { SameOriginGate } from '@adapter/platform/same-origin-grants';
 import { appExtensionGrants } from '@adapter/platform/extension-grants';
@@ -7356,6 +7357,21 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
    *   まだ新しい本文(csv の表)を書き終えておらず、**古い答えが出て、同じ本文のうちは
    *   そのまま残る**(鮮度は本文で決まる)。⚠ 待つのは書き出し・バックリンクと**同じ 1 本**。
    */
+  /**
+   * 🔴 **ノート内の仮想ビュー(` ```sql view= `)を評価する口**(#2115 PR-3)。⚠ 判断(計画・キャッシュ・断り文)は
+   *   `dataflow-engine.ts` ── ここは繋ぐだけ。評価は worker の使い捨て `:memory:`(主の DB には触れない)。
+   * ⚠ 添付の bytes は IDB の blob から読み、worker へ渡したらこちらには残さない(ObjectURL も作らない)。
+   */
+  setDataflowRunner(async (input) => {
+    await storeEffects?.settled();
+    const run = storePort.runNoteDataflow;
+    if (!run) throw new Error('このタブの PKC3 が古いままのため、ビューを評価できません。再読み込みしてください');
+    return run(input);
+  });
+  setDataflowAssetReader(async (assetKey) => {
+    const blob = await blobs.get(cid, assetKey);
+    return blob === null ? null : new Uint8Array(await blob.arrayBuffer());
+  });
   setSqlEmbedRunner(async (sql, limits) => {
     await storeEffects?.settled();
     const ask = storePort.runReadOnlySql;

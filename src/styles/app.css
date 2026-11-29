@@ -2967,6 +2967,49 @@ button[data-pkc-variant='danger']:hover:not(:disabled),
   padding: 0 var(--s2);
 }
 
+/* ── ノート内の SQL の仮想ビュー(` ```sql view=名前 `。#2115 PR-3)──────────
+ * コード枠の下の 1 行(名前・依存元・件数)と「結果表を見る / 閉じる」。開けば答えの表(`sql embed` と同じ表の器)。
+ * ⚠ 空のときは場所を取らない(`sql embed` と同じく `display: none` にしない ── 見えたときに評価するため)。
+ * 🔴 評価できなかった理由は危険の色の左端の線で示す(黙って空にしない)。地は無彩色。 */
+[data-pkc-sql-view] {
+  overflow-x: auto;
+}
+[data-pkc-sql-view]:not(:empty) {
+  margin-top: var(--s2);
+}
+[data-pkc-sql-view] [data-pkc-field='sql-view-status'] {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+[data-pkc-sql-view] [data-pkc-field='sql-view-status'] > span {
+  flex: 1;
+  min-width: 0;
+}
+[data-pkc-sql-view] [data-pkc-field='sql-view-toggle'],
+[data-pkc-sql-view] [data-pkc-field='sql-embed-more'] {
+  font-size: var(--btn-fs-bar);
+  padding: 0 var(--s2);
+}
+[data-pkc-sql-view] [data-pkc-field='sql-embed-more'] {
+  margin-top: var(--s2);
+}
+[data-pkc-sql-view] [data-pkc-field='sql-view-table'] {
+  margin-top: var(--s1);
+}
+[data-pkc-sql-view] [data-pkc-field='sql-embed-note'] {
+  margin: var(--s2) 0 0;
+  color: var(--muted);
+}
+[data-pkc-sql-view] [data-pkc-field='sql-view-error'] {
+  margin: var(--s1) 0 0;
+  padding-left: var(--s2);
+  border-left: 3px solid var(--danger);
+  color: var(--fg);
+}
+
 /* ── 入力欄(` ```yaml form `。#1456)──────────────────────────
  * 🔴 本文の規則(`.pkc-md-rendered` 起点)なので、書き出した HTML・章の別ウィンドウにも焼かれる。
  *   書き出した側は押せない欄を持たず、`.pkc-form-static`(いまの値の表)だけが出る。

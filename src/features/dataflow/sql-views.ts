@@ -17,10 +17,10 @@
  * | ` ```sql view=名前 embed ` / ` ```sql embed view=名前 ` | 定義 + 結果の表も本文に出す |
  * | ` ```sql ` / ` ```sql embed ` | ⚠ **ここは何もしない**(`null`)── 既存の色づけ / 埋め込みのまま |
  *
- * ⚠ 本文の描き方(`markdown-render.ts`)はこの PR では変えない。`isSqlEmbedInfo` は 2 語目が `embed` の形だけを
- *   埋め込みと読むので、` ```sql embed view=x ` はいまも埋め込み、` ```sql view=x embed ` はいまは色づけだけ
- *   (ノート内のデータセットを引けるのは PR-3 の評価器が入ってから ── そこで描き方をそろえる)。
- *   この食い違いは `tests/features/dataflow/sql-views.test.ts` が名指しで pin している。
+ * 🔑 本文の描き方(PR-3)── ` ```sql view=x ` はコード枠の下に**ビューの状態の枠**(既定は畳んで件数だけ)、
+ *   ` ```sql view=x embed ` / ` ```sql embed view=x `(語順どちらでも)は同じ枠を**最初から開いて**結果の表を出す。
+ *   ⚠ `view=` の在る見出しは、`embed` が 2 語目でも主 DB への埋め込み(`isSqlEmbedInfo`)には**しない**
+ *   (ノートの中だけの隔離した `:memory:` で評価する)。
  *
  * ## 中身は読み取り専用の門を必ず通す
  *
@@ -36,36 +36,15 @@ import {
 import { checkReadOnlySql, stripSqlNoise } from '@features/query/sql-guard';
 import { fenceInfo, quoteLead, splitLines } from '@features/markdown/source-blocks';
 import { fencesBelowFrontmatter } from '@features/markdown/table-convert';
+import { parseSqlViewInfo } from '@features/markdown/sql-embed';
 import { NameBook } from './names';
 import type { DataflowDiagnostic, NoteSqlViewDef } from './types';
 
-/** 見出しの `view=` の前置き。 */
-const VIEW_PREFIX = 'view=';
-
-/** ビューの見出しの読み。 */
-export interface SqlViewInfo {
-  /** 書かれたままの名前(使えるかは見ない ── 断る理由を言うため)。 */
-  readonly name: string;
-  readonly embed: boolean;
-}
-
 /**
- * 囲みの見出しがビューの定義か。
- * @returns 先頭語が `sql` で、2 語目以降に `view=` があれば読み。無ければ `null`(既存の ` ```sql ` には触れない)。
- * ⚠ `view=` が 2 つあれば先の方を読む。
+ * 🔑 見出しの読み(`parseSqlViewInfo`)は描く側(`markdown-render.ts`)も読むので、features/markdown に置いた 1 本
+ * (`@features/markdown/sql-embed`)をそのまま使う(読み方を 2 本にしない・描画の束から dataflow を import しない)。
  */
-export function parseSqlViewInfo(info: string | null | undefined): SqlViewInfo | null {
-  if (typeof info !== 'string') return null;
-  const words = info.trim().split(/\s+/);
-  if (words[0]?.toLowerCase() !== 'sql') return null;
-  const rest = words.slice(1);
-  const view = rest.find((w) => w.toLowerCase().startsWith(VIEW_PREFIX));
-  if (view === undefined) return null;
-  return {
-    name: view.slice(VIEW_PREFIX.length),
-    embed: rest.some((w) => w.toLowerCase() === 'embed'),
-  };
-}
+export { parseSqlViewInfo, type SqlViewInfo } from '@features/markdown/sql-embed';
 
 /**
  * 末尾の `;` を落とす(注釈や文字列の中の `;` は触らない)。⚠ 門は末尾の `;` を許すが、

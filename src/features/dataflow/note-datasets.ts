@@ -7,9 +7,9 @@
  *    見出しに `asset:<key>` があれば中身は添付なので、添付のデータセットになる(`fence-asset.ts` の読み方)。
  * 2. **Markdown の表** ── 表の直前(空行 0〜1 行)に `<!-- dataset: 売上 -->` か `<!-- name=売上 -->`。
  *    PKC-Markdown の隠しメモ `%% dataset: 売上 %%`(`%% name=売上 %%`)も同じ意味に読む。
- *    🔴 **見た目が 0 変化なのは `%%` の方だけ**(2026-11-28 実測)── PKC の描画は `html: false` なので、
- *    `<!-- … -->` は**字のまま本文に出る**。HTML コメントを描画で隠すのは描画層を触る PR-3 の仕事
- *    (いまの見え方は `tests/features/dataflow/note-datasets.test.ts` が名指しで pin している)。
+ *    🔑 どちらも本文には出ない ── `%%` は隠しメモ、`<!-- dataset: … -->` / `<!-- name=… -->` の**単独の行だけ**は
+ *    描画が隠す(PR-3。読み方は `@features/markdown/dataset-label` の 1 本。ほかの HTML コメントは `html: false`
+ *    のまま字で出る)。
  * 3. **添付の csv** ── `<!-- dataset: 売上=asset:<key> -->`(明示)と、
  *    本文の `[売上.csv](asset:<key>)`(自動の候補。名前がぶつかれば**静かに譲る**)。
  *
@@ -29,6 +29,7 @@
  *
  * ⚠ pure module ── DOM / `window` / Worker / adapter 層を import しない。
  */
+import { DATASET_LABEL_RE } from '@features/markdown/dataset-label';
 import { frontmatterLineCount } from '@features/markdown/frontmatter';
 import {
   containerAtLine,
@@ -66,7 +67,7 @@ import type {
  * ⚠ 1 行で閉じる形だけを読む(複数行のコメント・`%%%` の塊のメモは名前ではない)。
  * ⚠ `\%%`(字のままの `%%`)は先頭が `\` なので当たらない(`inline-comment.ts` の読み方と同じ向き)。
  */
-const LABEL_RE = /^\s*(?:<!--\s*(dataset\s*:|name\s*=)\s*(.*?)\s*-->|%%(?!%)\s*(dataset\s*:|name\s*=)\s*(.*?)\s*%%)\s*$/i;
+const LABEL_RE = DATASET_LABEL_RE;
 /** 明示の添付宣言の中身 `売上=asset:<key>`。⚠ `asset:` の綴りは本文の `asset:` リンクと同じく大小を区別する。 */
 const ASSET_DECL_RE = /^([^\s=]*)\s*=\s*asset:(.*)$/;
 /**
@@ -138,6 +139,28 @@ function inlineDataset(
   if (over !== null) return { kind: 'too-large', why: over };
   const types = numericColumns(columns, rows).map((n): DatasetColumnType => (n ? 'REAL' : 'TEXT'));
   return { kind, name, line, columns, types, rows, implicit: false };
+}
+
+/**
+ * 🔴 **区切りの字(添付の中身)をデータセットの列と行にする**(#2115 PR-3)── 本文の囲みと**同じ 1 本**
+ * (`parseCsv` → `inlineDataset`)。評価の worker が添付の csv / tsv を読むときに使う(読み方を 2 本にしない)。
+ * ⚠ 升の上限(`CSV_TABLE_CELLS_MAX`)を超えたら**切らずに断る**(`why`)。
+ */
+export function delimitedTextDataset(
+  name: string,
+  text: string,
+  format: 'csv' | 'tsv' | 'psv',
+  noHeader: boolean,
+):
+  | { readonly ok: true; readonly columns: readonly string[]; readonly types: readonly DatasetColumnType[]; readonly rows: readonly (readonly string[])[] }
+  | { readonly ok: false; readonly why: string } {
+  const grid = parseCsv(text, DELIMITER[format]);
+  if (grid === null) return { ok: false, why: `添付のデータセット「${name}」は空です` };
+  const ds = noHeader
+    ? inlineDataset(format, name, 0, null, grid)
+    : inlineDataset(format, name, 0, grid[0] ?? [], grid.slice(1));
+  if (!('columns' in ds)) return { ok: false, why: ds.why };
+  return { ok: true, columns: ds.columns, types: ds.types, rows: ds.rows };
 }
 
 /** csv / tsv / psv の囲みの候補。 */

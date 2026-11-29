@@ -6,6 +6,7 @@
  * 直列化する。worker handler が将来 async 化しても、app 側から見た op 順序は
  * ここで保証される(「init 以外は同期」という暗黙 invariant に依存しない)。
  */
+import type { DataflowEvalRequest, DataflowEvalResult } from '@features/dataflow/eval-request';
 import { bodySaveEditingText, bodySaveErrorText, errorText } from '@features/error-text';
 import type { EntryStamps, EntryUpsert } from '@adapter/platform/storage/schema';
 import { extractMeta, type FlavorExtract } from '@features/flavor';
@@ -178,6 +179,11 @@ export interface StorePort {
    * ⚠ 渡す字は**全角を直した後**(`checkReadOnlySql` の `sql`)── 元の字を渡すと、
    *   日本語入力のまま書いた人だけ構文エラーになる。
    */
+  /**
+   * 🔴 **ノート内データフロー(SQL の仮想ビュー)を、使い捨ての `:memory:` で評価する**(#2115 PR-3)。
+   * ⚠ **省略可** ── 古い worker では未知の op になる(面は「この版では評価できません」と断るだけ)。
+   */
+  runNoteDataflow?(input: DataflowEvalRequest): Promise<DataflowEvalResult>;
   runReadOnlySql?(
     sql: string,
     limits: { maxRows: number; maxSteps: number; maxMs: number; guest?: boolean },

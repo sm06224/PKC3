@@ -44,7 +44,15 @@ import { expandVarsInText, fenceTransition, VAR_OPEN, VAR_SEP, type FenceState }
 import { foldIdeographicIndent } from './fullwidth-indent';
 import { highlightCode, isHighlightable } from './code-highlight';
 import { cellEditButtonHtml, detectCsvLang, renderCsvFence, shapeButtonHtml } from './csv-table';
-import { embedViewSource, isEmbedViewInfo, isSqlEmbedInfo, sqlEmbedHostHtml } from './sql-embed';
+import {
+  embedViewSource,
+  isEmbedViewInfo,
+  isSqlEmbedInfo,
+  parseSqlViewInfo,
+  sqlEmbedHostHtml,
+  sqlViewHostHtml,
+} from './sql-embed';
+import { hiddenDatasetLabelPrefix } from './dataset-label';
 import { formHtml, isFormInfo } from './form-def';
 import { buildHtmlSandboxIframe } from './html-sandbox';
 import { fenceSizeAttrs, parseFenceSize } from './fence-size';
@@ -838,6 +846,21 @@ md.renderer.rules.fence = function (tokens, idx, options, env, self) {
    * ⚠ `parseRenderableFence` の**外**で見る ── `sql` を registry へ足すと
    *   `sql-render` / `sql-norender` や切替の ‹/› まで受けてしまう。
    */
+  /**
+   * 🔴 **` ```sql view=名前 ` は、コード枠の下にノート内の仮想ビューの枠を足す**(#2115 PR-3)。
+   * ⚠ 枠そのものは素の ` ```sql ` と同じ(差は末尾の器 1 つだけ)。`embed` が付けば(語順を問わない)最初から表を開く。
+   * ⚠ 主の DB への埋め込み(`isSqlEmbedInfo`)には**しない** ── 評価は使い捨ての `:memory:`(`dataflow-engine.ts`)。
+   */
+  const viewInfo = fenceAsset.kind === 'none' ? parseSqlViewInfo(info) : null;
+  if (viewInfo !== null) {
+    return wrapWithCopyButton(
+      defaultFence(tokens, idx, options, env, self),
+      'code',
+      sourceLineAttrs,
+      fenceEditable(env, token),
+      sqlViewHostHtml(viewInfo.name, viewInfo.embed),
+    );
+  }
   if (fenceAsset.kind === 'none' && isSqlEmbedInfo(info)) {
     return wrapWithCopyButton(
       defaultFence(tokens, idx, options, env, self),
@@ -5690,7 +5713,7 @@ export function stripComments(source: string, lineMapIn?: number[]): {
    * 変わらない ── この段は目印が 1 つも無ければ全行をそのまま流すだけである。
    * ⚠ 目印は**広い側**に取る(狭すぎるとその記法が黙って効かなくなる)。
    */
-  if (!source.includes('%%') && !source.includes(':::comment')) {
+  if (!source.includes('%%') && !source.includes(':::comment') && !source.includes('<!--')) {
     return {
       transformed: source,
       lineMap: lineMapIn ?? Array.from({ length: splitLines(source).length }, (_, i) => i),
@@ -5824,6 +5847,17 @@ export function stripComments(source: string, lineMapIn?: number[]): {
     // (d)`%%%` を含むが行頭から始まらない line(heading で literal mention
     // 等)は literal として通す。inline backtick code の mask は維持
     // (`%%` inline comment の strip は stripInline で行う)。
+    /**
+     * 🔴 **データセットの名前のコメント単独の行は隠す**(#2115 PR-3)── `<!-- dataset: 売上 -->` / `<!-- name=売上 -->`。
+     * ⚠ 隠すのはこの形の行だけ(読み方は `dataset-label.ts` の 1 本)。ほかの HTML コメント・タグは `html: false` のまま字で出る。
+     * ⚠ 行は消さず空にする(行の対応 `lineMap` と、表の前の段落の区切りを保つ)。引用の `>` は残す。
+     */
+    const labelPrefix = hiddenDatasetLabelPrefix(line);
+    if (labelPrefix !== null) {
+      outLines.push(labelPrefix);
+      outMap.push(srcIdx);
+      continue;
+    }
     const { masked: lineMasked, spans: lineSpans } = maskInlineCode(line);
     outLines.push(unmaskInlineCode(stripInline(lineMasked), lineSpans));
     outMap.push(srcIdx);

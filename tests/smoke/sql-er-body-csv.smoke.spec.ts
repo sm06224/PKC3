@@ -554,5 +554,81 @@ test('🔴 本文の名前つき csv が図の四角として出て引ける。�
     timeout: 15_000,
   });
 
+  /**
+   * 🔴 **ノート内の SQL の仮想ビュー ── ` ```sql view= `**(#2115 PR-3)。⚠ 新しい起動を増やさない ── この道中の続きで見る。
+   *   実ブラウザで見るのは unit が持てない 3 つ:
+   * ① 本物の worker の使い捨て `:memory:` で、csv と名前つきの Markdown の表の JOIN が表になる(`embed` で最初から開く)
+   * ② 畳んだビューは件数だけ出て、「結果表を見る」で開く
+   * ③ 不正な参照は空白にせず理由が出る / 名前のコメント(`<!-- -->` と `%% %%`)は本文に出ない
+   */
+  await createEntry(page, 'text');
+  await page.locator('[data-pkc-field="editor-title"]').fill('データフロー');
+  await page
+    .locator('[data-pkc-field="editor-body"]')
+    .fill(
+      [
+        '```csv name=売上',
+        '地域,金額',
+        '東,100',
+        '西,250',
+        '東,50',
+        '```',
+        '',
+        '%% dataset: 目標 %%',
+        '| 地域 | 目標 |',
+        '|---|---|',
+        '| 東 | 120 |',
+        '| 西 | 300 |',
+        '',
+        '<!-- dataset: 予算 -->',
+        '| 地域 | 予算 |',
+        '|---|---|',
+        '| 東 | 1 |',
+        '',
+        '```sql view=比較 embed',
+        'SELECT s.地域, sum(s.金額) AS 実績, t.目標 FROM 売上 s JOIN 目標 t ON s.地域 = t.地域 GROUP BY s.地域 ORDER BY s.地域',
+        '```',
+        '',
+        '```sql view=件数',
+        'SELECT count(*) AS n FROM 比較',
+        '```',
+        '',
+        '```sql embed view=壊れ',
+        'SELECT * FROM 売り上げ',
+        '```',
+        '',
+      ].join('\n'),
+    );
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  const viewHosts = page.locator('[data-pkc-field="detail-body"] [data-pkc-sql-view]');
+  await expect(viewHosts, 'ビューの枠が 3 つ無い').toHaveCount(3);
+  // ⚠ ビューは主 DB の埋め込みの器にしない(`sql embed view=` の語順でも)
+  await expect(page.locator('[data-pkc-field="detail-body"] [data-pkc-sql-embed]')).toHaveCount(0);
+  const compare = viewHosts.nth(0);
+  // ⚠ 評価は「見えたとき」(仕様)── 本文が長いので、枠を画面へ送ってから待つ
+  await compare.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect(compare.locator('tbody tr'), 'JOIN の結果の表が出ない').toHaveCount(2, { timeout: 15_000 });
+  await expect(compare.locator('thead th')).toHaveText(['地域', '実績', '目標']);
+  await expect(compare.locator('tbody td')).toHaveText(['東', '150', '120', '西', '250', '300']);
+  await expect(compare.locator('[data-pkc-field="sql-view-status"]')).toContainText('2 行 × 3 列');
+  const count = viewHosts.nth(1);
+  await count.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect(count.locator('[data-pkc-field="sql-view-status"]'), '畳んだビューの件数が出ない').toContainText('1 行 × 1 列', {
+    timeout: 15_000,
+  });
+  await expect(count.locator('table'), '畳んだビューが最初から開いている').toHaveCount(0);
+  await clickReal(page, count.locator('[data-pkc-field="sql-view-toggle"]'));
+  await expect(count.locator('tbody td'), '「結果表を見る」で表が開かない').toHaveText(['2']);
+  const broken = viewHosts.nth(2);
+  await broken.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await expect(broken.locator('[data-pkc-field="sql-view-error"]'), '不正な参照の理由が出ない').toContainText('売り上げ', {
+    timeout: 15_000,
+  });
+  await expect(broken.locator('[data-pkc-field="sql-view-error"]')).toBeVisible();
+  // 名前のコメントは本文に出ない(表は出る)
+  const detailBody = page.locator('[data-pkc-field="detail-body"]');
+  await expect(detailBody).not.toContainText('dataset:');
+  await expect(detailBody).toContainText('予算');
+
   expect(errors, `想定外の console/pageerror が出た: ${JSON.stringify(errors)}`).toEqual([]);
 });
