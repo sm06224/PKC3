@@ -846,10 +846,14 @@ test('🔴 広い別ウィンドウ: 連絡先・時間・録ったもの・予�
       await expectNoHorizontalScroll(win, `[${scheme}] 連絡先`);
     }
     await win.setViewportSize(phone);
-    const a = await boxOf(cards.nth(0));
-    const b = await boxOf(cards.nth(1));
-    expect(Math.abs(a.x - b.x), '[スマホ幅] 連絡先が 1 列に戻らない').toBeLessThan(2);
-    expect(a.x + a.width, '[スマホ幅] 連絡先が画面の右へはみ出す').toBeLessThanOrEqual(phone.width + 1);
+    // 🔴 幅を変えた直後の 1 回読みにしない(PR #2117 のフル smoke で負荷下に 1 回揺れた)── 並びが落ち着くまで待って読む
+    await expect
+      .poll(async () => {
+        const a = await boxOf(cards.nth(0));
+        const b = await boxOf(cards.nth(1));
+        return Math.abs(a.x - b.x) < 2 && a.x + a.width <= phone.width + 1;
+      }, { message: '[スマホ幅] 連絡先が 1 列に戻らない / 画面の右へはみ出す', timeout: 10_000 })
+      .toBe(true);
     await expectNoHorizontalScroll(win, '[スマホ幅] 連絡先');
     await win.close();
   }
@@ -874,9 +878,14 @@ test('🔴 広い別ウィンドウ: 連絡先・時間・録ったもの・予�
       await expectNoHorizontalScroll(win, `[${scheme}] 時間`);
     }
     await win.setViewportSize(phone);
-    const when = await boxOf(row.locator('[data-pkc-field="timers-when"]'));
-    const note = await boxOf(row.locator('[data-pkc-field="timers-note-open"]'));
-    expect(note.y, '[スマホ幅] 時間が縦に積まれない').toBeGreaterThan(when.y + when.height - 2);
+    // 🔴 並びが落ち着くまで待って読む(連絡先と同じ理由)
+    await expect
+      .poll(async () => {
+        const when = await boxOf(row.locator('[data-pkc-field="timers-when"]'));
+        const note = await boxOf(row.locator('[data-pkc-field="timers-note-open"]'));
+        return note.y > when.y + when.height - 2;
+      }, { message: '[スマホ幅] 時間が縦に積まれない', timeout: 10_000 })
+      .toBe(true);
     await expectNoHorizontalScroll(win, '[スマホ幅] 時間');
     await win.close();
   }
@@ -905,9 +914,14 @@ test('🔴 広い別ウィンドウ: 連絡先・時間・録ったもの・予�
     expect(open.width, '聞いている 1 枚が行いっぱいに広がらない').toBeGreaterThan(wide.width - 120);
     await clickReal(win, cards.nth(0).locator('[data-pkc-action="capture-stop"]'));
     await win.setViewportSize(phone);
-    const a = await boxOf(cards.nth(0));
-    const b = await boxOf(cards.nth(1));
-    expect(Math.abs(a.x - b.x), '[スマホ幅] 録ったものが 1 列に戻らない').toBeLessThan(2);
+    // 🔴 並びが落ち着くまで待って読む(連絡先と同じ理由)
+    await expect
+      .poll(async () => {
+        const a = await boxOf(cards.nth(0));
+        const b = await boxOf(cards.nth(1));
+        return Math.abs(a.x - b.x) < 2;
+      }, { message: '[スマホ幅] 録ったものが 1 列に戻らない', timeout: 10_000 })
+      .toBe(true);
     await expectNoHorizontalScroll(win, '[スマホ幅] 録ったもの');
     await win.close();
   }
@@ -967,10 +981,14 @@ test('🔴 広い別ウィンドウ: 連絡先・時間・録ったもの・予�
     }
     // スマホ幅: 操作 → 見る所の縦積み(積む順は元のまま)
     await win.setViewportSize(phone);
-    const r = await boxOf(rail);
-    const m = await boxOf(main);
-    expect(Math.abs(r.x - m.x), '[スマホ幅] 予定表が縦に積まれない').toBeLessThan(2);
-    expect(m.y, '[スマホ幅] 見る所が操作の下に来ない').toBeGreaterThan(r.y + r.height - 2);
+    // 🔴 並びが落ち着くまで待って読む(連絡先と同じ理由)
+    await expect
+      .poll(async () => {
+        const r = await boxOf(rail);
+        const m = await boxOf(main);
+        return Math.abs(r.x - m.x) < 2 && m.y > r.y + r.height - 2;
+      }, { message: '[スマホ幅] 予定表が縦に積まれない / 見る所が操作の下に来ない', timeout: 10_000 })
+      .toBe(true);
     await expectNoHorizontalScroll(win, '[スマホ幅] 予定表');
     await win.close();
   }

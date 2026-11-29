@@ -17,11 +17,15 @@ async function measure(page: Page): Promise<{ kind: string; gaps: { btn: string;
   const out: { kind: string; gaps: { btn: string; gap: number }[] }[] = [];
   for (let i = 0; i < 3; i++) {
     const b = blocks.nth(i);
-    await b.hover();
     // 触れたときに出るボタン(‹/› など)が出切るまで待つ ── 透明のまま測ると、見えていない物との隙間を測ってしまう
-    await expect
-      .poll(() => b.evaluate((el) => [...el.querySelectorAll<HTMLElement>(':scope > .pkc-render-toggle, :scope > .pkc-md-copy-btn')].every((c) => getComputedStyle(c).opacity === '1')))
-      .toBe(true);
+    // ⚠ hover は**やり直す**: 上の mermaid が後から描き上がると高さが変わり、ポインタの下からこのブロックがずれて
+    //   `:hover` が外れる(負荷の掛かったフル smoke で 1 回、5 秒待っても出切らなかった)。
+    await expect(async () => {
+      await b.hover();
+      await expect
+        .poll(() => b.evaluate((el) => [...el.querySelectorAll<HTMLElement>(':scope > .pkc-render-toggle, :scope > .pkc-md-copy-btn')].every((c) => getComputedStyle(c).opacity === '1')), { timeout: 2_000 })
+        .toBe(true);
+    }).toPass({ timeout: 15_000 });
     out.push(
       await b.evaluate((el) => {
         const badge = el.querySelector(':scope > .pkc-code-lang')!.getBoundingClientRect();

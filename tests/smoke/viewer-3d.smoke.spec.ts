@@ -102,6 +102,11 @@ const HEATMAP = ['```chart', JSON.stringify({ type: 'heatmap', matrix: Array.fro
  * ⚠ 順番が要である: 前の 2 つでは Three.js を 1 度も取りに行っていないことを、**取りに行く前**に確かめる。
  */
 test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読まず、図は遅延で読んで描き、操作と切替が例外 0 で動く', async ({ page }) => {
+  // ⚠ ⑦ を足して 30 秒を超えた ── 起動の予算(1 本 = 1 起動)を増やさないため、同じ 1 本の中で時間だけを延ばす
+  //   (`attach.smoke.spec.ts` の `test.setTimeout(120_000)` と同じ前例)。
+  // 🔴 **先頭で延ばす**: 以前は ⑦ の直前に置いていたので、そこへ着く前に既定の 30 秒を使い切ると落ちた
+  //   (平常 31〜40 秒の 1 本。負荷下で ⑦ の手前 30.4 秒で時間切れ)。
+  test.setTimeout(90_000);
   const errors = collectPageErrors(page);
   const reqs = watchRequests(page);
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -326,9 +331,6 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await expect(hHost.locator('[data-pkc-gpu-chart]')).toHaveAttribute('data-pkc-gpu-chart-backend', /^(webgpu|webgl2|2d)$/, { timeout: 30_000 });
   await expect(hHost.locator('[data-pkc-gpu-chart-info="points"]')).toHaveText('2,500 点');
 
-  // ⚠ ⑦ を足して 30 秒を超えた ── 起動の予算(1 本 = 1 起動)を増やさないため、同じ 1 本の中で時間だけを延ばす
-  //   (`attach.smoke.spec.ts` の `test.setTimeout(120_000)` と同じ前例)
-  test.setTimeout(90_000);
   // ⑦ 🔴 スクロール連動(v4.1 PR-8、#2095 中盤)── 見出し 3 節(各節に別の数の表)と "bind": "heading" のグラフ。
   //    読み進めると連動先とデータが切り替わる / 固定中は切り替わらず、追従に戻すと今の節へ揃う / 上端に固定 ⇄ 解除
   const section = (name: string, col: string, vals: number[]): string =>
@@ -365,6 +367,14 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'true');
   await expect.poll(async () => Math.round((await bViewport.boundingBox())?.height ?? 0)).toBe(140);
   expect(await bStage.evaluate((el) => el.clientHeight), '実描画の高さが縮んだ').toBe(220);
+  /**
+   * ⚠ 枠の `height` と描画面の `transform` は**別々の 0.18s のトランジション**(`app.css` の `.pkc-gpu-chart-viewport`)──
+   *   枠が 140 に着いても、描画面の縮みが途中のことがある(負荷の掛かったフル smoke で 151.7px を 1 回読んだ)。
+   *   描画面の見た目の高さも落ち着くまで待ってから測る。
+   */
+  await expect
+    .poll(async () => Math.abs(((await bStage.boundingBox())?.height ?? 0) - 140) < 3, { message: '縮小した見た目の高さ' })
+    .toBe(true);
   const cBox = (await bStage.boundingBox())!;
   const cWid = await bStage.evaluate((el) => el.clientWidth);
   expect(Math.abs(cBox.height - 140), '縮小した見た目の高さ').toBeLessThan(3);
