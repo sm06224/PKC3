@@ -45,6 +45,11 @@ export interface ChartPopoutLink {
   readonly tokens: ReadonlySet<string>;
   /** ボタンを押したのと同じ。 */
   open(): boolean;
+  /**
+   * 🔑 **今のデータを開いている別ウィンドウへ送り直す**(v4.2 PR-4 ── ノート内データフローのグラフは、保存で上流の表が
+   * 変わると器はそのままデータだけ差し替わる)。⚠ 連動グラフは連動の口が送るので何もしない。
+   */
+  refresh(): void;
   dispose(): void;
 }
 
@@ -223,6 +228,12 @@ class LinkImpl implements ChartPopoutLink {
       if (!chartPopoutHost().isReady(r.token)) this.info(OPENING_TEXT);
     }
     return true;
+  }
+
+  refresh(): void {
+    if (this.disposed || this.src.binding !== null) return;
+    const spec = this.src.view.currentSpec();
+    for (const t of this.tokens) chartPopoutHost().pushUpdate(t, { spec, label: '', index: -1, total: 0, animate: false });
   }
 
   clearOpening(): void {

@@ -41,6 +41,7 @@ export {
 } from './dataflow-dag';
 export { foldName } from './names';
 export {
+  DATAFLOW_CHART_LIMITS,
   DATAFLOW_RESERVED_HINT,
   DATAFLOW_VIEW_LIMITS,
   buildDataflowEvalRequest,

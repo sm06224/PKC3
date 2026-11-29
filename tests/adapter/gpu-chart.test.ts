@@ -611,6 +611,9 @@ describe('書き出しの焼き込み', () => {
     expect(r.cssWidth).toBe(720);
     expect(calls.fillRect).toBeGreaterThanOrEqual(4);
     await expect(renderGpuChartPng('{"type":"line","source":"asset:k"}')).rejects.toThrow('添付の CSV');
+    // 🔴 v4.2 PR-4: ノート内データフローの参照も、まだ焼かない(PR-6 まで原文のまま)
+    await expect(renderGpuChartPng('{"source":"view:売上"}')).rejects.toThrow('ノート内のデータ(view: / dataset:)');
+    await expect(renderGpuChartPng('{"type":"bar","source":"dataset:売上"}')).rejects.toThrow('まだ書き出すファイル');
   });
 });
 

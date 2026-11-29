@@ -33,7 +33,7 @@ import { hydrate3d, mount3dViewer, resolveSceneModel, type Hydrate3dOptions } fr
 import { hydrateMath } from './math-hydrate';
 import { markViewBig } from './view-big';
 import { hydrateChart } from './chart-raster';
-import { hydrateGpuChart, type HydrateGpuChartOptions } from './gpu-chart';
+import { hydrateGpuChart, refreshDataflowCharts, type HydrateGpuChartOptions } from './gpu-chart';
 import { hydratePlotly } from './plotly-raster';
 import { hydrateReact } from './react-sandbox';
 import { hydrateWidgets, remountStaleWidgets, WIDGET_LID_ATTR } from './widget-bridge';
@@ -2072,6 +2072,7 @@ export class DetailRenderer {
         host.setAttribute(WIDGET_LID_ATTR, lid);
         remountStaleWidgets(host);
         this.sqlEmbeds.sync(host, body);
+        refreshDataflowCharts(host);
         this.syncMissingLinks();
         this.syncPlaceEmbeds();
         installBlockGrip(this.region, host, lid, body);
@@ -2161,6 +2162,7 @@ export class DetailRenderer {
          * 枠が差し替わっていなくても引き直す。csv の表だけ編集した場合がまさにこれ)。
          */
         this.sqlEmbeds.sync(host, body);
+        refreshDataflowCharts(host);
         /**
          * 🔴 **見出しの畳み**(#396)。⚠ **描画のたびに呼ぶ** ── 塊が差し替わると
          *   押す口が消えるので(`applyBlocks` は描画 HTML どうしを比べるため、
@@ -2978,6 +2980,7 @@ export class DetailRenderer {
         // 🔴 答えに「保存したときの結果」を添える(#1254 §1)── 下見は保存済みの本文で引くので、
         //   打っている最中の SQL の答えではない(読む面は保存済みそのものなので添えない)
         this.sqlEmbeds.sync(preview, open.body, true);
+        refreshDataflowCharts(preview);
       },
       (e) => {
         // 🔴 **白紙にしない**。理由を出して原文だけは読めるようにする
@@ -3426,6 +3429,7 @@ export class DetailRenderer {
         this.pruneLends();
         // 🔴 1 画面編集の塊にも SQL の答えを出す(#1223 の残り)。⚠ 鍵は編集に入った時点の本文(2 列の下見と同じ)
         this.sqlEmbeds.sync(pane, initialBody, true);
+        refreshDataflowCharts(pane);
       },
       // 🔴 リッチ編集(設定「編集の仕方」= リッチ編集。PR-06 で flag `editor.rich` から昇格)── 開くたびに読む
       //    (設定を切り替えたら次に押したブロックから効く)
@@ -3673,6 +3677,7 @@ export class DetailRenderer {
         syncLongNote(pane, body);
         // 🔴 1 画面編集の塊にも SQL の答えを出す(#1223 の残り)。⚠ 鍵は編集に入った時点の本文(2 列の下見と同じ)
         this.sqlEmbeds.sync(pane, initialBody, true);
+        refreshDataflowCharts(pane);
       },
       (e) => {
         if (!pane.isConnected) return;
@@ -4155,6 +4160,7 @@ export class DetailRenderer {
       this.mermaidScopes.push(...hydrateFigures(desc, undefined, this.figureOpts()));
       // 🔴 添付の説明にも SQL の答えを出す(#1223 の残り。「添付の説明では出ない」を直した)
       this.sqlEmbeds.sync(desc, description);
+      refreshDataflowCharts(desc);
     }
   }
 
@@ -4465,10 +4471,16 @@ export class DetailRenderer {
     };
   }
 
-  private figureOpts(): Hydrate3dOptions {
+  private figureOpts(): Hydrate3dOptions & HydrateGpuChartOptions {
+    // 🔴 ノート内データフローのグラフ(v4.2 PR-4)── ` ```sql view= ` の下見と同じ評価器・同じ本文を引く
+    const dataflow: HydrateGpuChartOptions = {
+      getDataflowEngine: () => this.sqlEmbeds.dataflowEngine(),
+      getDataflowBody: () => this.sqlEmbeds.currentBody(),
+    };
     const assets = this.assets;
-    if (!assets) return {};
+    if (!assets) return dataflow;
     return {
+      ...dataflow,
       getAssetBlob: async (key) => {
         const blob = await assets.getBlob(key);
         if (!blob) return null;

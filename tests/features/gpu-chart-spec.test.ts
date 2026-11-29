@@ -154,7 +154,7 @@ describe('parseGpuChartSpec', () => {
   });
   it('source: asset: の指定を読む(データは CSV を待つ)', () => {
     const s = ok('{"type":"line","source":"asset:ast-1","xColumn":"t","yColumns":["a",2],"seriesColumn":"g"}');
-    expect(s.source).toEqual({ key: 'ast-1', xColumn: 't', yColumns: ['a', 2], seriesColumn: 'g' });
+    expect(s.source).toEqual({ kind: 'asset', key: 'ast-1', xColumn: 't', yColumns: ['a', 2], seriesColumn: 'g' });
     expect(s.series).toHaveLength(0);
   });
 });
@@ -212,5 +212,68 @@ describe('parseGpuChartCsv', () => {
     expect(r.spec.heatmap!.xLabels).toEqual(['c1', 'c2']);
     expect(r.spec.heatmap!.yLabels).toEqual(['r1', 'r2']);
     expect(r.spec.heatmap!.max).toBe(4);
+  });
+});
+
+describe('source: "view:…" / "dataset:…"(ノート内データフロー。v4.2 PR-4)', () => {
+  it('view: / dataset: を読み、type を省ける(最小指定)', () => {
+    const v = ok('{ "source": "view:集計" }');
+    expect(v.source).toEqual({ kind: 'dataflow', refKind: 'view', name: '集計', autoType: true });
+    expect(v.series).toHaveLength(0);
+    const d = ok('{ "source": "dataset:売上", "type": "bar", "xColumn": "地域", "yColumns": ["合計", 2], "seriesColumn": 0 }');
+    expect(d.type).toBe('bar');
+    expect(d.source).toEqual({
+      kind: 'dataflow',
+      refKind: 'dataset',
+      name: '売上',
+      autoType: false,
+      xColumn: '地域',
+      yColumns: ['合計', 2],
+      seriesColumn: 0,
+    });
+  });
+  it('明示した type(heatmap を含む)はそのまま持つ', () => {
+    const h = ok('{ "source": "view:表", "type": "heatmap" }');
+    expect(h.type).toBe('heatmap');
+    expect(h.source?.kind === 'dataflow' && h.source.autoType).toBe(false);
+  });
+  it('名前が SQL に打てなければ具体的な理由で断る', () => {
+    const bad = parseGpuChartSpec('{ "source": "view:売 上" }');
+    expect(bad.ok).toBe(false);
+    expect(!bad.ok && bad.error).toContain('source の名前「売 上」は使えません');
+    expect(!bad.ok && bad.error).toContain('文字・数字・_ だけ');
+    const empty = parseGpuChartSpec('{ "source": "dataset:" }');
+    expect(!empty.ok && empty.error).toContain('名前が空です');
+    const sys = parseGpuChartSpec('{ "source": "view:sqlite_x" }');
+    expect(!sys.ok && sys.error).toContain('sqlite_');
+  });
+  it('既存の契約は変えない: asset: と datasets は type 必須 / 知らない接頭辞は断る', () => {
+    const a = parseGpuChartSpec('{ "source": "asset:k1" }');
+    expect(!a.ok && a.error).toContain('type は line / scatter / bar / heatmap');
+    const n = parseGpuChartSpec('{ "datasets": [{ "data": [1] }] }');
+    expect(!n.ok && n.error).toContain('type は');
+    const x = parseGpuChartSpec('{ "type": "line", "source": "table:x" }');
+    expect(!x.ok && x.error).toContain('"view:ビュー名"');
+    // 不正な type は省略扱いにしない
+    const t = parseGpuChartSpec('{ "source": "view:a", "type": "pie" }');
+    expect(!t.ok && t.error).toContain('type は');
+  });
+  it('shouldUseGpuChart: view: / dataset: は GPU の経路へ(type 無しでも)', () => {
+    expect(shouldUseGpuChart('', '{ "source": "view:売上" }')).toBe(true);
+    expect(shouldUseGpuChart('', '{"type":"bar","source":"dataset:売上"}')).toBe(true);
+    // ⚠ 字の中に書いただけでは振り分けない
+    expect(shouldUseGpuChart('', '{"type":"bar","title":"view:売上","datasets":[{"data":[1]}]}')).toBe(false);
+  });
+  it('縦横の固定(JSON / 囲み)と共存する', () => {
+    const j = ok('{ "source": "view:a", "width": 480, "height": 200 }');
+    expect(j.height).toBe(200);
+    expect(j.width).toEqual({ value: 480, unit: 'px' });
+    const r = parseGpuChartSpec('{ "source": "dataset:a" }', { height: 120, width: { value: 60, unit: '%' } });
+    expect(r.ok && r.spec.height).toBe(120);
+    expect(r.ok && r.spec.width).toEqual({ value: 60, unit: '%' });
+  });
+  it('bind とは一緒に使えない(今までの source と同じ)', () => {
+    const r = parseGpuChartSpec('{ "source": "view:a", "bind": "heading" }');
+    expect(!r.ok && r.error).toContain('bind');
   });
 });
