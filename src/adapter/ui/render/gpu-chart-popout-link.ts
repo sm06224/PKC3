@@ -97,6 +97,12 @@ function updateOf(p: ChartReadingPoint, animate: boolean, extra: Partial<ChartUp
 class LinkImpl implements ChartPopoutLink {
   readonly tokens = new Set<string>();
   private readonly button: HTMLButtonElement;
+  /**
+   * 🔴 **縮小中の入口**(v4.2 PR-9 ②)── 縮小表示では上の行(`.pkc-gpu-chart-bar`)が隠れて
+   *   「別ウィンドウで開く」が消えていた。連動の行(縮小中も見える)に同じ口を置く。
+   *   ⚠ 見えるのは縮小中だけ(`app.css`)── 縮小していなければ上の行の本来のボタンが見える(同じ物を 2 つ並べない)。
+   */
+  private readonly compactButton: HTMLButtonElement | null;
   private readonly offReading: (() => void) | null;
   private disposed = false;
   /** token ごとに最後に送った時点(同じ場所を 2 度送らない)。 */
@@ -121,6 +127,22 @@ class LinkImpl implements ChartPopoutLink {
     const bar = view.element.querySelector('[data-pkc-field="gpu-chart-bar"]');
     (bar ?? view.element).append(b);
     this.button = b;
+    const bindBar = src.binding === null ? null : view.element.querySelector('[data-pkc-field="gpu-chart-bind"]');
+    if (bindBar !== null) {
+      const c = doc.createElement('button');
+      c.type = 'button';
+      c.className = 'pkc-gpu-chart-btn pkc-gpu-chart-popout-compact';
+      c.setAttribute('data-pkc-variant', 'ghost');
+      c.setAttribute('data-pkc-gpu-chart-op', 'popout');
+      c.setAttribute('data-pkc-field', 'gpu-chart-popout-compact');
+      c.textContent = '別ウィンドウ';
+      c.title = b.title;
+      c.addEventListener('click', this.onClick);
+      bindBar.append(c);
+      this.compactButton = c;
+    } else {
+      this.compactButton = null;
+    }
     this.offReading =
       src.binding === null
         ? null
@@ -264,6 +286,8 @@ class LinkImpl implements ChartPopoutLink {
     this.offReading?.();
     this.button.removeEventListener('click', this.onClick);
     this.button.remove();
+    this.compactButton?.removeEventListener('click', this.onClick);
+    this.compactButton?.remove();
     const live = [...this.tokens];
     this.tokens.clear();
     this.sentKey.clear();

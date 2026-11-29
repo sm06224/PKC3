@@ -33,6 +33,7 @@ import {
   titleForMessageLid,
   type MessageKind,
 } from '@features/message/message-log';
+import { IdbConnection } from './storage/idb-connection';
 
 const CAP_KEY = 'pkc3.messages.cap';
 /** 既読の時刻の key。⚠ 他のタブの既読を聞く側(`message-sync.ts`)が同じ key を見る。 */
@@ -140,11 +141,11 @@ function openSpoolDb(): Promise<IDBDatabase> {
 
 /** ⚠ 書きは commit(`oncomplete`)まで待つ(`asset-blob-store.ts` と同じ理由)。 */
 function tx<T>(
-  db: IDBDatabase,
+  conn: IdbConnection,
   mode: IDBTransactionMode,
   run: (store: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T> {
-  return new Promise((resolve, reject) => {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(SPOOL_STORE, mode);
     const req = run(t.objectStore(SPOOL_STORE));
     const fail = (e: unknown): void =>
@@ -161,34 +162,30 @@ function tx<T>(
     t.oncomplete = () => resolve(result);
     t.onerror = () => fail(t.error);
     t.onabort = () => fail(t.error ?? new Error('idb transaction aborted'));
-  });
+  }));
 }
 
 class IdbMessageSpool implements MessageSpool {
-  private db: IDBDatabase | null = null;
-
-  private async need(): Promise<IDBDatabase> {
-    if (!this.db) this.db = await openSpoolDb();
-    return this.db;
-  }
+  /** 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`。v4.2 PR-9 ①)。 */
+  private readonly conn = new IdbConnection(openSpoolDb);
 
   async list(): Promise<ReadonlyArray<{ id: IDBValidKey; item: SpoolItem }>> {
-    const db = await this.need();
+    const db = this.conn;
     const keys = await tx<IDBValidKey[]>(db, 'readonly', (s) => s.getAllKeys());
     const values = await tx<SpoolItem[]>(db, 'readonly', (s) => s.getAll());
     return keys.map((id, i) => ({ id, item: values[i] as SpoolItem }));
   }
 
   async count(): Promise<number> {
-    return tx<number>(await this.need(), 'readonly', (s) => s.count());
+    return tx<number>(this.conn, 'readonly', (s) => s.count());
   }
 
   async push(item: SpoolItem): Promise<void> {
-    await tx(await this.need(), 'readwrite', (s) => s.add(item));
+    await tx(this.conn, 'readwrite', (s) => s.add(item));
   }
 
   async remove(id: IDBValidKey): Promise<void> {
-    await tx(await this.need(), 'readwrite', (s) => s.delete(id));
+    await tx(this.conn, 'readwrite', (s) => s.delete(id));
   }
 }
 

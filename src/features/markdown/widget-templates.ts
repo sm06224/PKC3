@@ -102,18 +102,24 @@ ${BASE_CSS}
     items.forEach(function (it, i) {
       var li = document.createElement('li');
       li.className = 'row';
+      // 🔴 当たり判定を広げる(v4.2 PR-9 ⑥-3)── 箱と項目の字を <label> で包み、字を押しても切り替わる
+      var wrap = document.createElement('label');
+      wrap.className = 'check';
+      wrap.style.cssText = 'display:flex;align-items:center;gap:6px;flex:1;cursor:pointer;min-height:24px';
       var cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = !!it.done;
+      cb.style.cssText = 'min-width:16px;min-height:16px;cursor:pointer;margin:0';
       cb.addEventListener('change', function () { items[i].done = cb.checked; save(); });
       var label = document.createElement('span');
       label.textContent = it.text;
       if (it.done) label.style.textDecoration = 'line-through';
+      wrap.append(cb, label);
       var del = document.createElement('button');
       del.type = 'button';
       del.textContent = '削除';
       del.addEventListener('click', function () { items.splice(i, 1); save(); });
-      li.append(cb, label, del);
+      li.append(wrap, del);
       list.append(li);
     });
     var done = items.filter(function (it) { return it.done; }).length;

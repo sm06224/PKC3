@@ -26,6 +26,7 @@
  */
 import { DUCKDB_PACK_FILES } from '@features/query/duckdb-pack';
 import { sha256Hex } from '../storage/asset-key';
+import { IdbConnection } from '../storage/idb-connection';
 
 const DB_NAME = 'pkc3-duckdb-pack';
 const FILES = 'files';
@@ -75,13 +76,13 @@ function openDb(): Promise<IDBDatabase> {
 }
 
 /** 読みの 1 リクエスト。⚠ 読みは `onsuccess` でよい(値はそこで確定している)。 */
-function read<T>(db: IDBDatabase, store: string, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
+function read<T>(conn: IdbConnection, store: string, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, 'readonly');
     const req = run(t.objectStore(store));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error ?? new Error('idb read failed'));
-  });
+  }));
 }
 
 /**
@@ -90,8 +91,8 @@ function read<T>(db: IDBDatabase, store: string, run: (s: IDBObjectStore) => IDB
  * 🔴 **`oncomplete` まで待つ。** IDB の request success は **commit の前**に起きるので、
  * `onsuccess` で resolve すると「書けた」と言った直後に tx が abort しうる(quota で実際に起きる)。
  */
-function write(db: IDBDatabase, stores: string[], run: (t: IDBTransaction) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
+function write(conn: IdbConnection, stores: string[], run: (t: IDBTransaction) => void): Promise<void> {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(stores, 'readwrite');
     const fail = (e: unknown): void =>
       reject(e instanceof Error ? e : new Error('この端末に一式を保存できませんでした(IndexedDB)'));
@@ -103,7 +104,7 @@ function write(db: IDBDatabase, stores: string[], run: (t: IDBTransaction) => vo
     } catch (e) {
       fail(e);
     }
-  });
+  }));
 }
 
 function isFileMeta(v: unknown): v is DuckDbPackFileMeta {
@@ -125,12 +126,8 @@ function isMeta(v: unknown): v is DuckDbPackMeta {
 }
 
 export class DuckDbPackStore {
-  private db: IDBDatabase | null = null;
-
-  private async need(): Promise<IDBDatabase> {
-    if (!this.db) this.db = await openDb();
-    return this.db;
-  }
+  /** 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`。v4.2 PR-9 ①)。 */
+  private readonly conn = new IdbConnection(openDb);
 
   /**
    * 入っている一式の情報。**入っていなければ `null`**。
@@ -148,7 +145,7 @@ export class DuckDbPackStore {
    *   (`DUCKDB_PACK_FILES` の docstring)。
    */
   async readMeta(): Promise<DuckDbPackMeta | null> {
-    const v = await read(await this.need(), META, (s) => s.get(META_KEY));
+    const v = await read(this.conn, META, (s) => s.get(META_KEY));
     if (!isMeta(v)) return null;
     const have = new Set(v.files.map((f) => f.name));
     if (!DUCKDB_PACK_FILES.every((name) => have.has(name))) return null;
@@ -174,7 +171,7 @@ export class DuckDbPackStore {
    *   名前を渡された」なので、例外にしない。
    */
   async readFile(name: string): Promise<Blob | null> {
-    const db = await this.need();
+    const db = this.conn;
     const blob = await read(db, FILES, (s) => s.get(name));
     if (!(blob instanceof Blob)) return null;
     const meta = await this.readMeta();
@@ -291,7 +288,7 @@ export class DuckDbPackStore {
     };
 
     // 🔴 files と meta を **同じ tx** で書く。quota で落ちるなら丸ごと落ちる
-    const db = await this.need();
+    const db = this.conn;
     await write(db, [FILES, META], (t) => {
       const fs = t.objectStore(FILES);
       // 旧版の残骸を消してから入れる(file 構成が変わったときに混ざらないように)
@@ -309,7 +306,7 @@ export class DuckDbPackStore {
    * 「入っている」と名乗らない側へ倒す。
    */
   async remove(): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await write(db, [FILES, META], (t) => {
       t.objectStore(META).delete(META_KEY);
       t.objectStore(FILES).clear();
@@ -317,7 +314,6 @@ export class DuckDbPackStore {
   }
 
   close(): void {
-    this.db?.close();
-    this.db = null;
+    this.conn.close();
   }
 }

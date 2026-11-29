@@ -10,6 +10,7 @@
  *   書けないことで編集そのものを止めない。
  */
 import { DRAFT_COUNT_MAX, draftKey, draftKeyOf, isDraftPart, type DraftRecord } from '@features/draft/draft-recovery';
+import { IdbConnection } from './storage/idb-connection';
 
 /** 置き場の口。test は {@link MemoryDraftStore} を渡す。 */
 export interface DraftStore {
@@ -95,11 +96,11 @@ function openDb(): Promise<IDBDatabase> {
 
 /** `oncomplete` まで待つ(request の success は commit の前に起きる)。 */
 function tx(
-  db: IDBDatabase,
+  conn: IdbConnection,
   mode: IDBTransactionMode,
   run: (s: IDBObjectStore, done: (v?: unknown) => void) => void,
 ): Promise<unknown> {
-  return new Promise((resolve, reject) => {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(STORE, mode);
     let out: unknown;
     t.oncomplete = () => resolve(out);
@@ -112,18 +113,15 @@ function tx(
     } catch (e) {
       reject(e instanceof Error ? e : new Error('idb failed'));
     }
-  });
+  }));
 }
 
 export class IdbDraftStore implements DraftStore {
-  private db: Promise<IDBDatabase> | null = null;
-  private need(): Promise<IDBDatabase> {
-    this.db ??= openDb();
-    return this.db;
-  }
+  /** 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`。v4.2 PR-9 ①)。 */
+  private readonly conn = new IdbConnection(openDb);
 
   async put(rec: DraftRecord): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await tx(db, 'readwrite', (s) => {
       s.put(rec, draftKeyOf(rec));
       // 上限は同じ tx の中で見る(別タブの書込と競っても件数が増え続けない)
@@ -136,7 +134,7 @@ export class IdbDraftStore implements DraftStore {
   }
 
   async remove(cid: string, lid: string, tab?: string, append = false): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await tx(db, 'readwrite', (s) => {
       const key = draftKey(cid, lid, append);
       if (tab === undefined) {
@@ -152,20 +150,22 @@ export class IdbDraftStore implements DraftStore {
   }
 
   async clearAll(): Promise<void> {
-    const db = await this.need();
+    const db = this.conn;
     await tx(db, 'readwrite', (s) => {
       s.clear();
     });
   }
 
   async list(cid: string): Promise<DraftRecord[]> {
-    const db = await this.need();
-    const rows = (await new Promise<unknown[]>((resolve, reject) => {
-      const t = db.transaction(STORE, 'readonly');
-      const req = t.objectStore(STORE).getAll();
-      req.onsuccess = () => resolve(req.result as unknown[]);
-      req.onerror = () => reject(req.error ?? new Error('idb read failed'));
-    })) as unknown[];
+    const rows = (await this.conn.run(
+      (db) =>
+        new Promise<unknown[]>((resolve, reject) => {
+          const t = db.transaction(STORE, 'readonly');
+          const req = t.objectStore(STORE).getAll();
+          req.onsuccess = () => resolve(req.result as unknown[]);
+          req.onerror = () => reject(req.error ?? new Error('idb read failed'));
+        }),
+    )) as unknown[];
     return rows.filter(isRecord).filter((r) => r.cid === cid);
   }
 }

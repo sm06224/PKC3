@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CHART_CONTEXT_BAND,
   CHART_CONTEXT_ROOT_MARGIN,
+  chartContextLanding,
+  chartContextRootMargin,
   collectChartAnchors,
   liveChartContextWatches,
   scrollToChartContext,
+  setChartContextOffset,
   subscribeChartContext,
 } from '../../src/adapter/ui/render/chart-context-watch';
 import type { ChartContextSignal } from '../../src/features/chart/gpu-chart-bind';
@@ -298,7 +301,7 @@ describe('目印へ動かす(双方向)', () => {
     expect(scrollToChartContext(root, { mode: 'heading', level: 2 }, { index: 9 }, { scrollRoot: scroller })).toBe(false);
   });
 
-  it('🔴 固定したグラフが「読んでいる所」の帯より高くても、見出しは帯の中へ置く(現在地が 1 つ前の節に残らない)・別ウィンドウからは即時', () => {
+  it('🔴 固定したグラフがどれほど高くても、見出しはグラフの真下(高さ + 8)に着く(v4.2 PR-9 ③)・別ウィンドウからは即時', () => {
     const hs = headingBody();
     const scroller = document.createElement('div');
     const calls: ScrollToOptions[] = [];
@@ -308,12 +311,55 @@ describe('目印へ動かす(双方向)', () => {
     scroller.getBoundingClientRect = () => ({ top: 50 }) as DOMRect;
     hs[2]!.getBoundingClientRect = () => ({ top: 650 }) as DOMRect;
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
-    // 帯の下端 = 600 × 0.5 = 300 → 見出しは上から 300 − 24 = 276 に着く(グラフの高さ 340 + 8 ではなく)
+    // 直す前: 帯の下端(600 × 0.5 − 24 = 276)で切り詰め、見出しが高さ 340 のグラフの裏に隠れた
     scrollToChartContext(root, { mode: 'heading', level: 2 }, { index: 2 }, { scrollRoot: scroller, offset: 340 });
-    expect(calls[0]).toEqual({ top: 650 - 50 + 100 - (600 * CHART_CONTEXT_BAND.bottom - 24), behavior: 'smooth' });
-    // 帯に収まる高さなら、今までどおりグラフのすぐ下
+    expect(calls[0]).toEqual({ top: 650 - 50 + 100 - (340 + 8), behavior: 'smooth' });
     scrollToChartContext(root, { mode: 'heading', level: 2 }, { index: 2 }, { scrollRoot: scroller, offset: 120, instant: true });
     expect(calls[1]).toEqual({ top: 650 - 50 + 100 - 128, behavior: 'instant' });
+    // ⚠ グラフが画面より高いときだけ、画面の中で止める(見出しが画面の外へ出ない)
+    expect(chartContextLanding(900, 600)).toBe(576);
+    expect(chartContextLanding(340, 600)).toBe(348);
+    expect(chartContextLanding(0, 600)).toBe(8);
     expect(CHART_CONTEXT_ROOT_MARGIN).toBe(`-${CHART_CONTEXT_BAND.top * 100}% 0px -${(1 - CHART_CONTEXT_BAND.bottom) * 100}% 0px`);
+  });
+
+  it('🔴 帯の下端はグラフの真下の 1 段まで下がる ── 着地した見出しは帯の中(上端は 5% のまま)', () => {
+    expect(chartContextRootMargin(0, 600)).toBe(CHART_CONTEXT_ROOT_MARGIN); // 固定していなければ従来どおり
+    // 高さ 340 のグラフ: 帯 = 5%〜400px(600 − 400 = 200 を下から削る)
+    expect(chartContextRootMargin(340, 600)).toBe('-5% 0px -200px 0px');
+    const land = chartContextLanding(340, 600);
+    expect(land).toBeGreaterThanOrEqual(340);
+    expect(land).toBeLessThan(400); // 着地点は帯の中
+    // グラフの真下が 50% より上(縮小した固定グラフ)なら、従来どおりの帯のまま(見張りを作り直さない)
+    expect(chartContextRootMargin(180, 600)).toBe(CHART_CONTEXT_ROOT_MARGIN);
+    // ⚠ グラフが画面より高くても、帯は画面の中で止まる
+    expect(chartContextRootMargin(900, 600)).toBe('-5% 0px -1px 0px');
+  });
+
+  it('🔴 聞き手がグラフの高さを知らせると、見張りを作り直して帯をずらす(抜けたら元へ)', () => {
+    const hs = headingBody();
+    const scroller = document.createElement('div');
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 600 });
+    const got: string[] = [];
+    const fn = (s: ChartContextSignal): void => {
+      got.push(s.key);
+    };
+    const off = subscribeChartContext({ root, scrollRoot: scroller, lid: 'n', bind: { mode: 'heading', level: 2 } }, fn);
+    expect(ios).toHaveLength(1);
+    setChartContextOffset(fn, 340);
+    expect(ios).toHaveLength(2);
+    expect(ios[0]!.disconnected).toBe(true);
+    expect(ios[1]!.opts.rootMargin).toBe('-5% 0px -200px 0px');
+    expect([...ios[1]!.targets]).toEqual(hs); // 同じ目印を見張り直す
+    setChartContextOffset(fn, 340); // 同じ高さ ── 作り直さない
+    expect(ios).toHaveLength(2);
+    // 着地した Q3 は帯の中、Q1・Q2 はグラフの裏(上)── 現在地は Q3 に留まる
+    ios[1]!.report(hs, ['above', 'in', 'in']);
+    expect(got.at(-1)).toBe('2');
+    setChartContextOffset(fn, 0);
+    expect(ios[2]!.opts.rootMargin).toBe(CHART_CONTEXT_ROOT_MARGIN);
+    off();
+    setChartContextOffset(fn, 100); // 抜けた後は何もしない
+    expect(ios).toHaveLength(3);
   });
 });

@@ -20,6 +20,8 @@ import {
   buildDataflowEvalRequest,
   dataflowFailureText,
   DATAFLOW_VIEW_LIMITS,
+  extensionRefHint,
+  extensionRefOf,
   missingAssetText,
   type DataflowEvalLimits,
   type DataflowEvalRequest,
@@ -64,10 +66,17 @@ export const DATAFLOW_DUCKDB_MISSING =
 /**
  * DuckDB の断りを画面の字へ直す。⚠ 見つからない表は SQLite と同じ案内(このノートで使える名前)にそろえる。
  */
-function duckFailureText(raw: string, graph: NoteDataflowGraph): string {
+export function duckFailureText(raw: string, graph: NoteDataflowGraph): string {
+  // 🔴 拡張子付き(`FROM weather.parquet`)は、外した名前で引く案内を添える(v4.2 PR-9 ⑥-1)
+  const ext = extensionRefOf(raw);
   const missing = /Table with name "?([^"\s]+)"? does not exist/i.exec(raw);
-  if (missing !== null) return dataflowFailureText(`no such table: ${missing[1] ?? ''}`, graph);
-  return duckRunFailureText(raw.replace(/^Error:\s*/, ''));
+  if (missing !== null) {
+    const text = dataflowFailureText(`no such table: ${missing[1] ?? ''}`, graph);
+    // ⚠ `Table with name 売上.parquet` は上の 1 本が自分で案内を添える(二重に足さない)
+    return ext === null || text.includes(extensionRefHint(ext.base)) ? text : `${text}。${extensionRefHint(ext.base)}`;
+  }
+  const base = duckRunFailureText(raw.replace(/^Error:\s*/, ''));
+  return ext === null ? base : `${base} ${extensionRefHint(ext.base)}`;
 }
 
 /** 評価の口を差す(`main.ts` が 1 度、test が自分の物を)。⚠ 差さなければ「この版では評価できません」。 */

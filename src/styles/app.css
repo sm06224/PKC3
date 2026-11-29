@@ -5174,6 +5174,13 @@ dd[data-pkc-field='inspector-toc'] {
 .pkc-gpu-chart[data-pkc-gpu-chart-compact='true'] > .pkc-gpu-chart-note {
   display: none;
 }
+/* 🔴 縮小中の「別ウィンドウ」(v4.2 PR-9 ②)── 上の行が隠れる間だけ連動の行に出す(縮小していなければ上の行の本来のボタン) */
+.pkc-gpu-chart-popout-compact {
+  display: none;
+}
+.pkc-gpu-chart[data-pkc-gpu-chart-compact='true'] .pkc-gpu-chart-popout-compact {
+  display: inline-flex;
+}
 .pkc-gpu-chart-compact-hint {
   position: absolute;
   top: 50%;
@@ -5310,6 +5317,21 @@ dd[data-pkc-field='inspector-toc'] {
   font-size: 0.72em;
   font-weight: 600;
   letter-spacing: 0.05em;
+}
+/* 🔴 識別名(v4.2 PR-9 ⑤)── ` ```html id="tracker" ` / 添付のファイル名を `HTML · tracker` で添える(並べても見分けられる) */
+.pkc-md-rendered .pkc-widget-bar[data-pkc-widget-name]::before {
+  content: 'HTML · ' attr(data-pkc-widget-name);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 50%;
+}
+/* 🔴 編集プレビューの注記(v4.2 PR-9 ④)── 添付 HTML の追加権限が効かない旨。控えめに枠の上へ */
+.pkc-md-rendered .pkc-widget-preview-note {
+  margin: 0 0 2px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
 }
 .pkc-md-rendered .pkc-md-block:has(.pkc-widget-bar) > .pkc-code-lang {
   display: none;

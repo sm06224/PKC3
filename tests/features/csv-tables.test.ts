@@ -286,6 +286,19 @@ describe('受けられない名前の理由', () => {
     expect(csvTableNameWhy('売上(2026)')).toContain('記号は使えません');
   });
 
+  /**
+   * 🔴 v4.2 PR-9 ⑥-2: 断る範囲(U+FF01〜U+FF5E)は英数字だけでなく**記号**も含む ── 文言を範囲に合わせ、
+   *   引っかかった字を見せる(直す前は「全角の英数字は使えません」で、`売上＿2026` の `＿` が理由だと分からなかった)。
+   */
+  it('🔴 全角の記号も「全角の英数字・記号」として断り、引っかかった字を見せる', () => {
+    const why = csvTableNameWhy('売上＿2026');
+    expect(why).toContain('全角の英数字・記号は使えません');
+    expect(why).toContain('「＿」');
+    expect(csvTableNameWhy('ｓａｌｅｓ')).toContain('「ｓ」');
+    // ⚠ 対照: 半角の記号は別の理由(全角とは言わない)
+    expect(csvTableNameWhy('売上-2026')).not.toContain('全角');
+  });
+
   /** ⚠ 理由は**次の一手**まで言う(「使えません」で止めない)。 */
   it('⚠ どう直せばよいかまで言う', () => {
     expect(csvTableNameWhy('ｓａｌｅｓ')).toContain('半角');

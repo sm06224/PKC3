@@ -29,6 +29,7 @@
  * - 再生に失敗した op は日誌の `failed` 置き場へ移して残す(画像の保存で捨てない)。
  */
 import { errorText } from '@features/error-text';
+import { IdbConnection } from './idb-connection';
 
 /** 日誌の 1 件。⚠ `req` は worker に渡した要求そのもの(構造化複製できる形)。 */
 export interface JournalEntry {
@@ -280,12 +281,12 @@ function openJournalDb(name: string): Promise<IDBDatabase> {
 }
 
 function done_<T>(
-  db: IDBDatabase,
+  conn: IdbConnection,
   mode: IDBTransactionMode,
   run: (s: IDBObjectStore) => IDBRequest<T>,
   store: string = J_STORE,
 ): Promise<T> {
-  return new Promise((resolve, reject) => {
+  return conn.run((db) => new Promise((resolve, reject) => {
     const t = db.transaction(store, mode);
     let result: T;
     const req = run(t.objectStore(store));
@@ -296,31 +297,31 @@ function done_<T>(
     t.oncomplete = () => resolve(result);
     t.onerror = () => reject(t.error ?? new Error('idb request failed'));
     t.onabort = () => reject(t.error ?? new Error('idb transaction aborted'));
-  });
+  }));
 }
 
 export function idbJournalBackend(imageDbName: string): JournalBackend {
-  let dbP: Promise<IDBDatabase> | null = null;
-  const need = (): Promise<IDBDatabase> => (dbP ??= openJournalDb(journalDbName(imageDbName)));
+  // 🔴 接続切れは開き直して 1 回やり直す(`idb-connection.ts`。v4.2 PR-9 ①)
+  const conn = new IdbConnection(() => openJournalDb(journalDbName(imageDbName)));
   return {
     async put(entry): Promise<void> {
-      await done_(await need(), 'readwrite', (s) => s.put(entry));
+      await done_(conn, 'readwrite', (s) => s.put(entry));
     },
     async readAll(): Promise<JournalEntry[]> {
       // 器が無い環境(IndexedDB 自体が無い)── 控えも無い。⚠ 画像の器が読めない回は画像側が先に断る
       if (typeof indexedDB === 'undefined') return [];
-      const rows = await done_<unknown[]>(await need(), 'readonly', (s) => s.getAll());
+      const rows = await done_<unknown[]>(conn, 'readonly', (s) => s.getAll());
       return rows.filter(
         (r): r is JournalEntry =>
           typeof r === 'object' && r !== null && typeof (r as { seq?: unknown }).seq === 'number',
       );
     },
     async keepFailed(entries): Promise<void> {
-      const db = await need();
+      const db = conn;
       for (const e of entries) await done_(db, 'readwrite', (st) => st.put(e), F_STORE);
     },
     async deleteUpTo(upTo): Promise<void> {
-      await done_(await need(), 'readwrite', (s) => s.delete(IDBKeyRange.upperBound(upTo)));
+      await done_(conn, 'readwrite', (s) => s.delete(IDBKeyRange.upperBound(upTo)));
     },
   };
 }

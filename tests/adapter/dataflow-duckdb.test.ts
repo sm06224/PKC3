@@ -137,6 +137,32 @@ describe('🔴 窓口の振り分け(evaluateNoteDataflowTarget)', () => {
     expect(err(r)).toMatch(/売上/);
   });
 
+  it('🔴 `FROM 売上.parquet`(拡張子付き)は、拡張子を外して引く案内を添える(v4.2 PR-9 ⑥-1)', async () => {
+    for (const msg of [
+      'Catalog Error: Table with name parquet does not exist!',
+      'IO Error: No files found that match the pattern "売上.parquet"',
+      'Catalog Error: Table with name 売上.parquet does not exist!',
+    ]) {
+      const r = await evaluateNoteDataflowTarget(lines('[売上.parquet](asset:k1)', ...VIEW('売上')), 'v', {
+        runDuck: () => Promise.reject(new Error(msg)),
+        readAsset: () => Promise.resolve(new Uint8Array([1])),
+      });
+      expect(err(r), msg).toContain('添付ファイルは拡張子を除いた名前で参照してください');
+    }
+    // 名前が分かるときは例に出す
+    const named = await evaluateNoteDataflowTarget(lines('[売上.parquet](asset:k1)', ...VIEW('売上')), 'v', {
+      runDuck: () => Promise.reject(new Error('IO Error: No files found that match the pattern "売上.parquet"')),
+      readAsset: () => Promise.resolve(new Uint8Array([1])),
+    });
+    expect(err(named)).toContain('FROM 売上)');
+    // ⚠ 対照: 拡張子の無い「表が無い」には添えない
+    const plain = await evaluateNoteDataflowTarget(lines('[売上.parquet](asset:k1)', ...VIEW('売上')), 'v', {
+      runDuck: () => Promise.reject(new Error('Catalog Error: Table with name 在庫 does not exist!')),
+      readAsset: () => Promise.resolve(new Uint8Array([1])),
+    });
+    expect(err(plain)).not.toContain('拡張子');
+  });
+
   it('🔴 DuckDB の答えは印つきでキャッシュされ、2 回目は走らない', async () => {
     const duck = spy();
     const engine = new DataflowEngine({ runDuck: duck.run, readAsset: () => Promise.resolve(new Uint8Array([7])) });
