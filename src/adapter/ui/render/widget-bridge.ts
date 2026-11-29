@@ -13,6 +13,8 @@
  * 5. **「ノートへ保存」「状態を初期化」**(PR-08)── user が親のボタンを押したときだけ、本文の
  *    ` ```json widget-state="…" ` を書く / 消す(書くのは reducer → `REQUEST_BODY_REWRITE` の 1 本)。
  *    🔴 箱から本文を書く口は無い(自動・黙っての書込を作らない)。
+ * 7. **Widget Bridge v2**(v4.2 PR-5)── 登録した箱にだけ、その箱を置いたノート 1 件の名前付きの表・ビューの一覧と、
+ *    評価済みの結果セット(`DataflowEngine` の 1 本 ── 本文の下見・グラフと同じキャッシュ)を返す。SQL は受け付けない。
  * 6. **ファイルの保存・読み込みの要求を確認バーへ回す**(#2097)── `id=` の無い直書きの ` ```html ` を含む全部の箱が対象。
  *    判断と画面は `widget-io-bar.ts`(純関数は `features/markdown/widget-io.ts`)。ここは受け口から渡すだけ。
  *
@@ -93,6 +95,25 @@ import { typingQuietIn } from './typing-gate';
 import { registerLiveScope, type MermaidScope } from './mermaid-hydrate';
 import { handleWidgetIoMessage } from './widget-io-bar';
 import type { WidgetNoteAsset } from '@adapter/platform/widget-note-assets';
+import {
+  allowWidgetDataflowRequest,
+  clipWidgetViewResult,
+  emptyWidgetDataflowList,
+  listWidgetDataflow,
+  notDatasetText,
+  parseWidgetDataflowRequest,
+  WIDGET_DATAFLOW_ERRORS,
+  WIDGET_DATAFLOW_REQ_MSG_TYPE,
+  WIDGET_DATAFLOW_RES_MSG_TYPE,
+  widgetViewError,
+  type WidgetDataflowList,
+  type WidgetDataflowRequest,
+  type WidgetViewResult,
+} from '@features/markdown/widget-dataflow';
+import { WIDGET_CONTEXT_MAX_ROWS } from '@features/markdown/widget-context';
+import { DATAFLOW_VIEW_LIMITS, type DataflowEvalLimits } from '@features/dataflow/eval-request';
+import { buildNoteDataflow } from '@features/dataflow/dataflow-dag';
+import { DataflowCancelled, type DataflowEngine } from './dataflow-engine';
 
 /**
  * 本文の器に付ける「このノートの lid」。🔑 ウィジェットの保存先はここから引く(箱の名乗りは使わない)。
@@ -484,6 +505,126 @@ function postContext(target: MessageEventSource | null, reqId: number, context: 
   }
 }
 
+/**
+ * 🔴 **Widget Bridge v2 の評価の上限**(v4.2 PR-5)── 行は箱へ渡す上限(`WIDGET_CONTEXT_MAX_ROWS`)+ 1 行を引いて
+ * 続きの有無を知る(評価器が `truncated` を立てる)。歩数・時間は本文の下見と同じ。
+ */
+export const WIDGET_DATAFLOW_LIMITS: DataflowEvalLimits = {
+  maxRows: WIDGET_CONTEXT_MAX_ROWS,
+  maxSteps: DATAFLOW_VIEW_LIMITS.maxSteps,
+  maxMs: DATAFLOW_VIEW_LIMITS.maxMs,
+};
+
+/**
+ * 🔴 **評価器の貸し手**(面ごと)。読む面(`DetailRenderer`)が自分の器と、` ```sql view= ` の下見・グラフが使う
+ * 評価器を引く口を登録する ── 箱は**自分の居る面の評価器**を借りる(2 つ目のキャッシュ・別の SQLite の経路を作らない)。
+ */
+const dataflowRoots = new Map<Element, () => DataflowEngine>();
+
+/** 面の評価器を登録する。@returns 解除 */
+export function registerWidgetDataflowRoot(root: Element, engine: () => DataflowEngine): () => void {
+  dataflowRoots.set(root, engine);
+  return () => {
+    if (dataflowRoots.get(root) === engine) dataflowRoots.delete(root);
+  };
+}
+
+function dataflowEngineFor(frame: Element): DataflowEngine | null {
+  for (const [root, engine] of dataflowRoots) {
+    if (root.isConnected && root.contains(frame)) return engine();
+  }
+  return null;
+}
+
+/** 箱ごとの問い合わせの時刻の控え(流量の門)。 */
+const dataflowStamps = new WeakMap<HTMLIFrameElement, number[]>();
+
+/** いま答えてよい箱か(登録・器の lid の一致・本文)。答えてよければ `{ lid, body }`。 */
+function dataflowScopeOf(frame: HTMLIFrameElement): { readonly reg: FrameReg; readonly body: string } | null {
+  const reg = registry.get(frame);
+  if (reg === undefined || !frame.isConnected || widgetLidOf(frame) !== reg.lid) return null;
+  const body = noteHost?.bodyOf(reg.lid) ?? null;
+  return body === null ? null : { reg, body };
+}
+
+/**
+ * 🔴 **一覧 / 読み取りの答えを組む**(test からも呼ぶ)。⚠ 投げない ── 断りは `{ ok: false, error }` / 空の一覧。
+ * 🔑 本文は**登録した lid** から引く。評価のあいだに箱が外れた・別のノートへ移ったら、結果は渡さない。
+ */
+export async function widgetDataflowAnswer(
+  frame: HTMLIFrameElement,
+  req: WidgetDataflowRequest,
+): Promise<WidgetDataflowList | WidgetViewResult> {
+  const scope = dataflowScopeOf(frame);
+  if (req.op === 'list') {
+    if (scope === null) return emptyWidgetDataflowList();
+    const engine = dataflowEngineFor(frame);
+    // 🔑 SQLite は起動しない(DAG だけ)。面の評価器が在れば、その直近の DAG を使い回す
+    return listWidgetDataflow(engine?.graph(scope.body) ?? buildNoteDataflow(scope.body));
+  }
+  if (scope === null) return widgetViewError(WIDGET_DATAFLOW_ERRORS.notHere);
+  const engine = dataflowEngineFor(frame);
+  if (engine === null) return widgetViewError(WIDGET_DATAFLOW_ERRORS.noEngine);
+  const graph = engine.graph(scope.body);
+  if (req.expect === 'dataset' && !graph.datasets.has(req.name) && graph.views.has(req.name)) {
+    return widgetViewError(notDatasetText(req.name));
+  }
+  const lid = scope.reg.lid;
+  const alive = (): boolean => frame.isConnected && registry.get(frame) === scope.reg && widgetLidOf(frame) === lid;
+  try {
+    const r = await engine.evaluate(scope.body, req.name, { limits: WIDGET_DATAFLOW_LIMITS, alive });
+    if (!alive()) return widgetViewError(WIDGET_DATAFLOW_ERRORS.notHere);
+    if (!r.ok) return widgetViewError(r.error);
+    if (req.expect === 'dataset' && r.targetKind !== 'dataset') return widgetViewError(notDatasetText(r.target));
+    return clipWidgetViewResult(r.target, r.targetKind, r.answer);
+  } catch (e) {
+    if (e instanceof DataflowCancelled) return widgetViewError(WIDGET_DATAFLOW_ERRORS.notHere);
+    return widgetViewError(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function postDataflow(target: MessageEventSource | null, reqId: number, result: WidgetDataflowList | WidgetViewResult): void {
+  if (target === null) return;
+  const w = target as Window;
+  if (typeof w.postMessage !== 'function') return;
+  try {
+    w.postMessage({ type: WIDGET_DATAFLOW_RES_MSG_TYPE, reqId, result }, '*');
+  } catch {
+    // 外れかけの箱でも落ちない
+  }
+}
+
+/**
+ * 🔴 **Widget Bridge v2 の受け口**。送り主は 2 段で照合する(`resolveSandboxSender` → 登録した箱)。
+ * ⚠ 流量の門は中身を検める前に数える。外れた送り主には中身を 1 字も渡さない(空の一覧 / 断り)。
+ */
+function onDataflowRequest(doc: Document, source: MessageEventSource | null, d: Record<string, unknown>): void {
+  const reqId = d.reqId;
+  if (typeof reqId !== 'number' || !Number.isInteger(reqId)) return;
+  const frame = typeof d.id === 'string' ? resolveSandboxSender(doc, source, d.id) : null;
+  const isList = d.op === 'list';
+  if (frame === null) {
+    postDataflow(source, reqId, isList ? emptyWidgetDataflowList() : widgetViewError(WIDGET_DATAFLOW_ERRORS.notHere));
+    return;
+  }
+  let stamps = dataflowStamps.get(frame);
+  if (stamps === undefined) {
+    stamps = [];
+    dataflowStamps.set(frame, stamps);
+  }
+  if (!allowWidgetDataflowRequest(stamps, Date.now())) {
+    postDataflow(source, reqId, widgetViewError(WIDGET_DATAFLOW_ERRORS.rateLimited));
+    return;
+  }
+  const req = parseWidgetDataflowRequest(d);
+  if (req === null) return;
+  if ('error' in req) {
+    postDataflow(source, reqId, widgetViewError(req.error));
+    return;
+  }
+  void widgetDataflowAnswer(frame, req).then((result) => postDataflow(frame.contentWindow, reqId, result));
+}
+
 function isStorageOp(d: Record<string, unknown>): WidgetStorageOp | null {
   if (d.op === 'set' && typeof d.key === 'string' && typeof d.value === 'string')
     return { op: 'set', key: d.key, value: d.value };
@@ -548,6 +689,11 @@ export function installWidgetBridge(targetWindow: Window = window): () => void {
         return;
       }
       answerContext(frame, reqId);
+      return;
+    }
+
+    if (d.type === WIDGET_DATAFLOW_REQ_MSG_TYPE) {
+      onDataflowRequest(doc, event.source, d);
       return;
     }
 

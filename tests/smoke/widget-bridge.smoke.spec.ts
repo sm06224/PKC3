@@ -209,6 +209,9 @@ test('id= の在る html のウィジェットは状態を保ち、配色に追�
   // ── PR-08 ── 6〜9 は同じ起動の続き(起動を増やさない)
   await prOEight(page);
 
+  // ── v4.2 PR-5 ── 10b は同じ起動の続き(起動を増やさない)
+  await viewExplorer(page);
+
   // ── #2090 ── 11〜13 は同じ起動の続き(起動を増やさない)
   await assetWidget(page);
 
@@ -252,7 +255,7 @@ async function insertTool(page: Page, label: string): Promise<void> {
   await ta.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
   await clickBarMoreItem(page, '[data-pkc-action="insert-widget-template"]');
   const rows = page.locator('[data-pkc-field="pick-widget-template"]');
-  await expect(rows, 'HTML ツールの一覧が 6 行出ていない').toHaveCount(6);
+  await expect(rows, 'HTML ツールの一覧が 7 行出ていない').toHaveCount(7);
   // 🔴 v4.2 PR-1 ── 行は「短い名前 + 控えめな補足(別の span)」。括弧で説明を連結しない
   const tpl = WIDGET_TEMPLATES.find((t) => t.label === label);
   expect(tpl, `「${label}」が WIDGET_TEMPLATES に無い`).toBeDefined();
@@ -369,6 +372,57 @@ async function prOEight(page: Page): Promise<void> {
   await expect(ff!.locator('#out mark')).toHaveText('米');
   await ff!.locator('#pick').selectOption('1');
   await expect(ff!.locator('#count')).toHaveText('0 / 2 行');
+}
+
+/**
+ * 🔴 **10b. Widget Bridge v2(v4.2 PR-5)** ── 名前付きの表 + ` ```sql view= ` + 「ビュー集計」のツールを置いたノートで、
+ * ツールが `listViews()` で一覧を並べ、`readView()` で親の隔離した SQLite が評価した結果(行数・合計)を表示する。
+ */
+const VIEW_NOTE = [
+  '```csv name=売上',
+  '地域,金額',
+  '東,100',
+  '西,250',
+  '東,50',
+  '```',
+  '',
+  '%% dataset: 目標 %%',
+  '| 地域 | 目標 |',
+  '|---|---|',
+  '| 東 | 120 |',
+  '| 西 | 300 |',
+  '',
+  '```sql view=地域別',
+  'SELECT s.地域, sum(s.金額) AS 合計, t.目標 FROM 売上 s JOIN 目標 t ON s.地域 = t.地域 GROUP BY s.地域 ORDER BY s.地域',
+  '```',
+  '',
+].join('\n');
+
+async function viewExplorer(page: Page): Promise<void> {
+  await createEntry(page, 'text');
+  await page.locator('[data-pkc-field="editor-title"]').fill('ビュー集計のノート');
+  const ta = page.locator('[data-pkc-field="editor-body"]');
+  await ta.fill(VIEW_NOTE);
+  await insertTool(page, 'ビュー集計');
+  expect(await ta.inputValue(), '本文に ```html id="view-explorer" が入っていない').toContain('```html id="view-explorer"');
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  await writesLanded(page);
+  const host = page.locator('[data-pkc-field="detail-body"] [data-pkc-widget-id="view-explorer"]');
+  await host.scrollIntoViewIfNeeded();
+  const vf = host.locator('iframe.pkc-widget-frame');
+  await expect(vf).toHaveCount(1, { timeout: 10_000 });
+  const f = await (await vf.elementHandle())!.contentFrame();
+  // 一覧(データセット 2 つ + ビュー)── 既定は最後のビュー
+  await expect(f!.locator('#pick option')).toHaveText(['表 売上', '表 目標', 'ビュー 地域別'], { timeout: 10_000 });
+  await expect(f!.locator('#meta')).toHaveAttribute('data-view-rows', '2', { timeout: 15_000 });
+  await expect(f!.locator('#meta')).toContainText('ビュー「地域別」:2 行');
+  await expect(f!.locator('td[data-col="合計"]')).toHaveAttribute('data-sum', '400');
+  await expect(f!.locator('td[data-col="目標"]')).toHaveAttribute('data-sum', '420');
+  await expect(f!.locator('#out')).toContainText('東');
+  // データセットへ切り替える(readView は表も読める)
+  await f!.locator('#pick').selectOption('売上');
+  await expect(f!.locator('#meta')).toHaveAttribute('data-view-rows', '3', { timeout: 10_000 });
+  await expect(f!.locator('td[data-col="金額"]')).toHaveAttribute('data-sum', '400');
 }
 
 /** 添付する HTML(`id=` で状態を持つカウンター。⚠ 直書きの COUNTER と別の id 名で、保存の鍵を混ぜない)。 */

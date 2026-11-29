@@ -61,6 +61,8 @@ import { parseFrontmatter, extractVars } from '../../src/features/markdown/front
  *      ⚠ **2026-11-27(v4.1 Phase 1 / PR-2、#2090)にもう一度動いた**:問い合わせの口が、親の居ない所
  *        (`window.parent === window` ── 単体の HTML としてブラウザで直に開いた)では待たずに空を返すようになった
  *        (3 秒止めない)。⚠ 門は 1 つも開けていない(sandbox / CSP は同じ)。
+ *      ⚠ **2026-11-29(v4.2 PR-5)にもう一度動いた**:箱の prelude に `listViews` / `readView` / `readDataset`
+ *        (名前だけを親へ送り、同じノートの名前付きの表・ビューの評価済みの結果を受け取る口)が入った。⚠ 門は 1 つも開けていない。
  *   4. **行頭アラインの属性値を `end` → `opposite` にした**(2026-08-08、user 指摘)。
  *      裁定で `|>` の意味が「グローバルの寄せを反対にする」になった以上、logical end を
  *      表す `end` と同じ値にしておけない ── 説明的な形 `:::paragraph{align=end}` と

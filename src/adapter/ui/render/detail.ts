@@ -36,7 +36,7 @@ import { hydrateChart } from './chart-raster';
 import { hydrateGpuChart, refreshDataflowCharts, type HydrateGpuChartOptions } from './gpu-chart';
 import { hydratePlotly } from './plotly-raster';
 import { hydrateReact } from './react-sandbox';
-import { hydrateWidgets, remountStaleWidgets, WIDGET_LID_ATTR } from './widget-bridge';
+import { hydrateWidgets, registerWidgetDataflowRoot, remountStaleWidgets, WIDGET_LID_ATTR } from './widget-bridge';
 import { SqlEmbedHydrator } from './sql-embed-hydrate';
 import { fenceAssetUnreadableText, hydrateFenceHosts } from './fence-asset-hydrate';
 import { applyHeadingFold, revealBlock } from './heading-fold';
@@ -822,7 +822,15 @@ export class DetailRenderer {
      * ⚠ 主の面はアプリと同寿命なので外さない。留めた枠は外れるとき `dispose()` が外す。
      */
     region.ownerDocument.addEventListener('selectionchange', this.onSelectionChange);
+    /**
+     * 🔴 **Widget Bridge v2 の評価器**(v4.2 PR-5)── この面のウィジェットの `readView()` は、` ```sql view= ` の下見・
+     * グラフと同じ評価器(同じキャッシュ・同じ worker の経路)を借りる。⚠ 呼ぶたびに引く(`release()` で入れ替わる)。
+     */
+    this.offWidgetDataflow = registerWidgetDataflowRoot(region, () => this.sqlEmbeds.dataflowEngine());
   }
+
+  /** Widget Bridge v2 の評価器の登録の解除(`dispose()`)。 */
+  private readonly offWidgetDataflow: () => void;
 
   /**
    * `selectionchange` の受け手。⚠ 名前のある field にしてあるのは `dispose()` が外すため
@@ -861,6 +869,7 @@ export class DetailRenderer {
    */
   dispose(): void {
     this.region.ownerDocument.removeEventListener('selectionchange', this.onSelectionChange);
+    this.offWidgetDataflow();
     this.disposeLends();
     this.dropSkeleton();
   }

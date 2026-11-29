@@ -90,3 +90,84 @@ describe('作業タイマー', () => {
     expect($('clock').textContent).toBe('05:00');
   });
 });
+
+describe('ビュー集計(v4.2 PR-5)', () => {
+  type View = { ok: true; name: string; kind: 'view' | 'dataset'; columns: string[]; rows: (string | number | null)[][]; columnTypes: (string | null)[]; truncated: boolean };
+  const VIEW: View = {
+    ok: true,
+    name: '地域別',
+    kind: 'view',
+    columns: ['地域', '実績', '目標'],
+    rows: [['西日本', 335, 360], ['東日本', 420, 400]],
+    columnTypes: ['TEXT', 'REAL', 'INTEGER'],
+    truncated: false,
+  };
+  function mountView(items: unknown[], answers: Record<string, unknown>): string[] {
+    const asked: string[] = [];
+    const t = WIDGET_TEMPLATES.find((x) => x.baseId === 'view-explorer')!;
+    document.body.innerHTML = t.html.replace(/<script>[\s\S]*?<\/script>/g, '');
+    (window as unknown as { pkcWidget?: unknown }).pkcWidget = {
+      listViews: () => Promise.resolve({ items, diagnosticsCount: 0 }),
+      readView: (n: string) => {
+        asked.push(n);
+        return Promise.resolve(answers[n] ?? { ok: false, error: '見つかりません' });
+      },
+    };
+    for (const m of t.html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(m[1]!)();
+    return asked;
+  }
+
+  it('🔴 一覧をプルダウンに並べ、既定は最後のビュー。行数・数値の列の合計 / 平均・先頭の行を出す', async () => {
+    const asked = mountView(
+      [{ name: '売上', kind: 'dataset' }, { name: '地域別', kind: 'view', deps: ['売上'] }],
+      { 地域別: VIEW },
+    );
+    await flush();
+    await flush();
+    const pick = $('pick') as HTMLSelectElement;
+    expect([...pick.options].map((o) => o.textContent)).toEqual(['表 売上', 'ビュー 地域別']);
+    expect(asked).toEqual(['地域別']);
+    expect($('meta').getAttribute('data-view-rows')).toBe('2');
+    expect($('meta').textContent).toContain('ビュー「地域別」:2 行');
+    const sums = [...$('out').querySelectorAll('td[data-sum]')].map((td) => [td.getAttribute('data-col'), td.getAttribute('data-sum')]);
+    expect(sums).toEqual([['実績', '755'], ['目標', '760']]);
+    expect($('out').textContent).toContain('平均 377.5');
+    expect($('out').textContent).toContain('東日本');
+  });
+
+  it('🔴 選び直すと読み直し、選んだ名前を保存する。断りはそのまま理由を出す', async () => {
+    const asked = mountView(
+      [{ name: '売上', kind: 'dataset' }, { name: '地域別', kind: 'view' }],
+      { 地域別: VIEW, 売上: { ok: false, error: 'データセット「売上」の添付が見つかりません' } },
+    );
+    await flush();
+    const pick = $('pick') as HTMLSelectElement;
+    pick.value = '売上';
+    pick.dispatchEvent(new Event('change'));
+    await flush();
+    expect(asked).toEqual(['地域別', '売上']);
+    expect(window.localStorage.getItem('view')).toBe('売上');
+    expect($('out').textContent).toBe('データセット「売上」の添付が見つかりません');
+    // 「更新」で一覧から読み直す(保存した名前を選ぶ)
+    $('reload').click();
+    await flush();
+    await flush();
+    expect(asked.at(-1)).toBe('売上');
+  });
+
+  it('名前付きの表やビューが無いノートでは書き方を案内する(読みに行かない)', async () => {
+    const asked = mountView([], {});
+    await flush();
+    expect(asked).toEqual([]);
+    expect($('out').textContent).toContain('このノートには名前付きの表やビューがありません');
+  });
+
+  it('pkcWidget の無い所(古い親)でも落ちずに案内する', async () => {
+    const t = WIDGET_TEMPLATES.find((x) => x.baseId === 'view-explorer')!;
+    document.body.innerHTML = t.html.replace(/<script>[\s\S]*?<\/script>/g, '');
+    (window as unknown as { pkcWidget?: unknown }).pkcWidget = undefined;
+    for (const m of t.html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Function(m[1]!)();
+    await flush();
+    expect($('out').textContent).toContain('このノートには名前付きの表やビューがありません');
+  });
+});

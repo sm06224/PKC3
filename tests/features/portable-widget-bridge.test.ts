@@ -36,6 +36,15 @@ import {
   WIDGET_THEME_MSG_TYPE,
 } from '../../src/features/markdown/widget-bridge';
 import { HTML_SANDBOX_RESIZE_MSG_TYPE } from '../../src/features/markdown/html-sandbox';
+import {
+  answerFromBakedViews,
+  parseWidgetDataflowRequest,
+  WIDGET_DATAFLOW_ERRORS,
+  WIDGET_DATAFLOW_RATE_LIMIT,
+  WIDGET_DATAFLOW_REQ_MSG_TYPE,
+  WIDGET_DATAFLOW_RES_MSG_TYPE,
+  type WidgetViewResult,
+} from '../../src/features/markdown/widget-dataflow';
 import { humanBytes } from '../../src/features/human-bytes';
 
 interface Bridge {
@@ -575,5 +584,81 @@ describe('🔴 読み込み(確認バーを押したときだけ)', () => {
     await flush();
     expect(a.w.posted.at(-1)!.msg.reqId).toBe(1);
     expect(a.w.posted.at(-1)!.msg.ok).toBe(true);
+  });
+});
+
+describe('🔴 Widget Bridge v2 の受け口(v4.2 PR-5 ── PR-6 の ctx.views の枠)', () => {
+  const VIEWS: Record<string, WidgetViewResult> = {
+    地域別: { ok: true, name: '地域別', kind: 'view', columns: ['地域', '合計'], rows: [['東', 150]], columnTypes: ['TEXT', 'REAL'], truncated: false },
+    売上: { ok: true, name: '売上', kind: 'dataset', columns: ['地域'], rows: [['東']], columnTypes: ['TEXT'], truncated: false },
+    循環: { ok: false, error: 'ビュー「循環」は循環しています' },
+  };
+  const dreq = (id: string, reqId: number, extra: Record<string, unknown>): Record<string, unknown> => ({
+    type: WIDGET_DATAFLOW_REQ_MSG_TYPE,
+    id,
+    reqId,
+    ...extra,
+  });
+  const res = (w: FakeWin, reqId: number): unknown =>
+    w.posted.find((p) => p.msg.type === WIDGET_DATAFLOW_RES_MSG_TYPE && p.msg.reqId === reqId)?.msg.result;
+  afterEach(() => {
+    delete (NOTES as Record<string, unknown>).C;
+  });
+
+  it('🔴 ctx.views が無ければ待たずに(同期で)空の一覧と「含まれていません」を返す', () => {
+    bridge = install();
+    const { w } = frame(boxA, 'fa');
+    post(dreq('fa', 1, { op: 'list' }), w);
+    post(dreq('fa', 2, { op: 'read', name: '地域別' }), w);
+    expect(res(w, 1)).toEqual({ items: [], diagnosticsCount: 0 });
+    expect(res(w, 2)).toEqual({ ok: false, error: WIDGET_DATAFLOW_ERRORS.notExported });
+  });
+
+  it('🔴 ctx.views が在れば、その箱のノートの控えだけを返す(answerFromBakedViews と同じ答え)', () => {
+    (NOTES as Record<string, unknown>).C = { ctx: { frontmatter: {}, tables: [], views: VIEWS }, assets: [] };
+    const boxC = document.createElement('div');
+    boxC.setAttribute('data-pkc-ei', 'C');
+    document.body.append(boxC);
+    bridge = install();
+    const { w } = frame(boxC, 'fc');
+    const { w: wa } = frame(boxA, 'fa');
+    const cases: Record<string, unknown>[] = [
+      { op: 'list' },
+      { op: 'read', name: '地域別' },
+      { op: 'read', name: ' 売上 ', expect: 'dataset' },
+      { op: 'read', name: '地域別', expect: 'dataset' },
+      { op: 'read', name: '循環' },
+      { op: 'read', name: '無い' },
+      { op: 'read', name: 'hasOwnProperty' },
+      { op: 'read', name: '' },
+      { op: 'read', name: 7 },
+      { op: 'sql', sql: 'SELECT 1' },
+    ];
+    cases.forEach((c, i) => post(dreq('fc', i + 1, c), w));
+    cases.forEach((c, i) => {
+      const parsed = parseWidgetDataflowRequest(dreq('fc', i + 1, c));
+      const want = parsed === null ? undefined : 'error' in parsed ? { ok: false, error: parsed.error } : answerFromBakedViews(VIEWS, parsed);
+      expect(res(w, i + 1), JSON.stringify(c)).toEqual(want);
+    });
+    expect(res(w, 2)).toEqual(VIEWS['地域別']);
+    // 他のノート(A)の箱には C の控えは来ない
+    post(dreq('fa', 50, { op: 'read', name: '地域別' }), wa);
+    expect(res(wa, 50)).toEqual({ ok: false, error: WIDGET_DATAFLOW_ERRORS.notExported });
+  });
+
+  it('🔴 なりすまし(別の窓が箱の id を名乗る)には答えない・流量の上限を超えたら断る', () => {
+    (NOTES as Record<string, unknown>).C = { ctx: { frontmatter: {}, tables: [], views: VIEWS }, assets: [] };
+    const boxC = document.createElement('div');
+    boxC.setAttribute('data-pkc-ei', 'C');
+    document.body.append(boxC);
+    bridge = install();
+    const { w } = frame(boxC, 'fc');
+    const spoof = fakeWin();
+    post(dreq('fc', 1, { op: 'read', name: '地域別' }), spoof);
+    expect(spoof.posted).toHaveLength(0);
+    expect(w.posted).toHaveLength(0);
+    for (let i = 0; i < WIDGET_DATAFLOW_RATE_LIMIT; i++) post(dreq('fc', 10 + i, { op: 'list' }), w);
+    post(dreq('fc', 99, { op: 'read', name: '地域別' }), w);
+    expect(res(w, 99)).toEqual({ ok: false, error: WIDGET_DATAFLOW_ERRORS.rateLimited });
   });
 });

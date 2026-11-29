@@ -174,8 +174,8 @@ describe('④ テンプレートから作る', () => {
     expect(dlg!.querySelector('[data-pkc-field="pick-template-note-note"]')?.textContent).toContain(
       'まだ自分のテンプレートがありません',
     );
-    expect(dlg!.querySelectorAll('[data-pkc-field="pick-template-note"]')).toHaveLength(SAMPLE_TEMPLATES.length); // 記録 3 本 + v4.0 実践サンプル 5 種(全 8 件)
-    expect(SAMPLE_TEMPLATES).toHaveLength(8);
+    expect(dlg!.querySelectorAll('[data-pkc-field="pick-template-note"]')).toHaveLength(SAMPLE_TEMPLATES.length); // 記録 3 本 + 文書のサンプル 6 種(全 9 件。v4.2 PR-5 で表とグラフのスターターを足した)
+    expect(SAMPLE_TEMPLATES).toHaveLength(9);
     expect(dlg!.querySelectorAll('[data-pkc-field="pick-template-note-sep"]'), '自分のテンプレートが無いのに区切りが出ている').toHaveLength(0);
     expect(sent.some((a) => a.type === 'CREATE_ENTRY')).toBe(false);
   });

@@ -33,6 +33,11 @@ import {
   WIDGET_IO_REASONS,
   WIDGET_IO_TIMEOUT_MS,
 } from './widget-io';
+import {
+  WIDGET_DATAFLOW_ERRORS,
+  WIDGET_DATAFLOW_REQ_MSG_TYPE,
+  WIDGET_DATAFLOW_RES_MSG_TYPE,
+} from './widget-dataflow';
 
 /** id に許す字(先頭は英数字、全体で 1〜64 字)。 */
 export const WIDGET_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -257,15 +262,64 @@ const WIDGET_IO_PRELUDE_SOURCE =
   '}catch(e){}}';
 
 /**
+ * 箱の中の Widget Bridge v2 に渡す定数(v4.2 PR-5)。⚠ 綴りと断り文の正本は `widget-dataflow.ts`。
+ * ⚠ 関数で組む(`widget-dataflow.ts` → `widget-context.ts` → … → ここ、の循環 import でも未定義を読まない)。
+ */
+function widgetDataflowPreludeArgs(): Record<string, string | number> {
+  return {
+    req: WIDGET_DATAFLOW_REQ_MSG_TYPE,
+    res: WIDGET_DATAFLOW_RES_MSG_TYPE,
+    to: WIDGET_CONTEXT_TIMEOUT_MS,
+    tmo: WIDGET_DATAFLOW_ERRORS.timeout,
+    alone: WIDGET_DATAFLOW_ERRORS.standalone,
+    bad: WIDGET_DATAFLOW_ERRORS.badName,
+  };
+}
+
+/**
+ * 🔴 **箱の中の Widget Bridge v2**(v4.2 PR-5。`THEME_PRELUDE_SOURCE` の中に入る ── `api` / `iframeId` / `DF` を使う)。
+ *
+ * - `pkcWidget.listViews()` → `{ items: [{ name, kind, deps? }], diagnosticsCount }`
+ * - `pkcWidget.readView(name)` → ビュー**とデータセット**のどちらも引ける。`{ ok: true, name, kind, columns, rows, columnTypes, truncated }`
+ * - `pkcWidget.readDataset(name)` → データセット**だけ**(ビューの名前なら断る)
+ * - 断りは例外を投げずに `{ ok: false, error }`(ツールが理由を正直に出せる)。答えが来なければ待ち時間の後に断る。
+ * ⚠ 箱が送れるのは**名前 1 つ**だけ(SQL を送る口は無い)。親の居ない所では待たずに断る。
+ */
+const WIDGET_DATAFLOW_PRELUDE_SOURCE =
+  'var dfp={};var dq=0;' +
+  'function dfEmpty(){return {items:[],diagnosticsCount:0};}' +
+  'function dfErr(m){return {ok:false,error:String(m)};}' +
+  "function dfList(d){if(!d||typeof d!=='object'||!Array.isArray(d.items))return dfEmpty();var it=[];" +
+  "for(var i=0;i<d.items.length;i++){var x=d.items[i];if(!x||typeof x.name!=='string'||(x.kind!=='dataset'&&x.kind!=='view'))continue;" +
+  "var o={name:x.name,kind:x.kind};if(Array.isArray(x.deps))o.deps=x.deps.filter(function(n){return typeof n==='string';});it.push(o);}" +
+  "return {items:it,diagnosticsCount:typeof d.diagnosticsCount==='number'?d.diagnosticsCount:0};}" +
+  "function dfView(d){if(!d||typeof d!=='object')return dfErr(DF.tmo);" +
+  "if(d.ok!==true)return dfErr(typeof d.error==='string'?d.error:DF.tmo);" +
+  "if(!Array.isArray(d.columns)||!Array.isArray(d.rows))return dfErr(DF.tmo);" +
+  "return {ok:true,name:String(d.name),kind:d.kind==='view'?'view':'dataset',columns:d.columns,rows:d.rows," +
+  'columnTypes:Array.isArray(d.columnTypes)?d.columnTypes:[],truncated:d.truncated===true};}' +
+  'function dfAsk(msg,fail,fin){if(window.parent===window)return Promise.resolve(fail(DF.alone));' +
+  'return new Promise(function(res){dq+=1;var n=dq;' +
+  'var t=setTimeout(function(){delete dfp[n];res(fail(DF.tmo));},DF.to);' +
+  'dfp[n]=function(r){clearTimeout(t);delete dfp[n];res(fin(r));};' +
+  'msg.type=DF.req;msg.id=iframeId;msg.reqId=n;' +
+  "try{window.parent.postMessage(msg,'*');}catch(e){clearTimeout(t);delete dfp[n];res(fail(String(e&&e.message||e)));}});}" +
+  "api.listViews=function(){return dfAsk({op:'list'},function(){return dfEmpty();},dfList);};" +
+  "function dfRead(name,ex){if(typeof name!=='string'||name.trim()==='')return Promise.resolve(dfErr(DF.bad));" +
+  "var m={op:'read',name:name};if(ex)m.expect=ex;return dfAsk(m,dfErr,dfView);}" +
+  'api.readView=function(name){return dfRead(name,null);};' +
+  "api.readDataset=function(name){return dfRead(name,'dataset');};";
+
+/**
  * 箱の中で走る台本(ES5。外側のテンプレートリテラルと衝突する記法を使わない)。
  * - `pkc-widget-theme` を受けたら `--pkc-*`・`data-pkc-tone`・`color-scheme` を当て、`onTheme` の購読者へ知らせる
  * - 起動時に親へ `pkc-widget-ready` を 1 回送る(初回のテーマを受け取る)
  * - `window.pkcWidget`(`id` / `getTheme` / `onTheme` / `storage` / `readNoteContext` / `readTables` / `readFrontmatter` /
- *   `requestDownload` / `requestFile`)を置く
+ *   `requestDownload` / `requestFile` / `listViews` / `readView` / `readDataset`)を置く
  * ⚠ 受けるのは**親から来た**合図だけ(`e.source === parent`)。
  */
 const THEME_PRELUDE_SOURCE =
-  '(function(iframeId,wid,names,THEME,READY,CREQ,CRES,CTO,IO){' +
+  '(function(iframeId,wid,names,THEME,READY,CREQ,CRES,CTO,IO,DF){' +
   "'use strict';" +
   'var subs=[];var cur={tone:null,tokens:{}};' +
   'function copy(o){var r={};for(var k in o){if(Object.prototype.hasOwnProperty.call(o,k))r[k]=o[k];}return r;}' +
@@ -290,6 +344,7 @@ const THEME_PRELUDE_SOURCE =
   'api.readTables=function(){return ask().then(function(c){return c.tables;});};' +
   'api.readFrontmatter=function(){return ask().then(function(c){return c.frontmatter;});};' +
   WIDGET_IO_PRELUDE_SOURCE +
+  WIDGET_DATAFLOW_PRELUDE_SOURCE +
   // 🔑 id の在る箱だけ:前の script(保存の prelude)が差し替えた localStorage と同じ物を指す
   'if(wid!==null){try{api.storage=window.localStorage;}catch(e){api.storage=null;}}' +
   "try{Object.defineProperty(window,'pkcWidget',{value:Object.freeze(api),writable:false,enumerable:true,configurable:true});}" +
@@ -306,6 +361,8 @@ const THEME_PRELUDE_SOURCE =
   "if(d&&d.type===CRES&&typeof d.reqId==='number'){var f=pend[d.reqId];if(f)f(d.context);return;}" +
   // 🔑 ファイルの入出力の答え(#2097)── 頼んだ種類の答えだけを受ける(番号が合っても種類が違えば捨てる)
   "if(d&&(d.type===IO.dlRes||d.type===IO.fRes)&&typeof d.reqId==='number'){var g=iop[d.reqId];if(g&&g.t===d.type)g.f(d);return;}" +
+  // 🔑 Widget Bridge v2 の答え(v4.2 PR-5)
+  "if(d&&d.type===DF.res&&typeof d.reqId==='number'){var h=dfp[d.reqId];if(h)h(d.result);return;}" +
   'if(!d||d.type!==THEME)return;apply(d);});' +
   // ⚠ 文書の解析より前に送る ── 早く受け取れば、最初の描画から親の配色で出る(白く光らない)
   'try{window.parent.postMessage({type:READY,id:iframeId},\'*\');}catch(e){}' +
@@ -323,7 +380,7 @@ export function widgetThemePreludeScript(iframeId: string, widgetId: string | nu
     `(${inlineJson(iframeId)},${inlineJson(widgetId)},${inlineJson(WIDGET_THEME_TOKENS.map(([n]) => n))},` +
     `${inlineJson(WIDGET_THEME_MSG_TYPE)},${inlineJson(WIDGET_READY_MSG_TYPE)},` +
     `${inlineJson(WIDGET_CONTEXT_REQ_MSG_TYPE)},${inlineJson(WIDGET_CONTEXT_RES_MSG_TYPE)},${String(WIDGET_CONTEXT_TIMEOUT_MS)},` +
-    `${inlineJson(WIDGET_IO_PRELUDE_ARGS)});` +
+    `${inlineJson(WIDGET_IO_PRELUDE_ARGS)},${inlineJson(widgetDataflowPreludeArgs())});` +
     '</script>'
   );
 }
