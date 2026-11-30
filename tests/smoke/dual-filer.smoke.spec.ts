@@ -698,6 +698,8 @@ test('🔴 Space は印を付けて 1 行下へ(ページは動かない)', asyn
   await page.evaluate(() => {
     const g = globalThis as unknown as Record<string, unknown>;
     g.__printSeen = [];
+    g.__afterSeen = false;
+    window.addEventListener('afterprint', () => (g.__afterSeen = true));
     window.addEventListener('beforeprint', () => {
       (g.__printSeen as string[]).push(
         `${document.querySelector('[data-pkc-field="detail-title"]')?.textContent ?? ''}|${
@@ -717,6 +719,16 @@ test('🔴 Space は印を付けて 1 行下へ(ページは動かない)', asyn
     await page.evaluate(() => (globalThis as unknown as Record<string, string[]>).__printSeen![0]),
     '刷った瞬間が「押した行(あ)を本文で」になっていない',
   ).toBe('あ|true');
+  /**
+   * 🔴 **戻すのは印刷の画面が閉じてから**(#2131。`afterprint` 起点)。フル chromium の `window.print()` は
+   *   `afterprint` を撃たずに返る ── スマホのブラウザ(開いた直後に返る)と同じ形なので、その間は戻さないことを見て、
+   *   閉じた合図を合成してから戻りを見る。headless_shell は返る前に `afterprint` を撃つので、その場で戻る。
+   */
+  if (!(await page.evaluate(() => (globalThis as unknown as Record<string, boolean>).__afterSeen))) {
+    await page.waitForTimeout(300);
+    await expect(titleEl, '🔴 印刷の画面が閉じる前(afterprint の前)に、選んでいたノートへ戻した').toHaveText('あ');
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  }
   await expect(titleEl, '刷った後に、選んでいたノート(う)へ戻っていない').toHaveText('う');
   await expect(dualPane, '刷った後に、2 ペインの面へ戻っていない').toBeVisible();
 

@@ -317,6 +317,49 @@ test('🔴 情報ペインの「PDF」を押すと印刷が始まる', async ({ 
   expect(atPrint.csvText, '🔴 章の中の添付から読む囲みが、表として紙に出ていない').toContain('りんご');
   expect(atPrint.reactFrames, '🔴 画面の外の React が、刷る瞬間に箱になっていない(紙に描かれない)').toBe(1);
 
+  /**
+   * 🔴 **印刷の画面を作る間に、紙の幅で版面を描き直さない / 履歴に触らない**(#2131「一瞬だけ開いて閉じる」の真因)。
+   *
+   * 印刷の画面を作る間、ブラウザは `matchMedia` を**紙の幅**(A4 縦から余白を引くと約 640px)で測り直す。直す前は
+   * その `change` でスマホの版面へ描き直し、端末の「戻る」の `history.pushState` が走った ── Chromium は呼び元の
+   * ページが移動すると印刷の画面を閉じる(画面付き Chromium + Xvfb で実測: 押して約 0.3〜0.5 秒で `afterprint`)。
+   * ⚠ 画面の無い Chromium は印刷の画面を開かないので、`beforeprint` + 窓を紙の幅へ縮めて、**本物の `matchMedia` の
+   *   `change`** を起こして見る。⚠ 新しい起動は足さない(同じ道中)。
+   */
+  // 上の刷りを閉じる(フル chromium は `afterprint` を撃たない ── headless_shell は撃ち済み。2 度撃っても害は無い)
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  const shellLayout = () =>
+    page.evaluate(() => document.querySelector('[data-pkc-region="shell"]')?.getAttribute('data-pkc-layout') ?? 'pc');
+  const before = await shellLayout();
+  expect(before, '前提: 刷る前からスマホの版面(この検査は空振り)').not.toBe('phone');
+  await page.evaluate(() => {
+    const g = globalThis as unknown as Record<string, number>;
+    g.__navs = 0;
+    for (const k of ['pushState', 'replaceState'] as const) {
+      const orig = history[k].bind(history);
+      history[k] = ((...a: Parameters<History['pushState']>) => {
+        g.__navs = (g.__navs ?? 0) + 1;
+        return orig(...a);
+      }) as History['pushState'];
+    }
+    window.dispatchEvent(new Event('beforeprint'));
+  });
+  const vp = page.viewportSize();
+  await page.setViewportSize({ width: 640, height: vp?.height ?? 900 });
+  await expect
+    .poll(() => page.evaluate(() => matchMedia('(max-width: 720px)').matches), '前提: 紙の幅でスマホの幅にならない(空振り)')
+    .toBe(true);
+  // `change` は次のコマで届く ── 2 コマ待ってから見る
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  expect(
+    await page.evaluate(() => (globalThis as unknown as Record<string, number>).__navs),
+    '🔴 印刷の画面を作る間に履歴を書き換えた(Chromium は印刷の画面を閉じる)',
+  ).toBe(0);
+  expect(await shellLayout(), '🔴 印刷の画面を作る間に、紙の幅でスマホの版面へ描き直した').toBe(before);
+  if (vp) await page.setViewportSize(vp);
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await expect.poll(shellLayout, '刷り終えて元の幅なのに、版面が戻らない').toBe(before);
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 

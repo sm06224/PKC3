@@ -145,6 +145,18 @@ export class PhoneLayout {
    */
   private narrow: MediaLike | null = null;
   private onNarrowChange: (() => void) | null = null;
+  /**
+   * 🔴 **刷っている間は、幅の見張りに応えない**(#2131「PDF で書き出すと印刷画面が一瞬で閉じる」の真因)。
+   *
+   * ⚠ 印刷の画面を作る間、ブラウザは `matchMedia` を**紙の幅**で測り直す(A4 縦から余白を引くと約 640px で、
+   *   スマホの幅 720px を下回る)。直す前はその `change` で版面を描き直し、`tellPage` → 端末の「戻る」の
+   *   `history.pushState` まで走っていた ── Chromium は**呼び元のページが移動すると印刷の画面を閉じる**ので、
+   *   印刷の画面が 0.3 秒ほどで消えていた(画面付きの Chromium で実測)。
+   * 🔑 `beforeprint` から `afterprint` の間は描き直さず、刷り終えたら 1 度だけ描き直す(紙の見え方は `@media print` が持つ)。
+   */
+  private printing = false;
+  private missedWhilePrinting = false;
+  private offPrint: (() => void) | null = null;
   private narrowSubs: Array<(tooNarrow: boolean) => void> = [];
   /**
    * 🔴 **最後に伝えた値**。⚠ 初期は **`false`(広い)**にする ── 広い窓で
@@ -185,8 +197,9 @@ export class PhoneLayout {
     const media =
       make(`(max-width: ${PHONE_MAX_PX}px), (max-height: ${PHONE_MAX_HEIGHT_PX}px)`) ?? null;
     this.media = media;
+    this.watchPrint(root);
     if (media?.addEventListener) {
-      const fn = (): void => this.paint();
+      const fn = (): void => this.paintUnlessPrinting();
       this.onChange = fn;
       media.addEventListener('change', fn);
     }
@@ -202,7 +215,7 @@ export class PhoneLayout {
       ) ?? null;
     this.tablet = tablet;
     if (tablet?.addEventListener) {
-      const fn = (): void => this.paint();
+      const fn = (): void => this.paintUnlessPrinting();
       this.onTabletChange = fn;
       tablet.addEventListener('change', fn);
     }
@@ -215,7 +228,10 @@ export class PhoneLayout {
     this.narrow = narrow;
     this.lastTold = false;
     if (narrow?.addEventListener) {
-      const fn = (): void => this.tellTooNarrow();
+      const fn = (): void => {
+        if (this.printing) this.missedWhilePrinting = true;
+        else this.tellTooNarrow();
+      };
       this.onNarrowChange = fn;
       narrow.addEventListener('change', fn);
     }
@@ -234,7 +250,53 @@ export class PhoneLayout {
     return () => this.dispose();
   }
 
+  /** 幅が変わった(`change`)── 刷っている間は描き直さず、刷り終えた時に回す。 */
+  private paintUnlessPrinting(): void {
+    if (this.printing) {
+      this.missedWhilePrinting = true;
+      return;
+    }
+    this.paint();
+  }
+
+  /** `beforeprint` / `afterprint` を張る(器の窓に)。 */
+  private watchPrint(root: HTMLElement): void {
+    const win = root.ownerDocument.defaultView;
+    if (win === null) return;
+    const before = (): void => {
+      this.printing = true;
+    };
+    const after = (): void => {
+      this.printing = false;
+      if (!this.missedWhilePrinting) return;
+      this.missedWhilePrinting = false;
+      this.paint();
+      this.tellTooNarrow();
+    };
+    /**
+     * ⚠ `afterprint` を撃たない環境(画面の無い Chromium・合成の `beforeprint` だけ等)で止まったままにしない ──
+     *   ページを押した / 打った(= 印刷の画面はもう無い)ら刷り終えたとみなす(`printUntilClosed` と同じ逃げ道)。
+     */
+    const back = (): void => {
+      if (this.printing) after();
+    };
+    win.addEventListener('beforeprint', before);
+    win.addEventListener('afterprint', after);
+    win.addEventListener('pointerdown', back, true);
+    win.addEventListener('keydown', back, true);
+    this.offPrint = () => {
+      win.removeEventListener('beforeprint', before);
+      win.removeEventListener('afterprint', after);
+      win.removeEventListener('pointerdown', back, true);
+      win.removeEventListener('keydown', back, true);
+    };
+  }
+
   private dispose(): void {
+    this.offPrint?.();
+    this.offPrint = null;
+    this.printing = false;
+    this.missedWhilePrinting = false;
     if (this.media?.removeEventListener && this.onChange)
       this.media.removeEventListener('change', this.onChange);
     this.media = null;

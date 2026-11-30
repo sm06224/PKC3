@@ -35,8 +35,12 @@ export interface PrintNoteDeps {
   dispatch(action: Dispatchable): void;
   /** state が動くたびに呼ぶ。解除の関数を返す(`Dispatcher.onState` と同じ形)。 */
   onState(cb: (s: AppState) => void): () => void;
-  /** ブラウザの印刷を開く(既定は `window.print`)。 */
-  print(): void;
+  /**
+   * ブラウザの印刷を開く。🔴 **印刷の画面が閉じるまで待つ Promise を返してよい**(#2131)──
+   * 返したら、動かした画面を戻すのは**それが解けてから**(`printUntilClosed`)。`void` を返す形は
+   * 「返った時点で閉じている」とみなす(test の差し替え)。
+   */
+  print(): void | Promise<void>;
   /**
    * 刷る直前の用意(画面の外の図を描き切る)。#1087 ── 図は見えたときにしか描かないので、
    * 待たずに刷ると下の図が原文のまま紙に出る。⚠ 失敗しても刷る(`PREPARE_TIMEOUT_MS` で打ち切る)。
@@ -93,6 +97,60 @@ export async function printNote(deps: PrintNoteDeps, lid: string): Promise<Print
   } finally {
     printing = false;
   }
+}
+
+/** `afterprint` が来ない環境でも、動かした画面を戻す上限(ms)。⚠ 短くしない ── 印刷の画面を開いたまま戻すことになる。 */
+export const PRINT_CLOSE_CAP_MS = 60_000;
+
+/** `printUntilClosed` が触る窓の口(test から差せる)。 */
+export type PrintWindow = Pick<Window, 'print' | 'addEventListener' | 'removeEventListener' | 'setTimeout' | 'clearTimeout'>;
+
+/**
+ * 🔴 **印刷の画面を開き、閉じたら解ける Promise を返す**(#2131)。
+ *
+ * - `window.print()` が閉じるまで返らない環境(PC の Chromium / Firefox)では、返る前に `afterprint` が来る ── その場で解ける。
+ * - 開いた直後に返る環境(スマホ)では、`afterprint` を待つ。
+ * - ⚠ 解けるのは `afterprint` の聞き手の途中でありうる(他の聞き手より先に折りたたみ・選択を戻す)。印刷の画面は
+ *   もう閉じているので順は問わない(どちらも「開けた物だけ戻す」)。
+ * - ⚠ `afterprint` を撃たない環境(画面の無い Chromium など)で永久に待たない ── ページに戻った印
+ *   (`pointerdown` / `keydown`)か、上限 `capMs` で解ける。
+ */
+export function printUntilClosed(win: PrintWindow, capMs: number = PRINT_CLOSE_CAP_MS): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    let returned = false;
+    let afterSeen = false;
+    const offs: Array<() => void> = [];
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      for (const off of offs) off();
+      resolve();
+    };
+    const on = (type: string, fn: () => void): void => {
+      win.addEventListener(type, fn, true);
+      offs.push(() => win.removeEventListener(type, fn, true));
+    };
+    on('afterprint', () => {
+      afterSeen = true;
+      if (returned) finish();
+    });
+    try {
+      win.print();
+    } catch {
+      finish();
+      return;
+    }
+    returned = true;
+    if (afterSeen) {
+      finish();
+      return;
+    }
+    on('pointerdown', finish);
+    on('keydown', finish);
+    const timer = win.setTimeout(finish, capMs);
+    offs.push(() => win.clearTimeout(timer));
+  });
 }
 
 /** 印刷の画面を開く直前に出す案内(画面の字。印刷の画面の側の字は「PDF として保存」)。 */
@@ -226,10 +284,14 @@ async function printNoteOnce(deps: PrintNoteDeps, lid: string): Promise<PrintNot
   // 🔴 章の埋め込みが読み込み中なら待ってから刷る(#1087)。図の用意の後に見る ── 本文が届いた直後は
   //    埋め込みの器がまだ DOM に無いことがあり、用意の 3 コマで器が出てから見る。待ったら図を描き直す
   if (await waitForEmbeds(deps)) await prepareForPrint(deps);
-  deps.print();
-  // 🔴 **`print()` が返ったのは、印刷の画面が閉じた後**(ブラウザの `window.print()` は閉じるまで返らない。
-  //    閉じた後の `afterprint` と同じ時点)。ここで戻す。
-  restore();
+  // 🔴 **戻すのは印刷の画面が閉じてから**(#2131)。PC の Chromium の `window.print()` は閉じるまで返らないが、
+  //    スマホの Safari / Chrome などは開いた直後に返る ── そこで選択や面を戻すと、印刷の画面の下で DOM が
+  //    書き換わる。`print` が返す Promise(`afterprint` 起点)を待ってから戻す。⚠ 失敗しても必ず戻す
+  try {
+    await deps.print();
+  } finally {
+    restore();
+  }
   return 'printed';
 
   /**

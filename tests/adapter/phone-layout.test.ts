@@ -1646,3 +1646,63 @@ describe('CSS(構文で読む)', () => {
     expect(body, '戻していない').toMatch(decl('visibility', 'visible'));
   });
 });
+
+/**
+ * 🔴 **刷っている間は、紙の幅で版面を描き直さない**(#2131「PDF で書き出すと印刷画面が一瞬で閉じる」の真因)。
+ *
+ * 印刷の画面を作る間、ブラウザは `matchMedia` を紙の幅(A4 縦で約 640px)で測り直す。直す前はその `change` で
+ * スマホの版面へ描き直し、端末の「戻る」の `history.pushState` まで走っていた ── Chromium は呼び元のページが
+ * 移動すると印刷の画面を閉じる(画面付き Chromium で実測: 約 0.3 秒で閉じた)。
+ */
+describe('🔴 刷っている間の幅の変化(#2131)', () => {
+  it('beforeprint〜afterprint の間は版面もページの知らせも動かない / 対照群: 刷っていなければ動く', () => {
+    const s = setup(false);
+    s.open('n1');
+    const told: Array<string | null> = [];
+    const off = appPhone.onPageChange((p) => told.push(p));
+    try {
+      // 対照群: 刷っていないときにスマホ幅へ縮むと、版面が変わり「ページ」を伝える(= 履歴に触る道に乗る)
+      s.media.set(true);
+      expect(s.layout(), '前提: 縮めてもスマホの版面にならない(この検査は空振り)').toBe('phone');
+      expect(told, '前提: ページの知らせが来ない(この検査は空振り)').toEqual(['note']);
+      s.media.set(false);
+      told.length = 0;
+
+      window.dispatchEvent(new Event('beforeprint'));
+      s.media.set(true); // 紙の幅で測り直した
+      expect(s.layout(), '🔴 刷っている間に紙の幅でスマホの版面へ描き直した').toBeNull();
+      expect(told, '🔴 刷っている間にページの知らせ(= 履歴の pushState)が走った').toEqual([]);
+      s.media.set(false); // 紙の幅から画面の幅へ戻る
+      window.dispatchEvent(new Event('afterprint'));
+      expect(told, '刷り終えて元の幅なのに、ページの知らせが走った').toEqual([]);
+      expect(s.layout()).toBeNull();
+    } finally {
+      off();
+    }
+  });
+
+  it('刷っている間に本当に幅が変わっていたら、刷り終えたときに 1 度だけ描き直す', () => {
+    const s = setup(false);
+    s.open('n1');
+    window.dispatchEvent(new Event('beforeprint'));
+    s.media.set(true);
+    expect(s.layout()).toBeNull();
+    window.dispatchEvent(new Event('afterprint'));
+    expect(s.layout(), '刷り終えても狭い幅の版面へ描き直していない').toBe('phone');
+  });
+
+  it('刷り終えたら、また幅の変化に応える / afterprint が来なくてもページを押せば応える', () => {
+    const s = setup(false);
+    s.open('n1');
+    window.dispatchEvent(new Event('beforeprint'));
+    window.dispatchEvent(new Event('afterprint'));
+    s.media.set(true);
+    expect(s.layout(), '🔴 刷り終えた後も幅の変化を無視している').toBe('phone');
+    s.media.set(false);
+
+    window.dispatchEvent(new Event('beforeprint')); // afterprint を撃たない環境
+    window.dispatchEvent(new Event('pointerdown'));
+    s.media.set(true);
+    expect(s.layout(), '🔴 afterprint が来ないと、ページを押しても版面が切り替わらないまま').toBe('phone');
+  });
+});

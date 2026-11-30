@@ -35,6 +35,34 @@ async function makeSmart(page: Page, title: string): Promise<void> {
   await createEntry(page, 'smart');
   await expect(page.locator(WHY), '作った直後に、そのスマートフォルダの中に入っていない').toBeVisible();
   await expect(page.locator('[data-pkc-field="editor-title"]'), '作った直後に編集へ入っている').toHaveCount(0);
+  /**
+   * 🔴 **作れたと言い、断りの字を出さない**(#2129)。直す前は作った直後に、左の行へ注意の色で「ここには作れません」
+   * が出て、知らせは何も無かった ── 「ルートで作ろうとして失敗した」としか読めなかった。
+   */
+  await expect(page.locator('[data-pkc-region="status"]'), '🔴 作れたことを知らせていない').toContainText('スマートフォルダを作りました');
+  const target = page.locator('[data-pkc-field="filer-create-target"]');
+  await expect(target, '中に居ることの説明が出ていない').toContainText('条件で集まるフォルダ');
+  await expect(target, '🔴 作った直後に断りの字を出した').not.toContainText('作れません');
+  // ⚠ 行は描き直されうる ── 切り離された要素の色(空文字)を読まないよう、毎回 document から引き直す
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const el = document.querySelector('[data-pkc-field="filer-create-target"]');
+          if (el === null || !el.isConnected) return 'missing';
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--warn)';
+          el.append(probe);
+          const warn = getComputedStyle(probe).color;
+          probe.remove();
+          const own = getComputedStyle(el).color;
+          if (own === '' || warn === '') return 'unread';
+          return own === warn ? 'warn' : 'calm';
+        }),
+      '🔴 中に居るだけの説明を注意の色で出した',
+    )
+    .toBe('calm');
+  await expect(page.locator('[data-pkc-field="smart-cond"]'), '作った直後に条件の欄が出ていない').toBeVisible();
   await clickReal(page, '[data-pkc-action="start-edit"]');
   await page.locator('[data-pkc-field="editor-title"]').fill(title);
   await clickReal(page, '[data-pkc-action="commit-edit"]');
@@ -78,13 +106,13 @@ test('🔴 条件を足すと、タグの付いたノートが場所を越えて
   /**
    * 🔴 **スマートフォルダの中で「+ ノート」を押すと、作らずに断る**(台帳 #1852 束 C2 / 依頼 338)。
    * 直す前は黙ってルートに作り、中央は編集に入るのに、この一覧には出なかった ──
-   * 観測点は①断りの知らせ ②中央が編集に入っていない ③一覧の案内が「ここには作れません」。
+   * 観測点は①断りの知らせ ②中央が編集に入っていない ③一覧の案内が「条件で集まるフォルダ」(断りの字ではない説明。#2129)。
    * ⚠ 新しく起動せず、この道中(中へ入った直後)に足す。
    */
   await expect(
     page.locator('[data-pkc-field="filer-create-target"]'),
-    '中に居るのに「ここには作れません」の案内が出ていない',
-  ).toContainText('ここには作れません');
+    '中に居るのに、条件で集まるフォルダだという説明が出ていない',
+  ).toContainText('条件で集まるフォルダ');
   await clickReal(page, '[data-pkc-field="create-run"]');
   await expect(
     page.locator('[data-pkc-region="status"]'),

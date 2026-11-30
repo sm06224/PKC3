@@ -98,8 +98,13 @@ const GRID_ROW_PX = 26;
 export const BULK_TAG_MODE_ATTR = 'data-pkc-tag-mode';
 /** 見えない字だけで持つ案内(行の `title` にも同じ字を置く)の印。 */
 export const HINT_ONLY_ATTR = 'data-pkc-hint-only';
-/** スマートフォルダで作れない理由(全文。行には短く出し、これは `title`)。 */
-export const SMART_CREATE_REFUSAL = 'ここは条件で集まる場所なので、ここには作れません。ルートかふつうのフォルダを開いてください';
+/** スマートフォルダの中に居るときの説明(全文。行には短く出し、これは `title`)。 */
+export const SMART_CREATE_REFUSAL = 'スマートフォルダは条件で集まる場所なので、中には新しく作りません。ルートかふつうのフォルダを開いてから作ってください';
+/**
+ * 🔴 **スマートフォルダの中に居るときの、行の短い字**(#2129)。⚠ 断りの字(「ここには作れません」)にしない ──
+ * 作った直後はこの中に入るので、作れたのに「作れなかった」と読まれていた。落ち着いた説明にし、注意の色も付けない。
+ */
+export const SMART_INSIDE_NOTE = '条件で集まるフォルダ(新しく作るのはルートかふつうのフォルダ)';
 
 export class FilerRenderer {
   private readonly region: HTMLElement;
@@ -757,7 +762,7 @@ export class FilerRenderer {
      * 🔑 図案だけの小さなボタン(上へ / 下へ / ゴミ箱へ / 移す / 解除)は名前を見えない字と `title` に持つ。
      * 🔑 タグの欄は「タグ ▾」で行の中身を入れ替えて出す(欄 + 付ける + 外す + 戻る)── 行を 2 段にしない。
      * 🔑 案内の文(「選ぶと並べ替えられます」「新しく作るものは『…』に入ります」)は**見えない字 + `title`** へ。
-     *   ⚠ スマートフォルダの「ここには作れません」だけは隠さず、この行に短く出す(user 指示 2026-11-22)。
+     *   ⚠ スマートフォルダの中に居ることだけは隠さず、この行に短く出す(user 指示 2026-11-22)。字は断りではなく説明(#2129)。
      */
     const row = document.createElement('div');
     row.setAttribute('data-pkc-field', 'filer-action-row');
@@ -910,8 +915,11 @@ export class FilerRenderer {
       const where = document.createElement('span');
       where.setAttribute('data-pkc-field', 'filer-create-target');
       if (scope.archetype === SMART_ARCHETYPE) {
-        // 🔴 スマートフォルダは条件で集まる場所 ── 作るとルートにできる。**隠さず**この行に短く出す(user 指示 2026-11-22)
-        where.textContent = 'ここには作れません';
+        // 🔴 スマートフォルダは条件で集まる場所 ── **隠さず**この行に短く出す(user 指示 2026-11-22)。
+        //    ⚠ 字は断り(「ここには作れません」)にせず、注意の色も付けない(#2129 ── 作った直後に入るこの場所で、
+        //    作れたのに失敗したと読まれていた)。断るのは中で実際に作ろうとしたときだけ(`createAndEdit` の OP_FAILED)
+        where.setAttribute('data-pkc-smart-inside', '');
+        where.textContent = SMART_INSIDE_NOTE;
         where.title = SMART_CREATE_REFUSAL;
       } else {
         // 🔑 ふつうのフォルダはパンくず(+ `title`)で足りる ── 見えない字で残す(読み上げ・検索の口は変えない)
