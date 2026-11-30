@@ -1430,6 +1430,54 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
   await expect(live.locator('table'), '触っていない行まで変わった').toContainText('1');
   await expect(live.locator('tr')).toHaveCount(rowsBefore);
 
+  /**
+   * ── #2119(同じ道中 ── 新しく起動しない)。1 画面の行の欄は**押した 1 行**しか持たないので、
+   *   本文の全部への書き換えは面の持ち主へ頼む(`LIVE_BODY_TRANSFORM_EVENT`)── その配線は実ブラウザでしか通らない。
+   */
+  const status = page.locator('[data-pkc-region="status"]');
+  const wholeBody = async (): Promise<string> => {
+    await page.keyboard.press('Escape');
+    await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+    await page.locator('body').click({ position: { x: 1, y: 1 } });
+    await page.keyboard.press('Control+a');
+    const v = await live.locator('[data-pkc-field="row-source"]').inputValue();
+    await page.keyboard.press('Escape');
+    await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+    return v;
+  };
+  // ① A-3 表の外(見出しの行の欄)で「表をグラフにする」── 本文は変わらず案内が出て、開いている行は閉じない
+  await live.locator('h1').click({ modifiers: ['ControlOrMeta'] });
+  await expect(box).toHaveValue('# 表');
+  await clickBarMoreItem(page, '[data-pkc-action="table-to-chart"]');
+  await expect(status, '表の外で押したのに案内が出ない').toContainText('カーソルを表の中に置いてから押してください');
+  await expect(box, '表の外で押したら開いていた行が閉じた').toHaveValue('# 表');
+  // ② A-3 表の行の欄(押した 1 行だけ)で押す ── 表に名前が付き、表の下にグラフが入る(打ちかけの字も本文に入る)
+  // ⚠ 行を開いたまま別の塊を修飾クリックすると範囲が広がる(S6)── 一度閉じてから 1 行だけを開く
+  await page.keyboard.press('Escape');
+  await expect(box).toHaveCount(0);
+  await live.locator('tbody tr', { hasText: '30' }).first().locator('td').first().click({ modifiers: ['ControlOrMeta'] });
+  await expect(box).toHaveValue('| 30 | 40 |');
+  await box.fill('| 31 | 40 |');
+  await clickBarMoreItem(page, '[data-pkc-action="table-to-chart"]');
+  await expect(status).toContainText('表に「表」という名前を付けて、下にグラフを入れました');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  expect(await wholeBody()).toBe(
+    '# 表\n\n<!-- dataset: 表 -->\n| a | b |\n|---|---|\n| 1 | 2 |\n| 31 | 40 |\n\n```chart\n{"source": "dataset:表"}\n```',
+  );
+  // ⚠ 名前のコメントは本文に出ない(描画が隠す)
+  await expect(live, '名前のコメントが字のまま出ている').not.toContainText('<!-- dataset');
+  // ③ A-1 見出しのブロックを開いて全部選び、帯の「表」── 見出しは残り、その下に表が入る
+  await live.locator('h1').click({ modifiers: ['ControlOrMeta'] });
+  await expect(box).toHaveValue('# 表');
+  await box.evaluate((el) => (el as HTMLTextAreaElement).select());
+  await clickReal(page, '[data-pkc-region="format-bar"] [data-pkc-format="table"]');
+  await expect(box, '見出しを選んで「表」を押すと見出しが消えた').toHaveValue('# 表\n\n| 項目 | 値 |\n|---|---|\n|  |  |\n');
+  // ⚠ caret は入れた表の最初のセル ── そこでの Tab は次のセルへ進む(#1852)ので、外を押して確定する
+  await page.locator('body').click({ position: { x: 1, y: 1 } });
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  await expect(live.locator('h1'), '見出しが消えた').toHaveText('表');
+  await expect(live.locator('table')).toHaveCount(2);
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 

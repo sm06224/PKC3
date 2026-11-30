@@ -782,6 +782,62 @@ function looksLikeTable(text: string): boolean {
  * 🔑 `singleColumn` は「**区切りが見つからなくて、選択した文字がそのまま 1 列の表になった**」。
  *   既に表に見える選択 / 空白だけの選択(雛形へ逃がす)は**変換していない**ので false。
  */
+/** ATX 見出しの行か(`# 題` / `### 題` ── 行頭の空白は 3 つまで。CommonMark と同じ)。 */
+const ATX_HEADING_LINE = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+
+/**
+ * 🔴 **見出しの行を表に巻き込まない**(#2119 A-1)。
+ *
+ * ⚠ 直す前は、見出しの行を選んで(または 1 画面の編集で見出しのブロックを開いて全選択して)「表」を押すと、
+ *   見出しの字が **1 列の表のセルに化けて見出しが消えた**。カーソルが見出しの途中に在るときは
+ *   見出しが 2 つに割れて、間に表が入った。
+ * 🔑 決めたこと:
+ *   - カーソル・選択が**見出しの行だけ**に在る → 見出しはそのまま、**その下に空行を挟んで**空の表を入れる
+ *   - 選択の**先頭・末尾の見出しの行**は選択から外す(残った行だけを表にする。見出しは残る)
+ *   - 見出しの行に触れていなければ `null`(今までどおり)
+ * @returns 見出しに触れていたときだけ、入れた後の選択(または表にする範囲を絞った選択)
+ */
+function headingSafeTable(sel: TextSelection): { insertBelow: TextSelection } | { narrowed: TextSelection } | null {
+  const { text, start } = sel;
+  // ⚠ 末尾の改行まで選んだときは、その改行の次の行を「選んだ行」に数えない
+  const end = sel.end > start && text[sel.end - 1] === '\n' ? sel.end - 1 : sel.end;
+  const lineStartAt = (at: number): number => lineStart(text, at);
+  const lineEndAt = (at: number): number => {
+    const nl = text.indexOf('\n', at);
+    return nl < 0 ? text.length : nl;
+  };
+  const isHeading = (ls: number): boolean => ATX_HEADING_LINE.test(text.slice(ls, lineEndAt(ls)));
+  let first = lineStartAt(start);
+  let last = lineStartAt(end);
+  if (!isHeading(first) && !isHeading(last)) return null;
+  // 先頭の見出しの行を外す
+  while (first <= last && isHeading(first)) {
+    if (first === last) {
+      // 全部が見出しの行 ── 最後の見出しの下に入れる
+      const at = lineEndAt(last);
+      const block = `\n\n${TABLE_BLOCK.text}`;
+      const next = text.slice(0, at) + block + text.slice(at);
+      const caret = at + 2 + TABLE_BLOCK.caret;
+      return { insertBelow: { text: next, start: caret, end: caret } };
+    }
+    first = lineEndAt(first) + 1;
+  }
+  // 末尾の見出しの行を外す
+  while (last > first && isHeading(last)) last = lineStartAt(last - 1);
+  const nStart = Math.max(start, first);
+  const nEnd = Math.min(end, lineEndAt(last));
+  return { narrowed: { text, start: nStart, end: Math.max(nStart, nEnd) } };
+}
+
+/** 「表」を押したときの 1 本(見出しの門 → 雛形 / 選んだ行を表にする)。 */
+function planTableOp(sel: TextSelection): { next: TextSelection; singleColumn: boolean } {
+  const safe = headingSafeTable(sel);
+  if (safe !== null && 'insertBelow' in safe) return { next: safe.insertBelow, singleColumn: false };
+  const target = safe === null ? sel : safe.narrowed;
+  if (target.start === target.end) return { next: insertBlock(target, TABLE_BLOCK), singleColumn: false };
+  return planSelectionTable(target);
+}
+
 function planSelectionTable(sel: TextSelection): { next: TextSelection; singleColumn: boolean } {
   const { text, start, end } = sel;
   const inner = text.slice(start, end);
@@ -799,8 +855,8 @@ function planSelectionTable(sel: TextSelection): { next: TextSelection; singleCo
   };
 }
 
-function wrapSelectionAsTable(sel: TextSelection): TextSelection {
-  return planSelectionTable(sel).next;
+function tableOp(sel: TextSelection): TextSelection {
+  return planTableOp(sel).next;
 }
 
 /**
@@ -812,7 +868,7 @@ function wrapSelectionAsTable(sel: TextSelection): TextSelection {
  * 🔑 字は消えず 1 列の表になるので、user には**起きたことを 1 行で言う**(無言にしない)。
  */
 export function tableOpMadeSingleColumn(sel: TextSelection): boolean {
-  return planSelectionTable(sel).singleColumn;
+  return planTableOp(sel).singleColumn;
 }
 
 /** 区切りの無い文章を表にしたときの知らせ(画面の下の 1 行)。 */
@@ -1213,7 +1269,8 @@ function applyBlockOp(sel: TextSelection, op: FormatOp): TextSelection {
   const empty = sel.start === sel.end;
   switch (op) {
     case 'table':
-      return empty ? insertBlock(sel, TABLE_BLOCK) : wrapSelectionAsTable(sel);
+      // 🔴 見出しの行の門は `planTableOp` の 1 本(選んでいてもいなくても通る ── #2119 A-1)
+      return tableOp(sel);
     case 'mermaid':
       return empty ? insertBlock(sel, MERMAID_BLOCK) : wrapAsBlock(sel, '```mermaid', '```');
     case 'codeblock':

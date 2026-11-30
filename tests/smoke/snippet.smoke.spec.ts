@@ -247,7 +247,14 @@ test('🔴 雛形を一覧から選ぶと、caret の位置に入る (#196)', as
   // 🔑 短縮語も一緒に出る(ここで覚えれば、次からは Tab で呼べる)
   await expect(rows.first()).toContainText('addr');
   // 🔴 組み込みの雛形も並ぶ(自分の雛形が 0 件でも空にならない、の実体)
-  await expect(page.locator('[data-pkc-field="pick-snippet"]', { hasText: '表' })).toHaveCount(1);
+  // ⚠ 字は完全一致で探す ── #2119 A-4 で並んだサンプル(「表とグラフのスターター」など)にも「表」の字が入る
+  await expect(page.locator('[data-pkc-field="pick-snippet"]', { hasText: /^表$/ })).toHaveCount(1);
+  // 🔴 #2119 A-4: 自分のテンプレートが在っても、見出しで分かれて組み込みのサンプルが並ぶ
+  await expect(page.locator('[data-pkc-field="pick-row-group"]')).toHaveText([
+    '自分のテンプレート',
+    '記法(表・図・コード・リンク)',
+    'サンプル(中身の入ったノートの例)',
+  ]);
 
   // ④ 🔴 押した行が **caret の位置**に入る(先頭に飛ばない)
   await rows.first().click();

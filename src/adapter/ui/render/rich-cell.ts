@@ -92,8 +92,11 @@ export interface RichCellHooks {
   commit(save: boolean): void;
   /** Enter。caret の前後で割ったもの。 */
   enter(split: RichSplit): void;
-  /** 原文の `<textarea>` へ切り替える(`text` はブロックの原文、`start`/`end` は選択)。 */
-  toSource(text: string, start: number, end: number): void;
+  /**
+   * 原文の `<textarea>` へ切り替える(`text` はブロックの原文、`start`/`end` は選択)。
+   * `paste` を渡すと、切り替えた欄の選択の位置へその字を差す(複数行の貼り付け ── #2119 A-1)。
+   */
+  toSource(text: string, start: number, end: number, paste?: string): void;
   /** ↑ / ↓ の既定が動いた後、端に居たか。 */
   boundary(dir: 'up' | 'down', atEdge: boolean): void;
   /** 安全弁(変換中なのに焦点が外れた)。 */
@@ -303,6 +306,18 @@ export class RichCell {
     if (pts === null) return { text, start: text.length, end: text.length };
     // ⚠ 変えていないなら原文と綴りは同じ(開く条件)── 位置はそのまま使える
     return { text, start: r.offsets[0]!, end: r.offsets[1]! };
+  }
+
+  /** カーソル(閉じた選択)の後ろに、セルの字がもう無いか(末尾に居るか)。 */
+  private caretAtCellEnd(): boolean {
+    const sel = this.doc.getSelection();
+    if (sel === null || sel.rangeCount === 0 || !sel.isCollapsed) return false;
+    const r = sel.getRangeAt(0);
+    if (!this.cell.contains(r.endContainer)) return false;
+    const rest = this.doc.createRange();
+    rest.setStart(r.endContainer, r.endOffset);
+    rest.setEnd(this.cell, this.cell.childNodes.length);
+    return (rest.toString() ?? '') === '';
   }
 
   private selectionPoints(): RichPoint[] | null {
@@ -798,8 +813,28 @@ export class RichCell {
     cell.addEventListener('paste', (ev) => {
       if (!live()) return;
       ev.preventDefault();
-      const text = (ev as ClipboardEvent).clipboardData?.getData('text/plain') ?? '';
-      if (text !== '') this.insertPlain(text);
+      const text = ((ev as ClipboardEvent).clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
+      if (text === '') return;
+      /**
+       * 🔴 **複数行の貼り付けは、原文の欄へ切り替えてから差す**(#2119 A-1。実測で再現)。
+       * ⚠ 直す前はセルの中に `<br>` で積んでいたので、確定すると**空行が消えて**段落が 1 つにくっつき、
+       *   `- 箇条` / `## 見出し` の記号が `\-` / `\##` に逃がされて**ただの字**になった(見出しのセルでは全部が 1 行に潰れた)。
+       * 🔑 貼った字は Markdown の行として扱う ── 1 画面編集(ライブ)の行の欄に貼ったときと同じ結果にする。
+       * ⚠ 末尾の改行だけの字(1 行をコピーした形)は 1 行として扱い、今までどおりセルの中へ入れる。
+       */
+      const body = text.replace(/\n+$/, '');
+      if (body.includes('\n') && !this.hooks.isComposing()) {
+        const s = this.sourceSelection();
+        /**
+         * ⚠ **カーソルがセルの末尾なら、原文でも末尾へ差す**(実ブラウザで実測)── 末尾が色・太字の中だと、原文の位置は
+         *   `:追記|:#e03131:` のように記法の**内側**になり、改行を含む字を差すと記法が割れて色の閉じが本文の後ろへ飛んだ。
+         */
+        const atEnd = s.start === s.end && this.caretAtCellEnd();
+        const at = atEnd ? s.text.length : s.start;
+        this.hooks.toSource(s.text, at, atEnd ? at : s.end, body);
+        return;
+      }
+      this.insertPlain(body === '' ? text : body);
     });
     cell.addEventListener('drop', (ev) => {
       if (live()) ev.preventDefault();

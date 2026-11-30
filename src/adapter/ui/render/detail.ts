@@ -120,7 +120,14 @@ import { installSectionBox, syncSectionBoxSaving } from './section-box';
 import { installCodeBox, syncCodeBoxSaving } from './code-box';
 import { locateCodeFence } from '@features/markdown/code-fence-edit';
 import { listAppendTargets, sectionRange } from '@features/markdown/append-target';
-import { RowSwap, ROW_WHOLE_ATTR, replaceChanged } from './row-swap';
+import {
+  LIVE_BODY_TRANSFORM_EVENT,
+  RowSwap,
+  ROW_WHOLE_ATTR,
+  replaceChanged,
+  rowCaretLineCol,
+  type LiveBodyTransformDetail,
+} from './row-swap';
 import { takeBodyFocus } from './focus-request';
 import { followScroll, refollowScroll } from './scroll-ratio';
 import { watchSeekRange } from './seek-range';
@@ -3500,6 +3507,61 @@ export class DetailRenderer {
       },
       true,
     );
+
+    /**
+     * 🔴 **本文の全部に効く書き換え**(#2119 A-3「表をグラフにする」)── 行の欄の上で撃たれた依頼を受ける。
+     * ① カーソルの行と桁を控える(確定すると欄は消える)② 開いている行を確定する(打ちかけの字も本文に入る)
+     * ③ 本文の全部とカーソルの添字を `run` に渡す ④ 返った本文を**取り消しの 1 手**として下書きへ書く(保存はいつもどおり「保存」)。
+     * ⚠ 変わった行の範囲だけを履歴に積む(取り消しは `Ctrl+Z` 1 回で表の前へ戻る)。
+     */
+    pane.addEventListener(LIVE_BODY_TRANSFORM_EVENT, (ev) => {
+      const d = (ev as CustomEvent<LiveBodyTransformDetail>).detail;
+      ev.stopPropagation();
+      if (fellBack) {
+        d.done(false);
+        return;
+      }
+      const t = ev.target;
+      const at = t instanceof HTMLTextAreaElement ? rowCaretLineCol(t) : null;
+      if (at === null) {
+        d.done(false);
+        return;
+      }
+      const caretIn = (src: string): number => {
+        const ls = src.split('\n');
+        const line = Math.min(at.line + fmLines, ls.length - 1);
+        return ls.slice(0, line).join('\n').length + (line > 0 ? 1 : 0) + Math.min(at.col, (ls[line] ?? '').length);
+      };
+      // 🔑 打っていなければ先に確かめる(書き換えないなら、開いている行を閉じない)
+      if (d.dryRun === true && d.run(body, caretIn(body)) === null) {
+        d.done(false);
+        return;
+      }
+      if (!swap.commitActive()) {
+        d.done(false);
+        return;
+      }
+      const lines = body.split('\n');
+      const out = d.run(body, caretIn(body));
+      if (out === null || out.text === body) {
+        d.done(false);
+        return;
+      }
+      // 変わった行の範囲(前後で同じ行は履歴に積まない)
+      const next = out.text.split('\n');
+      let head = 0;
+      while (head < lines.length && head < next.length && lines[head] === next[head]) head += 1;
+      let tail = 0;
+      while (
+        tail < lines.length - head &&
+        tail < next.length - head &&
+        lines[lines.length - 1 - tail] === next[next.length - 1 - tail]
+      )
+        tail += 1;
+      journal = record(journal, stepFor(body, head, lines.length - 1 - tail, next.slice(head, next.length - tail).join('\n')));
+      setBody(out.text);
+      d.done(true);
+    });
 
     /**
      * 🔴 **塊を跨ぐ Ctrl+Z / Ctrl+Shift+Z(Ctrl+Y)**(S8。設計 §9 論点 C の

@@ -229,12 +229,22 @@ import { isIconName } from '@features/icon/symbols';
 import {
   insertBlockText,
   insertText,
+  LIVE_BODY_TRANSFORM_EVENT,
   replaceChanged,
+  rowDraftBody,
   rowTextAbove,
   OWN_MEANING,
   ROW_REOPEN_EVENT,
+  type LiveBodyTransformDetail,
   type RowReopenDetail,
 } from '@adapter/ui/render/row-swap';
+import {
+  CHART_DIAGRAM_CHOICE,
+  chartSampleBlock,
+  tableToChart,
+  TABLE_TO_CHART_NO_TABLE,
+  type TableToChartResult,
+} from '@features/dataflow/table-to-chart';
 import { INLINE_CODE_COPY_FAILED_EVENT } from '@adapter/ui/render/inline-code-copy';
 import { HEADING_ANCHOR_COPY_FAILED_EVENT } from '@adapter/ui/render/heading-anchor';
 import { GPU_CHART_POPOUT_FAILED_EVENT } from '@adapter/ui/render/gpu-chart-popout-link';
@@ -7555,6 +7565,75 @@ function sayNoFormatTarget(services: { showStatus?(text: string, opts?: StatusOp
 }
 
 /**
+ * 🔴 **欄のカーソルのある表をグラフにする**(#2119 A-3)── 2 ペインの欄・「全文を編集」の欄はその場で、
+ * 1 画面の行の欄は面の持ち主(`detail.ts`)に本文の全部で当ててもらう。
+ * @returns 規則(`tableToChart`)の答え。面の持ち主が受けなかったとき(退避中・変換中)は `null`
+ */
+function tableToChartAt(ta: HTMLTextAreaElement): TableToChartResult | null {
+  if (!isLiveBlockField(ta)) {
+    const r = tableToChart(ta.value, ta.selectionStart ?? 0);
+    if (r.ok) writeBack(ta, { text: r.text, start: r.caret, end: r.caret });
+    return r;
+  }
+  let result: TableToChartResult | null = null;
+  const detail: LiveBodyTransformDetail = {
+    run: (body, caret) => {
+      const r = tableToChart(body, caret);
+      result = r;
+      return r.ok ? { text: r.text, caret: r.caret } : null;
+    },
+    done: () => undefined,
+    // ⚠ 打っていなければ行を閉じずに先に確かめる(表の外で押したとき、開いている行を閉じない)
+    dryRun: rowDraftBody(ta) === null,
+  };
+  ta.dispatchEvent(new CustomEvent(LIVE_BODY_TRANSFORM_EVENT, { bubbles: true, detail }));
+  return result;
+}
+
+/** 表 → グラフの結果を画面の下の 1 行で言う(断ったときは理由。無言にしない)。 */
+function sayTableToChart(
+  r: TableToChartResult | null,
+  services: { showStatus?(text: string, opts?: StatusOptions): void },
+): void {
+  if (r === null) {
+    services.showStatus?.('いまは表をグラフにできません(日本語の変換中か、本文を 1 つの欄で編集しています)。変換を確定してからもう一度押してください', CAUTION);
+    return;
+  }
+  if (!r.ok) {
+    services.showStatus?.(r.message, CAUTION);
+    return;
+  }
+  services.showStatus?.(
+    r.named
+      ? `表に「${r.name}」という名前を付けて、下にグラフを入れました`
+      : `表「${r.name}」のグラフを下に入れました`,
+  );
+}
+
+/**
+ * 🔴 **「図を挿入」の「グラフ」**(#2119 A-3)── カーソルが表の中なら、その表をグラフにする。
+ * 表の外なら、名前付きの小さな表とそれを指すグラフ(サンプル)をカーソルの位置に入れる(名前はノートの中で重ならない)。
+ */
+function insertChartAtCaret(
+  ta: HTMLTextAreaElement,
+  root: HTMLElement,
+  services: { showStatus?(text: string, opts?: StatusOptions): void },
+  /** 開いている本文(名前を重ねないために読む。1 画面の行の欄は本文の一部しか持たない)。 */
+  openBody: string,
+): void {
+  const r = tableToChartAt(ta);
+  if (r === null || r.ok || r.reason !== 'no-table') {
+    sayTableToChart(r, services);
+    return;
+  }
+  const field = formatTarget(root) ?? ta;
+  const whole = [field.value, editorBody(root)?.value ?? '', rowDraftBody(field) ?? '', openBody].join('\n\n');
+  const sel = { text: field.value, start: field.selectionStart, end: field.selectionEnd };
+  writeBack(field, insertBlock(sel, { text: chartSampleBlock(whole), caret: -1 }));
+  services.showStatus?.('グラフのサンプルを入れました。表の数字を書き換えるとグラフも変わります');
+}
+
+/**
  * 🔴 **行を持つ 2 つの器**(#1032 で 1 か所へ寄せた。「一覧」の器は #813 段③ で外した)。
  *
  * ⚠ 左の列の行は「フォルダ」(`filer-table`)/ 2 ペイン(`dual-table`)の**2 つ**が持つ。
@@ -13569,7 +13648,7 @@ const ACTIONS: Record<string, ActionHandler> = {
    *   この関数を呼ぶ」と明記しているのに、ここで `wrapAsBlock` を直書きすると
    *   同じ判定が 2 か所に生える(CLAUDE.md §7。着地前レビュー ③)。
    */
-  'insert-diagram': (_dispatcher, _target, services, root) => {
+  'insert-diagram': (dispatcher, _target, services, root) => {
     const opened = formatTarget(root);
     if (opened === null) {
       sayNoFormatTarget(services);
@@ -13581,11 +13660,18 @@ const ACTIONS: Record<string, ActionHandler> = {
       return;
     }
     const at = { start: opened.selectionStart, end: opened.selectionEnd };
-    void pickDiagramInApp(
-      root,
-      DIAGRAM_CHOICES.map((d) => ({ id: d.id, label: d.label })),
-    ).then((id) => {
+    // 🔴 #2119 A-3: 「グラフ」は 2 番目(先頭のフローチャートの手触り ──「図」→ Enter で `graph TD` ── は変えない)
+    const [first, ...rest] = DIAGRAM_CHOICES.map((d) => ({ id: d.id, label: d.label }));
+    void pickDiagramInApp(root, [...(first ? [first] : []), CHART_DIAGRAM_CHOICE, ...rest]).then((id) => {
       if (id === null) return;
+      if (id === CHART_DIAGRAM_CHOICE.id) {
+        const ta = formatTarget(root);
+        if (ta === null) return;
+        ta.focus();
+        ta.setSelectionRange(at.start, at.end);
+        insertChartAtCaret(ta, root, services, dispatcher.getState().openBody?.body ?? '');
+        return;
+      }
       const tpl = DIAGRAM_CHOICES.find((d) => d.id === id);
       if (tpl === undefined) return;
       // ⚠ 欄は引き直す(開いている間に面が組み直されると、最初の節点は繋がっていない)
@@ -13597,6 +13683,20 @@ const ACTIONS: Record<string, ActionHandler> = {
       const sel = { text: ta.value, start: ta.selectionStart, end: ta.selectionEnd };
       writeBack(ta, insertBlock(sel, tpl.block));
     });
+  },
+  /**
+   * 🔴 **表をグラフにする**(#2119 A-3)── カーソルのある表に名前を付け(無ければ)、直下に最小指定のグラフを入れる。
+   * ⚠ 規則は `features/dataflow/table-to-chart.ts` の 1 本。表の外では本文を変えず、「図を挿入」の「グラフ」へ導く案内を出す。
+   * ⚠ 1 画面の編集の行の欄は押した 1 行しか持たないので、本文の全部への書き換えは面の持ち主へ頼む(`LIVE_BODY_TRANSFORM_EVENT`)。
+   */
+  'table-to-chart': (_dispatcher, _target, services, root) => {
+    const ta = formatTarget(root);
+    if (ta === null) {
+      services.showStatus?.(TABLE_TO_CHART_NO_TABLE, CAUTION);
+      return;
+    }
+    const r = tableToChartAt(ta);
+    sayTableToChart(r, services);
   },
   /**
    * 🔴 **HTML ツール ── 押すとテンプレートの一覧から選んで入れる**(v4.0 Phase 2 / PR-08)。
@@ -21698,6 +21798,18 @@ function applySnippetPick(
     if (tpl !== undefined) writeBack(ta, insertBlock(sel, tpl.block));
     return;
   }
+  /**
+   * 🔴 **組み込みの実践サンプル**(#2119 A-4)── 自分のテンプレートと同じ 1 本(`insertSnippet`)で挿す(`${date}` も展開する)。
+   * ⚠ 表から消えた id は黙って落とす(無い物を挿そうとして欄を空で書き戻すほうが悪い)。
+   */
+  if (picked.kind === 'sample') {
+    const sample = sampleById(picked.id);
+    if (sample !== null) {
+      writeBack(ta, insertSnippet(sel, sample.body, new Date(), { breakLines: true }));
+      services.showStatus?.(`サンプル「${sample.title}」を入れました`);
+    }
+    return;
+  }
   const item = items.find((s) => s.lid === picked.lid);
   if (item === undefined) return;
   writeBack(ta, insertSnippet(sel, item.body, new Date(), { breakLines: true }));
@@ -21735,6 +21847,8 @@ export const CARET_TOOLS: ReadonlySet<string> = new Set([
   'insert-snippet',
   // ⚠ 2026-09-04(#528 案 B): 図の一覧 ── 同じく編集中の本文へ挿す
   'insert-diagram',
+  // 🔴 #2119 A-3: 表をグラフにする ── カーソルのある表を読んで、本文へ名前とグラフを書く
+  'table-to-chart',
   // ⚠ v4.0 Phase 2 / PR-08: HTML ツールのテンプレートの一覧 ── 同じく編集中の本文へ挿す
   'insert-widget-template',
   // ⚠ #425: 注意書きの種類の一覧 ── 同じく編集中の本文へ挿す
@@ -21758,7 +21872,13 @@ export const CARET_TOOLS: ReadonlySet<string> = new Set([
 export const CARET_INSERT_TOOLS: ReadonlySet<string> = new Set(
   // ⚠ 文字色(`apply-text-color`)も一覧に登記が無い(帯の「文字色 ▾」からだけ呼ぶ)── 入れない
   [...CARET_TOOLS].filter(
-    (id) => id !== 'renumber-lists' && id !== 'sort-tasks' && id !== 'format-text' && id !== 'apply-text-color',
+    (id) =>
+      id !== 'renumber-lists' &&
+      id !== 'sort-tasks' &&
+      id !== 'format-text' &&
+      id !== 'apply-text-color' &&
+      // ⚠ #2119 A-3: 表をグラフにするは一覧に登記が無い(帯の「その他 ▾」と「図を挿入」の「グラフ」から呼ぶ)── 入れない
+      id !== 'table-to-chart',
   ),
 );
 

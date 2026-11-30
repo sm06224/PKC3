@@ -34,6 +34,7 @@
  */
 import { DIAGRAM_TEMPLATES, FORMAT_OPS, type FormatOp } from '@features/markdown/text-ops';
 import { SNIPPET_LIMITS, type SnippetItem, type SnippetScan } from './snippet-table';
+import { SAMPLE_TEMPLATES } from './sample-templates';
 
 /**
  * 組み込みの雛形として一覧に出す `FormatOp`。
@@ -52,7 +53,27 @@ export type SnippetChoice =
    *   `applyFormat(op)` が挿し、こちらは `insertBlock(block)` が挿す。
    *   1 つの kind にすると、押した側が「どちらを呼ぶか」を自分で当てることになる。
    */
-  | { readonly kind: 'diagram'; readonly id: string; readonly title: string };
+  | { readonly kind: 'diagram'; readonly id: string; readonly title: string }
+  /**
+   * 🔴 **組み込みの実践サンプル**(#2119 A-4)── 「テンプレートから作る」と同じ `SAMPLE_TEMPLATES` を、編集中のノートの
+   *   カーソルの位置へ入れる。⚠ 挿すのは自分のテンプレートと同じ 1 本(`insertSnippet` ── `${date}` などの変数も同じく展開する)。
+   */
+  | { readonly kind: 'sample'; readonly id: string; readonly title: string; readonly summary: string };
+
+/** 一覧の区分(見出しで分ける)。 */
+export type SnippetGroup = 'mine' | 'builtin' | 'sample';
+
+/** 区分の見出しの字。⚠ 自分のテンプレートと組み込みを見分けられるように、一覧の中で見出しを付ける(#2119 A-4)。 */
+export const SNIPPET_GROUP_LABELS: Readonly<Record<SnippetGroup, string>> = {
+  mine: '自分のテンプレート',
+  builtin: '記法(表・図・コード・リンク)',
+  sample: 'サンプル(中身の入ったノートの例)',
+};
+
+/** その行がどの区分か。 */
+export function snippetGroupOf(c: SnippetChoice): SnippetGroup {
+  return c.kind === 'snippet' ? 'mine' : c.kind === 'sample' ? 'sample' : 'builtin';
+}
 
 /**
  * 一覧を組む。
@@ -87,7 +108,17 @@ export function snippetMenu(items: readonly SnippetItem[]): readonly SnippetChoi
     id: d.id,
     title: d.label,
   }));
-  return [...mine, ...builtin, ...diagrams];
+  /**
+   * 🔴 **実践サンプルは最後**(#2119 A-4)── 自分のテンプレートが 0 件でもすぐ選べる。中身は 1 行の構成概要(`summary`)で先に分かる。
+   * ⚠ 字と中身は `SAMPLE_TEMPLATES`(「テンプレートから作る」と同じ表)が正本 ── ここで打ち直さない。
+   */
+  const samples: SnippetChoice[] = SAMPLE_TEMPLATES.map((t) => ({
+    kind: 'sample',
+    id: t.id,
+    title: t.title,
+    summary: t.summary,
+  }));
+  return [...mine, ...builtin, ...diagrams, ...samples];
 }
 
 /**

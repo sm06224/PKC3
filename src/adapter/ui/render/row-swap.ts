@@ -325,6 +325,43 @@ export interface RowRestore {
   done: (ok: boolean) => void;
 }
 
+/**
+ * 🔴 **1 画面の編集で、本文の全部に効く書き換えを当てる依頼**(#2119 A-3「表をグラフにする」)。
+ *
+ * ⚠ 1 画面の行の欄(`row-source`)は**押した 1 ブロックだけ**(表なら押した 1 行だけ)を持つので、
+ *   「カーソルのある表に名前を付けて、その下にグラフを入れる」のような、ブロックをまたぐ書き換えは欄の中だけでは書けない。
+ * 🔑 binder が欄の上でこの事件を撃ち、面の持ち主(`detail.ts`)が ①開いている行を確定し ②本文の全部と
+ *   カーソルの位置(本文の中の添字)を `run` に渡し ③返った本文を**取り消しの 1 手**として下書きへ書く(保存は「保存」)。
+ * ⚠ 書く口は面の持ち主の 1 本(`setBody` + 取り消しの履歴)── ここに 2 本目の継ぎ足しを書かない。
+ */
+export const LIVE_BODY_TRANSFORM_EVENT = 'pkc-live-body-transform';
+export interface LiveBodyTransformDetail {
+  /**
+   * 本文の全部(frontmatter を含む)とカーソルの位置 → 書き換えた本文(とカーソル)。書き換えないなら `null`。
+   * ⚠ 呼ばれないこともある(行が変換中で確定できない・面が退避している)── そのときは `done(false)`。
+   */
+  run(body: string, caret: number): { text: string; caret: number } | null;
+  /** 当てたか(`false` = 何も変えていない)。⚠ 同期で呼ばれる。 */
+  done(applied: boolean): void;
+  /**
+   * 🔑 行の欄で何も打っていないなら、行を確定する前に `run` で確かめる(書き換えないなら行を閉じない ──
+   *   表の外で押したとき、開いていた行がわけも無く閉じないように)。⚠ 打っていれば先に確定する(打った字も本文に入れる)。
+   */
+  dryRun?: boolean;
+}
+
+/**
+ * 開いている行の欄のカーソル → 本文(frontmatter を外した側)の行と桁。
+ * ⚠ 行の欄は `data-pkc-row-line`(開いた行)を運ぶ ── 描き直しで塊の添字が変わっても行番号は引ける。
+ */
+export function rowCaretLineCol(ta: HTMLTextAreaElement): { line: number; col: number } | null {
+  const at = Number(ta.getAttribute('data-pkc-row-line'));
+  if (!Number.isInteger(at) || at < 0) return null;
+  const head = ta.value.slice(0, ta.selectionStart ?? 0);
+  const lines = head.split('\n');
+  return { line: at + lines.length - 1, col: (lines[lines.length - 1] ?? '').length };
+}
+
 /** 行を開き直す依頼(`RowSwap` が面の要素で聴く)。 */
 export const ROW_REOPEN_EVENT = 'pkc-row-reopen';
 export interface RowReopenDetail extends RowRestore {
@@ -1490,7 +1527,7 @@ export class RowSwap {
         if (this.commitActive() && save) this.cb.saveNote?.();
       },
       enter: (split) => this.richEnter(split),
-      toSource: (text, start, end) => this.richToSource(text, start, end),
+      toSource: (text, start, end, paste) => this.richToSource(text, start, end, paste),
       boundary: (dir, atEdge) => {
         const r = stepAtBoundary(this.boundaryStep, dir, atEdge);
         this.boundaryStep = r.state;
@@ -1621,7 +1658,7 @@ export class RowSwap {
    * 🔴 **リッチのセル → 原文の `<textarea>`**(「原文」ボタン / `Alt+M` / 表せない書式)。
    * 打った内容(綴り直したブロックの原文)と選択を持って行く。⚠ 変換中は切り替えない。
    */
-  private richToSource(text: string, start: number, end: number): void {
+  private richToSource(text: string, start: number, end: number, paste?: string): void {
     const a = this.active;
     if (a === null || a.rich === null || a.composing) return;
     const rich = a.rich;
@@ -1643,6 +1680,15 @@ export class RowSwap {
     this.syncActiveBox();
     ta.focus();
     ta.setSelectionRange(start, end);
+    /**
+     * 🔴 **複数行の貼り付け**(#2119 A-1)── 切り替えた欄の選択の位置へ差す。
+     * ⚠ 差すのは `insertBlockText`(取り消しの 1 段になる・見出しや箇条書きで始まる字は行頭から差す)。
+     *   ライブの行の欄に貼ったときと同じ結果にする。
+     */
+    if (paste !== undefined && paste !== '') {
+      insertBlockText(ta, paste);
+      this.syncActiveBox();
+    }
   }
 
   /**

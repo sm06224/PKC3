@@ -59,6 +59,8 @@ export const FORMAT_BAR_MORE_GROUPS: readonly { readonly group: string; readonly
     group: 'insert',
     items: [
       act('insert-diagram'),
+      // 🔴 #2119 A-3: 表をグラフにする(「図を挿入」の隣 ── 図とグラフを同じ所で探せる)
+      act('table-to-chart'),
       // 🔴 v4.0 Phase 2 / PR-08: HTML ツールのテンプレート(「図を挿入」と同じ 2 段の一覧)
       act('insert-widget-template'),
       op('codeblock'),
