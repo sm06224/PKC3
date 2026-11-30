@@ -174,6 +174,44 @@ describe('detail: 編集のあいだ読む面を持ち越す(#1467 段 5)', () =
     expect(root.querySelector('[data-pkc-field="editor-title"]')).not.toBeNull();
   });
 
+  /**
+   * 🔴 #2138 ④「編集直後に本文ペインが真っ白になることがある」── 編集の面の塊はワーカーが描くので、休んでいたワーカーを起こし直す間
+   *   **面が空のまま**だった(実ブラウザで 0 塊が約 60〜110 ms)。最初の描き直しが届くまで、持ち越した読む面を**押せないまま**見せる。
+   */
+  it('🔴 編集の面の最初の描き直しが届くまで、持ち越した読む面を押せないまま見せる(届いたら隠して面を出す)', async () => {
+    const { root, detail, s0 } = await open();
+    const host = hostOf(root);
+    detail.render(step(s0, { type: 'START_EDIT' }));
+    // ── 描き直しの前(同期の直後)
+    const pane = root.querySelector<HTMLElement>('[data-pkc-region="editor-live"]')!;
+    expect(pane, '前提: 1 画面の編集の面が無い').not.toBeNull();
+    expect(pane.querySelectorAll('p').length, '前提: もう描けている(待つ窓が無い)').toBe(0);
+    expect(host.getAttribute('style') ?? '', '空の面の間、読む面が隠れたまま(真っ白)').not.toContain('content-visibility');
+    expect(host.inert, '見せている読む面が押せる').toBe(true);
+    expect(pane.style.display, '空の面が出ている').toBe('none');
+    // ⚠ 読む面の器としては拾われない(持ち越しの印はそのまま)
+    expect(host.getAttribute(HELD_ATTR)).toBe('a');
+    expect(root.querySelector(BODY_HOST_SELECTOR)).toBeNull();
+    // ── 描き直しが届いた後
+    await settle();
+    expect(pane.querySelectorAll('p').length, '前提: 面が描かれていない').toBeGreaterThan(10);
+    expect(pane.style.display).toBe('');
+    expect(host.inert).toBe(false);
+    expect((host.getAttribute('style') ?? '').endsWith(HELD_STYLE), '描き直しの後も読む面が出たまま').toBe(true);
+  });
+
+  it('🔴 描き直しが届く前に保存しても、戻った読む面は押せる(inert を残さない)', async () => {
+    const { root, detail, s0 } = await open();
+    const host = hostOf(root);
+    const editing = step(s0, { type: 'START_EDIT' });
+    detail.render(editing);
+    expect(host.inert).toBe(true);
+    await show(detail, step(editing, { type: 'COMMIT_EDIT' }));
+    expect(hostOf(root)).toBe(host);
+    expect(host.inert, '読む面が押せないまま').toBe(false);
+    expect(host.getAttribute('style') ?? '').not.toContain('content-visibility');
+  });
+
   it('🔴 変更なしの保存 ── ワーカーを呼ばず、同じ節点がそのまま戻る', async () => {
     const { root, detail, render, s0 } = await open();
     const host = hostOf(root);

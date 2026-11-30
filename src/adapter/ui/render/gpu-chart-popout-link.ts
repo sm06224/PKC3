@@ -78,6 +78,20 @@ export function registerWaitingMount(key: string | null, mountNow: () => void): 
   };
 }
 
+/**
+ * 🔴 **別ウィンドウを開いた瞬間の時点は「メインのグラフがいま見せている時点」**(#2138 ⑤)。
+ * ⚠ 直す前は `reading()`(本文の閲覧位置)を渡していた ── メインで「固定中」のまま「次へ」で Q2 を見せていると、
+ *   閲覧位置は Q1 のままなので、別ウィンドウは **Q1 で開いた**(実ブラウザで再現)。
+ * 🔑 見せている時点が無い(まだ届いていない)ときだけ閲覧位置を使う。以後の切り替えは今までどおり閲覧位置の便りで追う。
+ */
+export function shownReadingPoint(binding: Pick<ChartBindingHandle, 'index' | 'reading' | 'frameAt'>): ChartReadingPoint {
+  const p = binding.reading();
+  const i = binding.index;
+  if (i < 0 || i === p.index) return p;
+  const frame = binding.frameAt(i);
+  return frame === null ? p : { ...p, index: i, frame };
+}
+
 /** 連動の時点 → 別ウィンドウへの便りの中身。 */
 function updateOf(p: ChartReadingPoint, animate: boolean, extra: Partial<ChartUpdatePayload> = {}): ChartUpdatePayload {
   const frame = p.frame;
@@ -174,7 +188,7 @@ class LinkImpl implements ChartPopoutLink {
     if (binding === null) {
       return { ...base, spec: view.currentSpec(), currentIndex: -1, currentLabel: '' };
     }
-    const p = binding.reading();
+    const p = shownReadingPoint(binding);
     this.sentKey.set(token, `${p.index}\u0000${p.frame?.key ?? ''}`);
     const spec = p.frame?.spec ?? null;
     return {

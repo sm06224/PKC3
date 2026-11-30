@@ -2566,3 +2566,97 @@ describe('rowDraftBody ── 打ちかけの行を継ぎ足した本文(依頼 
     expect(rowDraftBody(document.createElement('textarea'))).toBeNull();
   });
 });
+
+/**
+ * 🔴 **#2138(実機検証の破綻系)── 行の欄まわりの 4 件**。どれも実ブラウザで再現してから直した。
+ * ① 欄が閉じた後でも「いま触っていた表」を引ける(`lastTouchedLine`)
+ * ③ 空のノートの「全文を編集」が**全文の欄**で開く / 変換中に押されても確定後に開く(押しても開かない、を無くす)
+ * ④ 最初の描き直しが届く前のクリックで、末尾に空の行を足して開かない
+ */
+describe('RowSwap — #2138 の破綻系', () => {
+  it('① 行の欄を閉じても、最後に開いていた行を覚えている(一度も開いていなければ null)', () => {
+    const r = rig();
+    expect(r.swap.lastTouchedLine()).toBeNull();
+    openClick(findByText(r.host, 'td', '3'));
+    expect(box(r.host)!.value).toBe('| 3 | 4 |');
+    // 開いている間はその行
+    expect(r.swap.lastTouchedLine()).toBe(7);
+    r.swap.commitActive();
+    expect(box(r.host)).toBeNull();
+    // 🔑 閉じた後も残る(表の最後のセルで Tab を押して閉じた後の「表をグラフにする」が引く)
+    expect(r.swap.lastTouchedLine()).toBe(7);
+  });
+
+  it('③ 空のノートの「全文を編集」は、本文の全部の印を持つ原文の欄で開く(リッチ編集の設定でもセルにしない)', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const swap = new RowSwap(host, {
+      commit: () => undefined,
+      onInserted: () => undefined,
+      richEnabled: () => true,
+    });
+    const { html, ranges } = renderMarkdownWithRanges('');
+    swap.update('', html, ranges);
+    // 対照: 余白を押して開く行(書き足す行)は、リッチ編集ならセルで開く ── 全文の印は無い
+    expect(swap.appendRow()).toBe(true);
+    expect(host.querySelector('[data-pkc-field="rich-cell"]')).not.toBeNull();
+    expect(host.querySelector('[data-pkc-row-whole]')).toBeNull();
+    // 「全文を編集」── セルを閉じて、全文の欄で開き直す(見た目が変わる = 押した結果が見える)
+    expect(swap.activateAll()).toBe(true);
+    expect(host.querySelector('[data-pkc-field="rich-cell"]')).toBeNull();
+    const ta = box(host);
+    expect(ta).not.toBeNull();
+    expect(ta!.getAttribute('data-pkc-row-whole')).toBe('1');
+    swap.dispose();
+    host.remove();
+  });
+
+  it('③ 変換中に「全文を編集」を押すと、変換の確定を待ってから全文で開く(断って何も起きない、にしない)', () => {
+    const r = rig();
+    openClick(findByText(r.host, 'p', '最初の段落。'));
+    const ta = box(r.host)!;
+    ta.dispatchEvent(new Event('compositionstart'));
+    // 変換中に押す ── 直す前はここで false が返り、何も起きなかった
+    expect(r.swap.activateAll()).toBe(true);
+    // まだ開かない(変換中の欄は動かさない)
+    expect(box(r.host)).toBe(ta);
+    expect(ta.hasAttribute('data-pkc-row-whole')).toBe(false);
+    // 変換が終わる → 確定 → 全文の欄で開く
+    ta.dispatchEvent(new Event('compositionend'));
+    const all = box(r.host);
+    expect(all).not.toBeNull();
+    expect(all!.getAttribute('data-pkc-row-whole')).toBe('1');
+    expect(all!.value).toBe(DOC);
+  });
+
+  it('④ 最初の描き直しが届く前のクリックでは開かない ── 描けた本文が在れば何もしない(末尾に空の行を足して開かない)', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const swap = new RowSwap(host, { commit: () => undefined, onInserted: () => undefined });
+    // まだ `update()` を受けていない(ワーカーを起こし直している間)── 面を押す
+    click(host);
+    expect(box(host), '描かれる前のクリックで行が開いた').toBeNull();
+    // 本文の在るノートが描けた ── 押した所と関係の無い末尾の行は開かない
+    const { html, ranges } = renderMarkdownWithRanges(DOC);
+    swap.update(DOC, html, ranges);
+    expect(box(host), '描けた後に末尾の空の行が開いた').toBeNull();
+    // 描けた後の余白のクリックは今までどおり書き足す行を開く
+    click(host);
+    expect(box(host)).not.toBeNull();
+    swap.dispose();
+    host.remove();
+  });
+
+  it('④ 空のノートを作ってすぐ押した(描かれる前)── 描けたら書き足す行が開く(空のノートの入口は塞がない)', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const swap = new RowSwap(host, { commit: () => undefined, onInserted: () => undefined });
+    click(host);
+    expect(box(host)).toBeNull();
+    const { html, ranges } = renderMarkdownWithRanges('');
+    swap.update('', html, ranges);
+    expect(box(host), '空のノートで押したのに行が開かない').not.toBeNull();
+    swap.dispose();
+    host.remove();
+  });
+});
