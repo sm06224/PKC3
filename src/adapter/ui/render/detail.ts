@@ -38,6 +38,7 @@ import { hydratePlotly } from './plotly-raster';
 import { hydrateReact } from './react-sandbox';
 import { hydrateWidgets, registerWidgetDataflowRoot, remountStaleWidgets, WIDGET_LID_ATTR } from './widget-bridge';
 import { SqlEmbedHydrator } from './sql-embed-hydrate';
+import { DataflowLineageControl, LINEAGE_SLOT_ATTR } from './dataflow-lineage';
 import { fenceAssetUnreadableText, hydrateFenceHosts } from './fence-asset-hydrate';
 import { applyHeadingFold, revealBlock } from './heading-fold';
 import { LOG_DAYS_HOST_ATTR, syncLogOrderAttr } from './log-days';
@@ -614,6 +615,8 @@ export class DetailRenderer {
   private shownPanel: AppState['revisionPanel'] = null;
   /** 外部画像の確認の帯(2026-08-06)。⚠ 本文の器の**外**。 */
   private noticeSlot: HTMLElement | null = null;
+  /** 🔴 データフロー図のボタンとパネルの置き場(v4.3 #2130)── 本文の器の外。データフローの無いノートでは空。 */
+  private lineageSlot: HTMLElement | null = null;
   /** 日付ノートの「‹ 前の日 / 次の日 ›」(#1640 項 2)。⚠ 本文の器の**外**。主の枠だけ。 */
   private dayNavEl: HTMLElement | null = null;
   /**
@@ -696,6 +699,8 @@ export class DetailRenderer {
    * ⚠ 面ごとに 1 つ(観測器をその中で 1 つに保つ)。手放すのは `disposeLends` と同じ所。
    */
   private readonly sqlEmbeds = new SqlEmbedHydrator();
+  /** 🔴 データフロー図(v4.3 #2130)── 評価器は本文の下見と同じ 1 つを借りる(2 つ目のキャッシュを作らない)。 */
+  private readonly lineage = new DataflowLineageControl(() => this.sqlEmbeds.dataflowEngine());
   /**
    * 編集へ入る直前の scroll。⚠ 編集の面は別物なので骨組みごと作り直すが、
    * **戻ってきたら元の位置へ戻す** ── 保存しただけで先頭へ飛ぶのも同じ no-op。
@@ -877,6 +882,7 @@ export class DetailRenderer {
   dispose(): void {
     this.region.ownerDocument.removeEventListener('selectionchange', this.onSelectionChange);
     this.offWidgetDataflow();
+    this.lineage.dispose();
     this.disposeLends();
     this.dropSkeleton();
   }
@@ -1172,6 +1178,7 @@ export class DetailRenderer {
     this.barHeightWatch = null;
     this.panelSlot = null;
     this.noticeSlot = null;
+    this.lineageSlot = null;
     this.dayNavEl = null;
     this.overviewSlot = null;
     this.overviewFp = null;
@@ -1766,6 +1773,10 @@ export class DetailRenderer {
       //    差分が「知らない子」として消す(そして次の描画で戻るので点滅する)
       this.noticeSlot = document.createElement('div');
       this.noticeSlot.setAttribute('data-pkc-field', this.field('detail-notice-slot'));
+      // 🔴 データフロー図(v4.3 #2130)── 確認の帯と同じく本文の器の外(画像化・`applyBlocks` の差分に入らない)
+      this.lineageSlot = document.createElement('div');
+      this.lineageSlot.setAttribute(LINEAGE_SLOT_ATTR, '');
+      this.lineageSlot.hidden = true;
       this.bodyHost = adopted !== null ? adopted.host : document.createElement('div');
       if (adopted === null) this.bodyHost.setAttribute('data-pkc-field', this.field('detail-body-host'));
       // 🔴 日付ノートの前後(#1640 項 2)は主の枠だけ ── 留めた枠は別のノートを出す面で、`detail-*` の field を持たない
@@ -1775,7 +1786,7 @@ export class DetailRenderer {
         this.dayNavEl.setAttribute('data-pkc-field', DAY_NAV_FIELD);
         this.dayNavEl.hidden = true;
       }
-      const head = [this.titleEl, ...(this.dayNavEl === null ? [] : [this.dayNavEl]), this.readingTimeEl, this.barSlot, this.panelSlot, this.noticeSlot];
+      const head = [this.titleEl, ...(this.dayNavEl === null ? [] : [this.dayNavEl]), this.readingTimeEl, this.barSlot, this.panelSlot, this.noticeSlot, this.lineageSlot];
       // ⚠ 持ち越した器は動かさず、その手前へ差し込む
       if (adopted !== null) this.bodyHost.before(...head);
       else this.region.append(...head, this.bodyHost);
@@ -2089,6 +2100,7 @@ export class DetailRenderer {
         remountStaleWidgets(host);
         this.sqlEmbeds.sync(host, body);
         refreshDataflowCharts(host);
+        if (this.lineageSlot !== null) this.lineage.sync(this.lineageSlot, host, lid, body);
         this.syncMissingLinks();
         this.syncPlaceEmbeds();
         installBlockGrip(this.region, host, lid, body);
@@ -2179,6 +2191,7 @@ export class DetailRenderer {
          */
         this.sqlEmbeds.sync(host, body);
         refreshDataflowCharts(host);
+        if (this.lineageSlot !== null) this.lineage.sync(this.lineageSlot, host, lid, body);
         /**
          * 🔴 **見出しの畳み**(#396)。⚠ **描画のたびに呼ぶ** ── 塊が差し替わると
          *   押す口が消えるので(`applyBlocks` は描画 HTML どうしを比べるため、

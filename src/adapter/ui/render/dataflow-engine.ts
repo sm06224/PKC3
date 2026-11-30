@@ -37,6 +37,10 @@ import { selectDataflowEngine } from '@features/dataflow/engine-select';
 import { duckRunFailureText } from '@features/query/sql-guard';
 import { sha256HexOfBytes } from '@features/sync/sha256';
 import type { NoteDataflowGraph } from '@features/dataflow/types';
+import type { LineageRuntimeStatus } from '@features/dataflow/lineage';
+
+/** 評価し終えた答え 1 つ(図の札に出す物だけ)。 */
+export type LineageStatusEntry = LineageRuntimeStatus extends ReadonlyMap<string, infer V> ? V : never;
 import { enqueueEmbedJob } from './embed-queue';
 
 /** worker の `runNoteDataflow` を呼ぶ口。 */
@@ -255,26 +259,73 @@ export class DataflowEngine {
   private readonly cache: DataflowCache = new Map();
   /** 本文 → DAG(直近の 1 つだけ。枠が何個あっても DAG は 1 回組む)。 */
   private graphFor: { body: string; graph: NoteDataflowGraph } | null = null;
+  /**
+   * 🔴 **いまの本文で評価し終えた答えの控え**(名前 → 行数・器 / 断り。v4.3 #2130 のデータフロー図が読む)。
+   * ⚠ 図を開いても評価は**起こさない** ── ここに在る物(本文の下見・グラフ・ツールが既に評価した物)だけを反映する。
+   * ⚠ 本文が変わったら捨てる(古い本文の行数を新しい図に出さない)。
+   */
+  private readonly settled = new Map<string, LineageStatusEntry>();
+  private readonly settledListeners = new Set<() => void>();
 
   constructor(private readonly deps: Omit<DataflowEngineDeps, 'cache'> = {}) {}
 
   evaluate(body: string, targetName: string, opts: Omit<DataflowEvalOptions, 'graph'> = {}): Promise<DataflowTargetResult> {
-    return evaluateNoteDataflowTarget(body, targetName, { ...this.deps, cache: this.cache }, {
+    const graph = this.graph(body);
+    const pending = evaluateNoteDataflowTarget(body, targetName, { ...this.deps, cache: this.cache }, {
       ...opts,
-      graph: this.graph(body),
+      graph,
     });
+    pending.then(
+      (r) => {
+        // ⚠ 評価している間に本文が変わったら控えない(古い答え)
+        if (this.graphFor?.graph !== graph) return;
+        const name = r.ok ? r.target : targetName;
+        this.settled.set(
+          name,
+          r.ok
+            ? {
+                ok: true,
+                rows: r.answer.rows.length,
+                truncated: r.answer.truncated,
+                engine: r.answer.engine === 'duckdb' ? 'duckdb' : 'sqlite',
+              }
+            : { ok: false, error: r.error },
+        );
+        for (const fn of [...this.settledListeners]) fn();
+      },
+      () => undefined,
+    );
+    return pending;
   }
 
   /** 本文の DAG(直近の本文なら組み直さない)。 */
   graph(body: string): NoteDataflowGraph {
-    if (this.graphFor?.body !== body) this.graphFor = { body, graph: buildNoteDataflow(body) };
+    if (this.graphFor?.body !== body) {
+      this.graphFor = { body, graph: buildNoteDataflow(body) };
+      this.settled.clear();
+    }
     return this.graphFor.graph;
+  }
+
+  /** いまの本文で評価し終えた答え(名前 → 状態)。⚠ 写しを返す(呼び手が持ち続けても控えは動かない)。 */
+  settledStatus(): ReadonlyMap<string, LineageStatusEntry> {
+    return new Map(this.settled);
+  }
+
+  /** 評価が 1 つ終わるたびに呼ぶ。戻り値で外す。 */
+  onSettled(fn: () => void): () => void {
+    this.settledListeners.add(fn);
+    return () => {
+      this.settledListeners.delete(fn);
+    };
   }
 
   /** 全部手放す(キャッシュ・DAG・DuckDB の器)。⚠ DuckDB は飛んでいる間は畳まない(`DuckDbLease.release`)。 */
   release(): void {
     this.cache.clear();
     this.graphFor = null;
+    this.settled.clear();
+    this.settledListeners.clear();
     globalDuckRelease?.();
   }
 

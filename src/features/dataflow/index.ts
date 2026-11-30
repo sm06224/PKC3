@@ -55,3 +55,21 @@ export {
   type DataflowWireInlineTable,
   type DataflowWireTable,
 } from './eval-request';
+export {
+  LINEAGE_GEOMETRY,
+  buildDataflowLineage,
+  clipLabel,
+  layoutDataflowLineage,
+  lineageNodeText,
+  mayHaveDataflow,
+  renderDataflowLineageSvg,
+  type DataflowLineage,
+  type DataflowLineageLayout,
+  type LineageEdge,
+  type LineageErrorKind,
+  type LineageNode,
+  type LineageNodeKind,
+  type LineageRuntimeStatus,
+  type PlacedEdge,
+  type PlacedNode,
+} from './lineage';
