@@ -349,7 +349,7 @@ export const LINEAGE_GEOMETRY = {
   nodeWidth: 176,
   nodeHeight: 56,
   columnGap: 64,
-  rowGap: 14,
+  rowGap: 20,
   pad: 12,
 } as const;
 
@@ -451,6 +451,19 @@ export function layoutDataflowLineage(lineage: DataflowLineage): DataflowLineage
   });
 
   const r = (v: number): string => String(Math.round(v * 10) / 10);
+  /** 層ごとのノード(上から順)。 */
+  const columns: PlacedNode[][] = compact.map((col) => col.map((n) => placed.get(n.id)!));
+  /** その層で `want` にいちばん近い、ノードの無い高さ(ノードの間・上・下)。 */
+  const gapNear = (col: readonly PlacedNode[], want: number): number => {
+    if (col.length === 0) return want;
+    const free: number[] = [col[0]!.y - G.rowGap / 2];
+    for (let i = 0; i + 1 < col.length; i += 1) free.push((col[i]!.y + col[i]!.height + col[i + 1]!.y) / 2);
+    const last = col[col.length - 1]!;
+    free.push(last.y + last.height + G.rowGap / 2);
+    // 既に空いている高さ(ノードに掛からない)ならそのまま
+    if (col.every((n) => want < n.y - 2 || want > n.y + n.height + 2)) return want;
+    return free.reduce((best, y) => (Math.abs(y - want) < Math.abs(best - want) ? y : best), free[0]!);
+  };
   const edges: PlacedEdge[] = [];
   for (const e of lineage.edges) {
     const a = placed.get(e.from);
@@ -469,8 +482,28 @@ export function layoutDataflowLineage(lineage: DataflowLineage): DataflowLineage
       const y1 = a.y + a.height / 2;
       const x2 = b.x;
       const y2 = b.y + b.height / 2;
-      const dx = Math.max(24, (x2 - x1) / 2);
-      d = `M${r(x1)} ${r(y1)} C${r(x1 + dx)} ${r(y1)} ${r(x2 - dx)} ${r(y2)} ${r(x2)} ${r(y2)}`;
+      // 🔴 層をまたぐ辺は、間の層ではノードの隙間を通す(ノードの上を横切らない)
+      const pts: Array<[number, number]> = [[x1, y1]];
+      for (let li = a.layer + 1; li < b.layer; li += 1) {
+        const colX = G.pad + li * (G.nodeWidth + G.columnGap);
+        const want = y1 + ((y2 - y1) * (li - a.layer)) / (b.layer - a.layer);
+        const y = gapNear(columns[li] ?? [], want);
+        pts.push([colX, y], [colX + G.nodeWidth, y]);
+      }
+      pts.push([x2, y2]);
+      let path = `M${r(x1)} ${r(y1)}`;
+      for (let i = 1; i < pts.length; i += 1) {
+        const [px, py] = pts[i - 1]!;
+        const [qx, qy] = pts[i]!;
+        if (i % 2 === 0 && i < pts.length - 1) {
+          // 層の中は水平に抜ける
+          path += ` L${r(qx)} ${r(qy)}`;
+          continue;
+        }
+        const dx = Math.max(24, (qx - px) / 2);
+        path += ` C${r(px + dx)} ${r(py)} ${r(qx - dx)} ${r(qy)} ${r(qx)} ${r(qy)}`;
+      }
+      d = path;
     } else {
       // 逆向き・同じ層(循環)── 下側を回り込む
       const x1 = a.x + a.width / 2;
@@ -545,7 +578,7 @@ export function lineageNodeText(
   }
   if (status === '' && n.rows !== undefined) status = `${String(n.rows)} 行`;
   if (n.kind === 'html' && n.readsAll === true) status = '全ビュー参照';
-  if (error !== null) status = ERROR_TEXT[error];
+  if (error !== null) status = n.kind === 'missing' ? 'このノートに定義がありません' : ERROR_TEXT[error];
   return { badge, status, error, why };
 }
 

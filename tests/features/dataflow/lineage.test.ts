@@ -252,6 +252,29 @@ describe('layoutDataflowLineage', () => {
     for (const e of lay.edges) expect(e.d).toMatch(/^M[\d.-]+ [\d.-]+ C/);
   });
 
+  it('層をまたぐ辺は、間の層ではノードの隙間を水平に抜ける(ノードの上を横切らない)', () => {
+    const lay = layoutDataflowLineage(buildDataflowLineage(MULTI));
+    const long = lay.edges.filter((e) => {
+      const a = lay.nodes.find((n) => n.id === e.from)!;
+      const b = lay.nodes.find((n) => n.id === e.to)!;
+      return b.layer - a.layer > 1;
+    });
+    expect(long.length).toBeGreaterThan(0);
+    for (const e of long) {
+      const a = lay.nodes.find((n) => n.id === e.from)!;
+      const b = lay.nodes.find((n) => n.id === e.to)!;
+      const ls = [...e.d.matchAll(/L([\d.-]+) ([\d.-]+)/g)].map((m) => [Number(m[1]), Number(m[2])] as const);
+      expect(ls.length).toBe(b.layer - a.layer - 1);
+      for (const [x, y] of ls) {
+        for (const n of lay.nodes) {
+          if (x >= n.x && x - LINEAGE_GEOMETRY.nodeWidth <= n.x + n.width) {
+            expect(y > n.y && y < n.y + n.height, `${e.from}>${e.to} が ${n.id} を横切る`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
   it('決定論的(同じ入力なら同じ座標と SVG)', () => {
     const a = layoutDataflowLineage(buildDataflowLineage(MULTI));
     const b = layoutDataflowLineage(buildDataflowLineage(MULTI));
