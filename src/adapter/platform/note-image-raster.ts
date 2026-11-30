@@ -16,6 +16,7 @@
  * ⚠ 決め事(紙の幅・上限・ファイル名・字)は `features/export/note-image.ts`。
  */
 
+import { WorkerLease } from './worker-lease';
 import BODY_CSS from 'virtual:pkc-body-css';
 import {
   canJoinPages,
@@ -283,8 +284,80 @@ export interface RasterEnv {
   measureHost(doc: Document): { doc: Document; dispose(): void };
   /** SVG を読んで、描ける絵にする。 */
   loadSvg(url: string): Promise<CanvasImageSource>;
-  createCanvas(w: number, h: number): HTMLCanvasElement;
-  toPng(canvas: HTMLCanvasElement): Promise<Blob>;
+  createCanvas(w: number, h: number): RasterCanvas;
+  toPng(canvas: RasterCanvas): Promise<Blob>;
+}
+
+/**
+ * 描く板(使えるなら `OffscreenCanvas` ── 画面の DOM に載せない)。
+ *
+ * 🔴 **PNG の符号化はワーカーで行う**(#2138 ⑦)── `HTMLCanvasElement.toBlob` も、メインスレッドの
+ *   `OffscreenCanvas.convertToBlob` も、Chromium では**メインスレッドが空くのを待ってから**符号化を始める
+ *   (始まりの猶予 約 1 秒・終わりの猶予 約 5.7 秒)。本文の図・ウィジェット・光る枠で忙しい画面では、
+ *   ページ(縦の切れ目)ごとにこの待ちが積み上がり、実機で 15〜20 秒かかっていた。
+ *   実測(Chromium、1588×2246、メインスレッドを 50ms ごとに 45ms 占有):toBlob 1,104〜1,147 ms /
+ *   メインの convertToBlob 1,102〜1,149 ms / **ワーカー 53 ms**。
+ * ⚠ ワーカーを使えない・失敗した・30 秒で返らないときは、メインスレッドの符号化へ戻す(書き出し自体は止めない)。
+ */
+export type RasterCanvas = HTMLCanvasElement | OffscreenCanvas;
+
+/** 符号化のワーカー(遅延起動・アイドルで終了 ── `WorkerLease`)。 */
+let encodeLease: WorkerLease | null = null;
+/** test が差し替える口(`null` = 本物のワーカー)。 */
+let encodeSpawn: (() => Worker) | null = null;
+
+export function setPngEncodeWorkerSpawn(fn: (() => Worker) | null): void {
+  encodeLease?.dispose();
+  encodeLease = null;
+  encodeSpawn = fn;
+}
+
+function encodeLeaseOf(): WorkerLease {
+  encodeLease ??= new WorkerLease({
+    name: 'png-encode',
+    spawn: encodeSpawn ?? (() => new Worker(new URL('./render/png-encode-worker.ts', import.meta.url), { type: 'module' })),
+  });
+  return encodeLease;
+}
+
+/** ワーカーが返らないとみなす時間(ms)。過ぎたらメインスレッドで符号化する。 */
+const ENCODE_WORKER_TIMEOUT_MS = 30_000;
+
+/** 描く板を作る(使えるなら `OffscreenCanvas`)。 */
+export function newRasterCanvas(w: number, h: number): RasterCanvas {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+/** メインスレッドで PNG にする(ワーカーを使えないときの道)。 */
+function encodeOnMain(canvas: RasterCanvas): Promise<Blob> {
+  if (typeof OffscreenCanvas === 'function' && canvas instanceof OffscreenCanvas) {
+    return canvas.convertToBlob({ type: 'image/png' });
+  }
+  return new Promise((resolve, reject) => {
+    try {
+      (canvas as HTMLCanvasElement).toBlob((b) => (b === null ? reject(new Error('PNG にできませんでした')) : resolve(b)), 'image/png');
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+/** 板を PNG にする(🔴 ワーカーで。使えなければメインスレッド)。 */
+export async function rasterCanvasToPng(canvas: RasterCanvas): Promise<Blob> {
+  if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') {
+    try {
+      // ⚠ 板は写して渡す(transfer は写しの方)── ワーカーが失敗したとき、元の板からメインで符号化し直せる
+      const bitmap = await createImageBitmap(canvas);
+      return await encodeLeaseOf().runWithin<Blob>({ bitmap }, ENCODE_WORKER_TIMEOUT_MS, [bitmap]);
+    } catch {
+      // 下へ(メインスレッドで)
+    }
+  }
+  return encodeOnMain(canvas);
 }
 
 const defaultEnv: RasterEnv = {
@@ -314,21 +387,8 @@ const defaultEnv: RasterEnv = {
       img.src = url;
     });
   },
-  createCanvas(w, h) {
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    return c;
-  },
-  toPng(canvas) {
-    return new Promise((resolve, reject) => {
-      try {
-        canvas.toBlob((b) => (b === null ? reject(new Error('PNG にできませんでした')) : resolve(b)), 'image/png');
-      } catch (e) {
-        reject(e);
-      }
-    });
-  },
+  createCanvas: (w, h) => newRasterCanvas(w, h),
+  toPng: (canvas) => rasterCanvasToPng(canvas),
 };
 
 /** 描いた結果。 */
@@ -456,8 +516,8 @@ export async function captureNoteImages(body: HTMLElement, opts: CaptureOptions)
 /** つなぐ口(test から差せる)。 */
 export interface JoinEnv {
   decode(blob: Blob): Promise<{ image: CanvasImageSource; close(): void }>;
-  createCanvas(w: number, h: number): HTMLCanvasElement;
-  toPng(canvas: HTMLCanvasElement): Promise<Blob>;
+  createCanvas(w: number, h: number): RasterCanvas;
+  toPng(canvas: RasterCanvas): Promise<Blob>;
 }
 
 const defaultJoinEnv: JoinEnv = {

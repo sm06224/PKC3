@@ -13,6 +13,9 @@ import {
   copyPngToClipboard,
   inlineImages,
   joinPagePngs,
+  newRasterCanvas,
+  rasterCanvasToPng,
+  setPngEncodeWorkerSpawn,
   splitPages,
   type NoteImageCapture,
   type RasterEnv,
@@ -100,6 +103,130 @@ describe('inlineImages', () => {
     expect(await done).toBe(0);
     const srcs = [...root.querySelectorAll('img')].map((i) => atob((i.getAttribute('src') ?? '').split(',')[1] ?? ''));
     expect(srcs).toEqual(['a', 'b', 'c']);
+  });
+});
+
+/**
+ * 🔴 #2138 ⑦ ── `HTMLCanvasElement.toBlob` は Chromium でメインスレッドが空くのを待ってから符号化を始めるので、
+ * 忙しい画面では 1 枚ごとに最大で秒単位の待ちが積み上がった。使えるなら `OffscreenCanvas.convertToBlob` で符号化する。
+ */
+describe('描く板と PNG への符号化', () => {
+  it('🔴 ワーカーが無くても OffscreenCanvas が使えるなら、それに描いて convertToBlob で PNG にする(toBlob を呼ばない)', async () => {
+    const convert = vi.fn(async (o?: { type?: string }) => new Blob(['png'], { type: o?.type ?? '' }));
+    class FakeOffscreen {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      convertToBlob = convert;
+    }
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreen);
+    vi.stubGlobal('Worker', undefined);
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob');
+    try {
+      const c = newRasterCanvas(30, 20);
+      expect(c).toBeInstanceOf(FakeOffscreen);
+      expect([c.width, c.height]).toEqual([30, 20]);
+      const b = await rasterCanvasToPng(c);
+      expect(b.type).toBe('image/png');
+      expect(convert).toHaveBeenCalledTimes(1);
+      expect(toBlob, '空きを待つ toBlob で符号化している').not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      toBlob.mockRestore();
+    }
+  });
+
+  /** 🔴 メインスレッドの符号化は Chromium で空きを待つ(忙しい画面で 1 枚 約 1.1 秒)── ワーカーで符号化する。 */
+  it('🔴 ワーカーが使えるなら、板の写し(ImageBitmap)を transfer してワーカーで PNG にする(メインで符号化しない)', async () => {
+    const convert = vi.fn(async () => new Blob(['main'], { type: 'image/png' }));
+    class FakeOffscreen {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      convertToBlob = convert;
+    }
+    const bitmap = { width: 30, height: 20, close: vi.fn() };
+    const posted: Array<{ data: unknown; transfer: unknown }> = [];
+    class FakeWorker {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      postMessage(data: { id: number }, transfer?: unknown) {
+        posted.push({ data, transfer });
+        queueMicrotask(() => this.onmessage?.({ data: { id: data.id, ok: true, result: new Blob(['w'], { type: 'image/png' }) } } as MessageEvent));
+      }
+      addEventListener(type: string, fn: (ev: MessageEvent) => void) {
+        if (type === 'message') this.onmessage = fn;
+      }
+      removeEventListener() {}
+      terminate() {}
+    }
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreen);
+    vi.stubGlobal('Worker', FakeWorker);
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap));
+    setPngEncodeWorkerSpawn(() => new FakeWorker() as unknown as Worker);
+    try {
+      const b = await rasterCanvasToPng(newRasterCanvas(30, 20));
+      expect(await b.text()).toBe('w');
+      expect(convert, 'メインスレッドで符号化している(空き待ちが積み上がる)').not.toHaveBeenCalled();
+      expect(posted.length).toBe(1);
+      expect((posted[0]!.data as { payload: { bitmap: unknown } }).payload.bitmap).toBe(bitmap);
+      expect(posted[0]!.transfer, '板の写しを transfer していない(コピーで渡している)').toEqual([bitmap]);
+    } finally {
+      setPngEncodeWorkerSpawn(null);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('🔴 ワーカーが失敗したら、メインスレッドで符号化して書き出しを止めない', async () => {
+    const convert = vi.fn(async () => new Blob(['main'], { type: 'image/png' }));
+    class FakeOffscreen {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      convertToBlob = convert;
+    }
+    class BadWorker {
+      onmessage: ((ev: MessageEvent) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      postMessage(data: { id: number }) {
+        queueMicrotask(() => this.onmessage?.({ data: { id: data.id, ok: false, error: '壊れた' } } as MessageEvent));
+      }
+      addEventListener(type: string, fn: (ev: MessageEvent) => void) {
+        if (type === 'message') this.onmessage = fn;
+      }
+      removeEventListener() {}
+      terminate() {}
+    }
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreen);
+    vi.stubGlobal('Worker', BadWorker);
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1, height: 1, close() {} })));
+    setPngEncodeWorkerSpawn(() => new BadWorker() as unknown as Worker);
+    try {
+      expect(await (await rasterCanvasToPng(newRasterCanvas(3, 3))).text()).toBe('main');
+      expect(convert).toHaveBeenCalledTimes(1);
+    } finally {
+      setPngEncodeWorkerSpawn(null);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('使えない環境では今までどおり canvas の toBlob', async () => {
+    vi.stubGlobal('OffscreenCanvas', undefined);
+    const toBlob = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toBlob')
+      .mockImplementation((cb: BlobCallback) => cb(new Blob(['x'], { type: 'image/png' })));
+    try {
+      const c = newRasterCanvas(5, 5);
+      expect(c).toBeInstanceOf(HTMLCanvasElement);
+      expect((await rasterCanvasToPng(c)).type).toBe('image/png');
+      expect(toBlob).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      toBlob.mockRestore();
+    }
   });
 });
 
