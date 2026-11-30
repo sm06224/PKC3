@@ -542,6 +542,14 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await expect(bChart.locator('[data-pkc-field="gpu-chart-bar"]')).toBeHidden();
   const compactPop = bChart.locator('[data-pkc-field="gpu-chart-bind"] [data-pkc-field="gpu-chart-popout-compact"]');
   await expect(compactPop).toBeVisible();
+  /**
+   * 🔴 #2138 ⑤ ── メインのグラフが見せている時点(固定中に「次へ」で Q2)から開くと、別ウィンドウも Q2 から始まる。
+   *   ⚠ 直す前は本文の閲覧位置(Q1)で開いた(実ブラウザで再現)。開いた後はメインの固定を解いて、以下の連動の検査へ戻す。
+   */
+  await clickReal(page, follow);
+  await expect(follow).toHaveText('固定中');
+  await clickReal(page, bChart.locator('[data-pkc-gpu-chart-op="bind-next"]'));
+  await expect(bLabel).toHaveText('連動: Q2 (2 / 3)');
   const nextPage = page.context().waitForEvent('page');
   await clickReal(page, compactPop);
   const pop = await nextPage;
@@ -555,9 +563,14 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await expect(pChart).toHaveAttribute('data-pkc-gpu-chart-backend', /^(webgpu|webgl2|2d)$/, { timeout: 30_000 });
   const pLabel = pop.locator('[data-pkc-field="chart-popout-bind"]');
   const pStage = pChart.locator('[data-pkc-gpu-chart-stage]');
-  await expect(pLabel).toHaveText('連動: Q1 (1 / 3)', { timeout: 10_000 });
-  await expect(pStage).toHaveAttribute('aria-label', /売上/);
+  await expect(pLabel, '別ウィンドウが、メインで見せていた Q2 ではなく Q1 から始まった').toHaveText('連動: Q2 (2 / 3)', { timeout: 10_000 });
+  await expect(pStage).toHaveAttribute('aria-label', /来客数/);
   await expect(pop).toHaveTitle(/^四半期 - .*連動グラフ.* \| PKC3$/);
+  // メインの固定を解く ── メインは閲覧位置(Q1)へ戻り、別ウィンドウは便りが来るまで Q2 のまま
+  await page.bringToFront();
+  await clickReal(page, follow);
+  await expect(follow).toHaveText('追従 ON');
+  await expect(bLabel).toHaveText('連動: Q1 (1 / 3)', { timeout: 5_000 });
   // 描画域は窓いっぱい(本文用の 220px の高さに縛られない)
   await expect.poll(async () => (await pStage.boundingBox())?.height ?? 0).toBeGreaterThan(260);
   // メインウィンドウで読み進める → 別ウィンドウも切り替わる

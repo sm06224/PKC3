@@ -1478,6 +1478,103 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
   await expect(live.locator('h1'), '見出しが消えた').toHaveText('表');
   await expect(live.locator('table')).toHaveCount(2);
 
+  /**
+   * ── #2138 ①〜③(実機検証の破綻系。同じ道中 ── 新しく起動しない)。どれも実ブラウザで再現してから直した。
+   */
+  test.setTimeout(120_000);
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  await expect(live).toHaveCount(0);
+  await createEntry(page, 'text');
+  await expect(live).toBeVisible();
+  // ③ 空のノートで「全文を編集」── 全文の欄が開く(直す前は空の 1 行の欄のままで、見た目が何も変わらなかった)
+  await clickReal(page, '[data-pkc-field="edit-all"]');
+  await expect(live.locator('[data-pkc-field="row-source"][data-pkc-row-whole]'), '空のノートで「全文を編集」が開かない').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  // ① GUI だけで: 本文を押す → 帯の「表」→ セルに打つ → 最後のセルで Tab(行の欄が閉じる)→「その他 ▾」→「表をグラフにする」
+  await clickReal(page, '[data-pkc-region="editor-live"]');
+  await expect(box).toBeVisible();
+  await clickReal(page, '[data-pkc-region="format-bar"] [data-pkc-format="table"]');
+  await page.keyboard.type('1月');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('100');
+  await page.keyboard.press('Tab');
+  await expect(live.locator('[data-pkc-field="row-source"]'), '前提: 最後のセルの Tab で行の欄が閉じていない').toHaveCount(0);
+  await clickBarMoreItem(page, '[data-pkc-action="table-to-chart"]');
+  await expect(status, '行の欄が閉じた後の「表をグラフにする」が断られた').toContainText('表に「表1」という名前を付けて、下にグラフを入れました');
+  // 🔴 入れたグラフは編集中にそのまま描かれる(直す前は「データセット『表1』が見つかりません」)
+  const chartHost = live.locator('[data-pkc-gpu-chart-src]');
+  await expect(chartHost).toHaveCount(1);
+  await expect(chartHost, '編集中に入れたグラフが描かれない').toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 30_000 });
+  await expect(chartHost).not.toHaveAttribute('data-pkc-gpu-chart-error', /.*/);
+  expect(await wholeBody()).toBe('<!-- dataset: 表1 -->\n| 項目 | 値 |\n|---|---|\n| 1月 | 100 |\n\n```chart\n{"source": "dataset:表1"}\n```');
+  // ② リッチ編集: 行頭に | を打つと原文の欄へ切り替わり、Enter で行を足しても表が壊れない /
+  //    段落の末尾の Shift+Enter で、続きが前の行にくっつかない(`| 2月 | 150 || 3月 | 180 |` / `一行目二行目` の形にしない)
+  await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'rich'));
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  await expect(live).toHaveCount(0);
+  await createEntry(page, 'text');
+  await clickReal(page, '[data-pkc-region="editor-live"]');
+  const cell = live.locator('[data-pkc-field="rich-cell"]');
+  await expect(cell, '前提: リッチ編集のセルで開いていない').toBeVisible();
+  await page.keyboard.type('一行目');
+  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.type('二行目');
+  await page.keyboard.press('Escape');
+  await expect(cell).toHaveCount(0);
+  await expect(live.locator('p').first(), 'Shift+Enter の後の字が前の行にくっついた').toHaveText('一行目\n二行目', { useInnerText: true });
+  await live.locator('p').first().click();
+  await expect(cell).toBeVisible();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  // ⚠ Enter の後の段落は描き直しの後に開く ── 開いて焦点が来てから打つ
+  await expect(cell, 'Enter で次の段落が開かない').toHaveText('');
+  await expect(cell).toBeFocused();
+  await page.keyboard.type('| 月 | 値 |');
+  await expect(box, '行頭の | で原文の欄へ切り替わらない').toHaveValue('| 月 | 値 |');
+  for (const line of ['|---|---|', '| 2月 | 150 |', '| 3月 | 180 |']) {
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(line);
+  }
+  await page.keyboard.press('Tab');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  const rows = live.locator('table tbody tr');
+  await expect(rows, '表の行が 2 行にならない(行が 1 行に潰れた)').toHaveCount(2);
+  await expect(rows.nth(0)).toContainText('2月');
+  await expect(rows.nth(1)).toContainText('3月');
+  await page.evaluate(() => localStorage.removeItem('pkc3.editor-mode'));
+
+  /**
+   * ── #2138 ④「編集直後に本文ペインが真っ白になることがある」── 本文を描くワーカーが休んで畳まれた後(`MARKDOWN_WORKER_IDLE_MS`
+   *   = 30 秒)に「ノートを編集する」を押すと、起こし直す間、編集の面が空のまま出ていた(実ブラウザで 0 塊が約 60〜290 ms)。
+   *   🔑 押した直後から毎フレーム「本文が見えているか」(編集の面に塊が在る、または持ち越した読む面が出ている)を記録する。
+   */
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  await expect(live).toHaveCount(0);
+  await page.waitForTimeout(31_000);
+  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  const blankFrames = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        let blank = 0;
+        let n = 0;
+        const tick = (): void => {
+          const pane = document.querySelector<HTMLElement>('[data-pkc-region="editor-live"]');
+          const held = document.querySelector<HTMLElement>('[data-pkc-held]');
+          const paneShown = pane !== null && pane.style.display !== 'none' && pane.childElementCount > 0;
+          const heldShown = held !== null && !(held.getAttribute('style') ?? '').includes('content-visibility') && held.childElementCount > 0;
+          if (!paneShown && !heldShown) blank += 1;
+          n += 1;
+          if (n < 40) requestAnimationFrame(tick);
+          else resolve(blank);
+        };
+        requestAnimationFrame(tick);
+      }),
+  );
+  expect(blankFrames, '編集に入った直後、本文の何も見えないフレームがあった(真っ白)').toBe(0);
+  await expect(live.locator('table'), '編集の面が描かれない').toHaveCount(1);
+  await expect(page.locator('[data-pkc-held]'), '持ち越した読む面が出たまま').toHaveAttribute('style', /content-visibility:hidden/);
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 

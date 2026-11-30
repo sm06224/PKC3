@@ -590,6 +590,20 @@ export class RichCell {
     sel.addRange(r);
   }
 
+  /**
+   * 🔴 **段落の先頭に `|` を打ったら、原文の欄へ切り替える**(#2138 ②)── 表の行はリッチ編集で表せない(段落の `|` は
+   *   字として `\|` に逃がされ、確定すると表にならない)。打った字はそのまま(逃がさずに)原文の欄へ持って行き、続きを打てる。
+   * ⚠ 書式の無い字だけのセル(字と改行だけ)のときに限る ── 書式が混ざっていれば今までどおり(「原文」ボタンで切り替えられる)。
+   * @returns 切り替えたら真
+   */
+  private tableRowToSource(): boolean {
+    if (this.meta.kind !== 'paragraph' || this.hooks.isComposing()) return false;
+    const plain = plainCellText(this.cell, this.doc.getSelection());
+    if (plain === null || !/^\|/.test(plain.text)) return false;
+    this.hooks.toSource(plain.text, plain.caret, plain.caret);
+    return true;
+  }
+
   /** 原文の `<textarea>` へ切り替える(打った内容と caret を持って行く)。⚠ 変換中は何もしない。 */
   toSource(): void {
     if (this.disposed || this.hooks.isComposing()) return;
@@ -653,8 +667,13 @@ export class RichCell {
     if (last === null) return;
     const lastNode: Node = last;
     r.insertNode(frag);
-    // 最後が <br> で、その後ろに何も無ければ番兵を足す(新しい行に caret を置けるように)
-    if (lastNode.nodeName === 'BR' && lastNode.nextSibling === null) lastNode.parentNode?.appendChild(this.doc.createElement('br'));
+    /**
+     * 最後が <br> で、その後ろに何も無ければ番兵を足す(新しい行に caret を置けるように)。
+     * 🔴 **空の字の節点は「何も無い」に数える**(#2138 ②)── 字の末尾で `insertNode` すると、ブラウザは字の節点を割って
+     *   **空の字の節点**を後ろに残す。直す前はそれを「後ろに何か在る」と読んで番兵を足さず、caret が改行の**手前**に戻った
+     *   (末尾で Shift+Enter → 続きを打つと、前の行にくっつく: `| 2月 | 150 || 3月 | 180 |` / `二行目三`。実ブラウザで再現)。
+     */
+    if (lastNode.nodeName === 'BR' && nothingAfter(lastNode)) lastNode.parentNode?.appendChild(this.doc.createElement('br'));
     const after = this.doc.createRange();
     if (lastNode.nodeType === 3) after.setStart(lastNode, (lastNode.nodeValue ?? '').length);
     else after.setStartAfter(lastNode);
@@ -703,6 +722,7 @@ export class RichCell {
       this.dirty = true;
       // 🔴 変換中は記録も一覧も触らない(確定は compositionend で拾う)
       if ((ev as InputEvent).isComposing || h.isComposing()) return;
+      if (this.tableRowToSource()) return;
       this.scheduleTyping();
       this.syncSlash();
     });
@@ -858,4 +878,43 @@ export class RichCell {
       if (live() && h.isComposing() && cell.ownerDocument.activeElement !== cell) h.unseal();
     });
   }
+}
+
+/** `node` の後ろ(同じ親の中)に、字の無い節点しか無いか(空の字・幅の無い空白だけ)。 */
+function nothingAfter(node: Node): boolean {
+  for (let n = node.nextSibling; n !== null; n = n.nextSibling) {
+    if (n.nodeType === 3 && (n.nodeValue ?? '').replace(/\u200b/g, '') === '') continue;
+    return false;
+  }
+  return true;
+}
+
+/**
+ * 書式の無いセル(字と `<br>` だけ)の字と caret の位置。書式の要素が 1 つでも在れば `null`。
+ * ⚠ 末尾の `<br>` 1 つは表示のための番兵(改行に数えない)。幅の無い空白は捨てる。
+ */
+export function plainCellText(cell: Element, sel: Selection | null): { text: string; caret: number } | null {
+  let text = '';
+  let caret = -1;
+  const range = sel !== null && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+  const kids = Array.from(cell.childNodes);
+  for (let k = 0; k < kids.length; k += 1) {
+    if (range !== null && caret < 0 && range.startContainer === cell && range.startOffset === k) caret = text.length;
+    const n = kids[k]!;
+    if (n.nodeType === 3) {
+      const v = n.nodeValue ?? '';
+      if (range !== null && caret < 0 && range.startContainer === n) caret = text.length + v.slice(0, range.startOffset).replace(/\u200b/g, '').length;
+      text += v.replace(/\u200b/g, '');
+      continue;
+    }
+    if (n.nodeName === 'BR') {
+      // 最後の番兵は数えない
+      if (k === kids.length - 1) continue;
+      text += '\n';
+      continue;
+    }
+    return null;
+  }
+  if (caret < 0) caret = text.length;
+  return { text, caret: Math.min(caret, text.length) };
 }

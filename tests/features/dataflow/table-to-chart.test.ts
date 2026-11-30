@@ -9,7 +9,13 @@
  */
 import { describe, expect, it } from 'vitest';
 import { buildNoteDataflow } from '../../../src/features/dataflow';
-import { chartSampleBlock, tableToChart } from '../../../src/features/dataflow/table-to-chart';
+import {
+  chartSampleBlock,
+  soleTableLine,
+  tableToChart,
+  tableToChartNear,
+  TABLE_TO_CHART_NO_TABLE,
+} from '../../../src/features/dataflow/table-to-chart';
 import { parseGpuChartSpec } from '../../../src/features/chart/gpu-chart-spec';
 
 const caretIn = (body: string, needle: string): number => {
@@ -176,3 +182,51 @@ describe('🔴 グラフのサンプル(「図を挿入」の「グラフ」)', 
     expect(buildNoteDataflow(`${first}\n${second}`).diagnostics).toEqual([]);
   });
 });
+
+/**
+ * 🔴 #2138 ① ── **カーソルの無い所から押された「表をグラフにする」**。1 画面の編集では表の最後のセルの `Tab`・外のクリックで
+ *   行の欄が閉じる。そこで押されても、最後に開いていた行の表(無ければ本文のただ 1 つの表)を使う。
+ */
+describe('🔴 欄が閉じた後の「表をグラフにする」(#2138 ①)', () => {
+  const ONE = '# 売上\n\n| 月 | 値 |\n|---|---|\n| 1月 | 100 |\n\n後ろの段落';
+  const TWO = '| a | b |\n|---|---|\n| 1 | 2 |\n\n段落\n\n| c | d |\n|---|---|\n| 3 | 4 |';
+
+  it('本文の表がちょうど 1 つ: 行の手がかりが無くてもその表をグラフにする(カーソルで押したときと同じ結果)', () => {
+    expect(soleTableLine(ONE)).toBe(2);
+    const r = tableToChartNear(ONE, null);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const viaCaret = tableToChart(ONE, ONE.indexOf('1月'));
+    expect(viaCaret.ok && viaCaret.text).toBe(r.text);
+    expect(r.name).toBe('売上');
+  });
+
+  it('表が 2 つ: 最後に開いていた行の表を選ぶ。手がかりが無ければ断る(どちらか当て推量で選ばない)', () => {
+    expect(soleTableLine(TWO)).toBeNull();
+    const second = tableToChartNear(TWO, 8);
+    expect(second.ok).toBe(true);
+    if (second.ok) expect(second.text.indexOf('<!-- dataset:')).toBeGreaterThan(TWO.indexOf('段落'));
+    const first = tableToChartNear(TWO, 1);
+    expect(first.ok).toBe(true);
+    if (first.ok) expect(first.text.startsWith('<!-- dataset:')).toBe(true);
+    const none = tableToChartNear(TWO, null);
+    expect(none).toEqual({ ok: false, reason: 'no-table', message: TABLE_TO_CHART_NO_TABLE });
+    // 手がかりの行が表の外(段落)でも、表が 2 つなら断る
+    expect(tableToChartNear(TWO, 4).ok).toBe(false);
+  });
+
+  it('最後に開いていた行が表の外でも、本文の表が 1 つならその表を使う / 表が無ければ断る', () => {
+    expect(tableToChartNear(ONE, 0).ok).toBe(true);
+    expect(soleTableLine('段落だけ\n\n- 箇条')).toBeNull();
+    expect(tableToChartNear('段落だけ', null).ok).toBe(false);
+  });
+
+  it('囲みの csv の表も 1 つとして数える(表の読み方は tableAt の 1 本)', () => {
+    const csv = '```csv\n月,値\n1月,100\n```';
+    expect(soleTableLine(csv)).toBe(0);
+    expect(soleTableLine(`${csv}\n\n${ONE}`)).toBeNull();
+    const r = tableToChartNear(csv, null);
+    expect(r.ok).toBe(true);
+  });
+});
+
