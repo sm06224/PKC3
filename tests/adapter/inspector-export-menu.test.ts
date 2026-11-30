@@ -387,10 +387,11 @@ describe('一覧の項目の状態(#1029 / #501)', () => {
       ]),
     );
 
-  it('A2: フォルダを選んでも、書き出し系 11 件は隠した器の中(平置きに戻らない)', () => {
+  it('A2: フォルダを選んでも、書き出し系 13 件は隠した器の中(平置きに戻らない)', () => {
     const s = mounted({ folder: true, linked: true });
     // 🔑 11 件目は「このフォルダを配布パッケージで書き出す」(#2098 後半)
-    expect(INSPECTOR_EXPORT_MENU_ACTIONS.length).toBe(11);
+    // 🔑 12・13 件目は「画像としてコピー」「PNG 画像で書き出す」(#2132)
+    expect(INSPECTOR_EXPORT_MENU_ACTIONS.length).toBe(13);
     for (const a of INSPECTOR_EXPORT_MENU_ACTIONS) {
       const b = s.q(`[data-pkc-field="inspector-actions"] [data-pkc-action="${a}"]`);
       expect(b, `${a} が描かれていない`).not.toBeNull();

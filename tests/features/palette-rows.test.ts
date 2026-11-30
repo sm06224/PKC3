@@ -313,6 +313,8 @@ describe('🔴 押せない理由の文(#1087 の見直し 2026-10-14)', () => {
       'view-detail': 'いま本文を開いています',
       'export-note-markdown': 'ノートを開いているときだけ効きます',
       'export-note-pdf': 'ノートを開いているときだけ効きます',
+      'copy-note-image': 'ノートを開いているときだけ効きます',
+      'export-note-png': 'ノートを開いているときだけ効きます',
       'export-transcript-srt': 'ノートを開いていて、行頭に時刻のある行があるときだけ効きます',
       'embed-transcript-srt': 'ノートを開いていて、行頭に時刻のある行があるときだけ効きます',
     };
@@ -335,8 +337,11 @@ describe('🔴 押せない理由の文(#1087 の見直し 2026-10-14)', () => {
         'copy-entry-link',
         // #1163 依頼 169: 複製は選んでいるノートが要る(受け手は情報ペインのボタン)
         'duplicate-entry',
+        // #2132: 画像でコピー / PNG で書き出す ── PDF と同じく、ノートを開いているときだけ効く
+        'copy-note-image',
         'export-note-markdown',
         'export-note-pdf',
+        'export-note-png',
         'embed-transcript-srt',
         'export-transcript-srt',
         // #1640 ②: 日付のノートを開いていて、その向きに日付のノートがあるときだけ効く

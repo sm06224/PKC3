@@ -991,6 +991,30 @@ export const KEY_COMMANDS: readonly KeyCommand[] = [
     alias: 'PDF 印刷 プリント 書き出し エクスポート 保存',
   },
   /**
+   * 🔴 **このノートを画像でコピー / PNG で書き出す**(#2132)。
+   * 🔑 入口は右クリック・右の列の「画像としてコピー」「PNG 画像で書き出す」と同じ実体
+   *   (`services.copyEntryImage` / `exportEntryPng`)── 口を 2 つ作らない。
+   * ⚠ 鍵は付けない(`defaults: []`。`KEYLESS` に足すこと)。
+   */
+  {
+    id: 'copy-note-image',
+    label: 'このノートを画像としてコピー',
+    contexts: ['global'],
+    defaults: [],
+    note: '開いているノートを、印刷と同じ見た目の PNG にしてコピーします',
+    whyNot: 'ノートを開いているときだけ効きます',
+    alias: '画像 PNG スクリーンショット コピー 貼り付け',
+  },
+  {
+    id: 'export-note-png',
+    label: 'このノートを PNG 画像で書き出す',
+    contexts: ['global'],
+    defaults: [],
+    note: '開いているノートを、印刷と同じ見た目の PNG で保存します',
+    whyNot: 'ノートを開いているときだけ効きます',
+    alias: '画像 PNG スクリーンショット 書き出し エクスポート 保存',
+  },
+  /**
    * 🔴 **マニュアルを別のウィンドウで開く**(#1452 案 1。🟣 Gemini 提案「編集中にショートカットと記法を
    *   確かめたい」の核)。
    *

@@ -270,11 +270,14 @@ describe('フォルダの書き出し(依頼 53-1 = A)', () => {
   it('🔴 フォルダのとき、書き出し 5 つの説明は理由になる。ノートのときは今までの説明(対照)', () => {
     // ⚠ 2026-10-26(#1459 段②): メール下書きのコピー(`copy-entry-mail`)も同じ理由で足した → 5 つ + 1 つ
     expect([...FOLDER_EXPORT_BLOCKED_ACTIONS].sort()).toEqual([
+      // ⚠ 2026-11-30(#2132): 画像でコピー / PNG で書き出す も同じ理由で足した(フォルダ自身の説明文しか描けない)
+      'copy-entry-image',
       'copy-entry-mail',
       'export-entry-docx',
       'export-entry-html',
       'export-entry-markdown',
       'export-entry-pdf',
+      'export-entry-png',
       'export-entry-pptx',
       // ⚠ 2026-10-27(#1447): 字幕ファイル(`export-entry-srt`)も同じ理由で足した → 5 つ + 2 つ
       'export-entry-srt',

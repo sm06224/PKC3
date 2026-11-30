@@ -111,6 +111,9 @@ const EXPECTED_ACTIONS: readonly string[] = [
   'export-entry-markdown',
   // 🔴 メールに貼れる下書き(#1459 段②)── Markdown の直後
   'copy-entry-mail',
+  // 🔴 印刷イメージを画像にする 2 つ(#2132)── メール下書きの直後(右クリックと同じ並び)
+  'copy-entry-image',
+  'export-entry-png',
   // 🔴 文字起こしの字幕ファイル(#1447)── 時刻つきの行があるノートだけ見える
   'export-entry-srt',
 ];
