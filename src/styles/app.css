@@ -14624,6 +14624,8 @@ h3[data-pkc-section] {
   [data-pkc-region='announce'],
   [data-pkc-field='detail-bar-slot'],
   [data-pkc-field='detail-notice-slot'],
+  /* ⚠ データフロー図(v4.3 #2130)も紙には要らない ── 画面で本文へ跳ぶための補助 */
+  [data-pkc-lineage-slot],
   /* ⚠ フォルダの概要も紙には要らない(#1222)── 画面の補助 */
   [data-pkc-region='folder-overview'],
   .pkc-md-copy-btn,
@@ -18450,5 +18452,139 @@ h6:hover > .pkc-heading-anchor,
 [data-pkc-region='editor-live'][data-pkc-rich-mode] > :not([data-pkc-row-slot]):hover {
   outline: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   outline-offset: 2px;
+  border-radius: var(--radius-sm, 3px);
+}
+
+/* ── データフロー図(v4.3 #2130。`render/dataflow-lineage.ts`)────────────────
+ * 🔴 置き場は本文の器の外(画像化に入らない)。データセットもビューも無いノートでは `hidden` で何も出さない。
+ * 🔴 色は意味にだけ: ボタンは標準の型、詰まりは `--danger`、ビューの枠は `--accent`(SVG の側)。
+ * ⚠ 幅の @media は書かない ── 狭い幅ではボタンの行が折り返し、図は横スクロールする。 */
+[data-pkc-lineage-slot][hidden] {
+  display: none;
+}
+[data-pkc-lineage-bar] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin: 0 0 var(--s2);
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+}
+[data-pkc-lineage-toggle] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1, 4px);
+  font: inherit;
+  font-size: var(--btn-fs-sm);
+  line-height: 1.6;
+  padding: 0 var(--s2);
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--hairline, var(--border));
+  border-radius: var(--radius-sm, 3px);
+  cursor: pointer;
+}
+[data-pkc-lineage-toggle]:hover {
+  background: var(--surface-hover, var(--surface-2));
+}
+[data-pkc-lineage-toggle][aria-expanded='true'] {
+  font-weight: 600;
+  border-color: var(--accent);
+}
+[data-pkc-lineage-count] {
+  min-width: 1.6em;
+  padding: 0 var(--s1, 4px);
+  text-align: center;
+  color: var(--muted);
+  background: var(--surface-2);
+  border-radius: var(--radius-pill, 999px);
+}
+[data-pkc-lineage-warn] {
+  color: var(--danger);
+}
+[data-pkc-lineage-panel] {
+  margin: 0 0 var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--hairline, var(--border));
+  border-radius: var(--radius-lg, 8px);
+}
+[data-pkc-lineage-head] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+[data-pkc-lineage-legend] {
+  flex: 1 1 16em;
+  min-width: 0;
+  font-size: var(--fs-xs, 11px);
+  color: var(--muted);
+}
+[data-pkc-lineage-close] {
+  font: inherit;
+  line-height: 1;
+  padding: 2px var(--s2);
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 3px);
+  cursor: pointer;
+}
+[data-pkc-lineage-close]:hover,
+[data-pkc-lineage-close]:focus-visible {
+  color: var(--fg);
+  border-color: var(--hairline, var(--border));
+}
+[data-pkc-lineage-scroll] {
+  max-width: 100%;
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--surface);
+}
+[data-pkc-lineage-svg] {
+  display: block;
+  max-width: none;
+  font-family: var(--font);
+}
+[data-pkc-lineage-node] {
+  cursor: pointer;
+  outline: none;
+}
+[data-pkc-lineage-node]:hover > rect {
+  fill: var(--surface-hover, var(--surface-2));
+}
+[data-pkc-lineage-node]:focus-visible > rect {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+[data-pkc-lineage-problems] {
+  margin: var(--s2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-xs, 11px);
+  color: var(--danger);
+}
+[data-pkc-lineage-problems] li {
+  display: flex;
+  gap: var(--s2);
+  align-items: baseline;
+}
+[data-pkc-lineage-problems] button {
+  flex: 0 0 auto;
+  font: inherit;
+  padding: 0;
+  color: var(--danger);
+  text-decoration: underline;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+/* 図のノードから跳んだ先の塊を一瞬強調する(⚠ outline なので配置は動かない。動きは付けない) */
+[data-pkc-lineage-flash] {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
   border-radius: var(--radius-sm, 3px);
 }

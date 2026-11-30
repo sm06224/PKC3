@@ -464,6 +464,62 @@ async function viewExplorer(page: Page): Promise<void> {
     .locator('[data-pkc-field="widget-bar"]')
     .evaluate((el) => getComputedStyle(el, '::before').content);
   expect(label).toBe('"HTML · view-explorer"');
+
+  /**
+   * 🔴 **v4.3 #2130 データフロー図** ── 同じノート(表 2 つ → ビュー → グラフ + ビュー集計)で、本文の上のボタンから
+   * 図を開くと、データセット・ビュー・グラフ・ツールのノードと辺が見え、ノードを実クリック / Enter すると本文の該当ブロックへ移動する。
+   * ⚠ 新しい起動を増やさない(この道中の続き)。
+   */
+  const lineage = page.locator('[data-pkc-lineage-slot]:not([hidden])').first();
+  const toggle = lineage.locator('[data-pkc-lineage-toggle]');
+  await expect(toggle).toBeVisible();
+  await expect(lineage.locator('[data-pkc-lineage-count]')).toHaveText('3');
+  await toggle.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }));
+  await clickReal(page, toggle);
+  const svgNodes = lineage.locator('[data-pkc-lineage-node]');
+  await expect(svgNodes).toHaveCount(5);
+  expect(await svgNodes.evaluateAll((els) => els.map((e) => e.getAttribute('data-pkc-lineage-kind')))).toEqual([
+    'dataset',
+    'dataset',
+    'view',
+    'chart',
+    'html',
+  ]);
+  // 辺(表 → ビュー ×2、ビュー → グラフ、ビュー → ツール)が実際に長さを持って描かれている
+  const edgeLens = await lineage
+    .locator('[data-pkc-lineage-edge]')
+    .evaluateAll((els) => els.map((e) => (e as SVGPathElement).getTotalLength()));
+  expect(edgeLens.length).toBeGreaterThanOrEqual(4);
+  for (const len of edgeLens) expect(len).toBeGreaterThan(20);
+  await expect(lineage.locator('[data-pkc-lineage-error]')).toHaveCount(0);
+  // ノードを実クリック ── 本文のグラフの塊へ移動して強調
+  const chartNode = lineage.locator('[data-pkc-lineage-node][data-pkc-lineage-kind="chart"]');
+  await chartNode.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }));
+  const nb = (await chartNode.boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) =>
+        (document.elementFromPoint(x!, y!) as Element | null)?.closest('[data-pkc-lineage-node]')?.getAttribute('data-pkc-lineage-kind') ?? '',
+      [nb.x + nb.width / 2, nb.y + nb.height / 2],
+    ),
+    'グラフのノードの上に別の物が重なっている',
+  ).toBe('chart');
+  await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
+  const flashed = page.locator('[data-pkc-field="detail-body"] [data-pkc-lineage-flash]');
+  await expect(flashed).toHaveCount(1);
+  await expect(flashed).toBeInViewport();
+  expect(await flashed.locator('.pkc-gpu-chart, img, canvas').count(), '跳んだ先がグラフの塊ではない').toBeGreaterThan(0);
+  // キーボード(焦点を置いたノード + Enter)── ビューの塊へ
+  await expect(flashed).toHaveCount(0, { timeout: 5_000 });
+  const viewNode = lineage.locator('[data-pkc-lineage-node][data-pkc-lineage-kind="view"]');
+  await viewNode.focus();
+  await page.keyboard.press('Enter');
+  await expect(flashed).toHaveCount(1);
+  await expect(flashed).toContainText('地域別');
+  await expect(flashed).toBeInViewport();
+  // 閉じる
+  await clickReal(page, lineage.locator('[data-pkc-lineage-close]'));
+  await expect(lineage.locator('[data-pkc-lineage-panel]')).toHaveCount(0);
 }
 
 /** 添付する HTML(`id=` で状態を持つカウンター。⚠ 直書きの COUNTER と別の id 名で、保存の鍵を混ぜない)。 */
@@ -500,6 +556,10 @@ async function assetWidget(page: Page): Promise<void> {
   await page.locator('[data-pkc-field="editor-body"]').fill('メモ');
   await clickReal(page, '[data-pkc-action="commit-edit"]');
   await writesLanded(page);
+  // 🔴 v4.3 #2130 ── データフローの無いノートには、データフロー図のボタンもパネルも出ない
+  await expect(page.locator('[data-pkc-field="detail-body"]').first()).toContainText('メモ');
+  await expect(page.locator('[data-pkc-lineage-toggle]')).toHaveCount(0);
+  await expect(page.locator('[data-pkc-lineage-panel]')).toHaveCount(0);
   await page.setInputFiles('[data-pkc-field="attach-input"]', {
     name: 'counter-tool.html',
     mimeType: 'text/html',
