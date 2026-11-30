@@ -86,14 +86,48 @@ function ready(s: AppState, lid: string): boolean {
  *   `timeout` = 本文が来なかった(**黙って白紙を刷らない**)
  */
 export async function printNote(deps: PrintNoteDeps, lid: string): Promise<PrintNoteResult> {
+  return runOnNoteView(deps, lid, PRINT_TEXTS);
+}
+
+/**
+ * 🔴 **ノートを中央に開いて描き切ってから、1 つの仕事をする口の字**(#2132)。
+ * PDF(印刷の画面を開く)と画像(PNG にする)が同じ道(開く → 本文を待つ → 図を描き切る → 仕事 → 画面を戻す)を通る。
+ * 違うのは画面に出す字だけ ── 道を 2 本にしない(片方だけ「待たずに白紙」「戻し忘れ」が起きる)。
+ */
+export interface NoteViewTexts {
+  /** 断るときの動詞句(`exportBlockedNote` の 2 つ目)。 */
+  readonly blockedVerb: string;
+  /** 本文が届かなかったときの字。 */
+  readonly failText: string;
+  /** 仕事の直前に出す案内(`null` = 出さない)。 */
+  readonly guide: string | null;
+}
+
+/** 印刷の画面を開く直前に出す案内(画面の字。印刷の画面の側の字は「PDF として保存」)。 */
+export const PRINT_GUIDE = '印刷の画面で「PDF として保存」を選ぶと、PDF になります';
+
+/** PDF の字。 */
+export const PRINT_TEXTS: NoteViewTexts = {
+  blockedVerb: 'PDF で書き出してください',
+  // ⚠ 押したボタンの名前で言う(画面に「印刷」というボタンは無い。#1087)
+  failText: 'PDF で書き出せませんでした(本文を読み込めませんでした)。ノートを開き直して、もう一度押してください',
+  guide: PRINT_GUIDE,
+};
+
+/**
+ * ノートを中央に開き、本文と図が揃ってから `deps.print`(= その回の仕事)を呼ぶ。終わったら動かした画面を戻す。
+ * @returns `printed` = 仕事を呼んだ / `not-ready` = 編集中などで呼べない / `timeout` = 本文が来なかった / `busy` = 前の回の途中
+ */
+export async function runOnNoteView(deps: PrintNoteDeps, lid: string, texts: NoteViewTexts): Promise<PrintNoteResult> {
   /**
    * 🔴 **待っている間の 2 回目は受けない**(#1087)。2 回目は 1 回目が動かした後の画面を「元」として憶えるので、
    *   本文が届くと 1 回目が刷って元へ戻し、続く 2 回目は**戻した後の画面(押していないノート)**を刷っていた。
+   * ⚠ PDF と画像で同じ印を使う(どちらも画面を動かして戻すので、重ねると戻し先が狂う)。
    */
   if (printing) return 'busy';
   printing = true;
   try {
-    return await printNoteOnce(deps, lid);
+    return await printNoteOnce(deps, lid, texts);
   } finally {
     printing = false;
   }
@@ -153,8 +187,6 @@ export function printUntilClosed(win: PrintWindow, capMs: number = PRINT_CLOSE_C
   });
 }
 
-/** 印刷の画面を開く直前に出す案内(画面の字。印刷の画面の側の字は「PDF として保存」)。 */
-export const PRINT_GUIDE = '印刷の画面で「PDF として保存」を選ぶと、PDF になります';
 
 /** 図を描き切るのを待つ上限(ms)。過ぎたら**刷る**(固まらない)。 */
 const PREPARE_TIMEOUT_MS = 10000;
@@ -202,7 +234,7 @@ async function waitForEmbeds(deps: PrintNoteDeps): Promise<boolean> {
 /** 印刷の画面を開いている途中か(`printNote` の 2 回目を受けないため)。 */
 let printing = false;
 
-async function printNoteOnce(deps: PrintNoteDeps, lid: string): Promise<PrintNoteResult> {
+async function printNoteOnce(deps: PrintNoteDeps, lid: string, texts: NoteViewTexts): Promise<PrintNoteResult> {
   /**
    * 🔴 **編集中は刷らない。** 編集の面は textarea なので、刷ると
    * **見えている 1 画面ぶんの箱**しか紙に出ない(本文が切れる)。
@@ -214,7 +246,7 @@ async function printNoteOnce(deps: PrintNoteDeps, lid: string): Promise<PrintNot
     deps.dispatch({ type: 'OP_FAILED', error: FOLDER_EXPORT_NOTE });
     return 'not-ready';
   }
-  const blocked = exportBlockedNote(deps.getState(), 'PDF で書き出してください');
+  const blocked = exportBlockedNote(deps.getState(), texts.blockedVerb);
   if (blocked !== null) {
     // ⚠ **黙って何もしない口を作らない**(P8 段⑲ と同じ ── 押しても 1 ドットも
     //    変わらないと、user には「壊れている」としか見えない)
@@ -273,13 +305,12 @@ async function printNoteOnce(deps: PrintNoteDeps, lid: string): Promise<PrintNot
       restore();
       deps.dispatch({
         type: 'OP_FAILED',
-        // ⚠ 押したボタンの名前で言う(画面に「印刷」というボタンは無い。#1087)
-        error: 'PDF で書き出せませんでした(本文を読み込めませんでした)。ノートを開き直して、もう一度押してください',
+        error: texts.failText,
       });
       return 'timeout';
     }
   }
-  deps.notify?.(PRINT_GUIDE);
+  if (texts.guide !== null) deps.notify?.(texts.guide);
   await prepareForPrint(deps);
   // 🔴 章の埋め込みが読み込み中なら待ってから刷る(#1087)。図の用意の後に見る ── 本文が届いた直後は
   //    埋め込みの器がまだ DOM に無いことがあり、用意の 3 コマで器が出てから見る。待ったら図を描き直す

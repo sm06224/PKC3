@@ -3022,6 +3022,12 @@ export interface BinderServices {
    */
   copyEntryMail?(lid: string): void;
   /**
+   * 🔴 **印刷イメージを画像にする 2 つ**(#2132)。中央に開いて描き切ってから PNG にし、クリップボードへ入れる / 保存する。
+   * ⚠ 判断(断る・待つ・選ぶ・届ける)は `export-note-image.ts` が持つ ── ここは口だけ。
+   */
+  copyEntryImage?(lid: string): void;
+  exportEntryPng?(lid: string): void;
+  /**
    * 🔴 **文字起こしを字幕ファイル(.srt)で書き出す**(#1447)。⚠ 解決規則は隣の `exportEntryMarkdown` と同じ lid。
    */
   exportEntrySrt?(lid: string): void;
@@ -8197,7 +8203,7 @@ export function runGlobalCommand(
    * ⚠ 断りは 3 段で、どれも `dry` では偽(= 一覧は「いまは押せません ── <理由>」で押せるふりをしない):
    *   ①編集中 / 保護中(理由は `blockedActionNote` の 1 か所)②ノートを開いていない ③配線が無い版。
    */
-  if (cmd === 'export-note-markdown' || cmd === 'export-note-pdf') {
+  if (cmd === 'export-note-markdown' || cmd === 'export-note-pdf' || cmd === 'copy-note-image' || cmd === 'export-note-png') {
     const st = dispatcher.getState();
     const why = blockedActionNote(st.phase);
     if (why !== null) {
@@ -8215,7 +8221,15 @@ export function runGlobalCommand(
     }
     // 🔴 PDF(#1660)は右の列の「PDF で書き出す」(`export-entry-pdf`)と同じ `services.printNote`
     const svc = ROOT_SERVICES.get(root);
-    const run = cmd === 'export-note-pdf' ? svc?.printNote : svc?.exportEntryMarkdown;
+    // 🔴 画像の 2 つ(#2132)も右の列の同名と同じ実体(`services.copyEntryImage` / `exportEntryPng`)
+    const run =
+      cmd === 'export-note-pdf'
+        ? svc?.printNote
+        : cmd === 'copy-note-image'
+          ? svc?.copyEntryImage
+          : cmd === 'export-note-png'
+            ? svc?.exportEntryPng
+            : svc?.exportEntryMarkdown;
     if (run === undefined) {
       if (dry) return false;
       prevent();
@@ -8225,7 +8239,7 @@ export function runGlobalCommand(
     if (dry) return true;
     prevent();
     // 🔴 右クリックの同じ書き出しと同じ点検を通す(#1966 4-5 の着地前レビュー 🔴1 ── 口ごとに点検の有無が違う、を作らない)
-    void guardExport(dispatcher, svc!, root, [lid], cmd === 'export-note-pdf' ? 'images' : 'nothing', () => run.call(svc, lid));
+    void guardExport(dispatcher, svc!, root, [lid], cmd === 'export-note-markdown' ? 'nothing' : 'images', () => run.call(svc, lid));
     return true;
   }
   /**
@@ -8635,7 +8649,7 @@ export function commandRowsFor(
     // ⚠ 「メッセージを開く」は押しボタンを持たない(左の列の同名は別の口)── 理由は
     //   `runGlobalCommand` の断りと同じ `blockedActionNote` から引く(出口まで言う。UX レビュー 2026-10-03)
     //   「字幕ファイル(.srt)で書き出す」(#1447)も同じ(押しボタンを持たない)── 時刻つきの行が無い理由は `note` が言う
-    if (id === 'open-messages' || id === 'export-transcript-srt' || id === 'embed-transcript-srt' || id === 'export-note-markdown' || id === 'export-note-pdf' || id === 'open-prev-day-note' || id === 'open-next-day-note' || id === 'diff-with-history' || id === 'open-in-sql' || id === 'carry-over-tasks') return blockedActionNote(dispatcher.getState().phase);
+    if (id === 'open-messages' || id === 'export-transcript-srt' || id === 'embed-transcript-srt' || id === 'export-note-markdown' || id === 'export-note-pdf' || id === 'copy-note-image' || id === 'export-note-png' || id === 'open-prev-day-note' || id === 'open-next-day-note' || id === 'diff-with-history' || id === 'open-in-sql' || id === 'carry-over-tasks') return blockedActionNote(dispatcher.getState().phase);
     // 「選択範囲をコピー」── 控えが無いときの理由(押しボタンを持たない)。左の `>` の一覧では選択が残らないので、呼べる道を言う
     if (id === 'copy-selection-md')
       return inPalette ? SELECTION_FIRST : `${SELECTION_FIRST}(選択してから「操作を探す」を開いてください)`;
@@ -20610,6 +20624,18 @@ const ACTIONS: Record<string, ActionHandler> = {
     const lid = rowLidOrSelected(dispatcher.getState(), target);
     if (lid && services.copyEntryMail)
       void guardExport(dispatcher, services, root, [lid], 'nothing', () => services.copyEntryMail?.(lid));
+  },
+  'copy-entry-image': (dispatcher, target, services, root) => {
+    // 🔴 解決規則は隣の `export-entry-pdf` と**同じ**(#877)── 揃えないと「A を画像にして B を消す」が成立する
+    const lid = rowLidOrSelected(dispatcher.getState(), target);
+    if (lid && services.copyEntryImage)
+      void guardExport(dispatcher, services, root, [lid], 'images', () => services.copyEntryImage?.(lid));
+  },
+  'export-entry-png': (dispatcher, target, services, root) => {
+    // 🔴 解決規則は隣の `export-entry-pdf` と**同じ**(#877)
+    const lid = rowLidOrSelected(dispatcher.getState(), target);
+    if (lid && services.exportEntryPng)
+      void guardExport(dispatcher, services, root, [lid], 'images', () => services.exportEntryPng?.(lid));
   },
   'export-entry-srt': (dispatcher, target, services) => {
     // 🔴 解決規則は隣の `export-entry-markdown` と**同じ**(#877)

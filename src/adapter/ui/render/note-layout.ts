@@ -237,6 +237,14 @@ function appSettings(root: HTMLElement): { pageFormat: ReturnType<typeof current
 }
 
 /**
+ * 🔴 **このノートに実際に効くページ設定**(ノートの `page:` の指定 + この端末のアプリの設定)。
+ * ⚠ 画像にする口(#2132)が紙の幅・余白・字体を引く ── `syncNoteLayout` と同じ重ね方の 1 本(別に組まない)。
+ */
+export function effectiveLayoutFor(body: string | null, doc: Document): EffectiveLayout {
+  return resolveEffectiveLayout(noteSpecOf(body), appSettings(doc.documentElement));
+}
+
+/**
  * 🔴 **開いているノートのページ設定を器へ当てる**(`DetailRenderer.render` が主の枠で毎回呼ぶ)。
  *
  * @param pane 中央の本文の器(`[data-pkc-view-pane="detail"]`)

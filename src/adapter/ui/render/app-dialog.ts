@@ -34,6 +34,7 @@
  */
 
 /** 押した結果。⚠ `Escape` と「やめる」は**同じ**(取り消し)。 */
+import { noteImagePagesChoices, noteImagePagesNote, type NoteImagePagesChoice } from '@features/export/note-image';
 import type { PaletteRow } from '@features/palette/palette-rows';
 import { contextMenuReturnTarget } from './context-menu';
 import { RECENT_COMMANDS_HEADING, splitRecentRows } from '@features/palette/recent-commands';
@@ -1307,6 +1308,21 @@ export function pickCopyFormatInApp(
       value: c.id,
       ...(c.separatorBefore === true ? { separatorBefore: true } : {}),
     })),
+  });
+}
+
+/**
+ * 🔴 **`+++` で分かれたノートの PNG の保存の形を選ぶ**(#2132)。
+ * ⚠ 器は `pickCopyFormatInApp` と同じ 1 本(`pickRowInApp`)── 押した行がそのまま答え、`Escape` / やめる / 外を押すと `null`。
+ * ⚠ 並ぶ物と説明の字は `features/export/note-image.ts` が正本 ── ここは並べるだけ。
+ */
+export function pickNoteImagePagesInApp(host: HTMLElement, pages: number, joinable: boolean): Promise<NoteImagePagesChoice | null> {
+  return pickRowInApp<NoteImagePagesChoice>(host, {
+    title: 'PNG 画像で書き出す',
+    field: 'pick-note-image-pages',
+    indexAttr: 'data-pkc-note-image-pages-index',
+    note: noteImagePagesNote(pages, joinable),
+    rows: noteImagePagesChoices(pages, joinable).map((c) => ({ label: c.label, value: c.id })),
   });
 }
 

@@ -335,6 +335,7 @@ import {
 import { isPageFormat } from '@features/page-format';
 import {
   applyPrintLayout,
+  effectiveLayoutFor,
   initialPrintLayout,
   watchPrintLayoutFromOtherWindows,
 } from '@adapter/ui/render/note-layout';
@@ -540,6 +541,10 @@ import { diagramFileName } from '@features/export/file-name';
 import { renderToSvg, readPalette, svgWithIntrinsicSize, rasterize } from '@adapter/ui/render/mermaid-raster';
 import { MERMAID_KIND, hydrateAllNow } from '@adapter/ui/render/mermaid-hydrate';
 import { preparePrintBody } from '@adapter/ui/render/print-prepare';
+import { exportNoteImage, type NoteImageMode } from '@adapter/ui/actions/export-note-image';
+import { captureNoteImages, copyPngToClipboard, joinPagePngs } from '@adapter/platform/note-image-raster';
+import { noteImageGeometry } from '@features/export/note-image';
+import { fontSpec } from '@features/appearance-choice';
 import { PRINT_PALETTE, PRINT_THEME } from '@adapter/ui/render/diagram-print';
 import { CHART_KIND, chartRasterSize } from '@adapter/ui/render/chart-raster';
 import { PAPER_CHART_THEME, readChartTheme, renderGpuChartPng } from '@adapter/ui/render/gpu-chart';
@@ -604,6 +609,7 @@ import {
   pickOrphanShadowInApp,
   pickAgentGrantInApp,
   pickAppGroupIconInApp,
+  pickNoteImagePagesInApp,
   promptInApp,
   type ConfirmOptions,
 } from '@adapter/ui/render/app-dialog';
@@ -5080,6 +5086,71 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   /** 🔴 紙に出す用意の控え(#1163 依頼 232 / 234)。`printRun` は刷りの回(用意が遅れて終わったかの見分け)。 */
   let printRun = 0;
   let printRestore: (() => void) | null = null;
+  /**
+   * 🔴 **刷る直前の用意と、章の埋め込みの読み込み待ち**(#1087)── PDF と画像(#2132)が同じ 2 つを通る(用意を 2 本にしない)。
+   */
+  // 🔴 画面の外の図は見えるまで描かれない ── 刷る前に本文の図を描き切る(#1087)
+  //    ⚠ 本文が state に届いた直後は、図の器がまだ DOM に無いことがある(実測: 押してすぐだと器 0 個で刷った)
+  //    ── 1 コマずつ 3 回、器を引き直して描く
+  // 🔴 章の埋め込みが読み込み中のあいだは刷らない(#1087)。印は `SectionEmbeds` が器に立てる
+  //    `data-pkc-section-key`(`w` で始まる = 読み込み中。抜粋が届いた後の描き待ちも含む)と、
+  //    添付から読む囲みの `data-pkc-fence-asset-pending`(判定は `bodyEmbedsLoading` の 1 つ)
+  const printEmbedsLoading = (): boolean => bodyEmbedsLoading(document, BODY_HOST_SELECTOR, SECTION_LOADING_SELECTOR);
+  const printPrepare = async (): Promise<void> => {
+    for (let i = 0; i < 3; i++) {
+      await new Promise<void>((r) =>
+        typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16),
+      );
+      const body = document.querySelector('[data-pkc-field="detail-body"]');
+      if (body === null) continue;
+      if (printRestore === null) {
+        // 🔴 刷る間だけ、折りたたみを開き(#1163 依頼 234)、図を明るい配色で描く(依頼 232 / 349)。
+        //    ⚠ 上限時間を超えて終わった回は、終わった瞬間に自分で戻す(`printRun` が進んでいる)
+        const run = printRun;
+        const restore = await preparePrintBody(body, () => run === printRun);
+        // ⚠ 終わるのが遅れて刷りが済んだ後なら、もう戻してある(`restore` を持ち越さない ── 次の刷りの用意が飛ぶ)
+        printRestore = run === printRun ? restore : null;
+      } else {
+        await hydrateAllNow(body);
+      }
+    }
+  };
+  /** 🔴 印刷イメージを画像にする(#2132)── 配線だけ。判断は `exportNoteImage`。 */
+  const runNoteImage = (lid: string, mode: NoteImageMode): Promise<boolean> =>
+    exportNoteImage(
+      {
+        getState: () => dispatcher.getState(),
+        dispatch: (a) => dispatcher.dispatch(a),
+        onState: (cb) => dispatcher.onState(cb),
+        notify: (message) => showStatus(message),
+        embedsLoading: printEmbedsLoading,
+        prepare: printPrepare,
+        capture: async () => {
+          printRun += 1;
+          try {
+            const body = document.querySelector<HTMLElement>('[data-pkc-field="detail-body"]');
+            if (body === null) return null;
+            const st = dispatcher.getState();
+            const eff = effectiveLayoutFor(st.openBody?.lid === lid ? st.openBody.body : null, document);
+            return await captureNoteImages(body, {
+              geometry: noteImageGeometry(eff.pageFormat, eff.sheetMargin),
+              fontFamily: fontSpec(eff.font).ui,
+            });
+          } finally {
+            // 🔴 描き終えたら、描くために開けた折りたたみと明るくした図を戻す(PDF と同じ後片づけ)
+            printRestore?.();
+            printRestore = null;
+          }
+        },
+        join: (cap) => joinPagePngs(cap),
+        copy: (blob) => copyPngToClipboard(blob),
+        download: downloadBlob,
+        pickPages: (pages, joinable) => pickNoteImagePagesInApp(document.querySelector<HTMLElement>('[data-pkc-slot="root"]') ?? document.body, pages, joinable),
+        titleOf: (id) => dispatcher.getState().entryMetas.get(id)?.title ?? '',
+      },
+      lid,
+      mode,
+    );
   const services: BinderServices = {
     // 🔴 パソコンのフォルダ(#215)── 描画に渡したものと**同じ 1 つ**
     localFolder,
@@ -6952,35 +7023,17 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
               printRestore = null;
             });
           },
-          // 🔴 画面の外の図は見えるまで描かれない ── 刷る前に本文の図を描き切る(#1087)
-          //    ⚠ 本文が state に届いた直後は、図の器がまだ DOM に無いことがある(実測: 押してすぐだと器 0 個で刷った)
-          //    ── 1 コマずつ 3 回、器を引き直して描く
-          // 🔴 章の埋め込みが読み込み中のあいだは刷らない(#1087)。印は `SectionEmbeds` が器に立てる
-          //    `data-pkc-section-key`(`w` で始まる = 読み込み中。抜粋が届いた後の描き待ちも含む)と、
-          //    添付から読む囲みの `data-pkc-fence-asset-pending`(判定は `bodyEmbedsLoading` の 1 つ)
-          embedsLoading: () => bodyEmbedsLoading(document, BODY_HOST_SELECTOR, SECTION_LOADING_SELECTOR),
-          prepare: async () => {
-            for (let i = 0; i < 3; i++) {
-              await new Promise<void>((r) =>
-                typeof requestAnimationFrame === 'function' ? requestAnimationFrame(() => r()) : setTimeout(r, 16),
-              );
-              const body = document.querySelector('[data-pkc-field="detail-body"]');
-              if (body === null) continue;
-              if (printRestore === null) {
-                // 🔴 刷る間だけ、折りたたみを開き(#1163 依頼 234)、図を明るい配色で描く(依頼 232 / 349)。
-                //    ⚠ 上限時間を超えて終わった回は、終わった瞬間に自分で戻す(`printRun` が進んでいる)
-                const run = printRun;
-                const restore = await preparePrintBody(body, () => run === printRun);
-                // ⚠ 終わるのが遅れて刷りが済んだ後なら、もう戻してある(`restore` を持ち越さない ── 次の刷りの用意が飛ぶ)
-                printRestore = run === printRun ? restore : null;
-              } else {
-                await hydrateAllNow(body);
-              }
-            }
-          },
+          embedsLoading: printEmbedsLoading,
+          prepare: printPrepare,
         },
         lid,
       ),
+    /**
+     * 🔴 **印刷イメージを画像にする 2 つ**(#2132)。⚠ **ここは配線だけ** ── 断る / 待つ / 選ぶ / 届けるの判断は
+     *   `export-note-image.ts`、描くのは `note-image-raster.ts`。用意(折りたたみ・明るい図)は PDF と同じ 2 つ。
+     */
+    copyEntryImage: (lid) => void runNoteImage(lid, 'copy'),
+    exportEntryPng: (lid) => void runNoteImage(lid, 'png'),
     /**
      * 🔑 図 1 枚をベクタで書き出す(P8 段⑦)。
      * ⚠ **asset gate の外**でよい ── store も添付も触らず、原文から焼き直すだけ。

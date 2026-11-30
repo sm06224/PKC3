@@ -448,6 +448,14 @@ export const ENTRY_MENU_ACTIONS: readonly EntryAction[] = [
    */
   { action: 'copy-entry-mail', label: 'メール下書きをコピー', group: 'export' },
   /**
+   * 🔴 **印刷イメージを画像にする 2 つ**(#2132)。紙と同じ見た目(白い紙・明るい配色・紙の幅と余白)の PNG を作る。
+   * ⚠ コピーは file を落とさずクリップボードへ入れる(入れられない環境だけ PNG を保存して、そう言う)。
+   * ⚠ 種類で絞らない(`when` なし)── 全部のノートの本文は Markdown である。フォルダは押せない(下の `FOLDER_EXPORT_BLOCKED_ACTIONS`)。
+   * 🔑 PDF の隣の「渡す形」の群れに置く ── PDF と同じ用意(折りたたみを開く・図を明るい配色で描く)を通る。
+   */
+  { action: 'copy-entry-image', label: '画像としてコピー', group: 'export' },
+  { action: 'export-entry-png', label: 'PNG 画像で書き出す', group: 'export' },
+  /**
    * 🔴 **文字起こしを字幕ファイル(.srt)で書き出す**(#1447 の残り「常設のボタンにするか」)。
    *
    * 「文字にする」が足した `0:15 こんにちは` の行を、時刻つきの字幕にして保存する(動画の字幕・AI への議事録の入力)。
@@ -1734,6 +1742,11 @@ export const ENTRY_ACTION_HINTS: Readonly<Record<string, string>> = {
   // 🔴 **起きることを先に言う**(user 指示 2026-08-21)── file は落ちず、クリップボードへ入る。送るのは user
   'copy-entry-mail':
     '件名と本文を、メールに貼れる字にしてコピーします。別のノートの章は中身に展開されます',
+  // 🔴 起きることを先に言う(#2132)── 紙の見た目の PNG がクリップボードへ入る。入らない物(外部の画像・HTML のツール)も先に言う
+  'copy-entry-image':
+    '印刷と同じ見た目(白い紙)の PNG にしてコピーします。外部の画像と HTML のツールは枠になります',
+  'export-entry-png':
+    '印刷と同じ見た目(白い紙)の PNG で保存します。改ページ(+++)があれば、つなぐか ZIP かを選べます',
   'export-entry-docx':
     'Word 文書(.docx)で保存します。取り込み直せません(画像も、図はベクタで、グラフは絵で入ります)',
   // ⚠ **切れ方を先に言う**(user 指示 2026-08-21「画面で何が起きるかで書く」)──
@@ -1865,6 +1878,9 @@ export const FOLDER_EXPORT_BLOCKED_ACTIONS: ReadonlySet<string> = new Set([
   'export-entry-srt',
   // 🔴 メール下書きも同じ(#1459 段②)── フォルダ自身の説明文しか入らない
   'copy-entry-mail',
+  // 🔴 画像の 2 つも同じ(#2132)── フォルダ自身の説明文しか描けない
+  'copy-entry-image',
+  'export-entry-png',
 ]);
 
 export const FOLDER_EXPORT_NOTE = 'フォルダの中のノートは入りません。1 件ずつ選んでから書き出してください';

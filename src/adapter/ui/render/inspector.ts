@@ -2472,6 +2472,9 @@ export class InspectorRenderer {
     entryBtn('export-entry-markdown');
     // 🔴 メールに貼れる下書き(#1459 段②)── Markdown の隣(どちらも本文の字を別の形で持ち出す)
     entryBtn('copy-entry-mail');
+    // 🔴 印刷イメージを画像にする 2 つ(#2132)── 右クリックと同じ並び(メール下書きの次)。PDF と同じ用意を通る「紙の見た目」の仲間
+    entryBtn('copy-entry-image');
+    entryBtn('export-entry-png');
     // 🔴 文字起こしの字幕ファイル(#1447)── 時刻つきの行があるノートのときだけ見える(`render` で畳む)
     entryBtn('export-entry-srt');
     if (shape === 'entry+link') entryBtn('write-back-file');

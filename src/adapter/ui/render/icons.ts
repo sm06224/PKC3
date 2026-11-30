@@ -193,6 +193,11 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   'export-folder-site': 'globe',
   'export-entry-markdown': 'page',
   'copy-entry-mail': 'mail',
+  /**
+   * 印刷イメージを画像にする(#2132)── 撮る絵(カメラ)を PNG の書き出しに。新しい絵は焼き足していない。
+   * ⚠ コピーの方は絵を付けない(`copy` は参照のコピーと、`camera` は PNG と同じ絵になり、別の操作が同じ見た目で並ぶ)。
+   */
+  'export-entry-png': 'camera',
   'export-entry-srt': 'page',
   /**
    * 🔴 **右の列の常設ボタンの図案**(#1029 / #501。user 裁定 2026-11-03)── 段 D-2 で全部外した図案のうち、

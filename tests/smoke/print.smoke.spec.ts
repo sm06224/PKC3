@@ -633,4 +633,110 @@ test('🔴 暗い配色で刷ると、地は白・字は濃く、リンクは白
   await expect
     .poll(async () => (await shot())[0], { message: '🔴 刷り終えたのに図が明るいまま' })
     .toBeLessThan(100);
+
+  /**
+   * 🔴 **印刷イメージを画像にする**(#2132)── 同じ起動・同じ暗い配色のまま、PNG で書き出す / 画像としてコピーする。
+   * 観測点は**本物の PNG**(先頭 8 バイト)と**白一色ではないこと**(字・表・図・グラフの画素)、紙の地が白いこと、
+   * 外部の画像と HTML のツールが Canvas を汚さず枠になり、件数が案内されること。⚠ 新しい起動は足さない。
+   */
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await createEntry(page, 'text');
+  const ta3 = page.locator('[data-pkc-field="editor-body"]');
+  await ta3.click();
+  await ta3.fill(
+    '# 画像の見出し\n\n| 列A | 列B |\n|---|---|\n| 1 | 2 |\n\n- [x] 済んだ\n- [ ] まだ\n\n$$E=mc^2$$\n\n' +
+      '```chart\n{ "type": "bar", "labels": ["1月", "2月"], "datasets": [{ "label": "売上", "data": [10, 20], "color": "#d0302f" }] }\n```\n\n' +
+      '```html\n<p>ツール</p>\n```\n\n' +
+      `${fig}\n+++\n\n## 2 ページ目\n\n:::note\n注意書き\n:::\n`,
+  );
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  const body3 = page.locator('[data-pkc-field="detail-body"]');
+  await expect(body3.locator('[data-pkc-mermaid-src]').first()).toHaveAttribute('data-pkc-mermaid-state', 'ready', { timeout: 30_000 });
+  await expect(body3.locator('.katex').first(), '前提:数式が描かれている').toBeVisible();
+  await expect(body3.locator('iframe').first(), '前提:HTML のツールが枠(iframe)で出ている').toBeAttached({ timeout: 15_000 });
+  // 「常にオン」で読み込んだ外部の画像と同じ形(画面の `<img src="https://…">`)を本文に置く ── 画像には読みに行かず枠になる
+  await body3.evaluate((b) => {
+    const img = document.createElement('img');
+    img.src = 'https://example.invalid/x.png';
+    b.querySelector('h1')!.after(img);
+  });
+
+  /** PNG の先頭と、白でない画素の数・紙の左上・赤いグラフの画素(暗い配色の画面の色が紛れていないか)を測る。 */
+  const inspectPng = (b64: string): Promise<{ w: number; h: number; ink: number; red: number; dark: number; corner: number }> =>
+    page.evaluate(async (data) => {
+      const bin = atob(data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const c = document.createElement('canvas');
+      c.width = bmp.width;
+      c.height = bmp.height;
+      const g = c.getContext('2d')!;
+      g.drawImage(bmp, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      let ink = 0;
+      let red = 0;
+      let dark = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        const [r, gg, bb] = [d[i]!, d[i + 1]!, d[i + 2]!];
+        if (r + gg + bb < 600) ink++;
+        if (r > 170 && gg < 90 && bb < 90) red++;
+        if (r + gg + bb < 90) dark++;
+      }
+      return { w: c.width, h: c.height, ink, red, dark, corner: d[0]! + d[1]! + d[2]! };
+    }, b64);
+
+  // ① PNG 画像で書き出す ── 2 ページなので形を選ぶ(縦につないだ 1 枚)
+  const dl1 = page.waitForEvent('download');
+  await clickExportMenuItem(page, 'export-entry-png');
+  await expect(page.locator('[data-pkc-field="pick-note-image-pages-note"]'), '🔴 2 ページなのに保存の形を聞かない').toContainText('2 ページ');
+  await clickReal(page, '[data-pkc-note-image-pages-index="0"]');
+  const png1 = await dl1;
+  // ⚠ 名前は画面下の案内で見る(この起動の道中では `suggestedFilename()` が `download` を返す ── Markdown の書き出しでも同じ。
+  //    `<a download>` には名前が渡っていることを確かめてある)
+  await expect(page.locator('[data-pkc-region="status"]'), '🔴 1 枚の PNG の名前を言わない').toContainText(/「[^」]+\.png」 画像 1 枚/);
+  const png1Path = join(tmpdir(), `pkc-note-image-${String(Date.now())}.png`);
+  await png1.saveAs(png1Path);
+  const bytes1 = readFileSync(png1Path);
+  expect([...bytes1.subarray(0, 8)], '🔴 PNG の先頭 8 バイトではない').toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const m1 = await inspectPng(bytes1.toString('base64'));
+  expect(m1.w, '🔴 紙(A4 縦 794px)の 2 倍の幅で描いていない').toBe(1588);
+  expect(m1.corner, `🔴 紙の地が白くない(暗い配色のまま描いた): ${m1.corner}`).toBeGreaterThan(740);
+  expect(m1.ink, '🔴 白一色の画像(字・表・図が描かれていない)').toBeGreaterThan(5000);
+  expect(m1.red, '🔴 グラフ(赤い棒)が画像に描かれていない').toBeGreaterThan(200);
+  await expect(page.locator('[data-pkc-region="status"]'), '🔴 枠にした外部の画像・HTML のツールを言わない').toContainText(
+    '外部の画像 1 件・HTML のツール 1 件',
+  );
+
+  // ② ページごとの ZIP
+  const dl2 = page.waitForEvent('download');
+  await clickExportMenuItem(page, 'export-entry-png');
+  await clickReal(page, '[data-pkc-note-image-pages-index="1"]');
+  const zip = await dl2;
+  await expect(page.locator('[data-pkc-region="status"]'), '🔴 ページごとの ZIP の名前を言わない').toContainText(/「[^」]+-png\.zip」 画像 2 枚/);
+  const zipPath = join(tmpdir(), `pkc-note-image-${String(Date.now())}.zip`);
+  await zip.saveAs(zipPath);
+  const zbytes = readFileSync(zipPath);
+  expect([...zbytes.subarray(0, 2)], '🔴 ZIP ではない').toEqual([0x50, 0x4b]);
+  expect(zbytes.includes(Buffer.from('01.png')) && zbytes.includes(Buffer.from('02.png')), '🔴 01.png / 02.png が入っていない').toBe(true);
+
+  // ③ 画像としてコピー ── クリップボードに PNG が入る(2 ページはつないだ 1 枚)
+  await clickExportMenuItem(page, 'copy-entry-image');
+  await expect(page.locator('[data-pkc-region="status"]')).toContainText('2 ページを縦につないだ画像でコピーしました', { timeout: 20_000 });
+  const clip = await page.evaluate(async () => {
+    const items = await navigator.clipboard.read();
+    const blob = await items[0]!.getType('image/png');
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let s = '';
+    for (const x of buf) s += String.fromCharCode(x);
+    return btoa(s);
+  });
+  const cbytes = Buffer.from(clip, 'base64');
+  expect([...cbytes.subarray(0, 4)], '🔴 クリップボードの中身が PNG ではない').toEqual([0x89, 0x50, 0x4e, 0x47]);
+  const m3 = await inspectPng(clip);
+  expect(m3.ink, '🔴 コピーした画像が白一色').toBeGreaterThan(5000);
+  // 描いた後は画面が元に戻る(明るくした図・開いた折りたたみを戻す ── PDF と同じ後片づけ)
+  await expect
+    .poll(async () => (await shot())[0], { message: '🔴 画像にした後も図が明るいまま' })
+    .toBeLessThan(100);
 });
