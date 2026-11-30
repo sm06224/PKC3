@@ -309,7 +309,9 @@ type PendingOpen =
   | { kind: 'insert'; line: number }
   | { kind: 'append' }
   | { kind: 'all' }
-  | { kind: 'first' };
+  | { kind: 'first' }
+  /** 最初の描き直しの前に面を押された(#2138 ④)── 描けた本文が空なら書き足す行を開く。本文が在れば何もしない。 */
+  | { kind: 'blank' };
 
 /**
  * 🔴 **行を開き直して、打っていた場所へ caret を戻す依頼**(#582。左の探す欄の `>` から「カーソルの位置に入れる」操作を呼ぶ道)。
@@ -479,6 +481,12 @@ export class RowSwap {
   /** `update()` を 1 度でも受けたか。⚠ 受ける前は塊の表が空なので「最初の行」が引けない
    *  (`openFirst` が予約に回す)。 */
   private painted = false;
+  /**
+   * 🔴 **最後に開いていた行**(本文の行番号。閉じたときに控える ── #2138 ①)。
+   * ⚠ 1 画面の編集では、表の最後のセルの `Tab` や外のクリックで欄が閉じる。そのあと書式バーの「表をグラフにする」を押しても
+   *   押し先の欄が無い ── 「いま触っていた表」をここから引く(`lastTouchedLine`)。
+   */
+  private lastLine: number | null = null;
   private readonly onClick: (ev: Event) => void;
   private readonly onDown: (ev: Event) => void;
   private readonly onReopen: (ev: Event) => void;
@@ -774,6 +782,15 @@ export class RowSwap {
    */
   private handleClick(ev: MouseEvent): void {
     if (ev.defaultPrevented || ev.button !== 0) return;
+    /**
+     * 🔴 **最初の描き直しが届く前のクリックでは、その場で開かない**(#2138 ④)。塊の表が空なので、どこを押しても「本文の下の余白」と読み、
+     *   本文が在るのに**末尾に空の行を足して開いていた**(ワーカーが休んでいた後の編集の入り口で、実ブラウザで約 60〜110 ms の窓)。
+     * 🔑 予約に回し、描けた本文が空のときだけ書き足す行を開く ── 空のノートを作ってすぐ押す入口(#1221)は今までどおり開く。
+     */
+    if (!this.painted) {
+      if (this.pendingOpen === null) this.setPending({ kind: 'blank' });
+      return;
+    }
     // ⚠ Alt は読む面の「追記の入り先」── この面では受けない(二重に効かせない)
     if (ev.altKey) return;
     const mod = ev.metaKey || ev.ctrlKey;
@@ -872,6 +889,10 @@ export class RowSwap {
     }
     if (p.kind === 'first') {
       this.openFirst();
+      return;
+    }
+    if (p.kind === 'blank') {
+      if (this.view.blocks.length === 0) this.appendRow();
       return;
     }
     if (p.kind === 'insert') {
@@ -1071,7 +1092,7 @@ export class RowSwap {
    * そのまま「末尾に足す」になる。規則を 2 つ書かない。
    * ⚠ ただし**本文が空白だけ**のときは範囲を全体にする(先頭に空行を作らない)。
    */
-  appendRow(): boolean {
+  appendRow(whole = false): boolean {
     if (this.active !== null && !this.commitActive()) return false;
     if (this.staleAfter !== null) {
       // 🔴 座標が古い窓 ── 古い body で末尾を数えない(着弾後に開く。`activate` と同じ)
@@ -1092,7 +1113,9 @@ export class RowSwap {
       crs: [],
       originalHtml: '',
       withSlot: [...this.view.blocks, SLOT_HTML],
-      rich: true,
+      // ⚠ 「全文を編集」から来たときは原文の欄で開き、本文の全部の印を付ける(書式バーの全文の道具が効く)
+      rich: !whole,
+      whole: whole && this.view.blocks.length === 0,
       caret: 0,
       /**
        * 🔴 **末尾に足す行は「直前の塊」に揃える**(2026-08-08 の 2 巡目レビュー)。
@@ -1120,7 +1143,21 @@ export class RowSwap {
    *
    * ⚠ 範囲は**本文の全部**(先頭の空行も含む)── 「全選択」の意味を曲げない。
    */
+  /** 最後に開いていた行(本文の行番号。まだ 1 度も開いていなければ `null`)── 欄の無いときの「表をグラフにする」が引く。 */
+  lastTouchedLine(): number | null {
+    return this.active !== null ? this.active.startLine : this.lastLine;
+  }
+
   activateAll(): boolean {
+    /**
+     * 🔴 **変換中に押されたら、確定を待ってから開く**(#2138 ③)── 直す前は `commitActive()` が変換中を理由に断り、
+     *   `false` を返して**何も起きなかった**(押しても開かない)。予約に回し、変換が終わって確定したら開く(`endComposition`)。
+     */
+    if (this.active !== null && this.active.composing) {
+      this.active.pendingCommit = true;
+      this.setPending({ kind: 'all' });
+      return true;
+    }
     if (this.active !== null && !this.commitActive()) return false;
     /**
      * 🔴 座標が古い窓では**開かずに予約する**(`activate` / `appendRow` と同じ)。
@@ -1136,7 +1173,11 @@ export class RowSwap {
       this.setPending({ kind: 'all' });
       return true;
     }
-    if (this.view.blocks.length === 0) return this.appendRow();
+    /**
+     * 🔴 **空のノートでも「全文を編集」の欄で開く**(#2138 ③)── 直す前は末尾に足す行(`appendRow`)を開いていたので、
+     *   空のノートで押しても**見た目が 1 つも変わらず**(リッチ編集ではセルのまま)、「押しても開かない」に見えた。
+     */
+    if (this.view.blocks.length === 0) return this.appendRow(true);
     const lines = this.body.split('\n');
     return this.openSpan(0, this.view.blocks.length - 1, 0, shrinkTrailingBlank(this.body, 0, lines.length - 1));
   }
@@ -1263,12 +1304,14 @@ export class RowSwap {
      * ⚠ 範囲(Shift+クリック)・全文の編集は原文を見たいので立てない。
      */
     rich?: boolean;
+    /** 本文の全部を開いているか(空のノートの「全文を編集」── 塊の数では数えられない)。 */
+    whole?: boolean;
   }): boolean {
     // 実際に開けたなら予約は用済み(古い予約が後から焦点を奪わないように)。⚠ 待たせている依頼が在れば断りを返す
     this.setPending(null);
     // 🔴 開く範囲が本文の全部か(「全文を編集」/ 1 塊だけの本文)。書式の帯の「番号を振り直す」などが効くかの判定に使う
     //   (台帳 #1852 I2)。⚠ applyBlocks が view を差し替える前に数える
-    const wholeNote = o.sub == null && o.blockIndex === 0 && o.blockCount === this.view.blocks.length;
+    const wholeNote = o.whole === true || (o.sub == null && o.blockIndex === 0 && o.blockCount === this.view.blocks.length);
     const r = applyBlocks(this.host, o.withSlot.join(''), this.view, [o.blockIndex]);
     this.view = r.view;
     if (r.inserted.length > 0) this.cb.onInserted(r.inserted);
@@ -1651,6 +1694,8 @@ export class RowSwap {
     if (a.pendingCommit) {
       a.pendingCommit = false;
       this.commitActive();
+      // 🔑 変換中に予約した開き方(「全文を編集」)── 描き直しを待たなくてよければすぐ開く(待つなら着弾の `update()` が開く)
+      if (this.painted && this.staleAfter === null && !this.awaitingUpdate && this.active === null) this.openPending();
     }
   }
 
@@ -2387,6 +2432,7 @@ export class RowSwap {
      * ⚠ happy-dom は `remove()` で `blur` を飛ばさないので、unit だけでは出ない。
      */
     this.active = null;
+    this.lastLine = a.startLine;
     detachField(a);
     const blocks = [...this.view.blocks];
     blocks[a.blockIndex] = a.originalHtml;

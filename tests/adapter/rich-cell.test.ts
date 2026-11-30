@@ -445,6 +445,71 @@ describe('⑦ Enter で次のブロック', () => {
     key(cell, 'Escape');
     expect(r.body()).toBe('一\n二');
   });
+
+  /**
+   * 🔴 #2138 ② ── **字の節点の中の末尾**(実ブラウザで打った直後の caret はここ)で Shift+Enter。⚠ 直す前は、割った字の節点の後ろに
+   *   残る**空の字の節点**を「後ろに何か在る」と読んで番兵の `<br>` を足さず、caret が改行の手前に戻った ──
+   *   続きの字が前の行にくっついた(`二行目三` / `| 2月 | 150 || 3月 | 180 |`。実ブラウザで再現)。
+   */
+  it('🔴 字の末尾(字の節点の中)で Shift+Enter → 続きは次の行に入る(前の行にくっつかない)', () => {
+    const r = rig('一');
+    openClick(r.host.querySelector('p')!);
+    const cell = cellOf(r.host)!;
+    const t = [...cell.childNodes].find((n) => n.nodeType === 3 && (n.nodeValue ?? '').includes('一'))!;
+    /**
+     * ⚠ **実機の `insertNode` を真似る**(stub は本物の意味論に合わせる)── Chromium は字の節点の末尾へ差すとき、字の節点を割って
+     *   **空の字の節点**を後ろに残す(DOM の仕様どおり)。happy-dom は割らないので、その形を先に作っておく(作らないと直す前も緑)。
+     */
+    t.parentNode!.insertBefore(document.createTextNode(''), t.nextSibling);
+    const range = document.createRange();
+    range.setStart(t, (t.nodeValue ?? '').length);
+    range.collapse(true);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    key(cell, 'Enter', { shiftKey: true });
+    /**
+     * 🔑 **番兵の `<br>` が付いている**(改行 + 番兵 = 2 つ)── Chromium は後ろに何も無い `<br>` の後ろの caret を手前へ戻すので、
+     *   番兵が無いと続きの字が前の行に入る。⚠ happy-dom は caret を戻さないので、字の並びだけを見ると直す前も緑になる ── DOM で見る。
+     */
+    expect(cell.querySelectorAll('br'), '末尾の改行に番兵の <br> が付いていない(続きが前の行にくっつく)').toHaveLength(2);
+    typeText(cell, '二');
+    key(cell, 'Enter', { shiftKey: true });
+    typeText(cell, '三');
+    key(cell, 'Escape');
+    expect(r.body()).toBe('一\n二\n三');
+  });
+
+  /**
+   * 🔴 #2138 ② ── **段落の先頭に `|` を打つと原文の欄へ切り替わる**(表の行はリッチ編集で表せない)。⚠ 直す前はセルのまま
+   *   `\|` に逃がされ、確定しても表にならなかった。打った字は逃がさずに持って行き、続きを原文の欄で打てる。
+   */
+  it('🔴 空の段落の先頭で | を打つと原文の欄へ切り替わり、表の行がそのまま本文に入る', () => {
+    const r = rig('');
+    r.swap.appendRow();
+    const cell = cellOf(r.host)!;
+    expect(cell).not.toBeNull();
+    caretAtEnd(cell);
+    typeText(cell, '| 月 | 値 |');
+    expect(cellOf(r.host), 'セルのまま').toBeNull();
+    const ta = rowOf(r.host)!;
+    expect(ta.value).toBe('| 月 | 値 |');
+    expect(ta.selectionStart).toBe('| 月 | 値 |'.length);
+    ta.value += '\n|---|---|\n| 2月 | 150 |';
+    r.swap.commitActive();
+    expect(r.body()).toBe('| 月 | 値 |\n|---|---|\n| 2月 | 150 |');
+    expect(r.host.querySelector('table'), '表にならない').not.toBeNull();
+  });
+
+  it('対照: | で始まらない段落・書式の混ざったセルは切り替えない(今までどおりセル)', () => {
+    const r = rig('一');
+    openClick(r.host.querySelector('p')!);
+    const cell = cellOf(r.host)!;
+    caretAtEnd(cell);
+    typeText(cell, ' | 字');
+    expect(cellOf(r.host)).not.toBeNull();
+    key(cell, 'Escape');
+    expect(r.body()).toBe('一 | 字');
+  });
 });
 
 describe('ブラウザ自前の書式・段落の挿入を止める(beforeinput)', () => {

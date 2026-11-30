@@ -404,6 +404,12 @@ export const BODY_HOST_SELECTOR = `[data-pkc-field="detail-body"]:not([${HELD_AT
 export const HELD_STYLE =
   'content-visibility:hidden;contain-intrinsic-size:0 0;margin:0;padding:0;border:0;height:0;overflow:hidden;flex:none;';
 
+/** 控えの器に付ける style(元の style に {@link HELD_STYLE} を継ぎ足す)。 */
+function withHeldStyle(style: string | null): string {
+  const s = style ?? '';
+  return s === '' || s.trimEnd().endsWith(';') ? s + HELD_STYLE : `${s};${HELD_STYLE}`;
+}
+
 /** 編集のあいだ持ち越した読む面(控え)。 */
 interface HeldView {
   readonly lid: string;
@@ -1079,8 +1085,7 @@ export class DetailRenderer {
     for (const m of host.querySelectorAll<HTMLMediaElement>('audio,video')) m.pause?.();
     host.removeAttribute(PAINTED_ATTR);
     host.setAttribute(HELD_ATTR, lid);
-    const style = this.held.style ?? '';
-    host.setAttribute('style', style === '' || style.trimEnd().endsWith(';') ? style + HELD_STYLE : `${style};${HELD_STYLE}`);
+    host.setAttribute('style', withHeldStyle(this.held.style));
     return true;
   }
 
@@ -1095,6 +1100,8 @@ export class DetailRenderer {
   private unholdReadingView(h: HeldView): void {
     const host = h.host;
     host.removeAttribute(HELD_ATTR);
+    // ⚠ 編集の面の最初の描画を待つ間だけ押せなくしていた(`peekHeld`)── 描画の前に戻ってきても押せないまま残さない
+    host.inert = false;
     if (h.style === null) host.removeAttribute('style');
     else host.setAttribute('style', h.style);
     this.held = null;
@@ -2992,7 +2999,7 @@ export class DetailRenderer {
           //    (= 何も出ない枠)のままだった。貼付を足して初めて表に出た症状だが、
           //    原因は貼付ではない ── CLAUDE.md §7「片側を直したら反対側を疑う」。
           void this.hydrateAssetRefs(applied.inserted, this.hydrateToken, previewOpts);
-          scopes.push(...hydrateFigures(applied.inserted, undefined, this.figureOpts()));
+          scopes.push(...hydrateFigures(applied.inserted, undefined, this.editFigureOpts(fullText)));
         }
         // 🔴 **積もらせない**(P8 段⑰。レビュー H-5)── 静穏 tick ごとに塊が
         //    増え、画面に無い PNG の URL と観測器が編集中ずっと生きていた
@@ -3234,6 +3241,36 @@ export class DetailRenderer {
     const fmCard = document.createElement('div');
     fmCard.setAttribute('data-pkc-region', 'live-frontmatter');
     this.region.append(...(tools.childElementCount > 0 ? [tools] : []), fmCard, pane, note);
+    /**
+     * 🔴 **最初の描き直しが届くまで、持ち越した読む面を見せておく**(#2138 ④「編集直後に本文ペインが真っ白になることがある」)。
+     * ⚠ 編集の面の塊は**ワーカーが描く**。ワーカーは休んでいると畳まれる(`MARKDOWN_WORKER_IDLE_MS`)ので、しばらく触らずに
+     *   「ノートを編集する」を押すと、起こし直す間**面が空のまま**だった(実ブラウザで 0 塊が約 60〜110 ms。遅い機械・長いノートほど長い)。
+     * 🔑 同じ本文を既に描いてある読む面(`held`)を、押せない(`inert`)まま編集の面の位置に出し、面は描き直しの着弾で入れ替える。
+     *   中身が同じときだけ(下書きの復元などで本文が違えば出さない)。添付は畳んだ行の扱いが違うので出さない。
+     */
+    const peekHeld: HeldView | null =
+      folded === null && this.held !== null && this.held.host.isConnected && this.held.body === bodyBelowFrontmatter(initialBody)
+        ? this.held
+        : null;
+    if (peekHeld !== null) {
+      const host = peekHeld.host;
+      if (peekHeld.style === null) host.removeAttribute('style');
+      else host.setAttribute('style', peekHeld.style);
+      host.inert = true;
+      pane.before(host);
+      pane.style.display = 'none';
+    }
+    let peeking = peekHeld !== null;
+    /** 見せていた読む面を控えに戻し、編集の面を出す(1 度だけ)。 */
+    const endPeek = (): void => {
+      if (!peeking) return;
+      peeking = false;
+      pane.style.removeProperty('display');
+      const h = peekHeld!;
+      h.host.inert = false;
+      // ⚠ 既に読む面へ戻した(保存・やめる)・捨てた控えには触らない
+      if (this.held === h && h.host.getAttribute(HELD_ATTR) !== null) h.host.setAttribute('style', withHeldStyle(h.style));
+    };
 
     let body = initialBody;
     /**
@@ -3457,7 +3494,7 @@ export class DetailRenderer {
       //    画像の塊を押して閉じたときに `<img>` が空の枠になる(実測)
       onInserted: (els) => {
         void this.hydrateAssetRefs(els, this.hydrateToken, previewOpts);
-        scopes.push(...hydrateFigures(els, undefined, this.figureOpts()));
+        scopes.push(...hydrateFigures(els, undefined, this.editFigureOpts(() => body)));
         this.pruneLends();
         // 🔴 1 画面編集の塊にも SQL の答えを出す(#1223 の残り)。⚠ 鍵は編集に入った時点の本文(2 列の下見と同じ)
         this.sqlEmbeds.sync(pane, initialBody, true);
@@ -3535,12 +3572,18 @@ export class DetailRenderer {
         return;
       }
       const t = ev.target;
-      const at = t instanceof HTMLTextAreaElement ? rowCaretLineCol(t) : null;
+      /**
+       * 🔴 **欄が閉じているときは面そのものに撃たれる**(#2138 ①)── カーソルの代わりに最後に開いていた行を渡す。
+       *   一度も開いていなければ `-1`(依頼側が「本文の中のただ 1 つの表」などで決める)。
+       */
+      const last = t === pane ? swap.lastTouchedLine() : null;
+      const at = t instanceof HTMLTextAreaElement ? rowCaretLineCol(t) : t === pane ? { line: last ?? -1, col: 0 } : null;
       if (at === null) {
         d.done(false);
         return;
       }
       const caretIn = (src: string): number => {
+        if (at.line < 0) return -1;
         const ls = src.split('\n');
         const line = Math.min(at.line + fmLines, ls.length - 1);
         return ls.slice(0, line).join('\n').length + (line > 0 ? 1 : 0) + Math.min(at.col, (ls[line] ?? '').length);
@@ -3669,6 +3712,7 @@ export class DetailRenderer {
     const fallBack = (reason: string): void => {
       if (fellBack) return;
       fellBack = true;
+      endPeek();
       swap.dispose();
       pane.textContent = '';
       const ta = document.createElement('textarea');
@@ -3728,6 +3772,7 @@ export class DetailRenderer {
 
     const follow = this.markdown.follower<RenderedWithRanges>(
       ({ html, ranges }) => {
+        endPeek();
         if (!pane.isConnected || fellBack) return;
         // ⚠ 渡すのは**情報を外した側**(描いた html と行が一致していないと、
         //    塊と原文の対応が 1 行ずつずれる)
@@ -3743,7 +3788,7 @@ export class DetailRenderer {
           // 🔴 添付の画像もここで差す(#250 ── 2 面側と同じ穴が在った)
           void this.hydrateAssetRefs(r.inserted, this.hydrateToken, previewOpts);
           // 🔴 編集プレビューは途中の原文を焼く ── 最古扱いで置く(他のノートの図を押し出さない)
-          scopes.push(...hydrateFigures(r.inserted, { volatile: true }, this.figureOpts()));
+          scopes.push(...hydrateFigures(r.inserted, { volatile: true }, this.editFigureOpts(() => body)));
         }
         pruneScopes(scopes);
         // 🔴 **画面から消えた `<img>` のぶんを返す**(読む面と同じ規律)──
@@ -3767,6 +3812,7 @@ export class DetailRenderer {
         refreshDataflowCharts(pane);
       },
       (e) => {
+        endPeek();
         if (!pane.isConnected) return;
         note.textContent = `描けませんでした: ${String(e).slice(0, 120)}`;
       },
@@ -3802,6 +3848,7 @@ export class DetailRenderer {
     };
 
     this.cancelPreview = () => {
+      endPeek();
       document.removeEventListener('keydown', onKey);
       follow.dispose();
       swap.dispose();
@@ -4556,6 +4603,16 @@ export class DetailRenderer {
         return this.bodyHost?.getAttribute(PAINTED_ATTR) === lid && this.paintedBody !== null ? this.paintedBody : body;
       },
     };
+  }
+
+  /**
+   * 🔴 **編集の面(1 画面・2 ペインの下見)の図の口**(#2138 ①)── ノート内データフローのグラフは**いま書いている原文**から引く。
+   * ⚠ 直す前は `sqlEmbeds.currentBody()`(= 編集に入った時点の本文)を読んでいたので、編集中に「表をグラフにする」で付けた名前が
+   *   見えず、入れたばかりのグラフが「データセット『表1』が見つかりません」になった(実ブラウザで再現)。
+   * ⚠ 埋め込み SQL の答え(`sqlEmbeds.sync`)の鍵は今までどおり保存済みの本文(引く相手が保存済みのノートだから)── 変えるのはグラフの本文だけ。
+   */
+  private editFigureOpts(draft: () => string): Hydrate3dOptions & HydrateGpuChartOptions {
+    return { ...this.figureOpts(), getDataflowBody: draft };
   }
 
   private figureOpts(): Hydrate3dOptions & HydrateGpuChartOptions {

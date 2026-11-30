@@ -242,6 +242,7 @@ import {
   CHART_DIAGRAM_CHOICE,
   chartSampleBlock,
   tableToChart,
+  tableToChartNear,
   TABLE_TO_CHART_NO_TABLE,
   type TableToChartResult,
 } from '@features/dataflow/table-to-chart';
@@ -7596,6 +7597,26 @@ function tableToChartAt(ta: HTMLTextAreaElement): TableToChartResult | null {
   return result;
 }
 
+/**
+ * 欄の無い 1 画面の編集の面へ「表をグラフにする」を頼む(#2138 ①)。カーソルの代わりに面が最後に開いていた行を渡してくる
+ * (`-1` = 一度も開いていない)。表の選び方は `tableToChartNear` の 1 本。
+ */
+function tableToChartOnPane(pane: HTMLElement): TableToChartResult | null {
+  let result: TableToChartResult | null = null;
+  const detail: LiveBodyTransformDetail = {
+    run: (body, caret) => {
+      const hint = caret < 0 ? null : body.slice(0, caret).split('\n').length - 1;
+      const r = tableToChartNear(body, hint);
+      result = r;
+      return r.ok ? { text: r.text, caret: r.caret } : null;
+    },
+    done: () => undefined,
+    dryRun: true,
+  };
+  pane.dispatchEvent(new CustomEvent(LIVE_BODY_TRANSFORM_EVENT, { bubbles: true, detail }));
+  return result;
+}
+
 /** 表 → グラフの結果を画面の下の 1 行で言う(断ったときは理由。無言にしない)。 */
 function sayTableToChart(
   r: TableToChartResult | null,
@@ -13706,7 +13727,16 @@ const ACTIONS: Record<string, ActionHandler> = {
   'table-to-chart': (_dispatcher, _target, services, root) => {
     const ta = formatTarget(root);
     if (ta === null) {
-      services.showStatus?.(TABLE_TO_CHART_NO_TABLE, CAUTION);
+      /**
+       * 🔴 **1 画面の編集で欄が閉じていても効かせる**(#2138 ①。実機で 4 回とも断られた)── 表の最後のセルの `Tab`・外のクリックで
+       *   欄は閉じるが、user は表の上に居るつもりで押す。面の持ち主へ頼み、最後に開いていた行の表(無ければ本文のただ 1 つの表)を使う。
+       */
+      const pane = root.querySelector<HTMLElement>('[data-pkc-region="detail"] [data-pkc-region="editor-live"]');
+      if (pane === null) {
+        services.showStatus?.(TABLE_TO_CHART_NO_TABLE, CAUTION);
+        return;
+      }
+      sayTableToChart(tableToChartOnPane(pane), services);
       return;
     }
     const r = tableToChartAt(ta);

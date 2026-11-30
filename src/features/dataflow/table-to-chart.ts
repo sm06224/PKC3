@@ -218,6 +218,49 @@ export function tableToChart(body: string, caret: number): TableToChartResult {
   return { ok: true, text, name, named, caret: caretAt };
 }
 
+/**
+ * 本文の中の表が**ちょうど 1 つ**ならその先頭の行(0 始まり)、0 個か 2 個以上なら `null`。
+ * ⚠ 読み方は `tableAt` の 1 本(囲みの csv / 引用の中も同じ答え)── 2 つ目を見つけた時点でやめる。
+ */
+export function soleTableLine(body: string): number | null {
+  const lines = splitLines(body);
+  let found: number | null = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const l = lines[i] ?? '';
+    // 🔑 表の始まりになりうる行だけ引く(`|` の行・囲みの柵)── 長いノートで行ごとに読み直さない
+    if (!/^[ \t>]*\|/.test(l) && !/^[ \t>]*(`{3,}|~{3,})/.test(l)) continue;
+    const t = tableAt(body, i);
+    if (t === null) continue;
+    if (found !== null && found !== t.start) return null;
+    found = t.start;
+    i = Math.max(i, t.end);
+  }
+  return found;
+}
+
+/**
+ * 🔴 **カーソルの無い所から押された「表をグラフにする」**(#2138 ①)。
+ *
+ * > 実機の報告:「新規ノートで GUI 操作のみで表を作り…『表をグラフにする』を実行すると、4 回とも『カーソルを表の中に置いてから
+ * > 押してください』で失敗」
+ *
+ * ⚠ 1 画面の編集では、表の最後のセルで `Tab` を押す・外を押すと行の欄が閉じる ── 表の上に居るつもりでも**押し先の欄が無い**。
+ * 🔑 だから欄が無いときは ① 最後に開いていた行(`hintLine`)が表の中ならその表 ② 本文の表がちょうど 1 つならその表 を選ぶ。
+ *   どちらでも決まらないときだけ、今までどおり案内を出す(本文は変えない)。
+ * @param hintLine 最後に開いていた行(本文の行番号。frontmatter を含む側)。無ければ `null`。
+ */
+export function tableToChartNear(body: string, hintLine: number | null): TableToChartResult {
+  // ⚠ 添字は `tableToChart` と同じ数え方(`\n` で割る)── 行の数え方を 2 つにしない
+  const offsetOf = (line: number): number => {
+    const ls = body.split('\n');
+    return ls.slice(0, Math.max(0, Math.min(line, ls.length))).join('\n').length + (line > 0 ? 1 : 0);
+  };
+  if (hintLine !== null && hintLine >= 0 && tableAt(body, hintLine) !== null) return tableToChart(body, offsetOf(hintLine));
+  const only = soleTableLine(body);
+  if (only === null) return { ok: false, reason: 'no-table', message: TABLE_TO_CHART_NO_TABLE };
+  return tableToChart(body, offsetOf(only));
+}
+
 /** このノートで既に使われている名前(データセット・ビュー・診断に出た名前)を畳んだ集合。 */
 function takenNames(body: string): Set<string> {
   const ds = extractNoteDatasets(body);

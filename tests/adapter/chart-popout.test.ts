@@ -315,6 +315,25 @@ describe('🔴 開く(noopener・名乗り・一式)', () => {
     expect(p.doc.title).toBe('四半期 - 週報 | PKC3');
     scope.dispose();
   });
+  /**
+   * 🔴 #2138 ⑤ ── 開いた瞬間は**親のグラフがいま見せている時点**から始める。⚠ 直す前は親の閲覧位置(`reading()`)を渡しており、
+   *   親を「固定中」にして「次へ」で Q2 を見せていても、閲覧位置が Q1 のままなので別ウィンドウは **Q1 で開いた**(実ブラウザで再現)。
+   */
+  it('🔴 親が見せている時点(固定中に「次へ」で Q2)から別ウィンドウを開くと、Q2 のまま開く(Q1 へ戻らない)', () => {
+    const { scope, chart, heads, io } = note(BOUND_BODY);
+    io().readTo(heads, 0);
+    chart.querySelector<HTMLButtonElement>('[data-pkc-field="gpu-chart-follow"]')!.click(); // 親を固定
+    chart.querySelector<HTMLButtonElement>('[data-pkc-gpu-chart-op="bind-next"]')!.click(); // 親のグラフだけ Q2 へ
+    expect(chart.querySelector('[data-pkc-field="gpu-chart-bind-label"]')!.textContent).toBe('連動: Q2 (2 / 3)');
+    popoutBtn(chart).click();
+    const p = popouts[0]!;
+    expect(popLabel(p)).toBe('連動: Q2 (2 / 3)');
+    expect(popAria(p)).toContain('件数');
+    // 以後は今までどおり閲覧位置の便りで追う(親を読み進めたら別ウィンドウも Q3 へ)
+    io().readTo(heads, 2);
+    expect(popLabel(p)).toBe('連動: Q3 (3 / 3)');
+    scope.dispose();
+  });
 });
 
 describe('🔴 連動(追従 ON / 固定中)', () => {
