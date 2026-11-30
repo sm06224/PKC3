@@ -12,6 +12,7 @@
  * | **結果**(コピーしました / 取り込みました …) | **数秒で消える** | 読み返したければメッセージにある |
  * | **注意・問題**(`caution` / `problem`) | 次の知らせまで残る | 失敗は user が**読むべき字**で、読む前に消えると何も知らないまま進む |
  * | **操作のボタンを持つ知らせ**(そのノートを開く / 移動・追記を元に戻す / ○○のノートを作る) | 次の知らせまで残る | 消すとボタンごと消え、**押す前に機会が無くなる** |
+ * | **待たされた処理の結果**(進行中を {@link LONG_PROGRESS_MS} 以上出した後の結果。画像の書き出し等) | 30 秒 | 待つ間 user は別の所を見ていることがあり、6 秒では**成否を見ないまま消える**(#2138 ⑦) |
  *
  * 🔴 **全体の処理の進行中**(書き出し・取り込み・切り出し・文字起こし …)は、結果の知らせとは
  * **別の欄**(`progressLine`)に出し、終わりの合図(`notify('')`)**か、結果 / 注意 / 問題の知らせ**で空にする
@@ -60,6 +61,13 @@ export const STATUS_PROBLEM_VISIBLE_MS = 10_000;
  */
 export const STATUS_ACTION_VISIBLE_MS = 30_000;
 
+/**
+ * 🔴 **待たされた処理とみなす長さ**(#2138 ⑦)── 進行中の欄に字を出してから、この時間以上たって届いた結果は
+ * {@link STATUS_ACTION_VISIBLE_MS} の寿命にする(× で消せる・メッセージにも残るのは同じ)。
+ * ⚠ 一瞬で終わる処理(コピー・取り込み 1 件)の結果は今までどおり 6 秒 ── 長い処理の後だけ。
+ */
+export const LONG_PROGRESS_MS = 3000;
+
 /** 進行中の字を、結果として扱うか・進行中として扱うか・進行中の終わりとして扱うか。 */
 export type StatusRoute = 'progress' | 'progress-end' | 'notice';
 
@@ -99,6 +107,8 @@ export interface StatusNoticesDeps {
   readonly actionVisibleMs?: number;
   /** 🔴 **読んでいる間か**(時間が来た瞬間に引く。`isToastHeld`)。真の間は消さない。 */
   readonly isHeld?: () => boolean;
+  /** 今の時刻(ms)。既定は `Date.now`。test が差し替える(待たされた処理の見分け)。 */
+  readonly now?: () => number;
 }
 
 export interface StatusNotices {
@@ -127,6 +137,11 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
   /** いま押す口が出ているか(寿命の長さを決める)。 */
   let withAction = false;
   const isHeld = deps.isHeld ?? ((): boolean => false);
+  const now = deps.now ?? ((): number => Date.now());
+  /** 進行中の欄に字が出始めた時刻(`null` = 出ていない)。⚠ 字が変わっても(何枚目か)数え直さない。 */
+  let progressSince: number | null = null;
+  /** いまの知らせが「待たされた処理の結果」か(寿命を長くする)。 */
+  let waited = false;
 
   let notice = '';
   let progress = '';
@@ -158,10 +173,11 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
       }
       notice = '';
       kind = null;
+      waited = false;
       deps.expire(text);
       deps.paint();
       deps.paintActions();
-    }, withAction ? actionMs : kind === 'result' ? resultMs : problemMs);
+    }, withAction || waited ? actionMs : kind === 'result' ? resultMs : problemMs);
   };
 
   /** 消す側に回すか(結果で、押す口が無い)を見て、時計を動かす / 止める。 */
@@ -181,6 +197,7 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
         //   注意・問題が、**別の処理の進行中が始まっただけで黙って消えた**。⚠ 時計も止めない
         //   (結果の知らせは自分の寿命で消える)。⚠ 積まない(結果ではない)
         progress = text;
+        progressSince ??= now();
         deps.paint();
         deps.paintActions();
         return;
@@ -188,11 +205,15 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
       if (route === 'progress-end') {
         // ⚠ 知らせは**触らない**(直す前は同じ欄を空にしていた ── 別の欄になったので結果を巻き込まない)
         progress = '';
+        progressSince = null;
         deps.paint();
         deps.paintActions();
         return;
       }
       deps.post(text, opts);
+      // 🔴 待たされた処理の結果か(#2138 ⑦)── 進行中を長く出した後に届いた結果だけ長く残す
+      waited = progressSince !== null && now() - progressSince >= LONG_PROGRESS_MS;
+      progressSince = null;
       // 🔴 **結果 / 注意 / 問題の知らせは、進行中の終わりでもある** ── 1 つの処理の終わりは結果で告げられる
       //   (旧仕様では結果が進行中を置き換えていた。別の欄に分けたとき、この「置き換え」を落としていた)。
       //   出す側が成功の枝で `notify('')` を撃ち忘れても、「…しています…」が結果の隣に居座らない。
@@ -209,6 +230,7 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
       const text = notice;
       notice = '';
       kind = null;
+      waited = false;
       if (text !== '') deps.expire(text);
       deps.paint();
       deps.paintActions();

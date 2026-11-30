@@ -23,6 +23,7 @@ import {
 import {
   createStatusNotices,
   routeStatusText,
+  LONG_PROGRESS_MS,
   STATUS_ACTION_VISIBLE_MS,
   STATUS_PROBLEM_VISIBLE_MS,
   STATUS_RESULT_VISIBLE_MS,
@@ -495,6 +496,62 @@ describe('main.ts の配線(原文 pin ── 弱い。`main.ts` は走らない
  * 局所の進行中(設定の画面・本文・ボタンの字)は対象外 ── `textContent` に直に書く物で、
  * `notify` / `showStatus` を通らない(下の走査はその呼び出しだけを拾う)。
  */
+/**
+ * 🔴 **待たされた処理の結果は長く残す**(#2138 ⑦)── 「PNG 画像で書き出す」は実機で 15〜20 秒かかり、
+ * その後の結果(書き出しました: …)が 6 秒で消えて「成功したのか分からない」と報告された。
+ */
+describe('待たされた処理の結果', () => {
+  it('🔴 進行中を LONG_PROGRESS_MS 以上出した後の結果は 30 秒残り、6 秒では消えない', () => {
+    const r = rig();
+    r.n.show('画像にしています…');
+    vi.advanceTimersByTime(LONG_PROGRESS_MS + 500);
+    r.n.show('書き出しました: 「a.png」 画像 1 枚');
+    expect(r.n.progressLine(), '結果で進行中が空にならない').toBe('');
+    vi.advanceTimersByTime(STATUS_RESULT_VISIBLE_MS + 100);
+    expect(r.n.noticeLine(), '待たされた処理の結果が 6 秒で消えた').toBe('書き出しました: 「a.png」 画像 1 枚');
+    vi.advanceTimersByTime(STATUS_ACTION_VISIBLE_MS);
+    expect(r.n.noticeLine()).toBe('');
+  });
+
+  it('🔴 進行中の字が変わっても(何枚目か)数え直さない', () => {
+    const r = rig();
+    r.n.show('画像にしています…');
+    vi.advanceTimersByTime(LONG_PROGRESS_MS - 500);
+    r.n.show('画像にしています…(2 / 3 枚)');
+    vi.advanceTimersByTime(1000);
+    r.n.show('書き出しました');
+    vi.advanceTimersByTime(STATUS_RESULT_VISIBLE_MS + 100);
+    expect(r.n.noticeLine()).toBe('書き出しました');
+  });
+
+  it('対照群: すぐ終わった処理の結果・進行中の無い結果は今までどおり 6 秒で消える。次の結果へ持ち越さない', () => {
+    const r = rig();
+    r.n.show('画像にしています…');
+    vi.advanceTimersByTime(500);
+    r.n.show('画像でコピーしました');
+    vi.advanceTimersByTime(STATUS_RESULT_VISIBLE_MS + 100);
+    expect(r.n.noticeLine()).toBe('');
+    // 長く待った処理の結果の後に来た、進行中の無い結果は 6 秒
+    r.n.show('画像にしています…');
+    vi.advanceTimersByTime(LONG_PROGRESS_MS + 500);
+    r.n.show('書き出しました');
+    r.n.show('コピーしました');
+    vi.advanceTimersByTime(STATUS_RESULT_VISIBLE_MS + 100);
+    expect(r.n.noticeLine(), '前の「待たされた」を持ち越した').toBe('');
+  });
+
+  it('🔴 待たされた後の失敗も 30 秒残る(理由を読む前に消えない)。× では消せる', () => {
+    const r = rig();
+    r.n.show('画像にしています…');
+    vi.advanceTimersByTime(LONG_PROGRESS_MS + 500);
+    r.n.show('画像にできませんでした: x', { kind: 'problem' });
+    vi.advanceTimersByTime(STATUS_PROBLEM_VISIBLE_MS + 100);
+    expect(r.n.noticeLine()).toBe('画像にできませんでした: x');
+    r.n.dismiss();
+    expect(r.n.noticeLine()).toBe('');
+  });
+});
+
 describe('全体の処理の出す側の全数', () => {
   const strip = (f: string): string =>
     readFileSync(f, 'utf8')

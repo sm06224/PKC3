@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   captureNoteImages,
   cloneForImage,
+  collectKatexCss,
   copyPngToClipboard,
   inlineImages,
   joinPagePngs,
@@ -78,6 +79,59 @@ describe('inlineImages', () => {
     expect(srcs.length).toBe(3);
     expect(srcs.every((s) => s.startsWith('data:'))).toBe(true);
     expect(root.querySelectorAll('[data-pkc-note-image-placeholder]').length).toBe(1);
+  });
+
+  /** 🔴 #2138 ⑦ ── 1 枚ずつ待つと、画像の多いノートで待ちが枚数ぶん積み上がる。 */
+  it('🔴 読むのは同時に(全部の読みが始まってから待つ)。差し替えは文書の順', async () => {
+    const b = body('<img src="blob:http://localhost/a"><img src="blob:http://localhost/b"><img src="blob:http://localhost/c">');
+    const { root } = cloneForImage(b, ORIGIN);
+    const gates: Array<() => void> = [];
+    const read = vi.fn(
+      (url: string) =>
+        new Promise<Blob>((resolve) => {
+          gates.push(() => resolve(new Blob([url.slice(-1)], { type: 'image/png' })));
+        }),
+    );
+    const done = inlineImages(root, ORIGIN, read);
+    await Promise.resolve();
+    expect(read, '1 枚目を待ってから 2 枚目を読んでいる(直列)').toHaveBeenCalledTimes(3);
+    // 後ろから届いても、順に差し替わる
+    for (const g of [...gates].reverse()) g();
+    expect(await done).toBe(0);
+    const srcs = [...root.querySelectorAll('img')].map((i) => atob((i.getAttribute('src') ?? '').split(',')[1] ?? ''));
+    expect(srcs).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('collectKatexCss', () => {
+  it('🔴 書体は同時に取りに行き(直列に待たない)、規則の順に並べる。読めない書体は外す', async () => {
+    const style = document.createElement('style');
+    style.textContent =
+      '@font-face{font-family:KaTeX_Main;src:url(/f/main.woff2) format("woff2")}' +
+      '@font-face{font-family:KaTeX_Math;src:url(/f/math.woff2) format("woff2")}' +
+      '@font-face{font-family:KaTeX_Bad;src:url(/f/bad.woff2) format("woff2")}' +
+      '.katex{font:normal 1.21em KaTeX_Main}';
+    document.head.append(style);
+    try {
+      const gates: Array<() => void> = [];
+      const read = vi.fn(
+        (url: string) =>
+          new Promise<Blob>((resolve, reject) => {
+            gates.push(() => (url.includes('bad') ? reject(new Error('404')) : resolve(new Blob([url.includes('main') ? 'M' : 'X']))));
+          }),
+      );
+      const done = collectKatexCss(document, read);
+      await Promise.resolve();
+      expect(read, '書体を 1 本ずつ待っている(直列)').toHaveBeenCalledTimes(3);
+      for (const g of [...gates].reverse()) g();
+      const css = await done;
+      const fams = [...css.matchAll(/font-family:(KaTeX_\w+)/g)].map((m) => m[1]);
+      expect(fams).toEqual(['KaTeX_Main', 'KaTeX_Math']);
+      expect(css).toContain('data:');
+      expect(css.indexOf('.katex')).toBeGreaterThan(css.indexOf('KaTeX_Math'));
+    } finally {
+      style.remove();
+    }
   });
 });
 

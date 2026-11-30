@@ -346,6 +346,15 @@ export function noteImageSavedMessage(name: string, r: NoteImageReport): string 
 /** 進行中の字(`…` で終わる ── 画面下の進行中の欄の約束)。 */
 export const NOTE_IMAGE_STARTING = '画像にしています…';
 
+/**
+ * 🔴 **何枚目まで描けたか**(#2138 ⑦)── 長いノートは数十秒かかることがあり、同じ字のままだと止まって見える。
+ * 1 枚だけのときは出さない(`null`)。⚠ `…` の後ろの括弧は進行中の字の形(`isProgressNotice`)。
+ */
+export function noteImageProgressMessage(done: number, total: number): string | null {
+  if (total <= 1 || done >= total) return null;
+  return `${NOTE_IMAGE_STARTING}(${String(done)} / ${String(total)} 枚)`;
+}
+
 /** 複数ページのときの選択肢(ダイアログの行)。 */
 export type NoteImagePagesChoice = 'join' | 'zip';
 export function noteImagePagesChoices(pages: number, joinable: boolean): ReadonlyArray<{ readonly id: NoteImagePagesChoice; readonly label: string }> {

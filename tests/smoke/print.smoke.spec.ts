@@ -360,6 +360,46 @@ test('🔴 情報ペインの「PDF」を押すと印刷が始まる', async ({ 
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await expect.poll(shellLayout, '刷り終えて元の幅なのに、版面が戻らない').toBe(before);
 
+  /**
+   * 🔴 **#2138 ⑦ 印刷イメージの PNG 書き出しの完了の合図**(同じ起動の続き。新しい起動は足さない)。
+   * 実機では 15〜20 秒かかり、その後の「書き出しました」が 6 秒で消えて成否が分からなかった。
+   * ① 符号化の 1 回目を 3.5 秒遅らせる(待たされた処理)→ 結果が 6 秒を過ぎても画面下に残り、進行中の字は消えている
+   * ② 符号化を失敗させる → 「画像にしています…」が居座らず、理由が画面下に出る
+   */
+  const toast = page.locator('[data-pkc-region="status"]');
+  await page.evaluate(() => {
+    const orig = HTMLCanvasElement.prototype.toBlob;
+    (globalThis as unknown as Record<string, unknown>).__toBlob = orig;
+    // ⚠ 遅らせるのは画像化の符号化だけ(刷る前の図の描き直しも Canvas を使う ── そこまで遅らせると道中が延びる)
+    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, cb: BlobCallback, ...rest: unknown[]) {
+      const g = globalThis as unknown as Record<string, unknown>;
+      const busy = document.querySelector('[data-pkc-region="status"]')?.textContent?.includes('画像にしています') === true;
+      const slow = busy && g.__slowed !== true;
+      if (slow) g.__slowed = true;
+      setTimeout(() => orig.call(this, cb, ...(rest as [string?, number?])), slow ? 3500 : 0);
+    };
+  });
+  const dl = page.waitForEvent('download');
+  await clickExportMenuItem(page, 'export-entry-png');
+  await expect(toast, '進行中の字が出ない').toContainText('画像にしています…');
+  await dl;
+  await expect(toast).toContainText(/書き出しました: 「[^」]+\.png」/, { timeout: 10_000 });
+  await expect(toast, '🔴 結果が出ても進行中の字が残っている').not.toContainText('画像にしています…');
+  await page.waitForTimeout(6500);
+  await expect(toast, '🔴 待たされた後の結果が 6 秒で消えた(成否が分からない)').toContainText('書き出しました');
+  await expect(toast).toBeVisible();
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.toBlob = function (this: HTMLCanvasElement, cb: BlobCallback) {
+      setTimeout(() => cb(null), 0);
+    };
+  });
+  await clickExportMenuItem(page, 'copy-entry-image');
+  await expect(toast, '🔴 失敗の理由が画面下に出ない').toContainText('画像にできませんでした', { timeout: 10_000 });
+  await expect(toast, '🔴 失敗しても「画像にしています…」が居座っている').not.toContainText('画像にしています…');
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.toBlob = (globalThis as unknown as Record<string, unknown>).__toBlob as typeof HTMLCanvasElement.prototype.toBlob;
+  });
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 

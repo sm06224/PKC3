@@ -29,6 +29,8 @@ import {
   type DataflowLineage,
 } from '@features/dataflow/lineage';
 import { frontmatterLineCount } from '@features/markdown/frontmatter';
+import { revealBlock } from './heading-fold';
+import { scrollSettled } from './long-note';
 import type { DataflowEngine } from './dataflow-engine';
 
 /** 置き場の印(本文の器の外。印刷で隠す)。 */
@@ -69,16 +71,34 @@ function prefersReducedMotion(view: Window | null): boolean {
   }
 }
 
-/** 本文の塊へ移動して一瞬強調する。見つからなければ `false`。 */
+/**
+ * 🔴 **本文の塊へ移動して一瞬強調する**。見つからなければ `false`。
+ *
+ * 🔑 飛び方は目次(`tocJump`)と同じ道筋にそろえる(#2138 ⑥):① 覆っている畳みを開く(畳んだ章の中の塊は
+ *   `display:none` で、`scrollIntoView` が無言の no-op になる)② 送る ③ 長大なノートは描かれて実寸になった後に
+ *   1 度だけ合わせ直し、画像(グラフの PNG)の読み込みで押し流されたら送り直す(`scrollSettled`)。段組みでは横も中央へ。
+ * ⚠ 送った後の図の描き直し(評価が終わった札の反映)は焦点を戻すときに `preventScroll` を付ける
+ *   ── 付けないと、滑らかに送っている最中に**図の位置へ引き戻される**(印刷レイアウト表示・長いノートで踏んだ)。
+ */
 export function jumpToBlock(host: HTMLElement, body: string, line: number): boolean {
   const el = findBlockForLine(host, body, line);
   if (el === null) return false;
   const view = host.ownerDocument.defaultView;
-  try {
-    el.scrollIntoView({ behavior: prefersReducedMotion(view) ? 'auto' : 'smooth', block: 'center' });
-  } catch {
-    el.scrollIntoView();
-  }
+  revealBlock(host, el);
+  const smooth = !prefersReducedMotion(view);
+  // 🔴 段組み(横送り)では横も中央へ ── 縦だけ合わせると段の端に半分隠れる
+  const columns = el.closest('[data-pkc-columns-on]') !== null;
+  scrollSettled(host, el, (first) => {
+    try {
+      el.scrollIntoView({
+        behavior: first && smooth ? 'smooth' : 'auto',
+        block: 'center',
+        ...(columns ? { inline: 'center' as const } : {}),
+      });
+    } catch {
+      el.scrollIntoView();
+    }
+  });
   el.setAttribute(LINEAGE_FLASH_ATTR, '');
   const timer = view?.setTimeout ?? setTimeout;
   timer(() => el.removeAttribute(LINEAGE_FLASH_ATTR), LINEAGE_FLASH_MS);
@@ -87,11 +107,15 @@ export function jumpToBlock(host: HTMLElement, body: string, line: number): bool
 
 let controlSeq = 0;
 
-/** 描き直した SVG で、同じノードへ焦点を戻す。 */
-function focusNode(scroll: HTMLElement, id: string): void {
+/**
+ * 描き直した SVG で、同じノードへ焦点を戻す。
+ * 🔴 `preventScroll` 必須(#2138 ⑥)── 描き直しはノードを押して本文へ送っている最中にも来る(評価が終わった札の反映)。
+ *   付けないと焦点の移動が**送りを打ち消して図の位置へ引き戻す**。
+ */
+export function focusNode(scroll: HTMLElement, id: string): void {
   for (const g of scroll.querySelectorAll<SVGGElement>('[data-pkc-lineage-node]')) {
     if (g.getAttribute('data-pkc-lineage-node') === id) {
-      g.focus();
+      g.focus({ preventScroll: true });
       return;
     }
   }
@@ -265,7 +289,7 @@ export class DataflowLineageControl {
       bar.append(warn);
     }
     slot.append(bar);
-    if (keptFocus === 'toggle') btn.focus();
+    if (keptFocus === 'toggle') btn.focus({ preventScroll: true });
     if (!this.open) return;
     const lineage = this.ensureLineage();
     if (lineage === null || lineage.empty) return;

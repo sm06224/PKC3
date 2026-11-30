@@ -213,6 +213,9 @@ test('id= の在る html のウィジェットは状態を保ち、配色に追�
   // ── v4.2 PR-5 ── 10b は同じ起動の続き(起動を増やさない)
   await viewExplorer(page);
 
+  // ── #2138 ⑥ ── 印刷レイアウト表示でのデータフロー図のノード移動(起動を増やさない)
+  await lineageInPrintLayout(page);
+
   // ── #2090 ── 11〜13 は同じ起動の続き(起動を増やさない)
   await assetWidget(page);
 
@@ -522,6 +525,68 @@ async function viewExplorer(page: Page): Promise<void> {
   await expect(lineage.locator('[data-pkc-lineage-panel]')).toHaveCount(0);
 }
 
+/**
+ * 🔴 **#2138 ⑥ 印刷レイアウト表示(紙のシート・`+++` の複数ページ・ノートの段組み)でも、データフロー図のノードから本文へ移動できる**。
+ *
+ * 直す前は、ノードを押して本文へ滑らかに送っている最中にグラフの評価が終わって図が描き直され、押したノードへ焦点を戻す
+ * `focus()` が**送りを打ち消して図の位置へ引き戻していた**(長いノート・印刷レイアウト表示で「移動しない」に見えた)。
+ * ⚠ 見るのは「飛び先のグラフの塊が画面に入る」こと(強調の印は 1.6 秒で外れる ── 印だけでは届いたか分からない)。
+ */
+async function lineageInPrintLayout(page: Page): Promise<void> {
+  const filler = Array.from({ length: 40 }, (_, i) => `段落 ${String(i)} ` + 'あいうえお'.repeat(20)).join('\n\n');
+  await createEntry(page, 'text');
+  await page.locator('[data-pkc-field="editor-title"]').fill('データフロー図の長いノート');
+  await page.locator('[data-pkc-field="editor-body"]').fill(
+    [
+      '---',
+      'page_columns: 2',
+      '---',
+      '```csv name=月次',
+      '月,件数',
+      '1,10',
+      '2,20',
+      '```',
+      '',
+      filler,
+      '',
+      '+++',
+      '',
+      '```sql view=月別',
+      'SELECT 月, sum(件数) AS 計 FROM 月次 GROUP BY 月',
+      '```',
+      '',
+      filler,
+      '',
+      '```chart',
+      '{ "source": "view:月別" }',
+      '```',
+      '',
+    ].join('\n'),
+  );
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  await writesLanded(page);
+  // 印刷レイアウト表示へ(情報ペインの「ページ設定」の 2 択)
+  const layout = '[data-pkc-field="inspector-page-layout"]';
+  await clickReal(page, `${layout} [data-pkc-print-layout-choice="on"]`);
+  expect(await page.evaluate(() => document.documentElement.getAttribute('data-pkc-print-layout'))).toBe('1');
+  const lineage = page.locator('[data-pkc-lineage-slot]:not([hidden])').first();
+  const toggle = lineage.locator('[data-pkc-lineage-toggle]');
+  await toggle.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }));
+  await clickReal(page, toggle);
+  const chartNode = lineage.locator('[data-pkc-lineage-node][data-pkc-lineage-kind="chart"]');
+  await expect(chartNode).toHaveCount(1);
+  const target = page.locator('[data-pkc-field="detail-body"] [data-pkc-render-lang="chart"]');
+  await expect(target, '前提:飛び先のグラフの塊がまだ画面の外にある(近すぎると何も測っていない)').not.toBeInViewport();
+  const nb = (await chartNode.boundingBox())!;
+  await page.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
+  await expect(page.locator('[data-pkc-field="detail-body"] [data-pkc-lineage-flash]')).toHaveCount(1);
+  await expect(target, '🔴 印刷レイアウト表示でノードを押しても本文の該当箇所へ移動しない').toBeInViewport({ ratio: 0.3 });
+  // 片道にしない ── 通常の表示へ戻す(後の道中の前提も戻す)
+  await target.evaluate((el) => el.closest('[data-pkc-region="detail"]')?.scrollTo({ top: 0 }));
+  await clickReal(page, `${layout} [data-pkc-print-layout-choice="off"]`);
+  expect(await page.evaluate(() => document.documentElement.hasAttribute('data-pkc-print-layout'))).toBe(false);
+}
+
 /** 添付する HTML(`id=` で状態を持つカウンター。⚠ 直書きの COUNTER と別の id 名で、保存の鍵を混ぜない)。 */
 const TOOL_HTML =
   '<!DOCTYPE html><html><head><meta charset="utf-8"><title>tool</title></head><body>' +
@@ -580,9 +645,31 @@ async function assetWidget(page: Page): Promise<void> {
   await openByTitle(page, '添付ツールのノート');
   await clickReal(page, '[data-pkc-action="start-edit"]');
   await page.locator('[data-pkc-field="editor-body"]').fill(`添付のツール\n\n${fence}\n`);
+  /**
+   * 🔴 #2138 ⑧ ── 保存した直後の初回の描画で、添付から読むコードブロック(```html asset:)に
+   * 「このコードブロックの中身(添付)を読み込めません」が**一瞬でも**出ない(v4.2 の実機確認で出た事象の回帰の門)。
+   * ⚠ 最後に残っているかではなく、出た瞬間を拾う(読み込み中 → 中身への置き換えの間の一瞬も数える)。
+   */
+  await page.evaluate(() => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const seen: string[] = [];
+    g.__fenceErrors = seen;
+    const look = (): void => {
+      for (const e of document.querySelectorAll('[data-pkc-field="detail-body"] [data-pkc-fence-asset-error]')) seen.push(e.textContent ?? '');
+    };
+    const mo = new MutationObserver(look);
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-pkc-fence-asset-error'] });
+    g.__fenceErrorsStop = () => mo.disconnect();
+  });
   await clickReal(page, '[data-pkc-action="commit-edit"]');
   await writesLanded(page);
   await expect(assetFrame(page), '添付の HTML がウィジェットにならない').toHaveCount(1, { timeout: 15_000 });
+  const fenceErrors = await page.evaluate(() => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    (g.__fenceErrorsStop as () => void)();
+    return g.__fenceErrors as string[];
+  });
+  expect(fenceErrors, '🔴 保存直後の初回の描画で、添付のコードブロックに読み込めない旨が出た').toEqual([]);
   expect(await assetFrame(page).getAttribute('sandbox')).toBe('allow-scripts');
   await expect.poll(() => assetValue(page), { timeout: 10_000 }).toBe('0');
   const af = await (await assetFrame(page).elementHandle())!.contentFrame();

@@ -174,11 +174,13 @@ const defaultFetch: FetchBlob = async (url) => {
 /**
  * 🔴 **画像の中身を埋め込む**(`blob:` / 同じ場所 → `data:`)。読めなかった物は枠に置き換えて数える。
  * ⚠ 同じ URL は 1 回だけ読む。
+ * 🔴 **読むのは並べて同時に**(#2138 ⑦)── 1 枚ずつ待つと、画像の多いノートで待ちが枚数ぶん積み上がる。
+ *   差し替えは文書の順に行う(数え方・置き換え方は変えない)。
  */
 export async function inlineImages(root: HTMLElement, origin: string, read: FetchBlob = defaultFetch): Promise<number> {
   const doc = root.ownerDocument;
   const cache = new Map<string, Promise<string | null>>();
-  let missing = 0;
+  const targets: Array<{ img: Element; p: Promise<string | null> }> = [];
   for (const img of [...root.querySelectorAll('img')]) {
     const src = img.getAttribute('src') ?? '';
     if (classifyImageSrc(src, origin) !== 'inline') continue;
@@ -189,6 +191,10 @@ export async function inlineImages(root: HTMLElement, origin: string, read: Fetc
         .catch(() => null);
       cache.set(src, p);
     }
+    targets.push({ img, p });
+  }
+  let missing = 0;
+  for (const { img, p } of targets) {
     const data = await p;
     if (data !== null && data.startsWith('data:')) img.setAttribute('src', data);
     else {
@@ -215,7 +221,11 @@ export function splitPages(root: HTMLElement): HTMLElement[] {
  * ⚠ 書体の URL は `data:` にして埋め込む(SVG の画像の中では外の file を読めない)。読めなければ書体を外す(字は既定の書体で出る)。
  */
 export async function collectKatexCss(doc: Document, read: FetchBlob = defaultFetch): Promise<string> {
-  const out: string[] = [];
+  /**
+   * 🔴 **書体は並べて同時に取りに行く**(#2138 ⑦)── KaTeX の書体は 20 本ほどあり、1 本ずつ待つと
+   *   通信の往復がその本数ぶん積み上がる(実機の「画像にしています…」が長い一因)。並びは規則の順のまま。
+   */
+  const parts: Array<string | Promise<string | null>> = [];
   for (const sheet of [...doc.styleSheets]) {
     let rules: CSSRuleList;
     try {
@@ -229,7 +239,7 @@ export async function collectKatexCss(doc: Document, read: FetchBlob = defaultFe
       const isFont = /^@font-face/i.test(text) && /KaTeX/i.test(text);
       if (!isFont && !text.includes('.katex')) continue;
       if (!isFont) {
-        out.push(text);
+        parts.push(text);
         continue;
       }
       // woff2 の 1 本だけを `data:` にする(無ければ最初の url)
@@ -237,23 +247,32 @@ export async function collectKatexCss(doc: Document, read: FetchBlob = defaultFe
       const pick = urls.find((u) => (u[3] ?? '').includes('woff2') || /\.woff2(?:$|\?)/i.test(u[2] ?? '')) ?? urls[0];
       if (pick === undefined) continue;
       const raw = pick[2] ?? '';
-      let data: string | null = raw.startsWith('data:') ? raw : null;
-      if (data === null) {
-        try {
-          data = await blobToDataUrl(await read(new URL(raw, base).href));
-        } catch {
-          data = null;
-        }
-      }
-      if (data === null) continue;
       const fam = /font-family:\s*([^;]+);/i.exec(text)?.[1] ?? '';
       const weight = /font-weight:\s*([^;]+);/i.exec(text)?.[1];
       const style = /font-style:\s*([^;]+);/i.exec(text)?.[1];
-      out.push(
-        `@font-face{font-family:${fam};src:url("${data}") format("woff2");` +
-          `${weight ? `font-weight:${weight};` : ''}${style ? `font-style:${style};` : ''}}`,
+      const data: Promise<string | null> = raw.startsWith('data:')
+        ? Promise.resolve(raw)
+        : (async () => {
+            try {
+              return await blobToDataUrl(await read(new URL(raw, base).href));
+            } catch {
+              return null;
+            }
+          })();
+      parts.push(
+        data.then((d) =>
+          d === null
+            ? null
+            : `@font-face{font-family:${fam};src:url("${d}") format("woff2");` +
+              `${weight ? `font-weight:${weight};` : ''}${style ? `font-style:${style};` : ''}}`,
+        ),
       );
     }
+  }
+  const out: string[] = [];
+  for (const p of parts) {
+    const v = await p;
+    if (v !== null) out.push(v);
   }
   return out.join('\n');
 }
