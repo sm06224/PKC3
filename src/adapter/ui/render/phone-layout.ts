@@ -273,11 +273,22 @@ export class PhoneLayout {
       this.paint();
       this.tellTooNarrow();
     };
+    /**
+     * ⚠ `afterprint` を撃たない環境(画面の無い Chromium・合成の `beforeprint` だけ等)で止まったままにしない ──
+     *   ページを押した / 打った(= 印刷の画面はもう無い)ら刷り終えたとみなす(`printUntilClosed` と同じ逃げ道)。
+     */
+    const back = (): void => {
+      if (this.printing) after();
+    };
     win.addEventListener('beforeprint', before);
     win.addEventListener('afterprint', after);
+    win.addEventListener('pointerdown', back, true);
+    win.addEventListener('keydown', back, true);
     this.offPrint = () => {
       win.removeEventListener('beforeprint', before);
       win.removeEventListener('afterprint', after);
+      win.removeEventListener('pointerdown', back, true);
+      win.removeEventListener('keydown', back, true);
     };
   }
 

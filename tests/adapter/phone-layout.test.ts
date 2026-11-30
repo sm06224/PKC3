@@ -1690,4 +1690,19 @@ describe('🔴 刷っている間の幅の変化(#2131)', () => {
     window.dispatchEvent(new Event('afterprint'));
     expect(s.layout(), '刷り終えても狭い幅の版面へ描き直していない').toBe('phone');
   });
+
+  it('刷り終えたら、また幅の変化に応える / afterprint が来なくてもページを押せば応える', () => {
+    const s = setup(false);
+    s.open('n1');
+    window.dispatchEvent(new Event('beforeprint'));
+    window.dispatchEvent(new Event('afterprint'));
+    s.media.set(true);
+    expect(s.layout(), '🔴 刷り終えた後も幅の変化を無視している').toBe('phone');
+    s.media.set(false);
+
+    window.dispatchEvent(new Event('beforeprint')); // afterprint を撃たない環境
+    window.dispatchEvent(new Event('pointerdown'));
+    s.media.set(true);
+    expect(s.layout(), '🔴 afterprint が来ないと、ページを押しても版面が切り替わらないまま').toBe('phone');
+  });
 });

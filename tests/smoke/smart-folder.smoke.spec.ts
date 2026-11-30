@@ -43,15 +43,25 @@ async function makeSmart(page: Page, title: string): Promise<void> {
   const target = page.locator('[data-pkc-field="filer-create-target"]');
   await expect(target, '中に居ることの説明が出ていない').toContainText('条件で集まるフォルダ');
   await expect(target, '🔴 作った直後に断りの字を出した').not.toContainText('作れません');
-  const colors = await target.evaluate((el) => {
-    const probe = document.createElement('span');
-    probe.style.color = 'var(--warn)';
-    el.append(probe);
-    const warn = getComputedStyle(probe).color;
-    probe.remove();
-    return { own: getComputedStyle(el).color, warn };
-  });
-  expect(colors.own, '🔴 中に居るだけの説明を注意の色で出した').not.toBe(colors.warn);
+  // ⚠ 行は描き直されうる ── 切り離された要素の色(空文字)を読まないよう、毎回 document から引き直す
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const el = document.querySelector('[data-pkc-field="filer-create-target"]');
+          if (el === null || !el.isConnected) return 'missing';
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--warn)';
+          el.append(probe);
+          const warn = getComputedStyle(probe).color;
+          probe.remove();
+          const own = getComputedStyle(el).color;
+          if (own === '' || warn === '') return 'unread';
+          return own === warn ? 'warn' : 'calm';
+        }),
+      '🔴 中に居るだけの説明を注意の色で出した',
+    )
+    .toBe('calm');
   await expect(page.locator('[data-pkc-field="smart-cond"]'), '作った直後に条件の欄が出ていない').toBeVisible();
   await clickReal(page, '[data-pkc-action="start-edit"]');
   await page.locator('[data-pkc-field="editor-title"]').fill(title);

@@ -110,6 +110,8 @@ export type PrintWindow = Pick<Window, 'print' | 'addEventListener' | 'removeEve
  *
  * - `window.print()` が閉じるまで返らない環境(PC の Chromium / Firefox)では、返る前に `afterprint` が来る ── その場で解ける。
  * - 開いた直後に返る環境(スマホ)では、`afterprint` を待つ。
+ * - ⚠ 解けるのは `afterprint` の聞き手の途中でありうる(他の聞き手より先に折りたたみ・選択を戻す)。印刷の画面は
+ *   もう閉じているので順は問わない(どちらも「開けた物だけ戻す」)。
  * - ⚠ `afterprint` を撃たない環境(画面の無い Chromium など)で永久に待たない ── ページに戻った印
  *   (`pointerdown` / `keydown`)か、上限 `capMs` で解ける。
  */
