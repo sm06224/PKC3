@@ -548,8 +548,15 @@ describe('CSS(畳んだ列が本当に消えるか)', () => {
     expect(grip.length, '追記欄が隠れているときに帯を消す規則が無い').toBeGreaterThan(0);
     expect(/(^|;)\s*display:\s*none/.test(grip.join(' ')), '帯を消す規則が display:none でない').toBe(true);
     const root = rulesFor("[data-pkc-slot='root'][data-pkc-shell]");
-    expect(root.length, 'shell が入った root の余白を 0 にする規則が無い').toBeGreaterThan(0);
-    expect(/(^|;)\s*padding:\s*0/.test(root.join(' ')), 'root の規則が padding:0 でない').toBe(true);
+    expect(root.length, 'shell が入った root の余白を決める規則が無い').toBeGreaterThan(0);
+    // 🔑 #2136 から余白は**セーフエリアの 4 辺だけ**(縁の無い端末では 0。素の root の `--s5` の余白は打ち消す)。
+    //   実寸の 0px は `layout.smoke.spec.ts` の `expectNoSafeAreaShift` が測る
+    expect(
+      /(^|;)\s*padding:\s*var\(--pkc-safe-top\) var\(--pkc-safe-right\) var\(--pkc-safe-bottom\) var\(--pkc-safe-left\)\s*(;|$)/.test(
+        root.join(';'),
+      ),
+      'root の規則がセーフエリアの 4 辺だけの余白でない',
+    ).toBe(true);
   });
 
   it('🔴 畳んだぶん grid の列も減る(空の 1 列が残らない)', () => {

@@ -45,6 +45,23 @@ body {
   margin: 0;
 }
 
+/* 🔴 **セーフエリア(画面の縁の、端末が使う領域)は 1 か所で持つ**(#2136)。
+ * iPhone の上端(ステータスバー・Dynamic Island)と下端(ホームインジケータ)、横向きの左右のノッチは
+ * `index.html` の `viewport-fit=cover` で版面の下に入るので、そこへボタンや字を置くと iOS のぼかしに被る。
+ * ⚠ 値は `env()` を**この 4 つの変数だけ**が読む(各規則は変数を読む)── 縁の無い端末(PC・タブレット・
+ *   通常の Android)では `0px` に落ち、版面は 1px も変わらない。smoke はこの変数に iPhone の値を入れて確かめる。 */
+:root {
+  --pkc-safe-top: env(safe-area-inset-top, 0px);
+  --pkc-safe-right: env(safe-area-inset-right, 0px);
+  --pkc-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --pkc-safe-left: env(safe-area-inset-left, 0px);
+}
+
+/* 🔑 縁の領域にも地の色を敷く(白い帯・黒い帯を出さない)── 版面の外側に見えるのは `html` の地 */
+html {
+  background: var(--bg);
+}
+
 body {
   background: var(--bg);
   color: var(--fg);
@@ -129,7 +146,10 @@ body {
  *   Chromium は root の下に何かが挿さるたびに `:has()` 共通の無効化集合(`p` や本文の塊の class)を
  *   文書全体へ当て直す(20,000 行の追記 1 回で `p` 3,654 個 × 4 回)。印は `buildShell` が root に立てる。 */
 [data-pkc-slot='root'][data-pkc-shell] {
-  padding: 0;
+  /* 🔴 **セーフエリアの内側だけに版面を組む**(#2136)── 上端のタブ行・ページの帯・下端の操作列・本文・情報ペイン・
+   *   status-stack は全部 shell の中なので、ここ 1 か所の余白で縁から外れる。⚠ root は `height: 100%` +
+   *   `box-sizing: border-box` なので、余白の分だけ shell が縮む(縦のはみ出しは出ない)。縁の無い端末では 0。 */
+  padding: var(--pkc-safe-top) var(--pkc-safe-right) var(--pkc-safe-bottom) var(--pkc-safe-left);
 }
 
 /* ── 枠 ───────────────────────────────────────────────
@@ -1064,7 +1084,8 @@ img[data-pkc-action='view-big']:focus-visible {
   display: flex;
   flex-direction: column;
   min-width: 10rem;
-  max-height: calc(100dvh - 16px);
+  /* セーフエリアの分も引く(#2136。縁の無い端末では従来の値) */
+  max-height: calc(100dvh - 16px - var(--pkc-safe-top) - var(--pkc-safe-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 2px;
@@ -1253,8 +1274,9 @@ img[data-pkc-action='view-big']:focus-visible {
  * ⚠ 版面を 1 ドットも動かさない ── `position: fixed` で流れから外す。 */
 [data-pkc-region='skip-links'] {
   position: fixed;
-  top: 0;
-  left: 0;
+  /* セーフエリアの内側(#2136。縁の無い端末では 0 = 従来どおり左上の角) */
+  top: var(--pkc-safe-top);
+  left: var(--pkc-safe-left);
   z-index: 100;
   width: 1px;
   height: 1px;
@@ -5229,7 +5251,8 @@ dd[data-pkc-field='inspector-toc'] {
   height: 100vh;
   height: 100dvh;
   margin: 0;
-  padding: 0;
+  /* セーフエリアの内側に描く(#2136。縁の無い端末では 0) */
+  padding: var(--pkc-safe-top) var(--pkc-safe-right) var(--pkc-safe-bottom) var(--pkc-safe-left);
   background: var(--bg);
   color: var(--fg);
 }
@@ -15440,6 +15463,9 @@ h3[data-pkc-section] {
   display: flex;
   align-items: center;
   justify-content: center;
+  /* 🔴 画像と閉じるボタンはセーフエリアの内側で中央に置く(#2136)── 暗幕(`backdrop`)は `inset: 0` で縁まで敷く */
+  box-sizing: border-box;
+  padding: var(--pkc-safe-top) var(--pkc-safe-right) var(--pkc-safe-bottom) var(--pkc-safe-left);
 }
 
 /* 🔑 画像を見る暗幕は、ダイアログの `--scrim` より**わざと濃い**(写真を地から切り離して見るため)。
@@ -15455,8 +15481,9 @@ h3[data-pkc-section] {
 .pkc-lightbox-container {
   position: relative;
   z-index: 1;
-  max-width: 90vw;
-  max-height: 90vh;
+  /* ⚠ `100%` は上の余白(セーフエリア)を除いた高さ・幅 ── 縁の無い端末では 90vw / 90vh のまま */
+  max-width: min(90vw, 100%);
+  max-height: min(90vh, 100%);
   display: flex;
   flex-direction: column;
   background: var(--surface);
@@ -17881,7 +17908,7 @@ h6:hover > .pkc-heading-anchor,
   flex-direction: column;
   gap: var(--s2);
   width: min(20rem, calc(100vw - 16px));
-  max-height: calc(100dvh - 16px);
+  max-height: calc(100dvh - 16px - var(--pkc-safe-top) - var(--pkc-safe-bottom));
   overflow-y: auto;
   padding: var(--s2) var(--s3) var(--s3);
   background: var(--surface);

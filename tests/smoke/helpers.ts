@@ -1491,3 +1491,78 @@ export const changed = (a: number[], b: number[]): number => {
   }
   return n;
 };
+
+/** iPhone の縁(セーフエリア)の 4 辺(px)。 */
+export type SafeArea = { top: number; right: number; bottom: number; left: number };
+
+/**
+ * 🔴 **iPhone 相当のセーフエリアを差し込む**(#2136)。
+ * ⚠ Chromium は `env(safe-area-inset-*)` を外から決められないので、`app.css` が値を受ける
+ *   `--pkc-safe-*`(正本は `:root` の 1 か所)を `html` の style で上書きする。`null` で外す(縁の無い端末)。
+ */
+export async function setSafeArea(page: Page, s: SafeArea | null): Promise<void> {
+  await page.evaluate((v) => {
+    const st = document.documentElement.style;
+    for (const k of ['top', 'right', 'bottom', 'left'] as const) {
+      if (v === null) st.removeProperty(`--pkc-safe-${k}`);
+      else st.setProperty(`--pkc-safe-${k}`, `${v[k]}px`);
+    }
+  }, s);
+  // 2 コマ待つ(組み直しと、寸法を測る側の ResizeObserver の後)
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+
+/**
+ * 🔴 **縁の内側に収まっているかを測って assert する**(#2136)。
+ * `want` に挙げた区画は**画面に出ていること**まで見る(出ていない = 測っていない、の空振りを落とす)。
+ * 見るもの: 各区画の 4 辺がセーフエリアの内側 / ページ全体の横・縦のはみ出し 0。
+ */
+export async function expectInsideSafeArea(page: Page, s: SafeArea, want: readonly string[], label: string): Promise<void> {
+  const m = await page.evaluate((names: readonly string[]) => {
+    const rects: Record<string, { top: number; right: number; bottom: number; left: number } | null> = {};
+    for (const n of names) {
+      // 🔑 同名の区画が隠れた面にも在る(スマホは 3 面を重ねる)── 見えている物だけを採る
+      const el = [...document.querySelectorAll(`[data-pkc-region="${n}"]`)].find((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && e.checkVisibility({ visibilityProperty: true });
+      });
+      const r = el?.getBoundingClientRect();
+      rects[n] = r ? { top: r.top, right: r.right, bottom: r.bottom, left: r.left } : null;
+    }
+    const se = document.scrollingElement!;
+    return {
+      rects,
+      vw: window.innerWidth,
+      vh: window.innerHeight,
+      sw: se.scrollWidth,
+      sh: se.scrollHeight,
+    };
+  }, want);
+  for (const n of want) {
+    const r = m.rects[n];
+    expect(r, `${label}: ${n} が画面に出ていない(測れない = 空振り)`).not.toBeNull();
+    expect(r!.top, `${label}: ${n} の上端が上の縁(${s.top}px)に被っている`).toBeGreaterThanOrEqual(s.top - 0.5);
+    expect(r!.bottom, `${label}: ${n} の下端が下の縁(${s.bottom}px)に被っている`).toBeLessThanOrEqual(m.vh - s.bottom + 0.5);
+    expect(r!.left, `${label}: ${n} の左端が左の縁(${s.left}px)に被っている`).toBeGreaterThanOrEqual(s.left - 0.5);
+    expect(r!.right, `${label}: ${n} の右端が右の縁(${s.right}px)に被っている`).toBeLessThanOrEqual(m.vw - s.right + 0.5);
+  }
+  expect(m.sw, `${label}: ページが横にはみ出した`).toBeLessThanOrEqual(m.vw);
+  expect(m.sh, `${label}: ページが縦にはみ出した`).toBeLessThanOrEqual(m.vh);
+}
+
+/**
+ * 🔴 **縁の無い端末では 1px も動かない**(#2136 の対照群)── shell が画面ちょうどに敷かれ、root の余白が 0。
+ */
+export async function expectNoSafeAreaShift(page: Page, label: string): Promise<void> {
+  const m = await page.evaluate(() => {
+    const shell = document.querySelector('[data-pkc-region="shell"]')!.getBoundingClientRect();
+    const root = getComputedStyle(document.querySelector('[data-pkc-slot="root"]')!);
+    return {
+      shell: [shell.left, shell.top, shell.width, shell.height],
+      view: [0, 0, window.innerWidth, window.innerHeight],
+      pad: [root.paddingTop, root.paddingRight, root.paddingBottom, root.paddingLeft],
+    };
+  });
+  expect(m.pad, `${label}: 縁の無い端末で root に余白が付いた`).toEqual(['0px', '0px', '0px', '0px']);
+  expect(m.shell, `${label}: 縁の無い端末で版面が画面からずれた`).toEqual(m.view);
+}

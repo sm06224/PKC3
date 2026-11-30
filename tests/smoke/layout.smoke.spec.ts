@@ -6,6 +6,7 @@ import {
   collectPageErrors,
   createEntry,
   dismissAnnounce,
+  expectNoSafeAreaShift,
   expectReachable,
   gotoApp,
   useSplitEditor,
@@ -518,6 +519,9 @@ test('🔴 左の列のボタンは、どの幅でも名前が器からはみ出
   for (const w of TAB_SWEEP) {
     await page.setViewportSize({ width: w, height: 800 });
     await gotoApp(page);
+    // 🔴 #2136 の対照群 ── 縁の無い端末(PC 1920 / 1280・タブレット 950・狭い 720)では版面が 1px も動かない。
+    //   ⚠ 新しい起動は足さない(この幅の掃き出しの道中で見る。`scripts/smoke-budget.mjs`)
+    await expectNoSafeAreaShift(page, `${w}px`);
     const m = await page.evaluate(() => {
       const side = document.querySelector('[data-pkc-region="sidebar"]')!;
       const named: { where: string; label: string; outside: number; clip: number }[] = [];
