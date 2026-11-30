@@ -158,6 +158,22 @@ export function scrollUnchangedSinceOpen(root: HTMLElement, target: EventTarget 
   return hit.el.scrollTop === hit.top && hit.el.scrollLeft === hit.left;
 }
 
+/**
+ * 🔴 **セーフエリアの 4 辺(px)**(#2136)。正本は `app.css` の `--pkc-safe-*` ── root(`[data-pkc-shell]`)が
+ *   その値を余白として持つので、計算済みの余白を読む(2 本目の数字を JS に置かない)。
+ * ⚠ 読めない環境(happy-dom・shell の無い root)では 0 = 従来どおり。
+ */
+export function safeInsetsOf(root: Element): { top: number; right: number; bottom: number; left: number } {
+  const view = root.ownerDocument.defaultView;
+  const cs = view?.getComputedStyle?.(root);
+  const px = (v: string | undefined): number => {
+    const n = Number.parseFloat(v ?? '');
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  if (cs === undefined || !root.hasAttribute('data-pkc-shell')) return { top: 0, right: 0, bottom: 0, left: 0 };
+  return { top: px(cs.paddingTop), right: px(cs.paddingRight), bottom: px(cs.paddingBottom), left: px(cs.paddingLeft) };
+}
+
 export function openContextMenu(
   root: HTMLElement,
   at: { x: number; y: number },
@@ -323,10 +339,12 @@ export function openContextMenu(
   const vh = view?.innerHeight ?? 0;
   // 🔑 背の低い画面(横向きの電話など)では全項目が入らない ── 画面の高さまでに抑え、
   //   あふれた分はメニューの中で送る(CSS の `overflow-y: auto`)。採寸は抑えた後に行う。
-  if (vh > 0) el.style.maxHeight = `${Math.max(0, vh - 16)}px`;
+  // 🔴 iPhone の上下の縁(セーフエリア)にも出さない(#2136)── 縁の無い端末では 4 辺とも 0 で従来どおり
+  const safe = safeInsetsOf(root);
+  if (vh > 0) el.style.maxHeight = `${Math.max(0, vh - 16 - safe.top - safe.bottom)}px`;
   const box = el.getBoundingClientRect();
-  const x = vw > 0 ? Math.max(0, Math.min(at.x, vw - box.width)) : at.x;
-  const y = vh > 0 ? Math.max(0, Math.min(at.y, vh - box.height)) : at.y;
+  const x = vw > 0 ? Math.max(safe.left, Math.min(at.x, vw - safe.right - box.width)) : at.x;
+  const y = vh > 0 ? Math.max(safe.top, Math.min(at.y, vh - safe.bottom - box.height)) : at.y;
   el.style.left = `${x}px`;
   el.style.top = `${y}px`;
 

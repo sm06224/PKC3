@@ -6,6 +6,9 @@ import {
   createEntry,
   collectPageErrors,
   dismissAnnounce,
+  expectInsideSafeArea,
+  expectNoSafeAreaShift,
+  setSafeArea,
   openViewPane,
   useSplitEditor,
   openBrowse,
@@ -930,6 +933,15 @@ test('🔴 横に倒したスマホ(844×390)でもスマホ用画面になり�
   expect(hit.bottom, '「操作を探す」が画面の外に在る').toBeLessThanOrEqual(hit.innerH);
   expect(hit.own, `「操作を探す」が覆われている(覆っているのは ${hit.cover ?? '(なし)'})`).toBe(true);
 
+  /**
+   * 🔴 **横向きの iPhone の縁(左右のノッチ・Dynamic Island と下のホームインジケータ)に被らない**(#2136)。
+   * ⚠ 新しい起動は足さない(この test の道中。`scripts/smoke-budget.mjs`)。
+   */
+  const LAND = { top: 0, right: 59, bottom: 21, left: 59 };
+  await setSafeArea(page, LAND);
+  await expectInsideSafeArea(page, LAND, ['browse-tabs', 'collection-bar', 'sidebar'], '844×390 一覧ページ');
+  await setSafeArea(page, null);
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 
@@ -1797,7 +1809,28 @@ test('🔴 390px の空の PKC で、一覧に「作る」と「取り込む」�
    *   (`scripts/smoke-budget.mjs`)。
    */
   await clickReal(page, '[data-pkc-action="commit-edit"]');
+
+  /**
+   * 🔴 **iPhone の縁(セーフエリア)に被らない**(#2136)。縦の iPhone 相当(上 59px・下 34px)を差し込み、
+   *   本文ページ → 一覧ページで、帯・本文・最上部のタブ行・最下部の操作列が縁の内側に収まることを見る。
+   * ⚠ 先に縁の無いとき(差し込む前)に版面が画面ちょうどであることを見る(対照群)。
+   * ⚠ 新しい起動は足さない(この test の道中。`scripts/smoke-budget.mjs`)。
+   */
+  await expectNoSafeAreaShift(page, '390px 縁なし');
+  const IPHONE = { top: 59, right: 0, bottom: 34, left: 0 };
+  await setSafeArea(page, IPHONE);
+  await expectInsideSafeArea(page, IPHONE, ['phone-bar', 'center'], '390px 本文ページ');
+  // 🔑 本文は帯の下から始まる(帯と本文の頭が重ならない)
+  const head = await page.evaluate(() => {
+    const bar = document.querySelector('[data-pkc-region="phone-bar"]')!.getBoundingClientRect();
+    const c = document.querySelector('[data-pkc-region="center"]')!;
+    return { barBottom: bar.bottom, bodyTop: c.getBoundingClientRect().top + parseFloat(getComputedStyle(c).paddingTop) };
+  });
+  expect(head.bodyTop, '本文の頭が帯の下へ潜っている').toBeGreaterThanOrEqual(head.barBottom - 0.5);
   await clickReal(page, '[data-pkc-field="phone-back"]');
+  await expectInsideSafeArea(page, IPHONE, ['browse-tabs', 'collection-bar', 'sidebar'], '390px 一覧ページ');
+  await setSafeArea(page, null);
+
   await expectSettingsChoiceRowsDoNotWrap(page, 390);
   await clickReal(page, '[data-pkc-action="close-pane"]'); // 一覧へ戻す(次の assert のため)
 

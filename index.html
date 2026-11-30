@@ -2,7 +2,14 @@
 <html lang="ja" data-pkc-app="pkc3">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      🔴 `viewport-fit=cover`(#2136)── iPhone の縁(ステータスバー・Dynamic Island・ホームインジケータ・横向きのノッチ)の
+      寸法を `env(safe-area-inset-*)` で読めるようにする。版面は `app.css` の `--pkc-safe-*` の内側に組むので、
+      縁のぼかしに字やボタンが被らない。縁の無い端末では値が 0 で、見た目は変わらない。
+      ⚠ `apple-mobile-web-app-status-bar-style` は置かない(既定)── `black-translucent` は文字が常に白なので、
+        明るい配色 4 種でステータスバーの字が読めなくなる。背面の色は `theme-color`(`theme.ts` が `--bg` を同期)に任せる。
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#0f172a" />
     <title>PKC3</title>
     <!--
