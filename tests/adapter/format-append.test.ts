@@ -34,6 +34,7 @@ import {
   CALLOUT_CHOICES,
 } from '../../src/features/markdown/text-ops';
 import { BUILTIN_SNIPPET_OPS } from '../../src/features/snippet/snippet-menu';
+import { CHART_DIAGRAM_CHOICE } from '../../src/features/dataflow/table-to-chart';
 import { stubRevisionOps } from '../helpers/revision-stub';
 import { resetAppDialogForTest } from '../../src/adapter/ui/render/app-dialog';
 import { answerDialog, openDialog } from './dialog-helper';
@@ -386,9 +387,13 @@ describe('「図」を押すと 5 種から選ぶ(#528 案 B)', () => {
     expect(openDialog(), '図の一覧が開いていない').not.toBeNull();
     const labels = rows().map((b) => b.textContent);
     // ⚠ 数を名指しで pin する ── 表と同じ物を写しただけでは、表が縮んでも通る
-    expect(labels).toHaveLength(6); // フローチャート + UML の 4 種 + 3D シーン(v4.0 仕上げ PR-D)
-    expect(labels).toEqual(DIAGRAM_CHOICES.map((d) => d.label));
+    // フローチャート + グラフ(#2119 A-3)+ UML の 4 種 + 3D シーン(v4.0 仕上げ PR-D)
+    expect(labels).toHaveLength(7);
+    const [flow, ...rest] = DIAGRAM_CHOICES.map((d) => d.label);
+    expect(labels).toEqual([flow, CHART_DIAGRAM_CHOICE.label, ...rest]);
     expect(labels[0]).toBe('フローチャート');
+    // 🔴 #2119 A-3: グラフは 2 番目(先頭のフローチャートの手触りは変えない)
+    expect(labels[1]).toBe('グラフ(表データから自動描画 / 棒・折れ線・円)');
     expect(labels, 'UML の 4 種が並んでいない').toEqual(
       expect.arrayContaining(DIAGRAM_TEMPLATES.map((d) => d.label)),
     );
@@ -430,7 +435,8 @@ describe('「図」を押すと 5 種から選ぶ(#528 案 B)', () => {
     const seen: string[] = [];
     for (const [i, choice] of DIAGRAM_CHOICES.entries()) {
       const { ta } = await openPicker();
-      rows()[i]!.click();
+      // ⚠ 2 番目は「グラフ」(#2119 A-3)── 表の雛形の i 番目は、先頭より後ろでは 1 つずれる
+      rows()[i === 0 ? 0 : i + 1]!.click();
       await tick();
       expect(ta.value, `${choice.label} の雛形が入っていない`).toBe(choice.block.text);
       seen.push(ta.value);
@@ -438,6 +444,28 @@ describe('「図」を押すと 5 種から選ぶ(#528 案 B)', () => {
       document.body.textContent = '';
     }
     expect(new Set(seen).size, '同じ雛形を入れる行が 2 つある').toBe(DIAGRAM_CHOICES.length);
+  });
+
+  /**
+   * 🔴 #2119 A-3: 「グラフ」── カーソルが表の外ならサンプル(名前付きの表 + それを指すグラフ)、表の中ならその表をグラフにする。
+   */
+  it('🔴 「グラフ」: 表の外ならサンプルが入り、state もそろって変わる', async () => {
+    const { d, ta } = await openPicker('まえ\n', 3);
+    rows()[1]!.click();
+    await tick();
+    expect(ta.value.startsWith('まえ\n<!-- dataset: グラフの例 -->\n| 月 | 件数 |')).toBe(true);
+    expect(ta.value).toContain('```chart\n{"source": "dataset:グラフの例"}\n```');
+    expect(d.getState().openBody?.body).toBe(ta.value);
+  });
+
+  it('🔴 「グラフ」: カーソルが表の中なら、その表に名前を付けて直下にグラフを入れる(サンプルは入れない)', async () => {
+    const body = '| 月 | 金額 |\n|---|---|\n| 4月 | 120 |';
+    const { d, ta } = await openPicker(body, body.indexOf('4月') + 1);
+    rows()[1]!.click();
+    await tick();
+    expect(ta.value).toBe(`<!-- dataset: 表1 -->\n${body}\n\n\`\`\`chart\n{"source": "dataset:表1"}\n\`\`\``);
+    expect(ta.value).not.toContain('グラフの例');
+    expect(d.getState().openBody?.body).toBe(ta.value);
   });
 
   it('🔴 Esc(やめる)なら何も入らず、state も動かない', async () => {

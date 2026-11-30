@@ -295,6 +295,42 @@ test('🔴 リッチ編集: 段落を記号なしで編集し、帯の書式が�
   await expect(live.locator(CELL)).toHaveText('');
   await page.keyboard.press('Escape');
 
+  /**
+   * 🔴 #2119 A-1(実測で再現した不具合): 段落のセルに**本物のクリップボード**から複数行を貼る。
+   * ⚠ 直す前は空行が消えて段落がくっつき、`- 箇条` / `## 見出し` が `\-` / `\##` に逃がされてただの字になった。
+   * 🔑 貼ると原文の欄へ切り替わり、Markdown の行として入る(ライブの行の欄に貼ったときと同じ)。確定すると箇条書きと見出しが描かれる。
+   */
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const beforePaste = await readWholeBody(page);
+  // ⚠ この段落は上の「+」で見出し 2 になっている ── 見出しのセルは改行を空白に潰していた(いちばん崩れる形)ので、そこで見る
+  await clickReal(page, live.locator('h2', { hasText: '書き換える' }));
+  await expect(live.locator(`h2${CELL}`)).toBeVisible();
+  await live.locator(CELL).evaluate((el) => {
+    const r = document.createRange();
+    r.selectNodeContents(el);
+    r.collapse(false);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(r);
+  });
+  await page.evaluate(() => navigator.clipboard.writeText('貼った一行目\n\n- 箇条1\n- 箇条2\n\n## 貼った見出し\n本文'));
+  await page.keyboard.press('Control+V');
+  await expect(live.locator(ROW), '複数行を貼っても原文の欄へ切り替わらない').toBeVisible();
+  const pastedRow = await live.locator(ROW).inputValue();
+  expect(pastedRow.startsWith('## **書き換える**')).toBe(true);
+  // ⚠ 末尾の色の記法の内側に差さない(閉じの `:#e03131:` が貼った字の後ろへ飛ばない)
+  expect(pastedRow.indexOf(`:${RED}:`), '色の記法が貼った字で割れた').toBeLessThan(pastedRow.indexOf('貼った一行目'));
+  expect(pastedRow.endsWith('貼った一行目\n\n- 箇条1\n- 箇条2\n\n## 貼った見出し\n本文')).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(live.locator(ROW)).toHaveCount(0);
+  await expect(live.locator('li', { hasText: '箇条1' }), '貼った箇条書きが箇条書きとして描かれない').toBeVisible();
+  await expect(live.locator('h2', { hasText: '貼った見出し' })).toBeVisible();
+  const pasted = await readWholeBody(page);
+  expect(pasted).not.toContain('\\-');
+  expect(pasted).toContain('\n\n- 箇条1\n- 箇条2\n\n## 貼った見出し\n本文\n');
+  // ⚠ ブロックを跨ぐ取り消し 1 回で、貼る前の本文へ戻る(貼り付けは 1 手)
+  await page.keyboard.press('Control+z');
+  await expect.poll(() => readWholeBody(page), 'Ctrl+Z 1 回で貼る前へ戻らない').toBe(beforePaste);
+
   expect(errors, `console エラー: ${errors.join(' / ')}`).toEqual([]);
 });
 

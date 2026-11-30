@@ -208,3 +208,30 @@ describe('UML の雛形 (#528 段①)', () => {
     expect(new Set(heads).size, `種別が重なっている: ${heads.join(', ')}`).toBe(heads.length);
   });
 });
+
+/**
+ * 🔴 #2119 A-4: 編集中の「テンプレートを挿入」からも組み込みの実践サンプルを選べる(自分のテンプレートが 0 件でも)。
+ * 区分(自分 / 記法 / サンプル)が見出しで見分けられ、サンプルは 1 行の構成概要を持つ。
+ */
+describe('🔴 テンプレートを挿入の一覧にサンプルが並ぶ(#2119 A-4)', () => {
+  it('自分のテンプレートが 0 件でも、全部のサンプルが最後に並ぶ(表と同じ順・同じ字)', async () => {
+    const { SAMPLE_TEMPLATES } = await import('../../src/features/snippet/sample-templates');
+    const menu = snippetMenu([]);
+    const samples = menu.filter((c) => c.kind === 'sample');
+    expect(samples.map((c) => c.title)).toEqual(SAMPLE_TEMPLATES.map((t) => t.title));
+    expect(samples.map((c) => (c.kind === 'sample' ? c.summary : ''))).toEqual(SAMPLE_TEMPLATES.map((t) => t.summary));
+    expect(samples.every((c) => c.kind === 'sample' && c.summary !== '')).toBe(true);
+    // 末尾にまとまっている(途中に混ざらない)
+    expect(menu.slice(menu.length - samples.length).every((c) => c.kind === 'sample')).toBe(true);
+    expect(samples.some((c) => c.kind === 'sample' && c.id === 'dataflow-starter')).toBe(true);
+  });
+
+  it('区分は自分 → 記法 → サンプルの順で、見出しの字は 3 つとも違う', async () => {
+    const { snippetGroupOf, SNIPPET_GROUP_LABELS } = await import('../../src/features/snippet/snippet-menu');
+    const menu = snippetMenu([item('s1', '住所', 'addr')]);
+    const groups = menu.map(snippetGroupOf);
+    const order = groups.filter((g, i) => i === 0 || groups[i - 1] !== g);
+    expect(order).toEqual(['mine', 'builtin', 'sample']);
+    expect(new Set(Object.values(SNIPPET_GROUP_LABELS)).size).toBe(3);
+  });
+});

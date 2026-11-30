@@ -38,7 +38,7 @@ import type { PaletteRow } from '@features/palette/palette-rows';
 import { contextMenuReturnTarget } from './context-menu';
 import { RECENT_COMMANDS_HEADING, splitRecentRows } from '@features/palette/recent-commands';
 import type { EntryPickRow } from '@features/entry-ref/entry-pick';
-import type { SnippetChoice } from '@features/snippet/snippet-menu';
+import { SNIPPET_GROUP_LABELS, snippetGroupOf, type SnippetChoice } from '@features/snippet/snippet-menu';
 import { moveMark, toggleMark } from '@features/clipboard/scrap';
 import {
   ARCHIVE_OK_TITLE,
@@ -919,13 +919,21 @@ export function pickSnippetInApp(
      *   **覚え直せる**(次からは `Tab` で呼べる)。組み込みには短縮語が無いので
      *   題名だけ。
      */
-    rows: choices.map((choice) => ({
-      label:
-        choice.kind === 'snippet' && choice.abbr !== ''
-          ? `${choice.title}(${choice.abbr})`
-          : choice.title,
-      value: choice,
-    })),
+    rows: choices.map((choice, i) => {
+      // 🔴 区分が変わる所に見出しを置く(#2119 A-4)── 自分のテンプレート / 記法 / サンプルを見分けられるように
+      const group = snippetGroupOf(choice);
+      const prev = i > 0 ? snippetGroupOf(choices[i - 1]!) : null;
+      return {
+        label:
+          choice.kind === 'snippet' && choice.abbr !== ''
+            ? `${choice.title}(${choice.abbr})`
+            : choice.title,
+        value: choice,
+        // 🔴 サンプルは 1 行の構成概要を添える(選ぶ前に中身が分かる)
+        ...(choice.kind === 'sample' ? { hint: choice.summary } : {}),
+        ...(group !== prev ? { groupBefore: SNIPPET_GROUP_LABELS[group] } : {}),
+      };
+    }),
   });
 }
 
@@ -1700,6 +1708,11 @@ interface PickRowsSpec<T> {
      *   引いて、その下に**本文を書き換える口**を置く(やることが違う)。
      */
     readonly separatorBefore?: boolean;
+    /**
+     * 🔴 **この行の前に区分の見出しを置く**(#2119 A-4。テンプレートを挿入の一覧)。既定は置かない。
+     * ⚠ 見出しは押せない字(焦点も `↑` `↓` も止まらない)── 行のボタンだけが選べる。
+     */
+    readonly groupBefore?: string;
   }[];
 }
 
@@ -1745,6 +1758,12 @@ function pickRowInApp<T>(host: HTMLElement, spec: PickRowsSpec<T>): Promise<T | 
         const sep = document.createElement('hr');
         sep.setAttribute('data-pkc-field', `${spec.field}-sep`);
         f.body.append(sep);
+      }
+      if (row.groupBefore !== undefined && row.groupBefore !== '') {
+        const head = document.createElement('p');
+        head.setAttribute('data-pkc-field', 'pick-row-group');
+        head.textContent = row.groupBefore;
+        f.body.append(head);
       }
       const btn = document.createElement('button');
       btn.type = 'button';

@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, clickBarMoreItem, pressCreateTool } from './helpers';
+import { CHART_DIAGRAM_CHOICE } from '../../src/features/dataflow/table-to-chart';
 import { DIAGRAM_CHOICES } from '../../src/features/markdown/text-ops';
 
 // 2026-08-14(#104 第 2 弾): 既定は live ── この file は全文 textarea
@@ -101,7 +102,7 @@ test('🔴 書式パネルが押せて、寸法が揃っていて、プレビュ
   await expect(moreMenu, '「その他 ▾」を押しても一覧が出ない').toBeVisible();
   const moreLabels = await moreMenu.locator('button').allTextContents();
   expect(moreLabels, '「その他 ▾」の一覧の顔ぶれと並び').toEqual([
-    '図を挿入', 'HTML ツール', 'コードブロック', '数式', '注意書き', '日付を挿入', 'テンプレートを挿入', 'アイコンを挿入', '改ページ',
+    '図を挿入', '表をグラフにする', 'HTML ツール', 'コードブロック', '数式', '注意書き', '日付を挿入', 'テンプレートを挿入', 'アイコンを挿入', '改ページ',
     '番号を振り直す', '完了項目を末尾へ', 'この行を計算する',
     'ノート内を探す', '置換の欄を開く / 閉じる',
   ]);
@@ -600,10 +601,12 @@ test('🔴 「図」は Esc で入らず ↓ Enter で雛形が入り、「図�
   // 🔑 行数は正本から引く ── 図の種類を足すたびに数字を打ち直さない(v4.0 Polish PR-D #2103 の `/3d` で 5 → 6 行に増えて陳腐化した)
   await clickBarMoreItem(page, '[data-pkc-action="insert-diagram"]');
   const rows = page.locator('[data-pkc-field="pick-diagram"]');
-  await expect(rows, `図の一覧が ${DIAGRAM_CHOICES.length} 行出ていない`).toHaveCount(DIAGRAM_CHOICES.length);
-  await expect(rows, '図の一覧の並びが正本と違う').toHaveText(DIAGRAM_CHOICES.map((d) => d.label));
+  // 🔴 #2119 A-3: 2 行目は「グラフ」(先頭のフローチャートは変えない)── 行数は正本 + 1
+  const [flowLabel, ...restLabels] = DIAGRAM_CHOICES.map((d) => d.label);
+  await expect(rows, `図の一覧が ${DIAGRAM_CHOICES.length + 1} 行出ていない`).toHaveCount(DIAGRAM_CHOICES.length + 1);
+  await expect(rows, '図の一覧の並びが正本と違う').toHaveText([flowLabel!, CHART_DIAGRAM_CHOICE.label, ...restLabels]);
   await expect(rows.first()).toHaveText('フローチャート');
-  await expect(rows.nth(1), '2 行目がクラス図でない(③ の ↓ Enter の前提)').toHaveText('クラス図');
+  await expect(rows.nth(2), '3 行目がクラス図でない(③ の ↓↓ Enter の前提)').toHaveText('クラス図');
   await expect(rows.first(), '焦点が先頭の行に無い(鍵だけで選べない)').toBeFocused();
 
   // ② Esc で閉じて、何も入らない
@@ -616,6 +619,7 @@ test('🔴 「図」は Esc で入らず ↓ Enter で雛形が入り、「図�
   await expect(rows.first()).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(rows.nth(1), '↓ で焦点が 2 行目へ移らない').toBeFocused();
+  await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-pkc-region="app-dialog"]')).toBeHidden();
   // 🔴 caret の位置に、クラス図の雛形が入る。⚠ 後ろに字が続くので `insertBlock` が
@@ -645,6 +649,46 @@ test('🔴 「図」は Esc で入らず ↓ Enter で雛形が入り、「図�
   await page.keyboard.press('Enter');
   await expect(page.locator('[data-pkc-region="app-dialog"]')).toBeHidden();
   await expect(ta, '選んだ範囲が :::tip で包まれていない').toHaveValue('まえ\n:::tip\nなかみ\n:::\nうしろ');
+  await ta.fill('');
+
+  /**
+   * ── ③c #2119 A-3 / A-4 / A-1(同じ道中 ── 新しく起動しない)。
+   *   ① 表の外で「表をグラフにする」→ 本文は変わらず、案内が出る(無言で失敗しない)
+   *   ② 表の中で「図を挿入」→「グラフ」(↓ Enter の鍵だけ)→ 名前とグラフが入る
+   *   ③ 見出しの行を全部選んで帯の「表」→ 見出しは残り、下に表が入る
+   *   ④「テンプレートを挿入」に見出しで分かれたサンプルが概要つきで並び、押すと入る
+   */
+  await ta.fill('段落だけ');
+  await clickBarMoreItem(page, '[data-pkc-action="table-to-chart"]');
+  await expect(ta, '表の外で押したのに本文が変わった').toHaveValue('段落だけ');
+  await expect(page.locator('[data-pkc-region="status"]'), '表の外で押したのに案内が出ない').toContainText(
+    'カーソルを表の中に置いてから押してください',
+  );
+  const table = '# 売上\n\n| 月 | 金額 |\n|---|---|\n| 4月 | 120 |\n| 5月 | 140 |';
+  await ta.fill(table);
+  await ta.evaluate((el, at) => (el as HTMLTextAreaElement).setSelectionRange(at, at), table.indexOf('4月') + 1);
+  await clickBarMoreItem(page, '[data-pkc-action="insert-diagram"]');
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.nth(1)).toHaveText(CHART_DIAGRAM_CHOICE.label);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-pkc-region="app-dialog"]')).toBeHidden();
+  await expect(ta, '表の中で「グラフ」を選んでも名前とグラフが入らない').toHaveValue(
+    '# 売上\n\n<!-- dataset: 売上 -->\n| 月 | 金額 |\n|---|---|\n| 4月 | 120 |\n| 5月 | 140 |\n\n```chart\n{"source": "dataset:売上"}\n```',
+  );
+  await ta.fill('# 見出し');
+  await ta.evaluate((el) => (el as HTMLTextAreaElement).select());
+  await clickReal(page, '[data-pkc-region="format-bar"] [data-pkc-format="table"]');
+  await expect(ta, '見出しを選んで「表」を押すと見出しが消えた').toHaveValue('# 見出し\n\n| 項目 | 値 |\n|---|---|\n|  |  |\n');
+  await ta.fill('');
+  await clickBarMoreItem(page, '[data-pkc-action="insert-snippet"]');
+  const groups = page.locator('[data-pkc-field="pick-row-group"]');
+  await expect(groups, '一覧の区分の見出しが出ていない').toHaveText(['記法(表・図・コード・リンク)', 'サンプル(中身の入ったノートの例)']);
+  const starter = page.locator('[data-pkc-field="pick-snippet"]', { hasText: '表とグラフのスターター' });
+  await expect(starter.locator('[data-pkc-field="pick-row-hint"]'), 'サンプルに概要が無い').toHaveText('表を SQL で集計して自動でグラフ化');
+  await clickReal(page, starter);
+  await expect(page.locator('[data-pkc-region="app-dialog"]')).toBeHidden();
+  await expect(ta, 'サンプルを押しても入らない').toHaveValue(/^# 表とグラフのスターター\n[\s\S]*```chart\n\{ "source": "view:地域別" \}\n```/);
   await ta.fill('');
 
   /**

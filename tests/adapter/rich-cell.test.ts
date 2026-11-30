@@ -511,20 +511,79 @@ describe('書き足す行(範囲が空)の描き直し', () => {
 });
 
 describe('貼り付けは素の字だけ', () => {
-  it('HTML は入れず text/plain を字として入れる(改行は <br>)', () => {
+  const pasteInto = (cell: HTMLElement, plain: string, html = ''): ClipboardEvent => {
+    const dt = new DataTransfer();
+    if (html !== '') dt.setData('text/html', html);
+    dt.setData('text/plain', plain);
+    const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+    cell.dispatchEvent(ev);
+    return ev;
+  };
+
+  it('1 行の字は HTML を入れず text/plain を字としてセルへ入れる(記号は逃がす)', () => {
     const r = rig('一');
     openClick(r.host.querySelector('p')!);
     const cell = cellOf(r.host)!;
     caretAtEnd(cell);
-    const dt = new DataTransfer();
-    dt.setData('text/html', '<b style="color:red">X</b><script>alert(1)</script>');
-    dt.setData('text/plain', 'X*\nY');
-    const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
-    cell.dispatchEvent(ev);
+    const ev = pasteInto(cell, 'X*Y\n', '<b style="color:red">X</b><script>alert(1)</script>');
     expect(ev.defaultPrevented).toBe(true);
     expect(cell.querySelector('b,script')).toBeNull();
     key(cell, 'Escape');
-    expect(r.body()).toBe('一X\\*\nY');
+    expect(r.body()).toBe('一X\\*Y');
+  });
+
+  /**
+   * 🔴 #2119 A-1(実測で再現): 複数行を貼ると、空行が消えて段落がくっつき、`- ` / `## ` が `\-` / `\##` に逃がされていた。
+   * 🔑 複数行は原文の欄へ切り替えて、ライブの行の欄と同じく Markdown の行として差す。
+   */
+  it('複数行は原文の欄へ切り替えて差し、空行・箇条書き・見出しが崩れない(HTML は入れない)', () => {
+    const r = rig('# 題\n\n段落です。');
+    openClick(findByText(r.host, 'p', '段落です'));
+    const cell = cellOf(r.host)!;
+    caretAtEnd(cell);
+    const ev = pasteInto(cell, '一行目\r\n二行目\n\n- 箇条1\n- 箇条2\n\n## 小見出し\n本文\n', '<script>alert(1)</script>');
+    expect(ev.defaultPrevented).toBe(true);
+    expect(cellOf(r.host)).toBeNull();
+    const ta = rowOf(r.host)!;
+    expect(ta.value).toBe('段落です。一行目\n二行目\n\n- 箇条1\n- 箇条2\n\n## 小見出し\n本文');
+    // caret は貼った字の後ろ
+    expect(ta.selectionStart).toBe(ta.value.length);
+    ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    expect(r.body()).toBe('# 題\n\n段落です。一行目\n二行目\n\n- 箇条1\n- 箇条2\n\n## 小見出し\n本文');
+    expect(r.body()).not.toContain('\\-');
+  });
+
+  it('末尾が太字の中でも、原文の末尾へ差す(記法の内側を割らない)', () => {
+    const r = rig('前の**太字**');
+    openClick(r.host.querySelector('p')!);
+    const cell = cellOf(r.host)!;
+    const strong = cell.querySelector('strong')!;
+    const range = document.createRange();
+    range.selectNodeContents(strong);
+    range.collapse(false);
+    getSelection()!.removeAllRanges();
+    getSelection()!.addRange(range);
+    pasteInto(cell, 'A\nB');
+    expect(rowOf(r.host)!.value).toBe('前の**太字**A\nB');
+  });
+
+  it('見出しのセルに複数行を貼っても 1 行に潰さない(見出しの後ろへ行として入る)', () => {
+    const r = rig('# 題');
+    openClick(r.host.querySelector('h1')!);
+    const cell = cellOf(r.host)!;
+    caretAtEnd(cell);
+    pasteInto(cell, 'A\nB');
+    const ta = rowOf(r.host)!;
+    expect(ta.value).toBe('# 題A\nB');
+  });
+
+  it('箇条書きで始まる複数行を段落の途中に貼ると、行頭から差す(段落の続きの字にならない)', () => {
+    const r = rig('メモ');
+    openClick(r.host.querySelector('p')!);
+    const cell = cellOf(r.host)!;
+    caretAtEnd(cell);
+    pasteInto(cell, '- a\n- b');
+    expect(rowOf(r.host)!.value).toBe('メモ\n- a\n- b');
   });
 });
 

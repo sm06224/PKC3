@@ -13064,6 +13064,17 @@ h3[data-pkc-section] {
   color: var(--muted);
   font-size: var(--fs-sm);
 }
+/* 🔴 **一覧の区分の見出し**(#2119 A-4。テンプレートを挿入 ── 自分のテンプレート / 記法 / サンプル)。押せない字。
+ * 色は意味に使わない(`--muted`)── 区切りは余白と字の太さで示す(枠も線も引かない)。 */
+[data-pkc-field='pick-row-group'] {
+  margin: var(--s3) 0 var(--s1);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+[data-pkc-field='pick-row-group']:first-child {
+  margin-block-start: 0;
+}
 [data-pkc-field='pick-archive-list'] {
   max-height: 50vh;
   overflow: auto;
