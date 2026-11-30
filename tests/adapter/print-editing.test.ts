@@ -18,7 +18,10 @@ import {
   EDITOR_PRINT_FIELD,
   installEditorPrint,
   prepareEditorPrint,
+  openDetailsForPrint,
+  restoreDetailsAfterPrint,
 } from '@adapter/ui/render/print-editing';
+import { preparePrintBody } from '@adapter/ui/render/print-prepare';
 
 function editor(value: string): HTMLTextAreaElement {
   document.body.innerHTML = '';
@@ -135,4 +138,39 @@ describe('紙の頭の目次(#1038 B1)', () => {
     expect(print).toMatch(/\[data-pkc-field='print-toc'\] \{\s*display: block;/);
     expect(css.match(/@media print/g)).toHaveLength(1);
   });
+});
+
+/**
+ * 🔴 **「PDF で書き出す」の用意(`preparePrintBody`)と `beforeprint` の折りたたみの開閉が競合しない**(#2131 の点検)。
+ * 2 つとも畳んだ `<details>` を開き、刷り終えたら開けた物だけ畳む。どちらの順で戻っても、元の畳み方に戻る。
+ */
+describe('🔴 preparePrintBody × beforeprint の折りたたみ(#2131)', () => {
+  const mount = (): { root: HTMLElement; closed: HTMLDetailsElement; open: HTMLDetailsElement } => {
+    document.body.textContent = '';
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<details class="pkc-details"><summary>畳み</summary>中身</details>' +
+      '<details class="pkc-details" open><summary>開き</summary>中身</details>';
+    document.body.append(root);
+    const [closed, open] = [...root.querySelectorAll('details')];
+    return { root, closed: closed!, open: open! };
+  };
+
+  for (const order of ['afterprint が先(PC の Chromium)', '用意の戻しが先'] as const) {
+    it(`両方が開いても、刷り終えたら元に戻る ── ${order}`, async () => {
+      const { root, closed, open } = mount();
+      const restore = await preparePrintBody(root);
+      expect(closed.open, '前提: 用意が畳みを開いていない').toBe(true);
+      expect(openDetailsForPrint(document), 'beforeprint が用意の開けた物をもう一度数えた(二重に開閉する)').toBe(0);
+      if (order === '用意の戻しが先') {
+        restore();
+        restoreDetailsAfterPrint();
+      } else {
+        restoreDetailsAfterPrint();
+        restore();
+      }
+      expect(closed.open, '畳んであった物が開いたまま').toBe(false);
+      expect(open.open, '🔴 最初から開いていた物を畳んだ').toBe(true);
+    });
+  }
 });

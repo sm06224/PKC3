@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import type { AppState, Dispatchable } from '../../src/adapter/state/app-state';
 import { bodyEmbedsLoading, FENCE_ASSET_PENDING_SELECTOR } from '../../src/adapter/ui/render/fence-asset-hydrate';
 import { BODY_HOST_SELECTOR } from '../../src/adapter/ui/render/detail';
-import { printNote, type PrintNoteDeps } from '../../src/adapter/platform/print-note';
+import { printNote, printUntilClosed, PRINT_CLOSE_CAP_MS, type PrintNoteDeps, type PrintWindow } from '../../src/adapter/platform/print-note';
 
 /** 必要な field だけ持つ state(器ごと組まない ── 判定はこの 5 つで決まる)。 */
 function stateOf(over: Partial<AppState>): AppState {
@@ -354,5 +354,126 @@ describe('🔴 刷る前に待つ判定(bodyEmbedsLoading)── 本文の中の
 
   it('本文の面が無ければ待たない', () => {
     expect(bodyEmbedsLoading(document.createElement('div'), BODY, SECTION)).toBe(false);
+  });
+});
+
+/**
+ * 🔴 **戻すのは印刷の画面が閉じてから**(#2131)。スマホの Safari / Chrome の `window.print()` は開いた直後に返る ──
+ * そこで選択・面・折りたたみを戻すと、印刷の画面の下で DOM が書き換わる。
+ */
+describe('🔴 印刷の画面が閉じるまで戻さない(#2131)', () => {
+  it('print が返す Promise が解けるまで、選択も面も戻さず、2 回目も受けない / 解けたら戻す', async () => {
+    const h = harness({ viewMode: 'query', selectedLid: 'other', openBody: { lid: 'other', body: 'x' } as never });
+    let close!: () => void;
+    h.deps.print = () => new Promise<void>((r) => (close = r));
+    const p = printNote(h.deps, 'a');
+    h.push({ viewMode: 'detail', selectedLid: 'a', openBody: { lid: 'a', body: '本文' } as never });
+    await flush();
+    await flush();
+    expect(close, '前提: 印刷を呼んでいない').toBeTypeOf('function');
+    const restored = h.sent.filter(
+      (a) => (a.type === 'SELECT_ENTRY' && a.lid === 'other') || (a.type === 'SET_VIEW_MODE' && a.mode === 'query'),
+    );
+    expect(restored, '🔴 印刷の画面が開いている間に選択・面を戻した').toEqual([]);
+    expect(await printNote(h.deps, 'a'), '印刷の画面が開いている間の 2 回目を受けた').toBe('busy');
+    close();
+    expect(await p).toBe('printed');
+    expect(h.sent.slice(-2), '閉じた後に戻していない').toEqual([
+      { type: 'SELECT_ENTRY', lid: 'other' },
+      { type: 'SET_VIEW_MODE', mode: 'query' },
+    ]);
+  });
+
+  it('print が失敗(reject)しても戻して、次の印刷を受ける', async () => {
+    const h = harness({ selectedLid: 'other', openBody: { lid: 'other', body: 'x' } as never });
+    h.deps.print = () => Promise.reject(new Error('x'));
+    const p = printNote(h.deps, 'a');
+    h.push({ selectedLid: 'a', openBody: { lid: 'a', body: '本文' } as never });
+    await expect(p).rejects.toThrow('x');
+    expect(h.sent.at(-1)).toEqual({ type: 'SELECT_ENTRY', lid: 'other' });
+    h.deps.print = () => undefined;
+    expect(await printNote(h.deps, 'a'), '失敗のあとロックが残った').not.toBe('busy');
+  });
+});
+
+/** `printUntilClosed` の窓の替え玉。 */
+function fakeWin(mode: 'blocking' | 'async' | 'silent') {
+  const target = new EventTarget();
+  const timers: Array<{ fn: () => void; ms: number; live: boolean }> = [];
+  const win = {
+    addEventListener: (t: string, f: EventListener, o?: boolean) => target.addEventListener(t, f, o),
+    removeEventListener: (t: string, f: EventListener, o?: boolean) => target.removeEventListener(t, f, o),
+    print: () => {
+      target.dispatchEvent(new Event('beforeprint'));
+      // PC の Chromium: 閉じてから返る(返る前に afterprint)
+      if (mode === 'blocking') target.dispatchEvent(new Event('afterprint'));
+    },
+    setTimeout: (fn: () => void, ms: number) => {
+      timers.push({ fn, ms, live: true });
+      return timers.length - 1;
+    },
+    clearTimeout: (h: number) => {
+      if (timers[h]) timers[h].live = false;
+    },
+  } as unknown as PrintWindow;
+  return {
+    win,
+    fire: (t: string) => target.dispatchEvent(new Event(t)),
+    runTimers: () => timers.filter((t) => t.live).forEach((t) => t.fn()),
+    liveTimers: () => timers.filter((t) => t.live),
+  };
+}
+
+describe('printUntilClosed(#2131 ── afterprint 起点で解ける)', () => {
+  const settledOf = (p: Promise<void>) => {
+    const box = { done: false };
+    void p.then(() => (box.done = true));
+    return box;
+  };
+
+  it('閉じるまで返らない print(PC の Chromium)は、その場で解けて時計を残さない', async () => {
+    const f = fakeWin('blocking');
+    const box = settledOf(printUntilClosed(f.win));
+    await flush();
+    expect(box.done).toBe(true);
+    expect(f.liveTimers(), '時計が残った').toEqual([]);
+  });
+
+  it('🔴 すぐ返る print(スマホ)は afterprint まで解けない', async () => {
+    const f = fakeWin('async');
+    const box = settledOf(printUntilClosed(f.win));
+    await flush();
+    expect(box.done, '🔴 印刷の画面が開いているのに解けた(戻しが走る)').toBe(false);
+    f.fire('afterprint');
+    await flush();
+    expect(box.done).toBe(true);
+    expect(f.liveTimers()).toEqual([]);
+  });
+
+  it('afterprint が来ない環境でも、ページに戻った印か上限で解ける(永久に待たない)', async () => {
+    const a = fakeWin('silent');
+    const boxA = settledOf(printUntilClosed(a.win));
+    await flush();
+    expect(boxA.done).toBe(false);
+    a.fire('pointerdown');
+    await flush();
+    expect(boxA.done, 'ページを押しても解けない').toBe(true);
+
+    const b = fakeWin('silent');
+    const boxB = settledOf(printUntilClosed(b.win));
+    expect(b.liveTimers().map((t) => t.ms)).toEqual([PRINT_CLOSE_CAP_MS]);
+    b.runTimers();
+    await flush();
+    expect(boxB.done, '上限を過ぎても解けない').toBe(true);
+  });
+});
+
+describe('main.ts の配線(#2131)', () => {
+  it('🔴 PDF の印刷は printUntilClosed を通し、折りたたみ・図の戻しはその後(原文 pin。main.ts は test から実行されない)', () => {
+    const code = readFileSync('src/main.ts', 'utf8').replace(/\/\/.*$/gm, '');
+    const block = code.slice(code.indexOf('printNote: (lid) =>'), code.indexOf('embedsLoading:', code.indexOf('printNote: (lid) =>')));
+    expect(block, '前提: printNote の配線が見つからない').toContain('print:');
+    expect(block).toMatch(/return printUntilClosed\(window\)\.finally\(\(\) => \{\s*printRestore\?\.\(\);/);
+    expect(block, '🔴 window.print() を直に呼んで、返った直後に戻している').not.toMatch(/window\.print\(\)/);
   });
 });

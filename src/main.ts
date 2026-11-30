@@ -607,7 +607,7 @@ import {
   promptInApp,
   type ConfirmOptions,
 } from '@adapter/ui/render/app-dialog';
-import { printNote } from '@adapter/platform/print-note';
+import { printNote, printUntilClosed } from '@adapter/platform/print-note';
 import { installNeonGlow, revalidateNeonGlow } from '@adapter/ui/render/neon-glow';
 import { installRootScrollGuard } from '@adapter/ui/render/root-scroll-guard';
 import { bodyEmbedsLoading } from '@adapter/ui/render/fence-asset-hydrate';
@@ -6944,14 +6944,13 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
           onState: (cb) => dispatcher.onState(cb),
           notify: (message) => showStatus(message),
           // 🔴 刷り終えたら(印刷の画面が閉じたら)、刷るために開けた折りたたみと明るくした図を戻す(#1163 依頼 232 / 234)
+          // 🔴 戻すのは印刷の画面が閉じてから(#2131。`afterprint` 起点 ── 判断は `printUntilClosed`)
           print: () => {
             printRun += 1;
-            try {
-              window.print();
-            } finally {
+            return printUntilClosed(window).finally(() => {
               printRestore?.();
               printRestore = null;
-            }
+            });
           },
           // 🔴 画面の外の図は見えるまで描かれない ── 刷る前に本文の図を描き切る(#1087)
           //    ⚠ 本文が state に届いた直後は、図の器がまだ DOM に無いことがある(実測: 押してすぐだと器 0 個で刷った)

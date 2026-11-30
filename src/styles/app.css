@@ -11142,9 +11142,10 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
   flex: 1 1 3em;
   min-width: 0;
 }
-/* 🔴 スマートフォルダの「ここには作れません」は隠さず短く出す(user 指示 2026-11-22)── 注意の色 */
+/* 🔴 スマートフォルダの中に居ることは隠さず短く出す(user 指示 2026-11-22)。⚠ 注意の色にしない ── 断りではなく説明である
+ *   (#2129: 作った直後に入るこの場所で注意の色の字を出すと、作れたのに失敗したと読まれた) */
 [data-pkc-field='filer-create-target']:not([data-pkc-hint-only]) {
-  color: var(--warn);
+  color: var(--muted);
   font-size: var(--fs-xs);
 }
 [data-pkc-region='filer-trash'] {

@@ -2052,6 +2052,9 @@ const endRowRename = (dispatcher: Dispatcher): void => {
     dispatcher.dispatch({ type: 'SET_SCOPE', lid: back.lid });
 };
 
+/** 🔴 スマートフォルダを作れたときの知らせ(#2129)。⚠ 押す物の名前は画面と同じ「条件に追加」。 */
+export const SMART_CREATED_NOTE = 'スマートフォルダを作りました。上の欄でタグを選んで「条件に追加」を押すと、ノートが集まります';
+
 const createAndEdit = (
   dispatcher: Dispatcher,
   services: BinderServices,
@@ -2099,8 +2102,14 @@ const createAndEdit = (
    *
    * ⚠ 編集には入らない(読む画面で開く ── 表と同じ)。入れたのは**作れたときだけ**(断られたのに場所だけ変わらない)。
    */
-  if (archetype === SMART_ARCHETYPE && dispatcher.getState().entryMetas.has(lid))
+  if (archetype === SMART_ARCHETYPE && dispatcher.getState().entryMetas.has(lid)) {
     dispatcher.dispatch({ type: 'SET_SCOPE', lid });
+    /**
+     * 🔴 **作れたことを言う**(#2129)。⚠ 直す前は何も言わずに空のスマートフォルダの中へ入り、一覧は 0 件、
+     *   左の行には「ここには作れません」── user には「作れなかった」としか見えず、もう一度押すと本当に断られた。
+     */
+    services.showStatus?.(SMART_CREATED_NOTE);
+  }
   if (dispatcher.getState().phase === 'editing') void services.acquireEditLock?.(lid);
 };
 

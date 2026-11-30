@@ -8,7 +8,7 @@
  * 3. 図案だけのボタンは名前(`aria-label` + `title`)を持つ
  * 4. 「タグ ▾」で行の中身がタグの欄へ入れ替わり、「戻る」で戻る ── 組み直しても開いたまま。選択が無くなれば閉じる
  * 5. 案内の文は見えない字 + 行の `title` へ / ふつうのフォルダの作る先はパンくずの `title` /
- *    スマートフォルダの「ここには作れません」は**見える字**で行に残す
+ *    スマートフォルダの中に居ることは**見える字**で行に残す(字は断りではなく説明。#2129)
  *
  * ⚠ 1 行に収まることは実ブラウザで見る(`tests/smoke/layout.smoke.spec.ts` の ③-c の節)。
  */
@@ -184,12 +184,13 @@ describe('作る先の案内', () => {
     expect(seg.title).toBe('新しく作るものは「t-f1」に入ります');
   });
 
-  it('🔴 スマートフォルダ: 「ここには作れません」は見える字で行に残す(全文は title)', () => {
+  it('🔴 スマートフォルダ: 中に居ることは見える字で行に残す(断りの字にしない。全文は title。#2129)', () => {
     const { d, inRow, row } = setup([meta('s1', 1, 'smart'), meta('n', 2)]);
     d.dispatch({ type: 'SET_SCOPE', lid: 's1' });
     const where = inRow('[data-pkc-field="filer-create-target"]')!;
-    expect(where.textContent).toBe('ここには作れません');
-    expect(where.hasAttribute(HINT_ONLY_ATTR), '断りが見えない字になっている').toBe(false);
+    expect(where.textContent).toBe('条件で集まるフォルダ(新しく作るのはルートかふつうのフォルダ)');
+    expect(where.textContent, '断りの字で出した(作った直後に「作れなかった」と読まれる)').not.toContain('作れません');
+    expect(where.hasAttribute(HINT_ONLY_ATTR), '説明が見えない字になっている').toBe(false);
     expect(where.title).toContain('条件で集まる場所');
     expect(row()!.hidden, 'スマートフォルダなのに行が出ていない').toBe(false);
   });

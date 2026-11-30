@@ -18,7 +18,7 @@ import { connectStoreEffects } from '../../src/adapter/state/store-effects';
 import { initialState, reduce, type AppState } from '../../src/adapter/state/app-state';
 import { buildShell } from '../../src/adapter/ui/render/shell';
 import { BrowseRouter } from '../../src/adapter/ui/render/browse';
-import { bindActions } from '../../src/adapter/ui/actions/binder';
+import { bindActions, SMART_CREATED_NOTE } from '../../src/adapter/ui/actions/binder';
 import { stubRevisionOps } from '../helpers/revision-stub';
 import { openDialog } from './dialog-helper';
 import { getStructuralChildren, getRootEntries } from '../../src/features/relation/tree';
@@ -630,9 +630,11 @@ describe('フォルダ整理の導線(画面)', () => {
     const where = q('[data-pkc-field="filer-create-target"]');
     expect(where, '作る先の案内が出ていない').not.toBeNull();
     // 🔴 #1982 ③-c: 行には短く出し(隠さない ── user 指示 2026-11-22)、全文は title に置く
-    expect(where!.textContent).toBe('ここには作れません');
-    expect(where!.hasAttribute('data-pkc-hint-only'), 'スマートフォルダの断りが見えない字になっている').toBe(false);
-    expect(where!.title).toBe('ここは条件で集まる場所なので、ここには作れません。ルートかふつうのフォルダを開いてください');
+    // 🔴 #2129: 行の字は断りではなく説明(作った直後に入る場所で「作れなかった」と読ませない)
+    expect(where!.textContent).toBe('条件で集まるフォルダ(新しく作るのはルートかふつうのフォルダ)');
+    expect(where!.textContent, '🔴 中に居るだけで断りの字を出した').not.toContain('作れません');
+    expect(where!.hasAttribute('data-pkc-hint-only'), 'スマートフォルダの説明が見えない字になっている').toBe(false);
+    expect(where!.title).toBe('スマートフォルダは条件で集まる場所なので、中には新しく作りません。ルートかふつうのフォルダを開いてから作ってください');
     expect(where!.textContent, '入らない先に「入ります」と言った').not.toContain('入ります');
 
     const before = d.getState().entryMetas.size;
@@ -671,6 +673,36 @@ describe('フォルダ整理の導線(画面)', () => {
     root.querySelector<HTMLElement>('[data-pkc-field="create-run"]')!.click();
     await tick();
     expect(d.getState().relations).toEqual([]);
+  });
+
+  /**
+   * 🔴 **ルートでスマートフォルダを作ると、作れて、作れたと言い、断りの字は出さない**(#2129)。
+   * 直す前は作った直後に中へ入り、一覧 0 件 + 注意の色の「ここには作れません」── 「作れなかった」としか読めず、
+   * もう一度押すと本当に断られた。
+   */
+  it('🔴 ルートで ▼ からスマートフォルダを作る ── 作れて中に入り、作れたと言う / 中でもう一度押すと断る(#2129)', async () => {
+    const { root, q, d, status } = setup(METAS, []);
+    expect(d.getState().scopeLid, '前提: ルートに居ない').toBeNull();
+    const before = d.getState().entryMetas.size;
+    const item = root.querySelector<HTMLElement>('[data-pkc-region="create-menu"] [data-pkc-archetype="smart"]');
+    expect(item, '前提: ▼ の一覧にスマートフォルダが無い').not.toBeNull();
+    item!.click();
+    await tick();
+    const made = [...d.getState().entryMetas.values()].filter((m) => m.archetype === 'smart');
+    expect(made.length, 'スマートフォルダが作れていない').toBe(1);
+    expect(d.getState().entryMetas.size).toBe(before + 1);
+    expect(d.getState().relations, 'ルートで作ったのにどこかのフォルダへ入れた').toEqual([]);
+    expect(d.getState().error ?? null, '🔴 作れたのに失敗を知らせた').toBeNull();
+    expect(d.getState().scopeLid, '作った直後にその中へ入っていない').toBe(made[0]!.lid);
+    expect(status.at(-1), '🔴 作れたことを言っていない').toBe(SMART_CREATED_NOTE);
+    const where = q('[data-pkc-field="filer-create-target"]')!;
+    expect(where.textContent, '🔴 作った直後に断りの字を出した').not.toContain('作れません');
+    expect(where.hasAttribute('data-pkc-smart-inside')).toBe(true);
+    // 中で実際に作ろうとしたときだけ断る
+    root.querySelector<HTMLElement>('[data-pkc-field="create-run"]')!.click();
+    await tick();
+    expect(d.getState().entryMetas.size, '中で作ってしまった').toBe(before + 1);
+    expect(d.getState().error).toBe('スマートフォルダの中には作れません。ルートか、ふつうのフォルダを開いてください');
   });
 });
 
