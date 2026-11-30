@@ -192,6 +192,28 @@ describe('buildDataflowLineage', () => {
     expect(buildDataflowLineage(unnamed).empty).toBe(true);
   });
 
+  it('データセット・ビューを名乗る記法は、どれも門(mayHaveDataflow)を通る(図のボタンが出ないまま評価だけ動かない)', () => {
+    const forms = [
+      body(...csv('a', 'x', '1')),
+      body(`${F}tsv name=a`, 'x', '1', F),
+      body(`${F}psv name=a`, 'x', '1', F),
+      body('%% dataset: a %%', '| x |', '|---|', '| 1 |'),
+      body('%% name=a %%', '| x |', '|---|', '| 1 |'),
+      body('<!-- dataset: a -->', '| x |', '|---|', '| 1 |'),
+      body('<!-- name=a -->', '| x |', '|---|', '| 1 |'),
+      body('<!-- dataset: a=asset:ast-1 -->'),
+      body('[売上.csv](asset:ast-1)'),
+      body('[天気.parquet](asset:ast-2)'),
+      body(`${F}parquet name=a asset:ast-3`, F),
+      body(...view('v', 'SELECT 1 AS x')),
+    ];
+    for (const f of forms) {
+      expect(mayHaveDataflow(f), f).toBe(true);
+      const l = buildDataflowLineage(f);
+      expect(l.counts.datasets + l.counts.views, f).toBeGreaterThan(0);
+    }
+  });
+
   it('表 1 つだけのノートでもノード 1 つで描ける', () => {
     const l = buildDataflowLineage(body(...csv('売上', '月,金額', '1,10')));
     expect(ids(l)).toEqual(['ds:売上']);

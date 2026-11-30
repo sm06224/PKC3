@@ -219,4 +219,124 @@ describe('DataflowLineageControl', () => {
     expect(slot.hidden).toBe(true);
     expect(slot.childElementCount).toBe(0);
   });
+
+  it('Enter でボタンを押しても焦点がボタンに残る(作り直しで本文へ落ちない)', () => {
+    const { slot } = setup(STARTER);
+    const btn = slot.querySelector<HTMLButtonElement>('[data-pkc-lineage-toggle]')!;
+    btn.focus();
+    click(btn);
+    const now = document.activeElement;
+    expect(now?.hasAttribute('data-pkc-lineage-toggle')).toBe(true);
+    expect(now?.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('印が消えたノートは閉じる(同じノートで印が戻っても勝手に開かない)', () => {
+    const { slot, host, ctl } = setup(STARTER);
+    ctl.setOpen(true);
+    ctl.sync(slot, host, 'n1', PLAIN);
+    ctl.sync(slot, host, 'n1', STARTER);
+    expect(ctl.isOpen).toBe(false);
+    expect(slot.querySelector('[data-pkc-lineage-panel]')).toBeNull();
+  });
+
+  it('評価器が作り直されたら(release の後)新しい評価器を聞き直す', async () => {
+    const ok = (): Promise<DataflowEvalResult> =>
+      Promise.resolve({ columns: ['a'], rows: [[1], [2], [3]], columnTypes: ['INTEGER'], truncated: false, ms: 1 });
+    let engine = new DataflowEngine({ run: ok, readAsset: null, runDuck: null });
+    document.body.innerHTML = '';
+    const slot = document.createElement('div');
+    const host = document.createElement('div');
+    document.body.append(slot, host);
+    const ctl = new DataflowLineageControl(() => engine);
+    ctl.sync(slot, host, 'n1', STARTER);
+    ctl.setOpen(true);
+    engine.release();
+    engine = new DataflowEngine({ run: ok, readAsset: null, runDuck: null });
+    ctl.sync(slot, host, 'n1', STARTER);
+    await engine.evaluate(STARTER, '地域別');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(slot.querySelector('[data-pkc-lineage-node="view:地域別"]')!.textContent).toContain('3 行');
+  });
+
+  it('主の枠と留めた枠で図を並べても、矢じりの id が重ならない', () => {
+    const a = setup(STARTER);
+    a.ctl.setOpen(true);
+    const slot2 = document.createElement('div');
+    document.body.append(slot2);
+    const ctl2 = new DataflowLineageControl(() => a.engine);
+    ctl2.sync(slot2, a.host, 'n1', STARTER);
+    ctl2.setOpen(true);
+    const ids = [...document.querySelectorAll('marker')].map((m) => m.id);
+    expect(ids.length).toBe(4);
+    expect(new Set(ids).size).toBe(4);
+    // 辺が引く矢じりは、同じ図の中の marker
+    for (const svg of document.querySelectorAll('svg')) {
+      const own = new Set([...svg.querySelectorAll('marker')].map((m) => m.id));
+      for (const p of svg.querySelectorAll('[data-pkc-lineage-edge]')) {
+        expect(own.has(/url\(#([^)]+)\)/.exec(p.getAttribute('marker-end') ?? '')?.[1] ?? '')).toBe(true);
+      }
+    }
+  });
+
+  it('findBlockForLine は入れ子で同じ始まりなら内側を採る', () => {
+    const host = document.createElement('div');
+    host.innerHTML =
+      '<div data-pkc-source-line="2" data-pkc-source-end="6" id="outer"><div data-pkc-source-line="3" data-pkc-source-end="5" id="mid"><p data-pkc-source-line="3" data-pkc-source-end="5" id="inner">x</p></div></div>';
+    expect(findBlockForLine(host, 'a', 4)!.id).toBe('inner');
+    expect(findBlockForLine(host, 'a', 3)!.id).toBe('mid');
+  });
+});
+
+describe('DataflowEngine の評価し終えた答えの控え', () => {
+  const answer = (rows: number): DataflowEvalResult => ({
+    columns: ['a'],
+    rows: Array.from({ length: rows }, (_, i) => [i]),
+    columnTypes: ['INTEGER'],
+    truncated: false,
+    ms: 1,
+  });
+
+  it('本文が変わったら控えを捨てる(古い本文の行数を出さない)', async () => {
+    const engine = new DataflowEngine({ run: () => Promise.resolve(answer(2)), readAsset: null, runDuck: null });
+    await engine.evaluate(STARTER, '地域別');
+    expect(engine.settledStatus().get('地域別')).toMatchObject({ ok: true, rows: 2 });
+    engine.graph(`${STARTER}\n\n追記`);
+    expect(engine.settledStatus().size).toBe(0);
+  });
+
+  it('評価の途中で本文が変わったら、遅れて返った答えは控えず、通知もしない', async () => {
+    let resolve: (r: DataflowEvalResult) => void = () => undefined;
+    const engine = new DataflowEngine({
+      run: () => new Promise<DataflowEvalResult>((r) => (resolve = r)),
+      readAsset: null,
+      runDuck: null,
+    });
+    let calls = 0;
+    engine.onSettled(() => (calls += 1));
+    const pending = engine.evaluate(STARTER, '地域別');
+    await new Promise((r) => setTimeout(r, 0));
+    engine.graph(`${STARTER}\n\n追記`);
+    resolve(answer(5));
+    await pending;
+    await Promise.resolve();
+    expect(engine.settledStatus().size).toBe(0);
+    expect(calls).toBe(0);
+  });
+
+  it('release の後は通知しない', async () => {
+    const engine = new DataflowEngine({ run: () => Promise.resolve(answer(1)), readAsset: null, runDuck: null });
+    let calls = 0;
+    engine.onSettled(() => (calls += 1));
+    await engine.evaluate(STARTER, '地域別');
+    expect(calls).toBe(1);
+    engine.release();
+    await engine.evaluate(STARTER, '地域別');
+    expect(calls).toBe(1);
+    // 外した購読は鳴らない
+    const off = engine.onSettled(() => (calls += 10));
+    off();
+    await engine.evaluate(STARTER, '地域別');
+    expect(calls).toBe(1);
+  });
 });

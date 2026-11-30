@@ -586,7 +586,13 @@ export function lineageNodeText(
  * 🔴 **配置 → インラインの SVG の字**。色はテーマの変数(`--surface` / `--border` / `--fg` / `--muted` /
  * `--accent` / `--danger`)だけ。ノードは `tabindex="0"` / `role="button"` で、押す先の行を `data-pkc-lineage-line` に持つ。
  */
-export function renderDataflowLineageSvg(layout: DataflowLineageLayout, runtime?: LineageRuntimeStatus): string {
+export function renderDataflowLineageSvg(
+  layout: DataflowLineageLayout,
+  runtime?: LineageRuntimeStatus,
+  /** 矢じりの id の接頭辞(同じ文書に図を 2 つ並べるとき、id を重ねない)。 */
+  idPrefix = 'pkc-lineage',
+): string {
+  const mk = esc(idPrefix.replace(/[^A-Za-z0-9_-]/g, ''));
   const texts = new Map(layout.nodes.map((n) => [n.id, lineageNodeText(n, runtime)]));
   const failed = new Set(layout.nodes.filter((n) => texts.get(n.id)!.error !== null).map((n) => n.id));
   const parts: string[] = [];
@@ -594,13 +600,13 @@ export function renderDataflowLineageSvg(layout: DataflowLineageLayout, runtime?
     `<svg xmlns="http://www.w3.org/2000/svg" class="pkc-lineage-svg" data-pkc-lineage-svg="" viewBox="${layout.viewBox}" width="${String(layout.width)}" height="${String(layout.height)}" role="group" aria-label="データフロー図">`,
   );
   parts.push(
-    '<defs><marker id="pkc-lineage-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--muted)"/></marker><marker id="pkc-lineage-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--danger)"/></marker></defs>',
+    `<defs><marker id="${mk}-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--muted)"/></marker><marker id="${mk}-arrow-bad" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="var(--danger)"/></marker></defs>`,
   );
   for (const e of layout.edges) {
     // 🔴 「評価エラー」は下流へ流れる辺も赤くする(どこで詰まっているかを線で追える)
     const bad = e.error || failed.has(e.from);
     parts.push(
-      `<path class="pkc-lineage-edge" data-pkc-lineage-edge="${esc(`${e.from}>${e.to}`)}"${bad ? ' data-pkc-lineage-error=""' : ''}${e.dynamic === true ? ' data-pkc-lineage-dynamic=""' : ''} d="${e.d}" fill="none" stroke="${bad ? 'var(--danger)' : 'var(--muted)'}" stroke-width="${bad ? '2' : '1.5'}"${e.dynamic === true ? ' stroke-dasharray="4 3"' : ''} marker-end="url(#pkc-lineage-arrow${bad ? '-bad' : ''})"/>`,
+      `<path class="pkc-lineage-edge" data-pkc-lineage-edge="${esc(`${e.from}>${e.to}`)}"${bad ? ' data-pkc-lineage-error=""' : ''}${e.dynamic === true ? ' data-pkc-lineage-dynamic=""' : ''} d="${e.d}" fill="none" stroke="${bad ? 'var(--danger)' : 'var(--muted)'}" stroke-width="${bad ? '2' : '1.5'}"${e.dynamic === true ? ' stroke-dasharray="4 3"' : ''} marker-end="url(#${mk}-arrow${bad ? '-bad' : ''})"/>`,
     );
   }
   for (const n of layout.nodes) {

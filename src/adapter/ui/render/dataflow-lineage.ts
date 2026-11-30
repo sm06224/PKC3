@@ -85,6 +85,18 @@ export function jumpToBlock(host: HTMLElement, body: string, line: number): bool
   return true;
 }
 
+let controlSeq = 0;
+
+/** 描き直した SVG で、同じノードへ焦点を戻す。 */
+function focusNode(scroll: HTMLElement, id: string): void {
+  for (const g of scroll.querySelectorAll<SVGGElement>('[data-pkc-lineage-node]')) {
+    if (g.getAttribute('data-pkc-lineage-node') === id) {
+      g.focus();
+      return;
+    }
+  }
+}
+
 /**
  * 🔴 **1 つの面(主の枠 / 留めた枠)のデータフロー図**。`sync` を本文を描くたびに呼ぶ(冪等)。
  */
@@ -100,6 +112,8 @@ export class DataflowLineageControl {
   private subscribed: DataflowEngine | null = null;
   private redrawQueued = false;
   private readonly bound = new WeakSet<HTMLElement>();
+  /** SVG の矢じりの id の接頭辞(主の枠と留めた枠で図を並べても id が重ならない)。 */
+  private readonly idPrefix = `pkc-lineage-${String((controlSeq += 1))}`;
 
   constructor(private readonly getEngine: () => DataflowEngine) {}
 
@@ -142,6 +156,8 @@ export class DataflowLineageControl {
   /** 置き場を空にする(ボタンも出さない)。 */
   private clear(): void {
     this.unsubscribe();
+    // ⚠ 印が消えたら閉じる(同じノートで印が戻ったとき、勝手に開いた形で出さない)
+    this.open = false;
     this.lineage = null;
     if (this.slot !== null) {
       this.slot.textContent = '';
@@ -216,8 +232,15 @@ export class DataflowLineageControl {
     const count = graph.datasets.size + graph.views.size;
     const doc = slot.ownerDocument;
     slot.hidden = false;
-    // ⚠ 描き直しても横に転がした位置は保つ
+    // ⚠ 描き直しても横に転がした位置と、ボタン・ノードの焦点は保つ
     const keptLeft = slot.querySelector<HTMLElement>('[data-pkc-lineage-scroll]')?.scrollLeft ?? 0;
+    const active = slot.ownerDocument.activeElement;
+    const keptFocus =
+      active !== null && slot.contains(active)
+        ? active.hasAttribute('data-pkc-lineage-toggle')
+          ? 'toggle'
+          : active.getAttribute('data-pkc-lineage-node')
+        : null;
     slot.textContent = '';
     const bar = doc.createElement('div');
     bar.setAttribute('data-pkc-lineage-bar', '');
@@ -242,6 +265,7 @@ export class DataflowLineageControl {
       bar.append(warn);
     }
     slot.append(bar);
+    if (keptFocus === 'toggle') btn.focus();
     if (!this.open) return;
     const lineage = this.ensureLineage();
     if (lineage === null || lineage.empty) return;
@@ -266,7 +290,7 @@ export class DataflowLineageControl {
     scroll.setAttribute('data-pkc-lineage-scroll', '');
     const engine = this.getEngine();
     // ⚠ 字は純関数が全部エスケープして組んだ SVG(本文の字が属性や要素として解釈されることはない)
-    scroll.innerHTML = renderDataflowLineageSvg(layoutDataflowLineage(lineage), engine.settledStatus());
+    scroll.innerHTML = renderDataflowLineageSvg(layoutDataflowLineage(lineage), engine.settledStatus(), this.idPrefix);
     panel.append(head, scroll);
     if (lineage.problems.length > 0) {
       const list = doc.createElement('ul');
@@ -286,6 +310,7 @@ export class DataflowLineageControl {
     }
     slot.append(panel);
     scroll.scrollLeft = keptLeft;
+    if (keptFocus !== null && keptFocus !== 'toggle') focusNode(scroll, keptFocus);
     if (this.subscribed !== engine) {
       this.unsubscribe();
       this.subscribed = engine;
@@ -306,13 +331,9 @@ export class DataflowLineageControl {
       // ⚠ フォーカスしていたノードを描き直しの後も保つ
       const focused = this.slot.ownerDocument.activeElement?.getAttribute?.('data-pkc-lineage-node') ?? null;
       const left = scroll.scrollLeft;
-      scroll.innerHTML = renderDataflowLineageSvg(layoutDataflowLineage(lineage), this.getEngine().settledStatus());
+      scroll.innerHTML = renderDataflowLineageSvg(layoutDataflowLineage(lineage), this.getEngine().settledStatus(), this.idPrefix);
       scroll.scrollLeft = left;
-      if (focused !== null) {
-        for (const g of scroll.querySelectorAll<SVGGElement>('[data-pkc-lineage-node]')) {
-          if (g.getAttribute('data-pkc-lineage-node') === focused) g.focus();
-        }
-      }
+      if (focused !== null) focusNode(scroll, focused);
     });
   }
 
