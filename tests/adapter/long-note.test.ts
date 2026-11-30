@@ -250,6 +250,29 @@ describe('scrollSettled', () => {
     host.remove();
   });
 
+  it('🔴 大きさの変化・load で送り直すのは、飛び先が画面の外へ押し出されたときだけ(見えている間は動かさない)', () => {
+    vi.stubGlobal('ResizeObserver', FakeRO);
+    const host = document.createElement('div');
+    const el = document.createElement('div');
+    host.append(el);
+    document.body.append(host);
+    const rect = (x: number, y: number, w: number, h: number) =>
+      ({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h, x, y, toJSON: () => ({}) }) as DOMRect;
+    host.getBoundingClientRect = () => rect(0, 0, 800, 600);
+    let at = rect(10, 100, 300, 200);
+    el.getBoundingClientRect = () => at;
+    const calls: boolean[] = [];
+    scrollSettled(host, el, (first) => calls.push(first));
+    roCb?.(); // observe 直後の初回
+    roCb?.(); // 見えている間に育った ── 動かさない(次に押す物が手元で動く)
+    host.dispatchEvent(new Event('load')); // 本文の中の枠・画像の読み込みでも、見えている間は動かさない
+    expect(calls).toEqual([true]);
+    at = rect(820, 100, 300, 200); // 段組みで隣の段(器の右の外)へ押し出された
+    roCb?.();
+    expect(calls).toEqual([true, false]);
+    host.remove();
+  });
+
   it('user が動かしたら手を離す', () => {
     vi.stubGlobal('ResizeObserver', FakeRO);
     const host = document.createElement('div');

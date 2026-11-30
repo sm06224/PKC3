@@ -67,7 +67,9 @@ export function settleJump(el: Element, go: () => void): void {
  * ⚠ 本文の画像は `loading="lazy"` で、読み込むまで高さが無い。**送った後に上の画像が
  *   育つと、飛び先が画面の外へ押し流される**(「飛んだのに見えない」)。段組み(横送り)では
  *   育った画像が段の配置を動かし、飛び先が**隣の段へ押し出される**(#2138 ⑥ で実測)。
- * 🔑 送った後の短い間だけ、器の中の画像の `load`(捕まえる側で拾う)のたびに送り直す。
+ * 🔑 送った後の短い間だけ、器の中の画像の `load`(捕まえる側で拾う)のたびに、飛び先が画面の外へ
+ *   押し出されていれば送り直す(見えている間は動かさない ── 本文の中のツールの枠の `load` も拾うので、
+ *   無条件に送ると user が次に押そうとした物が手元で動く。#2138 ⑥)。
  * ⚠ **user が自分で動かしたら手を離す**(wheel / touch / key)── 勝手に引き戻さない。
  * ⚠ 期限つき(永久に聞かない)。
  *
@@ -86,6 +88,10 @@ export function scrollSettled(
 ): void {
   const again = (): void => go(false);
   go(true);
+  /** 画面の外へ押し出されていれば送り直す(`load` と大きさの変化の口)。 */
+  const follow = (): void => {
+    if (pushedOut()) again();
+  };
   // 🔴 長大なノートは、飛び先の周りが描かれて実寸になった後に 1 度だけ合わせ直す(#1467)
   settleJump(el, again);
   let done = false;
@@ -93,9 +99,23 @@ export function scrollSettled(
    * 🔴 飛び先そのものの大きさが変わったときも送り直す(#2138 ⑥)── グラフは PNG の `<img>` だけでなく
    *   描画の器(canvas)で育つことがあり、`load` が来ない。段組みでは育った塊が段の配置ごと動かす。
    * ⚠ 最初の通知(observe した直後の今の大きさ)は送り直さない(送ったばかりの滑らかな送りを止めない)。
+   * ⚠ **画面の外へ押し出されたときだけ**送り直す ── 見えている間に動かすと、user が次に押そうとした物
+   *   (図の「閉じる」等)が手元で動く(#2138 ⑥ の smoke で実際に押し損ねた)。
    */
-  let seen = false;
   const win = host.ownerDocument.defaultView;
+  const pushedOut = (): boolean => {
+    const r = el.getBoundingClientRect();
+    const h = host.getBoundingClientRect();
+    const vw = win?.innerWidth ?? 0;
+    const vh = win?.innerHeight ?? 0;
+    // 見えている範囲 = 画面 ∩ 器(段組みでは器が横に送る箱で、その外は見えない)
+    const left = Math.max(0, h.width > 0 ? h.left : 0);
+    const right = Math.min(vw, h.width > 0 ? h.right : vw);
+    const top = Math.max(0, h.height > 0 ? h.top : 0);
+    const bottom = Math.min(vh, h.height > 0 ? h.bottom : vh);
+    return !(r.right > left && r.left < right && r.bottom > top && r.top < bottom);
+  };
+  let seen = false;
   const ro =
     win !== null && typeof win.ResizeObserver === 'function'
       ? new win.ResizeObserver(() => {
@@ -103,7 +123,7 @@ export function scrollSettled(
             seen = true;
             return;
           }
-          if (!done) again();
+          if (!done) follow();
         })
       : null;
   ro?.observe(el);
@@ -112,10 +132,10 @@ export function scrollSettled(
     done = true;
     clearTimeout(timer);
     ro?.disconnect();
-    host.removeEventListener('load', again, true);
+    host.removeEventListener('load', follow, true);
     for (const t of STOP_EVENTS) host.ownerDocument.removeEventListener(t, stop, true);
   };
   const timer = setTimeout(stop, 1500);
-  host.addEventListener('load', again, true);
+  host.addEventListener('load', follow, true);
   for (const t of STOP_EVENTS) host.ownerDocument.addEventListener(t, stop, true);
 }
