@@ -16417,6 +16417,82 @@ h6:hover > .pkc-heading-anchor,
   color: var(--warn);
 }
 
+/* #2146 段 1 同期の設定の引き継ぎの窓: 合言葉は等幅・選べる字・折り返す。欄は縦に積む(スマホ幅で横にはみ出さない)。注意だけ注意の色 */
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-note'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-status'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-e2e-caution'] {
+  display: block;
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-passcode'] {
+  display: block;
+  margin: var(--s3) 0 var(--s2);
+  padding: var(--s3);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-lg, 1.1em);
+  letter-spacing: 0.08em;
+  text-align: center;
+  overflow-wrap: anywhere;
+  user-select: all;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-e2e-label'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-file-label'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-text-label'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-passcode-label'] {
+  display: block;
+  margin-top: var(--s3);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-e2e-wrap'] {
+  display: grid;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-e2e-wrap'][hidden] {
+  display: none;
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-e2e-caution'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-status'][data-pkc-state='caution'] {
+  color: var(--warn);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-status'][data-pkc-state='ok'] {
+  color: var(--ok);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-e2e-passphrase'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-file-input'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-text'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-passcode-input'] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  margin-top: var(--s1);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-text'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-passcode-input'] {
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-actions'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s3) 0 var(--s2);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-copy-passcode'],
+[data-pkc-field='dialog-body'] [data-pkc-field='sync-setup-adopt'] {
+  margin-top: var(--s2);
+}
+/* 設定の S3 の欄: 引き継ぎの 2 つのボタンは折り返して並べる */
+[data-pkc-field='sync-s3-transfer'] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: var(--s2) 0;
+}
+
 /* OS の「視差効果を減らす」を出している人には、動きをほぼ即時にする */
 @media (prefers-reduced-motion: reduce) {
   /* 🔴 連動グラフの縮小 ⇄ 実サイズ(v4.2 PR-1)は動かさずに切り替える */

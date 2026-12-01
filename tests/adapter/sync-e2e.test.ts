@@ -33,6 +33,7 @@ import { readZipDirectory, readZipEntry } from '../../src/features/import/zip-re
 import { readDiffZip } from '../../src/features/sync/diff-file';
 import { createKeyMaterial, decryptDiff, derivePassphraseKek, formatRecoveryKey, openDataKey, type E2ECrypto } from '../../src/features/sync/e2e-crypto';
 import { serializeKeyring } from '../../src/features/sync/keyring';
+import { generatePasscode, openSyncSetupText, packageToText, sealSyncSetup } from '../../src/features/sync/sync-transfer';
 import { buildSettingsFile } from '../../src/features/settings/settings-file';
 import { encFileName, folderFileName } from '../../src/features/sync/sync-folder';
 import { fakeS3, type FakeS3 } from '../helpers/fake-s3';
@@ -1100,5 +1101,70 @@ describe('🔴 選択同期(#2066 段 5-A)は S3(暗号化 / 平文)の同期の
       expect(B.fails).toEqual([]);
       expect(await titles(B.d), `encrypted=${encrypted}`).toEqual(['共有のメモ']);
     }
+  });
+});
+
+describe('別の端末へ設定を渡す(#2146 段 1)', () => {
+  const wc: E2ECrypto = { subtle: webcrypto.subtle as SubtleCrypto, random: (n) => webcrypto.getRandomValues(new Uint8Array(n)) };
+  const noSecret = (texts: readonly string[]): void => {
+    for (const t of texts) for (const c of [KEY_ID, SECRET_KEY, PASS, 'CANARY']) expect(t, `字に ${c} が入った`).not.toContain(c);
+  };
+
+  it('🔴 渡す側の接続先と認証情報を包み、受け取った側は 1 度で接続・暗号化キーを開く・最初の同期まで進む', async () => {
+    const s3 = fakeS3(SECRET);
+    const A = await rig('A', s3);
+    await A.d.put('n1', 'メモ', NOTE_TEXT);
+    await provisionFirst(A, s3);
+    expect(await A.sf.connectRemote(FORM)).toBe(true);
+    // 渡す側: 接続先 + 認証情報を開く(秘密はここだけ)
+    const got = await A.sf.remoteSetupForTransfer();
+    if ('problem' in got) throw new Error(got.problem);
+    expect(got.s3).toMatchObject({ endpoint: 'https://s3.example.test', bucket: 'my notes', prefix: 'pkc3/', accessKeyId: KEY_ID, secretAccessKey: SECRET_KEY, encrypt: true });
+    const code = generatePasscode(wc);
+    const text = packageToText(await sealSyncSetup(wc, { s3: got.s3, e2ePassphrase: PASS }, code));
+    noSecret([text]);
+    // 受け取る側(何も入れていない端末)
+    const B = await rig('B', s3);
+    expect(await titles(B.d), '対照群: B にはまだ無い').toEqual([]);
+    const r = await B.sf.adoptRemoteSetup(await openSyncSetupText(wc, text, code.toLowerCase()));
+    expect(r).toEqual({ ok: true, text: '保管先に接続し、暗号化キーを開きました。同期を始めます' });
+    expect(await titles(B.d)).toEqual(['メモ']);
+    expect(B.sf.view()).toMatchObject({ kind: 's3', phase: 'idle' });
+    // 🔴 認証情報は鍵の保管(暗号化)へ。同期の記録・メッセージ・画面の姿には出ない
+    expect((await B.ks.open(B.d.cid))?.secret).toEqual(SECRET);
+    expect(await B.ks.openDataKey(B.d.cid), '暗号化キーを端末に置いた').not.toBeNull();
+    noSecret([JSON.stringify(B.store.map.get(B.d.cid)), ...B.says, ...B.fails, JSON.stringify(B.sf.view()), r.text]);
+    // 🔴 鍵が開く前に回して「パスフレーズを入れてください」で 1 度止まって見える、をしない
+    expect(B.fails).toEqual([]);
+  });
+
+  it('パスフレーズを同梱しなければ、接続までして暗号化の欄へ案内する(平文で書かずに止まる)/ 違うパスフレーズなら理由を言う', async () => {
+    const s3 = fakeS3(SECRET);
+    const A = await rig('A', s3);
+    await provisionFirst(A, s3);
+    await A.sf.connectRemote(FORM);
+    const got = await A.sf.remoteSetupForTransfer();
+    if ('problem' in got) throw new Error(got.problem);
+    const B = await rig('B', s3);
+    const r = await B.sf.adoptRemoteSetup({ s3: got.s3 });
+    expect(r.ok).toBe(true);
+    expect(r.text).toContain('パスフレーズを入れると');
+    expect(B.sf.view()).toMatchObject({ kind: 's3', phase: 'stopped' });
+    const C = await rig('C', s3);
+    const bad = await C.sf.adoptRemoteSetup({ s3: got.s3, e2ePassphrase: 'ちがう-passphrase' });
+    expect(bad.ok).toBe(true);
+    expect(bad.text).toContain('暗号化キーは開けませんでした');
+    expect(C.sf.view().kind).toBe('s3');
+    noSecret([r.text, bad.text, ...B.fails, ...C.fails]);
+  });
+
+  it('接続していない端末は渡せない / 認証情報が違えば接続せず何も保存しない', async () => {
+    const s3 = fakeS3(SECRET);
+    const A = await rig('A', s3);
+    expect(await A.sf.remoteSetupForTransfer()).toEqual({ problem: expect.stringContaining('接続していません') });
+    const r = await A.sf.adoptRemoteSetup({ s3: { endpoint: 'https://s3.example.test', bucket: 'my notes', region: 'auto', prefix: 'pkc3/', accessKeyId: KEY_ID, secretAccessKey: 'wrong/secret' } });
+    expect(r.ok).toBe(false);
+    expect(await A.ks.open(A.d.cid)).toBeNull();
+    expect(A.sf.view().kind).toBeNull();
   });
 });

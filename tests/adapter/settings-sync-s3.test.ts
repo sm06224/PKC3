@@ -9,7 +9,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { sharedOriginHost } from '../../src/features/sync/s3-cors';
-import { createSyncS3Section, SYNC_S3_DISCONNECT_LABEL, SYNC_S3_SHARED_ORIGIN_NOTE } from '../../src/adapter/ui/render/settings/sync-s3';
+import { createSyncS3Section, SYNC_S3_DISCONNECT_LABEL, SYNC_S3_SHARED_ORIGIN_NOTE, SYNC_SETUP_GIVE_LABEL, SYNC_SETUP_TAKE_LABEL } from '../../src/adapter/ui/render/settings/sync-s3';
 import { SyncFolderViewSource } from '../../src/adapter/ui/render/sync-folder-view';
 import { SyncEnabledStore } from '../../src/adapter/ui/render/sync-enabled';
 import { SYNC_REMOTE_HTTPS_ONLY, type SyncFolderView, type SyncRemoteForm } from '../../src/adapter/platform/sync-folder';
@@ -153,5 +153,60 @@ describe('設定: S3 互換の保管先', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     s.btn('copy-sync-s3-cors').click();
     expect(copyText).toHaveBeenCalledWith(expect.stringContaining('"AllowedOrigins"'), 'CORS の設定をコピーしました');
+  });
+
+  it('🔴 iPhone の自動補正を止める: 6 つの欄すべてに autocapitalize=off / autocorrect=off / spellcheck=false(エンドポイントは URL の入力)', () => {
+    const s = setup();
+    for (const f of ['endpoint', 'bucket', 'region', 'prefix', 'access-key-id', 'secret']) {
+      const el = s.field(f);
+      expect(el.getAttribute('autocapitalize'), f).toBe('off');
+      expect(el.getAttribute('autocorrect'), f).toBe('off');
+      expect(el.getAttribute('spellcheck'), f).toBe('false');
+    }
+    expect(s.field('endpoint').inputMode).toBe('url');
+    expect(s.field('endpoint').autocomplete).toBe('url');
+    expect(s.field('secret').autocomplete).toBe('off');
+    expect(s.field('access-key-id').autocomplete).toBe('off');
+  });
+
+  it('🔴 暗号化の欄(パスフレーズ・回復キー)も自動補正を止める(S3 の節に組み込まれた欄)', () => {
+    const s = setup();
+    const inputs = [...s.region.querySelectorAll<HTMLInputElement>('[data-pkc-region="sync-e2e"] input:not([type="checkbox"])')];
+    expect(inputs.length, '欄が 0 個なら検査が空振り').toBeGreaterThanOrEqual(3);
+    for (const el of inputs) {
+      const name = el.getAttribute('data-pkc-field') ?? '';
+      expect(el.getAttribute('autocapitalize'), name).toBe('off');
+      expect(el.getAttribute('autocorrect'), name).toBe('off');
+      expect(el.getAttribute('spellcheck'), name).toBe('false');
+    }
+  });
+
+  it('🔴 引き継ぎ(#2146 段 1): 渡すは接続している端末だけ / 受け取るは同期がオフでも押せる(file:// では止まる)/ 押すと受け手に届く', async () => {
+    const s = setup();
+    const give = s.btn('give-sync-setup');
+    const take = s.btn('take-sync-setup');
+    expect(give.textContent).toBe(SYNC_SETUP_GIVE_LABEL);
+    expect(take.textContent).toBe(SYNC_SETUP_TAKE_LABEL);
+    expect(give.hidden, '接続していない端末は渡せない').toBe(true);
+    expect(take.disabled).toBe(false);
+    s.resync({ kind: 's3', phase: 'idle', folderName: 'b/pkc3', remoteConfig: { kind: 's3', endpoint: 'https://r2.example', bucket: 'b', region: 'auto', prefix: 'pkc3/' } });
+    expect(give.hidden).toBe(false);
+    expect(give.disabled).toBe(false);
+    // 同期がオフでも受け取れる(引き継ぐときにオンにする)
+    const off = setup({ on: false });
+    expect(off.btn('take-sync-setup').disabled).toBe(false);
+    // file:// では止まる
+    s.resync({ remoteUnavailable: SYNC_REMOTE_HTTPS_ONLY });
+    expect(take.disabled).toBe(true);
+    s.resync({ kind: 's3', phase: 'idle', folderName: 'b/pkc3' });
+    const giveSetup = vi.fn();
+    const takeSetup = vi.fn();
+    bindActions(s.region, { dispatch: vi.fn(), getState: () => initialState } as unknown as Dispatcher, {
+      syncFolder: { pick: vi.fn(), syncNow: vi.fn(), reconnect: vi.fn(), stop: vi.fn(), setMinutes: vi.fn(), allowPersist: vi.fn(), giveSetup, takeSetup },
+    });
+    give.click();
+    take.click();
+    expect(giveSetup).toHaveBeenCalledWith(give);
+    expect(takeSetup).toHaveBeenCalledWith(take);
   });
 });

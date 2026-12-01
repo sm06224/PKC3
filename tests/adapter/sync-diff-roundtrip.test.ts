@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { exportSyncDiff, importSyncDiff } from '../../src/adapter/ui/actions/sync-diff';
+import { SYNC_DIFF_SHARE_CANCELLED, exportSyncDiff, importSyncDiff } from '../../src/adapter/ui/actions/sync-diff';
 import { writeDiffZip, type DiffNote } from '../../src/features/sync/diff-file';
 import { entryFp } from '../../src/features/sync/sync-fp';
 import { spawnDevice, type SyncDevice } from '../helpers/sync-device';
@@ -561,5 +561,46 @@ describe('1 回の tx・取り消し', () => {
     expect((await snap(a)).tombstones).toEqual([]);
     expect((await snap(a)).bases).toEqual({});
     expect((await snap(a)).pairs).toEqual({});
+  });
+});
+
+describe('差分ファイルを共有シートで渡す(#2146 段 1)', () => {
+  it('deliver があればそちらへ渡す(ダウンロードしない)・共有したと言う', async () => {
+    const a = await dev('A');
+    await a.put('n1', '題名', '本文');
+    const said: string[] = [];
+    const got: Array<{ name: string; size: number }> = [];
+    await exportSyncDiff(
+      a.deps({
+        notify: (m: string) => void said.push(m),
+        deliver: async (name: string, blob: Blob) => {
+          got.push({ name, size: blob.size });
+          return 'shared' as const;
+        },
+      }),
+    );
+    expect(a.lastDiff).toBeNull();
+    expect(got).toHaveLength(1);
+    expect(got[0]?.name).toMatch(/\.pkc3-diff\.zip$/);
+    expect(got[0]?.size).toBeGreaterThan(0);
+    expect(said.at(-1)).toMatch(/^差分ファイルを共有しました/);
+  });
+
+  it('共有をやめた(cancelled)は失敗にしない ── 問題の面に何も積まず、やめたと言うだけ', async () => {
+    const a = await dev('A');
+    await a.put('n1', '題名', '本文');
+    const said: string[] = [];
+    await exportSyncDiff(a.deps({ notify: (m: string) => void said.push(m), deliver: async () => 'cancelled' as const }));
+    expect(a.failures).toEqual([]);
+    expect(a.reports).toEqual([]);
+    expect(said.at(-1)).toBe(SYNC_DIFF_SHARE_CANCELLED);
+  });
+
+  it('ダウンロードへ倒れた(downloaded)ときは従来どおり「書き出しました」', async () => {
+    const a = await dev('A');
+    await a.put('n1', '題名', '本文');
+    const said: string[] = [];
+    await exportSyncDiff(a.deps({ notify: (m: string) => void said.push(m), deliver: async () => 'downloaded' as const }));
+    expect(said.at(-1)).toMatch(/^差分ファイルを書き出しました/);
   });
 });
