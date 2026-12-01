@@ -9,8 +9,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { blocksFor, stripComments } from '../helpers/css-blocks';
+import { blocksFor, stripComments, withoutMedia } from '../helpers/css-blocks';
 import { safeInsetsOf } from '../../src/adapter/ui/render/context-menu';
+import { IOS_STANDALONE_ATTR } from '../../src/adapter/ui/render/standalone';
 
 const css = stripComments(readFileSync('src/styles/app.css', 'utf-8'));
 const html = readFileSync('index.html', 'utf-8').replace(/<!--[\s\S]*?-->/g, '');
@@ -53,11 +54,35 @@ describe('iPhone の縁(#2136)', () => {
     expect(print).toMatch(/body::before\s*\{\s*display:\s*none;?\s*\}/);
   });
 
-  it('🔴 env(safe-area-inset-*) を読むのは :root の 4 変数だけ(既定 0px)', () => {
+  it('🔴 env(safe-area-inset-*) を読むのは :root の 4 変数だけ(既定 0px。上は縁の値 `--pkc-safe-top-edge` を経る)', () => {
     const uses = css.match(/env\(safe-area-inset-[a-z]+[^)]*\)/g) ?? [];
     expect(uses).toEqual(SIDES.map((s) => `env(safe-area-inset-${s}, 0px)`));
     const root = blocksFor(css, ':root').join(';');
-    for (const s of SIDES) expect(root).toContain(`--pkc-safe-${s}: env(safe-area-inset-${s}, 0px)`);
+    expect(root).toContain('--pkc-safe-top-edge: env(safe-area-inset-top, 0px)');
+    // 🔑 既定(印の無い端末)では上の余白 = 縁の値そのもの ── 1px も足さない
+    expect(root).toContain('--pkc-safe-top: var(--pkc-safe-top-edge)');
+    for (const s of SIDES.filter((x) => x !== 'top')) expect(root).toContain(`--pkc-safe-${s}: env(safe-area-inset-${s}, 0px)`);
+  });
+
+  it('🔴 iOS のホーム画面の PWA の縦向きスマホだけ、上端を逃げ幅の分だけ広げる(#2141。数は 1 か所・@media を使わない)', () => {
+    const root = blocksFor(css, ':root').join(';');
+    expect(root).toMatch(/--pkc-ios-pwa-blur-clear:\s*38px/);
+    // 逃げ幅の数は :root の 1 か所だけ
+    expect(css.match(/--pkc-ios-pwa-blur-clear:/g)?.length).toBe(1);
+    // 広げる規則は印の 1 つにだけ掛かる(縁の値 + 逃げ幅)
+    const pad = blocksFor(css, ':root[data-pkc-ios-pwa-top-pad]');
+    expect(pad).toHaveLength(1);
+    expect(pad[0]).toMatch(/--pkc-safe-top:\s*calc\(var\(--pkc-safe-top-edge\) \+ var\(--pkc-ios-pwa-blur-clear\)\)/);
+    // ⚠ --pkc-safe-top を書き換える規則は既定と印の 2 つだけ(@media の中で幅や向きを見て書き換えない)
+    expect(css.match(/--pkc-safe-top:/g)?.length).toBe(2);
+    expect(withoutMedia(css).match(/--pkc-safe-top:/g)?.length, '@media の中で --pkc-safe-top を書き換えている').toBe(2);
+    expect(withoutMedia(css).match(/data-pkc-ios-pwa-top-pad/g)?.length).toBe(css.match(/data-pkc-ios-pwa-top-pad/g)?.length);
+  });
+
+  it('🔴 index.html の先頭の script が iOS のホーム画面の PWA の印を先に立てる(standalone.ts の写し)', () => {
+    expect(html).toContain(
+      `if (navigator.standalone === true) document.documentElement.setAttribute('${IOS_STANDALONE_ATTR}', '');`,
+    );
   });
 
   it('🔴 版面の root と、縁まで広がる面は 4 辺の変数を余白に持つ', () => {

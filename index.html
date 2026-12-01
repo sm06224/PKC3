@@ -68,6 +68,8 @@
         if (['green', 'blue', 'brown', 'purple'].indexOf(ac) >= 0) {
           document.documentElement.setAttribute('data-pkc-accent', ac);
         }
+        // 🔴 iOS のホーム画面の PWA の印も先に立てる(#2141。`standalone.ts` の `IOS_STANDALONE_ATTR` の写し)
+        if (navigator.standalone === true) document.documentElement.setAttribute('data-pkc-ios-standalone', '');
       })();
     </script>
     <link rel="manifest" href="./manifest.webmanifest" />
