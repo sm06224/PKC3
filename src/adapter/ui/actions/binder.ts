@@ -54,7 +54,7 @@ import {
 } from '../render/crumb-path-input';
 import { normalizeFolderPath, resolveFolderPath } from '@features/filer/folder-path';
 import { orderTabs as orderNoteTabs, visible as noteTabsVisible } from '@features/nav/note-tabs';
-import { settleJump } from '../render/long-note';
+import { scrollSettled, settleJump } from '../render/long-note';
 import { mountFilerRow } from '../render/filer';
 import { insideCodeOrMath } from '@features/markdown/code-context';
 import {
@@ -9632,34 +9632,6 @@ async function jumpToAssetUse(
   flashCopied(hit);
 }
 
-/**
- * 🔴 **画像の読み込みで位置がずれても、飛び先に居続ける**(#1170)。
- *
- * ⚠ 本文の画像は `loading="lazy"` で、読み込むまで高さが無い。**送った後に上の画像が
- *   育つと、飛び先が画面の外へ押し流される**(「飛んだのに見えない」)。
- * 🔑 送った後の短い間だけ、器の中の画像の `load`(捕まえる側で拾う)のたびに送り直す。
- * ⚠ **user が自分で動かしたら手を離す**(wheel / touch / key)── 勝手に引き戻さない。
- * ⚠ 期限つき(永久に聞かない)。
- */
-function scrollSettled(host: HTMLElement, el: HTMLElement): void {
-  const go = (): void => el.scrollIntoView({ block: 'center' });
-  go();
-  // 🔴 長大なノートは、飛び先の周りが描かれて実寸になった後に 1 度だけ合わせ直す(#1467)
-  settleJump(el, go);
-  let done = false;
-  const stop = (): void => {
-    if (done) return;
-    done = true;
-    clearTimeout(timer);
-    host.removeEventListener('load', go, true);
-    for (const t of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
-      host.ownerDocument.removeEventListener(t, stop, true);
-  };
-  const timer = setTimeout(stop, 1500);
-  host.addEventListener('load', go, true);
-  for (const t of ['wheel', 'touchstart', 'keydown', 'pointerdown'])
-    host.ownerDocument.addEventListener(t, stop, true);
-}
 
 
 /**

@@ -10,6 +10,11 @@
  *    書き出し … 1 枚なら `<題名>.png`。`+++` で複数ページなら「縦につないだ 1 枚」か「ページごとの ZIP」を選ぶ
  * 5. 画面下に結果を 1 行(枠に置き換えた外部の画像・HTML のツールがあれば件数も)
  *
+ * 🔴 **始めた後の終わりは、成功も失敗も同じ口(`notify`)で告げる**(#2138 ⑦)── 結果 / 問題の知らせは
+ *   「画像にしています…」(進行中の欄)を空にし、待たされた後なら長く残る(`status-lifetime.ts`)。
+ *   ⚠ 直す前は失敗だけ `OP_FAILED`(別の寿命)で出しており、進行中の字が画面下に居座った。
+ *   始める前の断り(編集中・フォルダ・前の書き出しの途中)は今までどおり `OP_FAILED`。
+ *
  * ⚠ `main.ts` に判断を置かない(test から実行されない)── 決める所はここ。`main.ts` は配線だけ。
  */
 
@@ -18,6 +23,7 @@ import { errorText } from '@features/error-text';
 import {
   NOTE_IMAGE_STARTING,
   noteImageCopiedMessage,
+  noteImageProgressMessage,
   noteImageCopyFallbackMessage,
   noteImageFileName,
   noteImagePageName,
@@ -51,12 +57,14 @@ export const NOTE_IMAGE_TEXTS: Readonly<Record<NoteImageMode, NoteViewTexts>> = 
 export const NOTE_IMAGE_BUSY = '前の書き出しの途中です。終わってから、もう一度押してください';
 
 export interface NoteImageDeps extends Omit<PrintNoteDeps, 'print' | 'notify'> {
-  notify(message: string): void;
+  /** 画面下へ出す(`problem` = 失敗。進行中を空にし、メッセージへ問題として積む)。 */
+  notify(message: string, kind?: 'problem'): void;
   /**
    * 中央に出ている本文を PNG にする(描き切った後に呼ばれる)。⚠ 刷る前の用意(折りたたみ・明るい図)を戻すのも
    *   この中(終わったら必ず戻す)── 本文の器が無ければ `null`。
+   * @param progress 1 枚描けるたびに呼ぶ(何枚目か)
    */
-  capture(): Promise<NoteImageCapture | null>;
+  capture(progress: (done: number, total: number) => void): Promise<NoteImageCapture | null>;
   /** ページの PNG を縦につなぐ。 */
   join(cap: NoteImageCapture): Promise<Blob>;
   /** クリップボードへ入れる。入れられなければ `false`。 */
@@ -86,6 +94,11 @@ export async function exportNoteImage(deps: NoteImageDeps, lid: string, mode: No
     deps.dispatch({ type: 'OP_FAILED', error: msg });
     return false;
   };
+  /** 始めた後の失敗(進行中を空にして、問題として告げる)。 */
+  const problem = (msg: string): false => {
+    deps.notify(msg, 'problem');
+    return false;
+  };
   // 🔴 フォルダは中のノートが入らない ── 右クリック・操作を探すから来ても同じ字で断る(#1163 依頼 53-1)
   if (deps.getState().entryMetas.get(lid)?.archetype === 'folder') return fail(FOLDER_EXPORT_NOTE);
 
@@ -98,7 +111,10 @@ export async function exportNoteImage(deps: NoteImageDeps, lid: string, mode: No
       print: async () => {
         deps.notify(NOTE_IMAGE_STARTING);
         try {
-          cap = await deps.capture();
+          cap = await deps.capture((done, total) => {
+            const m = noteImageProgressMessage(done, total);
+            if (m !== null) deps.notify(m);
+          });
         } catch (e) {
           err = e;
         }
@@ -109,16 +125,16 @@ export async function exportNoteImage(deps: NoteImageDeps, lid: string, mode: No
   );
   if (r === 'busy') return fail(NOTE_IMAGE_BUSY);
   if (r !== 'printed') return false; // 断った理由は `runOnNoteView` が出した
-  if (err !== null) return fail(noteImageErrorText(err));
+  if (err !== null) return problem(noteImageErrorText(err));
   const got = cap as NoteImageCapture | null;
-  if (got === null || got.images.length === 0) return fail(NOTE_IMAGE_TEXTS[mode].failText);
+  if (got === null || got.images.length === 0) return problem(NOTE_IMAGE_TEXTS[mode].failText);
 
   const title = deps.titleOf(lid);
   try {
     if (mode === 'copy') return await deliverCopy(deps, got, title);
     return await deliverPng(deps, got, title);
   } catch (e) {
-    return fail(noteImageErrorText(e));
+    return problem(noteImageErrorText(e));
   }
 }
 

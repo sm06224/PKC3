@@ -9,6 +9,7 @@
  * 3. ノードを押す / Enter で、本文の該当ブロックへ移動して一瞬強調する(前付けの行数をずらして引く)
  * 4. 開いても評価を起こさず、既に評価した答え(行数・器・評価エラー)を札に反映し、後から終わった評価でも描き直す
  * 5. 別のノートへ移ったら閉じる
+ * 6. (#2138 ⑥)送っている最中の描き直しで焦点を戻しても送りを打ち消さない(`preventScroll`)/ 畳んだ章の中の塊へも届く
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -18,6 +19,7 @@ import {
   findBlockForLine,
 } from '../../src/adapter/ui/render/dataflow-lineage';
 import { DataflowEngine } from '../../src/adapter/ui/render/dataflow-engine';
+import { applyHeadingFold, toggleHeadingFold } from '../../src/adapter/ui/render/heading-fold';
 import type { DataflowEvalRequest, DataflowEvalResult } from '../../src/features/dataflow/eval-request';
 import { bodyBelowFrontmatter } from '../../src/features/markdown/frontmatter';
 import { renderMarkdown } from '../../src/features/markdown/markdown-render';
@@ -137,6 +139,64 @@ describe('DataflowLineageControl', () => {
     } finally {
       HTMLElement.prototype.scrollIntoView = orig;
     }
+  });
+
+  /**
+   * 🔴 #2138 ⑥ ── ノードを押して本文へ滑らかに送っている最中に、評価が終わって図が描き直される(札の反映)。
+   * 押したノードへ焦点を戻す `focus()` に `preventScroll` が無いと、Chromium は**送りを止めて図の位置へ引き戻す**
+   * (印刷レイアウト表示・長いノートで「ノードを押しても本文へ移動しない」の実体)。
+   */
+  it('🔴 送っている最中の描き直しで焦点を戻すとき、送りを打ち消さない(preventScroll)', async () => {
+    const run = (): Promise<DataflowEvalResult> =>
+      Promise.resolve({ columns: ['地域', '計'], rows: [['東', 1]], columnTypes: ['TEXT', 'INTEGER'], truncated: false, ms: 1 });
+    const engine = new DataflowEngine({ run, readAsset: null, runDuck: null });
+    const { slot, ctl } = setup(STARTER, engine);
+    ctl.setOpen(true);
+    const node = slot.querySelector<SVGGElement>('[data-pkc-lineage-node^="chart:"]')!;
+    const id = node.getAttribute('data-pkc-lineage-node');
+    node.focus();
+    const opts: Array<FocusOptions | undefined> = [];
+    const orig = SVGElement.prototype.focus;
+    SVGElement.prototype.focus = function (this: SVGElement, o?: FocusOptions) {
+      opts.push(o);
+      orig.call(this, o);
+    };
+    try {
+      await engine.evaluate(STARTER, '地域別');
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally {
+      SVGElement.prototype.focus = orig;
+    }
+    // 描き直された(札に行数が出た)うえで、同じノードへ焦点が戻っている
+    expect(slot.querySelector('[data-pkc-lineage-node="view:地域別"]')!.textContent).toContain('1 行');
+    expect(document.activeElement?.getAttribute('data-pkc-lineage-node')).toBe(id);
+    expect(opts.length, '描き直しで焦点を戻していない(前提が崩れている)').toBeGreaterThan(0);
+    for (const o of opts) expect(o?.preventScroll, '焦点の戻しが送りを打ち消す').toBe(true);
+  });
+
+  it('🔴 畳んだ章の中の塊へも届く(覆っている畳みを開いてから送る。目次と同じ道筋)', () => {
+    const body = ['# 前の章', '', '段落', '', '# 表の章', '', `${F}csv name=売上`, '地域,金額', '東,1', F, ''].join('\n');
+    const { slot, host, ctl } = setup(body);
+    applyHeadingFold(host);
+    toggleHeadingFold([...host.querySelectorAll('h1')][1]!);
+    const csv = [...host.querySelectorAll<HTMLElement>('[data-pkc-source-line]')].find((e) => e.textContent?.includes('東'))!;
+    let top: HTMLElement = csv;
+    while (top.parentElement !== host) top = top.parentElement!;
+    expect(top.hidden, '前提が崩れている(畳めていない)').toBe(true);
+    ctl.setOpen(true);
+    const scrolled: Element[] = [];
+    const orig = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this);
+    };
+    try {
+      click(slot.querySelector('[data-pkc-lineage-node="ds:売上"]'));
+    } finally {
+      HTMLElement.prototype.scrollIntoView = orig;
+    }
+    expect(scrolled.length).toBeGreaterThan(0);
+    expect(top.hidden, '畳んだ章を開かずに送っている(display:none への送りは無言の no-op)').toBe(false);
   });
 
   it('findBlockForLine は前付けの行数を引いて探す(ずらさないと別の塊)', () => {

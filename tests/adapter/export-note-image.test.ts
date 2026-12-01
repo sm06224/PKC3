@@ -5,6 +5,8 @@
  *
  * @vitest-environment happy-dom
  */
+import { isProgressNotice } from '../../src/adapter/ui/render/status-notice';
+import { noteImageProgressMessage } from '../../src/features/export/note-image';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppState, Dispatchable } from '../../src/adapter/state/app-state';
 import {
@@ -50,6 +52,7 @@ function cap(o: Partial<NoteImageCapture> = {}, pages = 1): NoteImageCapture {
 function harness(over: Partial<AppState> = {}, capture: () => Promise<NoteImageCapture | null> = async () => cap()) {
   const sent: Dispatchable[] = [];
   const notes: string[] = [];
+  const problems: string[] = [];
   const downloads: Array<{ name: string; blob: Blob }> = [];
   const copied: Blob[] = [];
   let copyOk = true;
@@ -58,7 +61,10 @@ function harness(over: Partial<AppState> = {}, capture: () => Promise<NoteImageC
     getState: () => stateOf(over),
     dispatch: (a) => sent.push(a),
     onState: () => () => {},
-    notify: (m) => notes.push(m),
+    notify: (m, kind) => {
+      notes.push(m);
+      if (kind === 'problem') problems.push(m);
+    },
     setTimer: () => 0,
     clearTimer: () => {},
     capture: vi.fn(capture),
@@ -75,6 +81,7 @@ function harness(over: Partial<AppState> = {}, capture: () => Promise<NoteImageC
     deps,
     sent,
     notes,
+    problems,
     downloads,
     copied,
     failCopy: () => (copyOk = false),
@@ -196,10 +203,53 @@ describe('exportNoteImage ── 断る・失敗', () => {
       throw new DOMException('tainted', 'SecurityError');
     });
     expect(await exportNoteImage(h.deps, 'a', 'png')).toBe(false);
-    expect(h.errors()[0]).toContain('「PDF で書き出す」をお使いください');
+    expect(h.problems[0]).toContain('「PDF で書き出す」をお使いください');
     expect(noteImageErrorText(new Error('x'))).toBe('画像にできませんでした: x');
     const none = harness({}, async () => null);
     expect(await exportNoteImage(none.deps, 'a', 'copy')).toBe(false);
-    expect(none.errors()[0]).toContain('画像にできませんでした');
+    expect(none.problems[0]).toContain('画像にできませんでした');
+  });
+
+  /**
+   * 🔴 #2138 ⑦ ── 始めた後の終わりは、成功も失敗も同じ口(`notify`)で告げる。失敗だけ `OP_FAILED`(別の寿命)で
+   * 出していたので、「画像にしています…」(進行中の欄)が画面下に居座り、失敗の字は 10 秒で消えた。
+   */
+  it('🔴 始めた後の失敗は「画像にしています…」の後に問題として告げる(OP_FAILED へ回さない)', async () => {
+    for (const capture of [
+      async (): Promise<NoteImageCapture | null> => {
+        throw new Error('壊れた');
+      },
+      async (): Promise<NoteImageCapture | null> => null,
+      async (): Promise<NoteImageCapture | null> => cap({ images: [] }),
+    ]) {
+      const h = harness({}, capture);
+      expect(await exportNoteImage(h.deps, 'a', 'png')).toBe(false);
+      expect(h.notes[0]).toBe('画像にしています…');
+      expect(h.problems.length, '失敗を問題として告げていない').toBe(1);
+      expect(h.notes.at(-1), '進行中の字のまま終わっている').toBe(h.problems[0]);
+      expect(h.errors(), '始めた後の失敗が OP_FAILED へ回っている(進行中が居座る)').toEqual([]);
+    }
+    // 書き出しの途中の失敗(つなぐ処理が投げた)も同じ
+    const j = harness({}, async () => cap({}, 2));
+    (j.deps.join as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      throw new Error('つなげない');
+    });
+    expect(await exportNoteImage(j.deps, 'a', 'png')).toBe(false);
+    expect(j.problems).toEqual(['画像にできませんでした: つなげない']);
+    expect(j.errors()).toEqual([]);
+  });
+
+  it('🔴 長いノートは何枚目まで描けたかを進行中の欄に出す(1 枚なら出さない)', async () => {
+    const h = harness({}, async () => cap());
+    (h.deps.capture as ReturnType<typeof vi.fn>).mockImplementation(async (progress: (d: number, t: number) => void) => {
+      progress(1, 3);
+      progress(2, 3);
+      progress(3, 3);
+      return cap();
+    });
+    expect(await exportNoteImage(h.deps, 'a', 'png')).toBe(true);
+    expect(h.notes.slice(0, 3)).toEqual(['画像にしています…', '画像にしています…(1 / 3 枚)', '画像にしています…(2 / 3 枚)']);
+    expect(isProgressNotice(h.notes[1]!), '進行中の字の形ではない(結果として積まれる)').toBe(true);
+    expect(noteImageProgressMessage(1, 1)).toBeNull();
   });
 });

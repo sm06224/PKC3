@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DetailRenderer } from '../../src/adapter/ui/render/detail';
-import { LONG_NOTE_ATTR, settleJump, syncLongNote } from '../../src/adapter/ui/render/long-note';
+import { LONG_NOTE_ATTR, scrollSettled, settleJump, syncLongNote } from '../../src/adapter/ui/render/long-note';
 import { initialState, type AppState } from '../../src/adapter/state/app-state';
 import type { EntryMeta } from '../../src/core/model/entry-meta';
 
@@ -200,6 +200,91 @@ describe('settleJump', () => {
     document.dispatchEvent(new Event('wheel'));
     await frames();
     expect(go, '手を動かしたのに引き戻した').not.toHaveBeenCalled();
+    host.remove();
+  });
+});
+
+/**
+ * 🔴 **送った後に押し流されたら送り直す**(#1170。#2138 ⑥ でデータフロー図のノードと共有)。
+ * 段組みでは飛び先のグラフが育つ(canvas は `load` を出さない)と段の配置ごと動くので、飛び先の大きさの変化でも送り直す。
+ */
+describe('scrollSettled', () => {
+  let roCb: (() => void) | null = null;
+  class FakeRO {
+    constructor(private readonly cb: () => void) {}
+    // 見張る先(飛び先)を observe したときだけ、大きさの変化を届ける
+    observe(): void {
+      roCb = this.cb;
+    }
+    disconnect(): void {
+      roCb = null;
+    }
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    roCb = null;
+  });
+
+  it('🔴 最初の 1 回だけ first=true、画像の load と飛び先の大きさの変化で即時に送り直す。期限が来たら聞かない', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('ResizeObserver', FakeRO);
+    const host = document.createElement('div');
+    const el = document.createElement('div');
+    const img = document.createElement('img');
+    host.append(img, el);
+    document.body.append(host);
+    const calls: boolean[] = [];
+    scrollSettled(host, el, (first) => calls.push(first));
+    expect(calls).toEqual([true]);
+    // observe 直後の初回通知は送り直さない(送り始めた滑らかな送りを止めない)
+    roCb?.();
+    expect(calls).toEqual([true]);
+    img.dispatchEvent(new Event('load'));
+    roCb?.();
+    expect(calls).toEqual([true, false, false]);
+    vi.advanceTimersByTime(1600);
+    expect(roCb, '期限の後も大きさを見張っている').toBeNull();
+    img.dispatchEvent(new Event('load'));
+    expect(calls).toEqual([true, false, false]);
+    host.remove();
+  });
+
+  it('🔴 大きさの変化・load で送り直すのは、飛び先が画面の外へ押し出されたときだけ(見えている間は動かさない)', () => {
+    vi.stubGlobal('ResizeObserver', FakeRO);
+    const host = document.createElement('div');
+    const el = document.createElement('div');
+    host.append(el);
+    document.body.append(host);
+    const rect = (x: number, y: number, w: number, h: number) =>
+      ({ left: x, top: y, right: x + w, bottom: y + h, width: w, height: h, x, y, toJSON: () => ({}) }) as DOMRect;
+    host.getBoundingClientRect = () => rect(0, 0, 800, 600);
+    let at = rect(10, 100, 300, 200);
+    el.getBoundingClientRect = () => at;
+    const calls: boolean[] = [];
+    scrollSettled(host, el, (first) => calls.push(first));
+    roCb?.(); // observe 直後の初回
+    roCb?.(); // 見えている間に育った ── 動かさない(次に押す物が手元で動く)
+    host.dispatchEvent(new Event('load')); // 本文の中の枠・画像の読み込みでも、見えている間は動かさない
+    expect(calls).toEqual([true]);
+    at = rect(820, 100, 300, 200); // 段組みで隣の段(器の右の外)へ押し出された
+    roCb?.();
+    expect(calls).toEqual([true, false]);
+    host.remove();
+  });
+
+  it('user が動かしたら手を離す', () => {
+    vi.stubGlobal('ResizeObserver', FakeRO);
+    const host = document.createElement('div');
+    const el = document.createElement('div');
+    host.append(el);
+    document.body.append(host);
+    const calls: boolean[] = [];
+    scrollSettled(host, el, (first) => calls.push(first));
+    document.dispatchEvent(new Event('wheel'));
+    expect(roCb).toBeNull();
+    host.dispatchEvent(new Event('load'));
+    expect(calls).toEqual([true]);
     host.remove();
   });
 });

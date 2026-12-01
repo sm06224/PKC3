@@ -16,6 +16,7 @@
  * ⚠ 決め事(紙の幅・上限・ファイル名・字)は `features/export/note-image.ts`。
  */
 
+import { WorkerLease } from './worker-lease';
 import BODY_CSS from 'virtual:pkc-body-css';
 import {
   canJoinPages,
@@ -174,11 +175,13 @@ const defaultFetch: FetchBlob = async (url) => {
 /**
  * 🔴 **画像の中身を埋め込む**(`blob:` / 同じ場所 → `data:`)。読めなかった物は枠に置き換えて数える。
  * ⚠ 同じ URL は 1 回だけ読む。
+ * 🔴 **読むのは並べて同時に**(#2138 ⑦)── 1 枚ずつ待つと、画像の多いノートで待ちが枚数ぶん積み上がる。
+ *   差し替えは文書の順に行う(数え方・置き換え方は変えない)。
  */
 export async function inlineImages(root: HTMLElement, origin: string, read: FetchBlob = defaultFetch): Promise<number> {
   const doc = root.ownerDocument;
   const cache = new Map<string, Promise<string | null>>();
-  let missing = 0;
+  const targets: Array<{ img: Element; p: Promise<string | null> }> = [];
   for (const img of [...root.querySelectorAll('img')]) {
     const src = img.getAttribute('src') ?? '';
     if (classifyImageSrc(src, origin) !== 'inline') continue;
@@ -189,6 +192,10 @@ export async function inlineImages(root: HTMLElement, origin: string, read: Fetc
         .catch(() => null);
       cache.set(src, p);
     }
+    targets.push({ img, p });
+  }
+  let missing = 0;
+  for (const { img, p } of targets) {
     const data = await p;
     if (data !== null && data.startsWith('data:')) img.setAttribute('src', data);
     else {
@@ -215,7 +222,11 @@ export function splitPages(root: HTMLElement): HTMLElement[] {
  * ⚠ 書体の URL は `data:` にして埋め込む(SVG の画像の中では外の file を読めない)。読めなければ書体を外す(字は既定の書体で出る)。
  */
 export async function collectKatexCss(doc: Document, read: FetchBlob = defaultFetch): Promise<string> {
-  const out: string[] = [];
+  /**
+   * 🔴 **書体は並べて同時に取りに行く**(#2138 ⑦)── KaTeX の書体は 20 本ほどあり、1 本ずつ待つと
+   *   通信の往復がその本数ぶん積み上がる(実機の「画像にしています…」が長い一因)。並びは規則の順のまま。
+   */
+  const parts: Array<string | Promise<string | null>> = [];
   for (const sheet of [...doc.styleSheets]) {
     let rules: CSSRuleList;
     try {
@@ -229,7 +240,7 @@ export async function collectKatexCss(doc: Document, read: FetchBlob = defaultFe
       const isFont = /^@font-face/i.test(text) && /KaTeX/i.test(text);
       if (!isFont && !text.includes('.katex')) continue;
       if (!isFont) {
-        out.push(text);
+        parts.push(text);
         continue;
       }
       // woff2 の 1 本だけを `data:` にする(無ければ最初の url)
@@ -237,23 +248,32 @@ export async function collectKatexCss(doc: Document, read: FetchBlob = defaultFe
       const pick = urls.find((u) => (u[3] ?? '').includes('woff2') || /\.woff2(?:$|\?)/i.test(u[2] ?? '')) ?? urls[0];
       if (pick === undefined) continue;
       const raw = pick[2] ?? '';
-      let data: string | null = raw.startsWith('data:') ? raw : null;
-      if (data === null) {
-        try {
-          data = await blobToDataUrl(await read(new URL(raw, base).href));
-        } catch {
-          data = null;
-        }
-      }
-      if (data === null) continue;
       const fam = /font-family:\s*([^;]+);/i.exec(text)?.[1] ?? '';
       const weight = /font-weight:\s*([^;]+);/i.exec(text)?.[1];
       const style = /font-style:\s*([^;]+);/i.exec(text)?.[1];
-      out.push(
-        `@font-face{font-family:${fam};src:url("${data}") format("woff2");` +
-          `${weight ? `font-weight:${weight};` : ''}${style ? `font-style:${style};` : ''}}`,
+      const data: Promise<string | null> = raw.startsWith('data:')
+        ? Promise.resolve(raw)
+        : (async () => {
+            try {
+              return await blobToDataUrl(await read(new URL(raw, base).href));
+            } catch {
+              return null;
+            }
+          })();
+      parts.push(
+        data.then((d) =>
+          d === null
+            ? null
+            : `@font-face{font-family:${fam};src:url("${d}") format("woff2");` +
+              `${weight ? `font-weight:${weight};` : ''}${style ? `font-style:${style};` : ''}}`,
+        ),
       );
     }
+  }
+  const out: string[] = [];
+  for (const p of parts) {
+    const v = await p;
+    if (v !== null) out.push(v);
   }
   return out.join('\n');
 }
@@ -264,8 +284,80 @@ export interface RasterEnv {
   measureHost(doc: Document): { doc: Document; dispose(): void };
   /** SVG を読んで、描ける絵にする。 */
   loadSvg(url: string): Promise<CanvasImageSource>;
-  createCanvas(w: number, h: number): HTMLCanvasElement;
-  toPng(canvas: HTMLCanvasElement): Promise<Blob>;
+  createCanvas(w: number, h: number): RasterCanvas;
+  toPng(canvas: RasterCanvas): Promise<Blob>;
+}
+
+/**
+ * 描く板(使えるなら `OffscreenCanvas` ── 画面の DOM に載せない)。
+ *
+ * 🔴 **PNG の符号化はワーカーで行う**(#2138 ⑦)── `HTMLCanvasElement.toBlob` も、メインスレッドの
+ *   `OffscreenCanvas.convertToBlob` も、Chromium では**メインスレッドが空くのを待ってから**符号化を始める
+ *   (始まりの猶予 約 1 秒・終わりの猶予 約 5.7 秒)。本文の図・ウィジェット・光る枠で忙しい画面では、
+ *   ページ(縦の切れ目)ごとにこの待ちが積み上がり、実機で 15〜20 秒かかっていた。
+ *   実測(Chromium、1588×2246、メインスレッドを 50ms ごとに 45ms 占有):toBlob 1,104〜1,147 ms /
+ *   メインの convertToBlob 1,102〜1,149 ms / **ワーカー 53 ms**。
+ * ⚠ ワーカーを使えない・失敗した・30 秒で返らないときは、メインスレッドの符号化へ戻す(書き出し自体は止めない)。
+ */
+export type RasterCanvas = HTMLCanvasElement | OffscreenCanvas;
+
+/** 符号化のワーカー(遅延起動・アイドルで終了 ── `WorkerLease`)。 */
+let encodeLease: WorkerLease | null = null;
+/** test が差し替える口(`null` = 本物のワーカー)。 */
+let encodeSpawn: (() => Worker) | null = null;
+
+export function setPngEncodeWorkerSpawn(fn: (() => Worker) | null): void {
+  encodeLease?.dispose();
+  encodeLease = null;
+  encodeSpawn = fn;
+}
+
+function encodeLeaseOf(): WorkerLease {
+  encodeLease ??= new WorkerLease({
+    name: 'png-encode',
+    spawn: encodeSpawn ?? (() => new Worker(new URL('./render/png-encode-worker.ts', import.meta.url), { type: 'module' })),
+  });
+  return encodeLease;
+}
+
+/** ワーカーが返らないとみなす時間(ms)。過ぎたらメインスレッドで符号化する。 */
+const ENCODE_WORKER_TIMEOUT_MS = 30_000;
+
+/** 描く板を作る(使えるなら `OffscreenCanvas`)。 */
+export function newRasterCanvas(w: number, h: number): RasterCanvas {
+  if (typeof OffscreenCanvas === 'function') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+/** メインスレッドで PNG にする(ワーカーを使えないときの道)。 */
+function encodeOnMain(canvas: RasterCanvas): Promise<Blob> {
+  if (typeof OffscreenCanvas === 'function' && canvas instanceof OffscreenCanvas) {
+    return canvas.convertToBlob({ type: 'image/png' });
+  }
+  return new Promise((resolve, reject) => {
+    try {
+      (canvas as HTMLCanvasElement).toBlob((b) => (b === null ? reject(new Error('PNG にできませんでした')) : resolve(b)), 'image/png');
+    } catch (e) {
+      reject(e);
+    }
+  });
+}
+
+/** 板を PNG にする(🔴 ワーカーで。使えなければメインスレッド)。 */
+export async function rasterCanvasToPng(canvas: RasterCanvas): Promise<Blob> {
+  if (typeof Worker === 'function' && typeof OffscreenCanvas === 'function' && typeof createImageBitmap === 'function') {
+    try {
+      // ⚠ 板は写して渡す(transfer は写しの方)── ワーカーが失敗したとき、元の板からメインで符号化し直せる
+      const bitmap = await createImageBitmap(canvas);
+      return await encodeLeaseOf().runWithin<Blob>({ bitmap }, ENCODE_WORKER_TIMEOUT_MS, [bitmap]);
+    } catch {
+      // 下へ(メインスレッドで)
+    }
+  }
+  return encodeOnMain(canvas);
 }
 
 const defaultEnv: RasterEnv = {
@@ -295,21 +387,8 @@ const defaultEnv: RasterEnv = {
       img.src = url;
     });
   },
-  createCanvas(w, h) {
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    return c;
-  },
-  toPng(canvas) {
-    return new Promise((resolve, reject) => {
-      try {
-        canvas.toBlob((b) => (b === null ? reject(new Error('PNG にできませんでした')) : resolve(b)), 'image/png');
-      } catch (e) {
-        reject(e);
-      }
-    });
-  },
+  createCanvas: (w, h) => newRasterCanvas(w, h),
+  toPng: (canvas) => rasterCanvasToPng(canvas),
 };
 
 /** 描いた結果。 */
@@ -437,8 +516,8 @@ export async function captureNoteImages(body: HTMLElement, opts: CaptureOptions)
 /** つなぐ口(test から差せる)。 */
 export interface JoinEnv {
   decode(blob: Blob): Promise<{ image: CanvasImageSource; close(): void }>;
-  createCanvas(w: number, h: number): HTMLCanvasElement;
-  toPng(canvas: HTMLCanvasElement): Promise<Blob>;
+  createCanvas(w: number, h: number): RasterCanvas;
+  toPng(canvas: RasterCanvas): Promise<Blob>;
 }
 
 const defaultJoinEnv: JoinEnv = {

@@ -5122,10 +5122,10 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         getState: () => dispatcher.getState(),
         dispatch: (a) => dispatcher.dispatch(a),
         onState: (cb) => dispatcher.onState(cb),
-        notify: (message) => showStatus(message),
+        notify: (message, kind) => showStatus(message, kind === undefined ? undefined : { kind }),
         embedsLoading: printEmbedsLoading,
         prepare: printPrepare,
-        capture: async () => {
+        capture: async (progress) => {
           printRun += 1;
           try {
             const body = document.querySelector<HTMLElement>('[data-pkc-field="detail-body"]');
@@ -5135,6 +5135,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
             return await captureNoteImages(body, {
               geometry: noteImageGeometry(eff.pageFormat, eff.sheetMargin),
               fontFamily: fontSpec(eff.font).ui,
+              onProgress: progress,
             });
           } finally {
             // 🔴 描き終えたら、描くために開けた折りたたみと明るくした図を戻す(PDF と同じ後片づけ)

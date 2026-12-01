@@ -360,6 +360,51 @@ test('🔴 情報ペインの「PDF」を押すと印刷が始まる', async ({ 
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await expect.poll(shellLayout, '刷り終えて元の幅なのに、版面が戻らない').toBe(before);
 
+  /**
+   * 🔴 **#2138 ⑦ 印刷イメージの PNG 書き出しの完了の合図**(同じ起動の続き。新しい起動は足さない)。
+   * 実機では 15〜20 秒かかり、その後の「書き出しました」が 6 秒で消えて成否が分からなかった。
+   * ① 画像化の 1 回目を 3.5 秒遅らせる(待たされた処理)→ 結果が 6 秒を過ぎても画面下に残り、進行中の字は消えている
+   * ② 符号化を失敗させる → 「画像にしています…」が居座らず、理由が画面下に出る
+   */
+  const toast = page.locator('[data-pkc-region="status"]');
+  // ⚠ 符号化はワーカーで行う(note-image-raster.ts)── 板の写しを作る `createImageBitmap` の 1 回目を遅らせて、待たされた処理を作る
+  await page.evaluate(() => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const orig = window.createImageBitmap.bind(window);
+    g.__cib = window.createImageBitmap;
+    g.__convert = OffscreenCanvas.prototype.convertToBlob;
+    window.createImageBitmap = ((...args: Parameters<typeof createImageBitmap>) => {
+      const busy = document.querySelector('[data-pkc-region="status"]')?.textContent?.includes('画像にしています') === true;
+      const slow = busy && g.__slowed !== true;
+      if (slow) g.__slowed = true;
+      return new Promise<ImageBitmap>((resolve, reject) => {
+        setTimeout(() => orig(...args).then(resolve, reject), slow ? 3500 : 0);
+      });
+    }) as typeof createImageBitmap;
+  });
+  const dl = page.waitForEvent('download');
+  await clickExportMenuItem(page, 'export-entry-png');
+  await expect(toast, '進行中の字が出ない').toContainText('画像にしています…');
+  await dl;
+  await expect(toast).toContainText(/書き出しました: 「[^」]+\.png」/, { timeout: 10_000 });
+  await expect(toast, '🔴 結果が出ても進行中の字が残っている').not.toContainText('画像にしています…');
+  await page.waitForTimeout(6500);
+  await expect(toast, '🔴 待たされた後の結果が 6 秒で消えた(成否が分からない)').toContainText('書き出しました');
+  await expect(toast).toBeVisible();
+  // 符号化できない(ワーカーへ渡す写しも、メインスレッドの符号化も失敗する)
+  await page.evaluate(() => {
+    window.createImageBitmap = (() => Promise.reject(new Error('写せない'))) as typeof createImageBitmap;
+    OffscreenCanvas.prototype.convertToBlob = () => Promise.reject(new Error('符号化できない'));
+  });
+  await clickExportMenuItem(page, 'copy-entry-image');
+  await expect(toast, '🔴 失敗の理由が画面下に出ない').toContainText('画像にできませんでした', { timeout: 10_000 });
+  await expect(toast, '🔴 失敗しても「画像にしています…」が居座っている').not.toContainText('画像にしています…');
+  await page.evaluate(() => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    window.createImageBitmap = g.__cib as typeof createImageBitmap;
+    OffscreenCanvas.prototype.convertToBlob = g.__convert as typeof OffscreenCanvas.prototype.convertToBlob;
+  });
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 
