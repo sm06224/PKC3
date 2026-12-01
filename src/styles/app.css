@@ -62,6 +62,24 @@ html {
   background: var(--bg);
 }
 
+/* 🔴 **上端のセーフエリアに、固定の不透明な板を敷く**(#2141)。
+ * iOS 26 以降のホーム画面の PWA は `theme-color` を読まず、上端の固定された不透明な要素(上端 4px 以内・幅 80% 以上・
+ * 高さ 6px 以上)が無いと、ステータスバーの下から最上段のタブ行まで縁のぼかしを掛ける。版面の余白(#2136)だけでは消えない。
+ * 🔑 高さは `--pkc-safe-top` ── 縁の無い端末(PC・タブレット・通常の Android)では `0px` で、何も描かない。
+ * ⚠ `pointer-events: none` ── タップを 1 つも奪わない。重なり順は版面より上、メニュー・status-stack(60)・skip-links(100)・
+ *   ライトボックス(10000)より下(ダイアログは最上層なので常に上)。印刷では消す(唯一の `@media print` の頭)。 */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--pkc-safe-top);
+  background: var(--bg);
+  pointer-events: none;
+  z-index: 50;
+}
+
 body {
   background: var(--bg);
   color: var(--fg);
@@ -14459,6 +14477,10 @@ h3[data-pkc-section] {
  * ⚠ 紙の向きでも変わる ── A4 横(1123px)では狭幅の上書きが発火しない。
  */
 @media print {
+  /* 🔴 上端のセーフエリアの板(#2141)は紙に出さない */
+  body::before {
+    display: none;
+  }
   /* 🔴 GPU のグラフ(v4.1 PR-8)── `flush` が焼いた静止画を canvas の代わりに出す。上端の固定と操作の行は紙に出さない */
   .pkc-gpu-chart-sticky {
     position: static;

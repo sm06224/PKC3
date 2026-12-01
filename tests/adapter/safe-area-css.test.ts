@@ -26,8 +26,31 @@ describe('iPhone の縁(#2136)', () => {
       'initial-scale=1',
       'viewport-fit=cover',
     ]);
-    // ⚠ black-translucent は字が常に白 ── 明るい配色でステータスバーの字が読めなくなる
-    expect(html).not.toMatch(/apple-mobile-web-app-status-bar-style/);
+  });
+
+  it('🔴 status-bar-style は default を明示し、black-translucent を使わない(#2141)', () => {
+    const metas = [...html.matchAll(/<meta\s+name="apple-mobile-web-app-status-bar-style"\s+content="([^"]*)"/g)];
+    expect(metas.map((m) => m[1])).toEqual(['default']);
+    // ⚠ black-translucent は字が常に白 ── 明るい配色でステータスバーの字が読めなくなり、ぼかしも誘発する
+    expect(html).not.toMatch(/black-translucent/);
+  });
+
+  it('🔴 上端のセーフエリアに固定の不透明な板を敷く(#2141。縁の無い端末では高さ 0)', () => {
+    const plate = blocksFor(css, 'body::before').join(';');
+    expect(plate).toMatch(/position:\s*fixed/);
+    expect(plate).toMatch(/top:\s*0[;\s]/);
+    expect(plate).toMatch(/left:\s*0[;\s]/);
+    expect(plate).toMatch(/right:\s*0[;\s]/);
+    expect(plate).toMatch(/height:\s*var\(--pkc-safe-top\)/);
+    expect(plate).toMatch(/background:\s*var\(--bg\)/);
+    expect(plate).toMatch(/pointer-events:\s*none/);
+    // 版面より上・メニュー(60)より下
+    const z = Number(plate.match(/z-index:\s*(\d+)/)?.[1]);
+    expect(z).toBeGreaterThan(20);
+    expect(z).toBeLessThan(60);
+    // 印刷では消す(`@media print` の中の body::before)
+    const print = [...css.matchAll(/@media print\s*\{([\s\S]*?\})\s*\}/g)].map((m) => m[1]).join('\n');
+    expect(print).toMatch(/body::before\s*\{\s*display:\s*none;?\s*\}/);
   });
 
   it('🔴 env(safe-area-inset-*) を読むのは :root の 4 変数だけ(既定 0px)', () => {
