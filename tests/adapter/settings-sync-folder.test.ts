@@ -8,6 +8,8 @@ import { createSyncFolderSection } from '../../src/adapter/ui/render/settings/sy
 import { SyncFolderViewSource } from '../../src/adapter/ui/render/sync-folder-view';
 import { SyncEnabledStore } from '../../src/adapter/ui/render/sync-enabled';
 import type { SyncFolderView } from '../../src/adapter/platform/sync-folder';
+import { SYNC_FOLDER_UNSUPPORTED_NOTE } from '../../src/adapter/platform/sync-folder';
+import { SYNC_S3_LABEL, SYNC_SETUP_TAKE_LABEL } from '../../src/adapter/ui/render/settings/sync-s3';
 import { initialState } from '../../src/adapter/state/app-state';
 
 function setup(on: boolean) {
@@ -85,7 +87,20 @@ describe('設定の「同期フォルダ」', () => {
     s.source.attach(() => view({ phase: 'unsupported', folderName: null, message: 'このブラウザでは同期フォルダを選べません' }));
     s.section.sync(initialState);
     expect(s.btn('pick-sync-folder').disabled).toBe(true);
-    expect(s.status()).toContain('選べません');
+    expect(s.status()).toContain('対応していません');
+  });
+
+  it('🔴 iPhone など同期フォルダに対応していない環境では、次の出口(S3 の引き継ぎ・差分ファイル)を名指しする(#2146 段 1)', () => {
+    const s = setup(true);
+    s.source.attach(() => view({ phase: 'unsupported', folderName: null, folderSupported: false }));
+    s.section.sync(initialState);
+    expect(s.btn('pick-sync-folder').disabled).toBe(true);
+    expect(s.status()).toBe(SYNC_FOLDER_UNSUPPORTED_NOTE);
+    expect(s.status()).toContain('対応していません');
+    // 名指しする出口は画面に実在するラベルと同じ字(言っている物が見つからない、をしない)
+    expect(s.status()).toContain(`「${SYNC_S3_LABEL}」`);
+    expect(s.status()).toContain(`「${SYNC_SETUP_TAKE_LABEL}」`);
+    expect(s.status()).toContain('「差分を書き出す」');
   });
 
   it('間隔の選択は、いまの間隔を映す', () => {

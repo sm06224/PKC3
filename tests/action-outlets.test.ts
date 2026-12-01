@@ -91,6 +91,9 @@ const UNRESOLVED: readonly string[] = [
   'copy-sync-s3-cors',
   'disconnect-sync-s3',
   'test-sync-s3',
+  // ⚠ 2026-12-01(#2146 段 1)で 2 件増えた ── 別の端末へ設定を渡す / 別の端末から引き継ぐ。設定の節(`settings/sync-s3.ts`)が `button(action, …)` の変数で組む(上の 4 件と同じ)
+  'give-sync-setup',
+  'take-sync-setup',
   // 台帳 #1852 束 T1(依頼 156 ②)── Office 一式の取り込みをやめる。押し所は設定の節の `button()` ヘルパーで組む(`cancel-asr-install` と同じ)
   'cancel-office-install',
   // #952 仕上げ ▾ の項目 ── メニューの項目として動的に組む(binder が MenuItem の attrs で焼く)ので、静的な data-pkc-action が source に無い

@@ -332,7 +332,7 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
 });
 
 test('🔴 暗号化キーの置き方: 端末に置けば開き直しても自動で再開 / 「開くたびにパスフレーズを入れる」は入れるまで待ち、メッセージの「いまの状態」から入れに行ける (#2000 段 4b-B)', async ({ browser }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(240_000);
   const mock = await startMockS3();
   const A = await device(browser);
   const errorsA = collectPageErrors(A);
@@ -386,6 +386,105 @@ test('🔴 暗号化キーの置き方: 端末に置けば開き直しても自�
     const st = await storageText(A);
     for (const c of [PASS, recovery, recovery.replace(/-/g, '')]) for (const [where, text] of Object.entries({ localStorage: st.local, 同期の記録: st.folder, 鍵の保管: st.keys })) expect(text, `${where} に秘密`).not.toContain(c);
     expect(await e2eField(A, 'sync-e2e-unlock-secret').inputValue(), '欄は空').toBe('');
+
+    // ── 🔴 #2146 段 1: 別の端末へ設定を渡す → 接続を外す → 渡したファイルと合言葉で引き継ぐ(同じ端末を受け取る側に見立てる。起動を増やさない)
+    const dlg = A.locator('[data-pkc-region="app-dialog"]');
+    const setupField = (f: string) => dlg.locator(`[data-pkc-field="${f}"]`);
+    await A.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-action="give-sync-setup"]').evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await clickReal(A, '[data-pkc-region="settings-sync-s3"] [data-pkc-action="give-sync-setup"]');
+    await expect(setupField('sync-setup-passcode'), '渡す窓が出ない').toBeVisible({ timeout: 20_000 });
+    const code = ((await setupField('sync-setup-passcode').textContent()) ?? '').trim();
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){4}$/);
+    await expect(setupField('sync-setup-status')).toHaveText('準備ができました', { timeout: 20_000 });
+    await setupField('sync-setup-e2e').check();
+    await setupField('sync-setup-e2e-passphrase').fill(PASS);
+    await expect(setupField('sync-setup-status')).toHaveText('準備ができました(パスフレーズも入っています)', { timeout: 20_000 });
+    await shot(A, 'transfer-1-give');
+    // PC の Chromium(共有を先にしない端末)はダウンロードへ倒れる
+    await expect(setupField('sync-setup-file')).toHaveText('ファイルを保存');
+    const pkgDl = A.waitForEvent('download');
+    await clickReal(A, setupField('sync-setup-file'));
+    const dlSetup = await pkgDl;
+    expect(dlSetup.suggestedFilename()).toBe('pkc3-sync.pkc3-sync-setup.json');
+    const pkgPath = await dlSetup.path();
+    const pkgText = await readFile(pkgPath, 'utf8');
+    expect(JSON.parse(pkgText)).toMatchObject({ v: 1, kind: 'pkc3-sync-setup', alg: 'PBKDF2-SHA256+AES-GCM' });
+    for (const c of [SECRET.accessKeyId, SECRET.secretAccessKey, PASS, code, code.replace(/-/g, ''), 'my notes', '127.0.0.1']) expect(pkgText, `暗号文に ${c.slice(0, 6)}…`).not.toContain(c);
+    await clickReal(A, setupField('dialog-ok'));
+    await expect(dlg).toBeHidden();
+    expect(await A.evaluate((c) => document.body.textContent?.includes(c) === true || document.querySelector('[data-pkc-field="sync-setup-passcode"]') !== null, code), '閉じたら合言葉を DOM に残さない').toBe(false);
+    await A.locator('[data-pkc-action="disconnect-sync-s3"]').evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await clickReal(A, '[data-pkc-action="disconnect-sync-s3"]');
+    await expect(status(A)).toHaveText('使っていません');
+    expect((await storageText(A)).keyCount, '対照群: 外したので認証情報は無い').toBe(0);
+
+    // 🔴 iPhone の幅(390px)で受け取る ── ファイルを選び、合言葉を小文字で打っても通る
+    await A.setViewportSize({ width: 390, height: 844 });
+    // ⚠ スマホの幅ではお知らせの帯が画面いっぱいに出ることがある(helpers の dismissAnnounce と同じ)── 出ていれば畳む
+    if (await A.locator('[data-pkc-region="announce"]').isVisible()) {
+      await clickReal(A, '[data-pkc-action="dismiss-announce"]');
+      await expect(A.locator('[data-pkc-region="announce"]')).toBeHidden();
+    }
+    await expect(A.locator('[data-pkc-region="settings-sync-s3"]')).toBeAttached();
+    await A.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-action="take-sync-setup"]').evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await clickReal(A, '[data-pkc-region="settings-sync-s3"] [data-pkc-action="take-sync-setup"]');
+    await expect(setupField('sync-setup-text'), '受け取る窓が出ない').toBeVisible({ timeout: 20_000 });
+    for (const f of ['sync-setup-text', 'sync-setup-passcode-input']) {
+      expect(await setupField(f).getAttribute('autocapitalize'), f).toBe('off');
+      expect(await setupField(f).getAttribute('autocorrect'), f).toBe('off');
+    }
+    await setupField('sync-setup-file-input').setInputFiles(pkgPath);
+    await expect(setupField('sync-setup-text'), 'ファイルを読まない').toHaveValue(pkgText);
+    await setupField('sync-setup-passcode-input').fill(code.toLowerCase());
+    // 🔴 390px で窓が横にはみ出さない・ボタンが潰れない
+    const fit = await dlg.evaluate((d) => {
+      const r = d.getBoundingClientRect();
+      const btn = d.querySelector<HTMLElement>('[data-pkc-field="sync-setup-adopt"]')!.getBoundingClientRect();
+      return { right: r.right, vw: window.innerWidth, over: d.scrollWidth - d.clientWidth, bw: btn.width, bh: btn.height, doc: document.documentElement.scrollWidth - window.innerWidth };
+    });
+    expect(fit.right, '窓が画面の右へはみ出す').toBeLessThanOrEqual(fit.vw + 1);
+    expect(fit.over, '窓の中が横にはみ出す').toBeLessThanOrEqual(1);
+    expect(fit.doc, 'ページが横にはみ出す').toBeLessThanOrEqual(1);
+    expect(fit.bw, '「引き継ぐ」が潰れている').toBeGreaterThan(40);
+    expect(fit.bh).toBeGreaterThan(20);
+    await shot(A, 'transfer-2-take-390');
+    await clickReal(A, setupField('sync-setup-adopt'));
+    await expect(dlg, '引き継いでも窓が閉じない').toBeHidden({ timeout: 30_000 });
+    await expect(status(A), '引き継いだあと同期しない').toContainText('最終同期', { timeout: 30_000 });
+    await expect(e2eField(A, 'sync-e2e-status'), '同梱したパスフレーズで暗号化キーを開いていない').toContainText('暗号化しています');
+    const st2 = await storageText(A);
+    expect(st2.keyCount, '認証情報を鍵の保管へ置いた').toBe(1);
+    for (const c of [SECRET.accessKeyId, SECRET.secretAccessKey, PASS, code, code.replace(/-/g, '')])
+      for (const [where, text] of Object.entries({ localStorage: st2.local, 同期の記録: st2.folder, 鍵の保管: st2.keys })) expect(text, `${where} に秘密`).not.toContain(c);
+
+    // 🔴 同期の節(S3 / 暗号化 / フォルダ / 選択同期)は 5 つの幅で横にはみ出さず、ボタンが潰れない
+    for (const width of [390, 720, 950, 1280, 1920]) {
+      await A.setViewportSize({ width, height: 900 });
+      const bad = await A.evaluate(() => {
+        const out: string[] = [];
+        const vw = window.innerWidth;
+        if (document.documentElement.scrollWidth > vw + 1) out.push(`page ${String(document.documentElement.scrollWidth)} > ${String(vw)}`);
+        const regions = ['settings-sync-s3', 'settings-sync-folder', 'settings-sync-selective', 'sync-e2e'];
+        let seen = 0;
+        for (const name of regions) {
+          for (const el of document.querySelectorAll<HTMLElement>(`[data-pkc-region="${name}"]`)) {
+            if (el.getClientRects().length === 0) continue;
+            seen += 1;
+            const r = el.getBoundingClientRect();
+            if (r.right > vw + 1) out.push(`${name} right ${String(Math.round(r.right))}`);
+            if (el.scrollWidth > el.clientWidth + 1) out.push(`${name} scroll ${String(el.scrollWidth)} > ${String(el.clientWidth)}`);
+            for (const b of el.querySelectorAll<HTMLElement>('button')) {
+              if (b.getClientRects().length === 0) continue;
+              const br = b.getBoundingClientRect();
+              if (br.width < 24 || br.height < 16 || br.right > vw + 1) out.push(`${name} button「${b.textContent ?? ''}」 ${String(Math.round(br.width))}x${String(Math.round(br.height))}`);
+            }
+          }
+        }
+        if (seen < 3) out.push(`見えている同期の節が ${String(seen)} 個(空振り)`);
+        return out;
+      });
+      expect(bad, `幅 ${String(width)}px`).toEqual([]);
+    }
     expect(errorsA, `page error A: ${errorsA.join(' / ')}`).toEqual([]);
   } finally {
     await A.context().close();

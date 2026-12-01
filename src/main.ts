@@ -251,7 +251,7 @@ import { appSyncEnabled } from '@adapter/ui/render/sync-enabled';
 import { SYNC_FORGET_CONFIRM, SYNC_FORGET_CONFIRM_ON_OFF, SYNC_FORGET_LABEL, SYNC_MESSAGE_LABELS, SYNC_OFF_CONFIRM } from '@features/sync/sync-setting';
 import { SHOW_SYNC_CONFLICTS_ACTION } from '@adapter/ui/actions/sync-diff';
 import { applySyncDiff, backupSyncSeed, buildSyncDiff, exportSyncDiff, importSyncDiff, seedSyncFromBackup, type SyncDeps } from '@adapter/ui/actions/sync-diff';
-import { idbSyncFolderStore, SyncFolder, type SyncFolderPicker } from '@adapter/platform/sync-folder';
+import { idbSyncFolderStore, SyncFolder, watchSyncResume, type SyncFolderPicker } from '@adapter/platform/sync-folder';
 import { windowSyncRemoteAndE2E } from '@adapter/platform/sync-remote';
 import { appSyncFolderView } from '@adapter/ui/render/sync-folder-view';
 import { SyncScopeKeeper, wireSyncScope } from '@adapter/ui/actions/sync-scope';
@@ -528,6 +528,9 @@ import {
 import { createAssetGate } from '@adapter/ui/actions/asset-gate';
 import { generateAssetKey } from '@adapter/platform/storage/asset-key';
 import { downloadBlob, downloadUrl } from '@adapter/platform/download';
+import { canShareFile, shareOrDownload } from '@adapter/platform/share-file';
+import { webE2ECrypto } from '@adapter/platform/encrypted-box';
+import { runGiveSyncSetup, runTakeSyncSetup, type SyncTransferDeps } from '@adapter/ui/actions/sync-transfer';
 import {
   rebuildContainer,
   type RebuildProgress,
@@ -4057,6 +4060,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         await client.request({ op: 'putAssetMeta', cid, meta: m });
       },
       download: downloadBlob,
+      // 🔴 iPhone・Mac では共有シート(AirDrop・iCloud Drive)で渡す(#2146 段 1)。それ以外は従来どおりダウンロード
+      deliver: (name, blob) => shareOrDownload(name, blob, { title: '差分ファイル' }),
       notify: (message) => showStatus(message),
       report: (notes, opts) => {
         const panel = importPanel(notes, importUndo.pending());
@@ -4133,9 +4138,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   appSyncFolderView.attach(() => syncFolder.view());
   syncFolderStatus = () => syncFolder.statusLine();
   syncUnlockLabel = () => syncFolder.unlockButtonLabel();
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') syncFolder.onVisible();
-  });
+  // 🔴 画面に戻ったら見る ── visibilitychange に加え、iPhone の PWA・戻るのキャッシュの復帰(pageshow)も(#2146 段 1)
+  watchSyncResume(window, document, () => syncFolder.onVisible());
   void syncFolder.boot();
 
   const importDeps: ImportDeps = {
@@ -5154,6 +5158,18 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       lid,
       mode,
     );
+  /** 🔴 同期の設定の引き継ぎの口(#2146 段 1)。 */
+  const syncTransferDeps = (): SyncTransferDeps => ({
+    crypto: webE2ECrypto(),
+    remoteSetup: () => syncFolder.remoteSetupForTransfer(),
+    adopt: (p) => syncFolder.adoptRemoteSetup(p),
+    ensureEnabled: async () => appSyncEnabled.enabled() || (await services.setSyncEnabled?.(true)) === true,
+    copy: (text, done) => services.copyText?.(text, done),
+    deliver: (name, blob) => shareOrDownload(name, blob, { title: 'PKC3 の同期の設定' }),
+    canShare: (file) => canShareFile(file),
+    say: (text) => appMessagePost.post({ kind: 'result', source: 'sync', text, fixedHead: fixedHeadForLabels(text, SYNC_MESSAGE_LABELS) }),
+    fail: (text) => appMessagePost.post({ kind: 'problem', source: 'sync', text, fixedHead: fixedHeadForLabels(text, SYNC_MESSAGE_LABELS) }),
+  });
   const services: BinderServices = {
     // 🔴 パソコンのフォルダ(#215)── 描画に渡したものと**同じ 1 つ**
     localFolder,
@@ -5300,6 +5316,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       allowPersist: () => syncFolder.allowPersist(),
       testRemote: (form) => syncFolder.testRemote(form),
       connectRemote: (form) => syncFolder.connectRemote(form),
+      // 🔴 同期の設定の引き継ぎ(#2146 段 1)── 秘密はこの操作の間だけメモリに在る(メッセージには結果の字だけ)
+      giveSetup: (host) => runGiveSyncSetup(host, syncTransferDeps()),
+      takeSetup: (host) => runTakeSyncSetup(host, syncTransferDeps()),
       e2e: {
         setEncrypt: (on) => syncFolder.setEncrypt(on),
         e2eBeginSetup: (pass, remember) => syncFolder.e2eBeginSetup(pass, remember),

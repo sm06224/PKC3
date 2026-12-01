@@ -82,6 +82,8 @@ import { PLACE_TEMPLATES, type PlaceTemplateId } from '@features/markdown/place-
 import { buildIconPalette, isTableIcon } from './icon-palette';
 import { diffLineEl } from './diff-line';
 import { setTipTitle } from './tooltip';
+import { applyNoAutoFix } from './settings/sync-e2e';
+import { markPrimary } from './icons';
 
 export type DialogAnswer = 'ok' | 'cancel';
 
@@ -633,6 +635,283 @@ export function confirmRecoveryKeyInApp(
       input.value = '';
       f.body.textContent = '';
       f.ok.disabled = false;
+    }
+  });
+}
+
+/** 引き継ぎの窓の部品(`data-pkc-field` を振った要素)。 */
+function setupEl<K extends keyof HTMLElementTagNameMap>(tag: K, field: string, text?: string): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  el.setAttribute('data-pkc-field', field);
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+function setupButton(field: string, text: string, title: string): HTMLButtonElement {
+  const b = setupEl('button', field, text);
+  b.type = 'button';
+  b.title = title;
+  return b;
+}
+export const SYNC_SETUP_E2E_LABEL = '暗号化(E2E)のパスフレーズも一緒に渡す';
+export const SYNC_SETUP_E2E_CAUTION =
+  'パスフレーズも暗号文に入ります。暗号文と合言葉の両方を手に入れた人は、同期の中身を読めます。暗号文と合言葉は別の道で渡し(たとえば暗号文は AirDrop、合言葉は画面を見て入力)、使い終わったら消してください。';
+
+/** 「他の端末へ設定を渡す」の窓の口(包む・コピー・保存は呼び側が持つ)。 */
+export interface GiveSyncSetupOptions {
+  /** 自動で作った合言葉(この窓に 1 度だけ出す。閉じたら捨てる)。 */
+  passcode: string;
+  /** この接続は中身を暗号化するか(偽ならパスフレーズの欄を出さない)。 */
+  e2e: boolean;
+  /** 包む(同梱するパスフレーズ。無ければ `null`)。返すのは暗号文の字とファイルの中身。 */
+  seal(e2ePassphrase: string | null): Promise<{ text: string; fileText: string }>;
+  copy(text: string, done: string): void;
+  /** ファイルを渡す(共有シート / ダウンロード)。返すのは結果の字。⚠ 押した操作の中で呼ぶ。 */
+  saveFile(fileText: string): Promise<string>;
+  /** ファイルのボタンの字(共有シートで渡せる端末なら「ファイルを共有」)。 */
+  fileLabel: string;
+}
+
+/**
+ * 🔴 **他の端末へ同期の設定を渡す窓**(#2146 段 1)── 合言葉(自動で作る)を見せ、暗号文を「ファイル」か「コピー」で渡す。
+ *
+ * - 暗号化は窓を開いたとき・パスフレーズの欄を変えたときに先に済ませる ── 押した瞬間に共有シート・コピーを撃てる
+ *   (iPhone は押した操作の続きでしか共有シート・クリップボードを許さない。押してから暗号化を待つと断られる)。
+ * - 🔴 合言葉・パスフレーズ・暗号文は**この窓の中にだけ**在る ── 閉じたら欄を空にし、DOM から消す。どこにも保存しない。
+ */
+export function giveSyncSetupInApp(host: HTMLElement, o: GiveSyncSetupOptions): Promise<DialogAnswer> {
+  return enqueue(async () => {
+    const f = ensureFrame(host);
+    f.title.textContent = '他の端末へ同期の設定を渡す';
+    f.body.textContent = '';
+    const note = setupEl(
+      'span',
+      'sync-setup-note',
+      '保管先の接続先と認証情報を、この合言葉で暗号化して渡します。受け取る端末で「他の端末から引き継ぐ」を押し、暗号文(ファイルか字)と合言葉を入れてください。',
+    );
+    const code = setupEl('code', 'sync-setup-passcode', o.passcode);
+    const copyCode = setupButton('sync-setup-copy-passcode', '合言葉をコピー', '合言葉をクリップボードにコピーします');
+    const parts: HTMLElement[] = [note, code, copyCode];
+    const e2eBox = setupEl('input', 'sync-setup-e2e');
+    e2eBox.type = 'checkbox';
+    const passInput = setupEl('input', 'sync-setup-e2e-passphrase');
+    passInput.type = 'password';
+    passInput.placeholder = '暗号化のパスフレーズ';
+    applyNoAutoFix(passInput, 'off');
+    const e2eWrap = setupEl('span', 'sync-setup-e2e-wrap');
+    if (o.e2e) {
+      const label = setupEl('label', 'sync-setup-e2e-label');
+      label.append(e2eBox, document.createTextNode(SYNC_SETUP_E2E_LABEL));
+      const caution = setupEl('span', 'sync-setup-e2e-caution', SYNC_SETUP_E2E_CAUTION);
+      caution.setAttribute('data-pkc-state', 'caution');
+      e2eWrap.append(passInput, caution);
+      e2eWrap.hidden = true;
+      parts.push(label, e2eWrap);
+    }
+    const status = setupEl('span', 'sync-setup-status');
+    status.setAttribute('aria-live', 'polite');
+    const fileBtn = setupButton('sync-setup-file', o.fileLabel, '暗号文を .pkc3-sync-setup.json として渡します(iPhone・Mac では AirDrop・iCloud Drive などの共有の画面)');
+    const copyBtn = setupButton('sync-setup-copy', '暗号文をコピー', '暗号文の字をコピーします。メモやメッセージに貼って、受け取る端末で貼り付けてください');
+    const row = setupEl('span', 'sync-setup-actions');
+    row.append(fileBtn, copyBtn);
+    parts.push(row, status);
+    f.body.append(...parts);
+    f.ok.textContent = '閉じる';
+    f.ok.removeAttribute('data-pkc-danger');
+    f.ok.hidden = false;
+    f.ok.disabled = false;
+    f.cancel.hidden = true;
+
+    let ready: { text: string; fileText: string } | null = null;
+    let gen = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const setReady = (on: boolean): void => {
+      fileBtn.disabled = !on;
+      copyBtn.disabled = !on;
+    };
+    const reseal = async (): Promise<void> => {
+      const my = ++gen;
+      ready = null;
+      setReady(false);
+      const withPass = o.e2e && e2eBox.checked;
+      if (withPass && passInput.value === '') {
+        status.textContent = 'パスフレーズを入れてください';
+        return;
+      }
+      status.textContent = '暗号化しています…';
+      try {
+        const got = await o.seal(withPass ? passInput.value : null);
+        if (my !== gen) return; // 古い回(欄が変わった)の結果は使わない
+        ready = got;
+        setReady(true);
+        status.textContent = withPass ? '準備ができました(パスフレーズも入っています)' : '準備ができました';
+      } catch (e) {
+        if (my !== gen) return;
+        status.textContent = `暗号化できませんでした: ${e instanceof Error ? e.message : String(e)}`;
+      }
+    };
+    const later = (): void => {
+      if (timer !== null) clearTimeout(timer);
+      ready = null;
+      setReady(false);
+      timer = setTimeout(() => {
+        timer = null;
+        void reseal();
+      }, 400);
+    };
+    const onCopyCode = (): void => o.copy(o.passcode, '合言葉をコピーしました');
+    const onCopy = (): void => {
+      if (ready !== null) o.copy(ready.text, '暗号文をコピーしました');
+    };
+    const onFile = (): void => {
+      if (ready === null) return;
+      void o.saveFile(ready.fileText).then((t) => {
+        status.textContent = t;
+      });
+    };
+    const onToggle = (): void => {
+      e2eWrap.hidden = !e2eBox.checked;
+      if (e2eBox.checked) passInput.focus();
+      void reseal();
+    };
+    copyCode.addEventListener('click', onCopyCode);
+    copyBtn.addEventListener('click', onCopy);
+    fileBtn.addEventListener('click', onFile);
+    e2eBox.addEventListener('change', onToggle);
+    passInput.addEventListener('input', later);
+    const answered = open(f, 'ok');
+    void reseal();
+    try {
+      return await answered;
+    } finally {
+      gen += 1;
+      if (timer !== null) clearTimeout(timer);
+      ready = null;
+      copyCode.removeEventListener('click', onCopyCode);
+      copyBtn.removeEventListener('click', onCopy);
+      fileBtn.removeEventListener('click', onFile);
+      e2eBox.removeEventListener('change', onToggle);
+      passInput.removeEventListener('input', later);
+      // 🔴 合言葉・パスフレーズ・暗号文をこの窓に残さない
+      passInput.value = '';
+      f.body.textContent = '';
+      f.cancel.hidden = false;
+    }
+  });
+}
+
+/** 「他の端末から引き継ぐ」の窓の口。 */
+export interface TakeSyncSetupOptions {
+  /** 暗号文(字・ファイルの中身)と合言葉で開き、接続まで進める。返すのは結果(`ok` が偽なら窓を閉じずに字を出す)。 */
+  adopt(raw: string, passcode: string): Promise<{ ok: boolean; text: string }>;
+}
+
+/**
+ * 🔴 **他の端末から同期の設定を引き継ぐ窓**(#2146 段 1)── ファイルを選ぶか暗号文を貼り、合言葉を入れて「引き継ぐ」。
+ * - 開けなかった(合言葉違い・壊れた字)ときは窓を閉じずに理由を出す(打ち直せる)。
+ * - 🔴 合言葉・暗号文は閉じたら欄から消す。
+ */
+export function takeSyncSetupInApp(host: HTMLElement, o: TakeSyncSetupOptions): Promise<DialogAnswer> {
+  return enqueue(async () => {
+    const f = ensureFrame(host);
+    f.title.textContent = '他の端末から同期の設定を引き継ぐ';
+    f.body.textContent = '';
+    const note = setupEl(
+      'span',
+      'sync-setup-note',
+      '渡す側の端末の「他の端末へ設定を渡す」で作った暗号文(.pkc3-sync-setup.json のファイルか、コピーした字)と、その画面に出ている合言葉を入れてください。',
+    );
+    const fileLabel = setupEl('label', 'sync-setup-file-label', 'ファイルを選ぶ');
+    const file = setupEl('input', 'sync-setup-file-input');
+    file.type = 'file';
+    file.accept = '.json,application/json,text/plain';
+    fileLabel.append(file);
+    const textLabel = setupEl('label', 'sync-setup-text-label', 'または暗号文を貼り付け');
+    const text = setupEl('textarea', 'sync-setup-text');
+    text.rows = 3;
+    text.placeholder = 'pkc3-setup:v1:…';
+    applyNoAutoFix(text, 'off');
+    textLabel.append(text);
+    const codeLabel = setupEl('label', 'sync-setup-passcode-label', '合言葉');
+    const code = setupEl('input', 'sync-setup-passcode-input');
+    code.type = 'text';
+    code.placeholder = 'XXXX-XXXX-XXXX-XXXX-XXXX';
+    applyNoAutoFix(code, 'off');
+    code.inputMode = 'text';
+    codeLabel.append(code);
+    const go = setupButton('sync-setup-adopt', '引き継ぐ', '暗号文を合言葉で開き、保管先に接続して同期を始めます');
+    markPrimary(go);
+    const status = setupEl('span', 'sync-setup-status');
+    status.setAttribute('aria-live', 'polite');
+    f.body.append(note, fileLabel, textLabel, codeLabel, go, status);
+    f.ok.textContent = '引き継ぐ';
+    f.ok.hidden = true;
+    f.ok.removeAttribute('data-pkc-danger');
+    f.cancel.textContent = 'やめる';
+    f.cancel.hidden = false;
+    let busy = false;
+    const update = (): void => {
+      go.disabled = busy || text.value.trim() === '' || code.value.trim() === '';
+    };
+    const onFile = (): void => {
+      const picked = file.files?.[0];
+      if (picked === undefined) return;
+      void picked.text().then(
+        (t) => {
+          text.value = t;
+          status.textContent = `「${picked.name}」を読みました`;
+          update();
+        },
+        () => {
+          status.textContent = 'ファイルを読めませんでした';
+        },
+      );
+    };
+    const onGo = (): void => {
+      if (go.disabled) return;
+      busy = true;
+      update();
+      status.textContent = '開いて、保管先に接続しています…';
+      void o.adopt(text.value, code.value).then(
+        (r) => {
+          busy = false;
+          status.textContent = r.text;
+          status.setAttribute('data-pkc-state', r.ok ? 'ok' : 'caution');
+          update();
+          if (r.ok) f.ok.click(); // 閉じる(答え = ok)
+        },
+        (e: unknown) => {
+          busy = false;
+          status.textContent = e instanceof Error ? e.message : String(e);
+          status.setAttribute('data-pkc-state', 'caution');
+          update();
+        },
+      );
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'Enter' || ev.isComposing || ev.keyCode === 229) return;
+      ev.preventDefault();
+      onGo();
+    };
+    file.addEventListener('change', onFile);
+    text.addEventListener('input', update);
+    code.addEventListener('input', update);
+    code.addEventListener('keydown', onKey);
+    go.addEventListener('click', onGo);
+    update();
+    const answered = open(f, 'cancel');
+    try {
+      return await answered;
+    } finally {
+      file.removeEventListener('change', onFile);
+      text.removeEventListener('input', update);
+      code.removeEventListener('input', update);
+      code.removeEventListener('keydown', onKey);
+      go.removeEventListener('click', onGo);
+      // 🔴 合言葉・暗号文を窓に残さない
+      text.value = '';
+      code.value = '';
+      f.body.textContent = '';
+      f.ok.hidden = false;
     }
   });
 }

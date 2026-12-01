@@ -30,6 +30,7 @@ import { errorText } from '@features/error-text';
 import type { DiffManifest } from '@features/sync/diff-file';
 import { E2EError, createKeyMaterial, openDataKey, rewrapKeyring, type E2ECrypto, type OpenedKey } from '@features/sync/e2e-crypto';
 import { KeyringFormatError } from '@features/sync/keyring';
+import type { SyncSetupPayload } from '@features/sync/sync-transfer';
 import type { E2EKeyState } from './sync-e2e';
 import {
   backoffMinutes,
@@ -267,7 +268,7 @@ export const SYNC_E2E_KEYRING_NOTE =
   '置き場の暗号化キーの束(keyring.json)が、この端末で開いている暗号化キーと一致しないか、読めません。同期を止めています(暗号化キーを開き直してください)';
 
 export const SYNC_FOLDER_UNSUPPORTED_NOTE =
-  'このブラウザでは同期フォルダを選べません(フォルダを読み書きする仕組みは、パソコンの Chrome・Edge にだけあります)。スマホや Safari・Firefox では「差分を書き出す」と差分ファイルの取り込みを使ってください';
+  'このブラウザは同期フォルダに対応していません(フォルダを読み書きする仕組みは、パソコンの Chrome・Edge にだけあります)。下の「S3 互換の保管先」(「他の端末から引き継ぐ…」で、接続済みの端末から設定を受け取れます)か、コレクションの「書き出す ▾」の「差分を書き出す」と差分ファイルの取り込みで同期できます';
 export const SYNC_FOLDER_PERMISSION_NOTE = 'このフォルダを読み書きする許可が切れています。「許可を出し直す」を押してください';
 const LOCK_PREFIX = 'pkc3-sync-folder:';
 
@@ -611,7 +612,7 @@ export class SyncFolder {
    * 🔴 **「接続する」** ── 確かめて(一覧を読めたら)認証情報を鍵の保管へ置き、保管先と同期し始める。
    * フォルダを選んでいたら、フォルダをやめる(同時には使わない)。
    */
-  async connectRemote(form: SyncRemoteForm): Promise<boolean> {
+  async connectRemote(form: SyncRemoteForm, opts: { firstSync?: boolean } = {}): Promise<boolean> {
     if (!this.deps.enabled()) {
       this.deps.fail('設定の「端末間の同期」をオンにしてから、保管先に接続してください');
       return false;
@@ -670,8 +671,53 @@ export class SyncFolder {
       this.deps.fail(`保管先を保存できませんでした(この画面を閉じるまでは同期します): ${errorText(e)}`);
     }
     this.changed();
-    await this.syncNow(true);
+    // 🔴 引き継ぎ(#2146)は暗号化キーを開いてから最初の回を撃つ(開く前に回すと「パスフレーズを入れてください」で 1 度止まって見える)
+    if (opts.firstSync !== false) await this.syncNow(true);
     return true;
+  }
+
+  /**
+   * 🔴 **別の端末へ渡すために、いまの保管先の接続先と認証情報を開く**(#2146 段 1)。
+   * ⚠ 認証情報は包む直前の一瞬だけ呼び側のメモリに在る(呼び側は暗号化したらすぐ手放す)。画面・設定・メッセージには出さない。
+   */
+  async remoteSetupForTransfer(): Promise<{ s3: SyncSetupPayload['s3'] } | { problem: string }> {
+    const r = this.deps.remote;
+    if (this.remote === null || r === undefined || r === null) return { problem: 'この端末は S3 互換の保管先に接続していません(先に「接続する」で接続してください)' };
+    const opened = await r.open(this.deps.cid()).catch(() => null);
+    if (opened === null) return { problem: SYNC_REMOTE_UNREADABLE_NOTE };
+    const { config, secret } = opened;
+    return {
+      s3: {
+        endpoint: config.endpoint,
+        bucket: config.bucket,
+        region: config.region,
+        prefix: config.prefix,
+        accessKeyId: secret.accessKeyId,
+        secretAccessKey: secret.secretAccessKey,
+        encrypt: config.encrypt !== false,
+      },
+    };
+  }
+
+  /**
+   * 🔴 **別の端末から受け取った設定で接続する**(#2146 段 1)── 確かめる → 接続の確認 → 認証情報を暗号化して保存 →
+   * (同梱なら)暗号化キーを開く → 最初の同期、までを 1 度に。結果の字に秘密を混ぜない。
+   */
+  async adoptRemoteSetup(p: SyncSetupPayload): Promise<E2EResult> {
+    const form: SyncRemoteForm = { ...p.s3, encrypt: p.s3.encrypt !== false };
+    if (!(await this.connectRemote(form, { firstSync: false }))) return { ok: false, text: '保管先に接続できませんでした(理由はメッセージに残しました)' };
+    if (!this.wantsEncrypt()) {
+      await this.syncNow(true);
+      return { ok: true, text: '保管先に接続しました。同期を始めます' };
+    }
+    if (p.e2ePassphrase !== undefined) {
+      const opened = await this.e2eUnlock({ passphrase: p.e2ePassphrase }, true);
+      if (opened.ok) return { ok: true, text: '保管先に接続し、暗号化キーを開きました。同期を始めます' };
+      await this.syncNow(true);
+      return { ok: true, text: `保管先に接続しました。暗号化キーは開けませんでした(${opened.text})。下の暗号化の欄でパスフレーズを入れてください` };
+    }
+    await this.syncNow(true);
+    return { ok: true, text: '保管先に接続しました。下の暗号化の欄でパスフレーズを入れると、同期を始めます' };
   }
 
   /** 保管先へ差し替える(同じ接続先なら記録を引き継ぐ)。⚠ 待たずに一気に書く(途中で回が割り込まない)。 */
@@ -1474,6 +1520,33 @@ export class SyncFolder {
       if (gen === this.generation) this.schedule();
     }
   }
+}
+
+
+/**
+ * 🔴 **画面に戻ったときの同期の合図**(#2146 段 1)── `visibilitychange`(見えた)に加えて、`pageshow`(戻る・進むのキャッシュや
+ * iPhone のホーム画面の PWA の復帰で、`visibilitychange` を飛ばさずにページが戻ってくる)でも 1 度見る。
+ * ⚠ 回すかどうかは `onVisible` が決める(間隔・失敗の待ち・見えていない間は回らない)── ここは合図を渡すだけ。
+ * ⚠ 素の読み込みの `pageshow`(`persisted` が偽)は起動の回と重なるので見ない。
+ * @returns 外す口
+ */
+export function watchSyncResume(
+  win: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>,
+  doc: Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & { readonly visibilityState: string },
+  onVisible: () => void,
+): () => void {
+  const onVis = (): void => {
+    if (doc.visibilityState === 'visible') onVisible();
+  };
+  const onShow = (ev: Event): void => {
+    if ((ev as PageTransitionEvent).persisted === true && doc.visibilityState === 'visible') onVisible();
+  };
+  doc.addEventListener('visibilitychange', onVis);
+  win.addEventListener('pageshow', onShow);
+  return () => {
+    doc.removeEventListener('visibilitychange', onVis);
+    win.removeEventListener('pageshow', onShow);
+  };
 }
 
 /** IndexedDB の置き場(ワークスペースごとに 1 件)。⚠ handle は structured clone で保存できる(Chromium)。 */

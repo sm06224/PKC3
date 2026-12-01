@@ -36,6 +36,17 @@ function button(action: string, label: string, title: string): HTMLButtonElement
   return b;
 }
 
+/**
+ * 🔴 **iPhone の入力の自動補正を止める**(#2146 段 1)── 先頭大文字化(`autocapitalize`)・自動修正(`autocorrect`)・綴りの確認を切る。
+ * 同期の欄(保管先・暗号化)はどれも綴りどおりに読む値で、1 字でも変わると接続・復号が通らない。
+ */
+export function applyNoAutoFix(input: HTMLInputElement | HTMLTextAreaElement, autocomplete: string): void {
+  input.setAttribute('autocapitalize', 'off');
+  input.setAttribute('autocorrect', 'off');
+  input.setAttribute('spellcheck', 'false');
+  input.autocomplete = autocomplete as AutoFill;
+}
+
 function secretInput(name: string, label: string, autocomplete = 'off'): { row: HTMLLabelElement; input: HTMLInputElement } {
   const row = document.createElement('label');
   const span = document.createElement('span');
@@ -43,8 +54,7 @@ function secretInput(name: string, label: string, autocomplete = 'off'): { row: 
   const input = document.createElement('input');
   input.type = 'password';
   field(input, name);
-  input.setAttribute('autocomplete', autocomplete);
-  input.spellcheck = false;
+  applyNoAutoFix(input, autocomplete);
   row.append(span, input);
   return { row, input };
 }

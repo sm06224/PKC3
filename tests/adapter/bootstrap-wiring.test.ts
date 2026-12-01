@@ -771,6 +771,10 @@ describe('横に留めた並びの憶え方(#505 段②)', () => {
     // 同期フォルダ: 入 / 切に合わせる・画面に戻ったら回す・設定の画面へ姿を渡す・記録を消したら自分の古いファイルを片付ける
     expect(code).toContain('void syncFolder.onEnabledChanged();');
     expect(code).toContain('syncFolder.onVisible()');
+    // 🔴 復帰の合図は visibilitychange と pageshow の両方を張る 1 本の口から(#2146 段 1)
+    expect(code).toContain('watchSyncResume(window, document, () => syncFolder.onVisible());');
+    // 🔴 差分ファイルは共有シート(対応端末)→ ダウンロードの順で渡す(#2146 段 1)
+    expect(code).toContain("deliver: (name, blob) => shareOrDownload(name, blob, { title: '差分ファイル' }),");
     expect(code).toContain('appSyncFolderView.attach(() => syncFolder.view())');
     expect(code).toContain('await syncFolder.forgetRecords()');
   });

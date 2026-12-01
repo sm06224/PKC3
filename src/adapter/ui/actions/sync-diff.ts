@@ -10,6 +10,7 @@
  * - 反映は worker の 1 回の tx。失敗したら何も書かれない(ノートも同期の記録も)。
  */
 import { errorText } from '@features/error-text';
+import type { ShareOutcome } from '@adapter/platform/share-file';
 import { readDiffZip, writeDiffZip, DIFF_SUFFIX, type DiffAssetMeta, type DiffFile, type DiffFingerprint, type DiffNote } from '@features/sync/diff-file';
 import { fingerprintDigest, planExport, planFolderExport, type SelectiveExport } from '@features/sync/sync-export';
 import { resolveSelectiveClosure, type SelectiveClosure } from '@features/sync/selective-sync';
@@ -43,6 +44,11 @@ export interface SyncDeps {
   putBlob(key: string, blob: Blob): Promise<void>;
   putAssetMeta(meta: { key: string; mime: string; size: number; hash: string | null }): Promise<void>;
   download(name: string, blob: Blob): void;
+  /**
+   * 🔴 **手で運ぶ差分ファイルを渡す口**(#2146 段 1)── iPhone・Mac では共有シート(AirDrop・iCloud Drive)、それ以外はダウンロード。
+   * 省略時は `download`。`'cancelled'` = 共有をやめた(失敗ではない)。
+   */
+  deliver?(name: string, blob: Blob): Promise<ShareOutcome>;
   notify?(message: string): void;
   /** 結果の一覧(取り込み時の注意の面へ)。`conflicts` = 競合のノートを一覧する(検索する)ボタンも出す。 */
   report(notes: readonly string[], opts?: { conflicts?: boolean }): void;
@@ -263,9 +269,14 @@ export async function exportSyncDiff(deps: SyncDeps, opts: { all?: boolean } = {
     deps.notify?.('差分を書き出しています…');
     const out = await buildSyncDiff(deps, { kind: 'download', all: opts.all === true });
     if (out.skipped) return; // ダウンロードでは起きない(型の都合)
-    deps.download(`${safeName(deps.title() || 'pkc3')}-${dayStamp(deps.now?.() ?? new Date(), '')}${DIFF_SUFFIX}`, out.blob);
+    const name = `${safeName(deps.title() || 'pkc3')}-${dayStamp(deps.now?.() ?? new Date(), '')}${DIFF_SUFFIX}`;
+    let how: ShareOutcome = 'downloaded';
+    if (deps.deliver === undefined) deps.download(name, out.blob);
+    else how = await deps.deliver(name, out.blob);
+    // 🔴 共有をやめたのは失敗ではない ── 静かに終わり、もう一度押せばよいと言う
+    if (how === 'cancelled') return deps.notify?.(SYNC_DIFF_SHARE_CANCELLED);
     const lines = [
-      `差分ファイルを書き出しました(${out.complete ? '全件' : '前回の同期から変わった分'}: ノート ${out.counts.notes} 件 / 削除の記録 ${out.counts.deletions} 件 / 添付 ${out.counts.assets} 件)`,
+      `差分ファイルを${how === 'shared' ? '共有しました' : '書き出しました'}(${out.complete ? '全件' : '前回の同期から変わった分'}: ノート ${out.counts.notes} 件 / 削除の記録 ${out.counts.deletions} 件 / 添付 ${out.counts.assets} 件)`,
     ];
     if (out.missingAssets.length > 0) lines.push(`添付の実体が見つからず、入れられなかった物が ${out.missingAssets.length} 件あります(参照は残っています)`);
     if (!out.complete) lines.push('初めての端末や、前回から日が空いた端末には「差分を書き出す(全件)」で書き出してください');
@@ -275,6 +286,9 @@ export async function exportSyncDiff(deps: SyncDeps, opts: { all?: boolean } = {
     fail(`差分を書き出せませんでした: ${errorText(e)}`);
   }
 }
+
+/** 共有シートでやめたときの字(#2146)。 */
+export const SYNC_DIFF_SHARE_CANCELLED = '共有をやめました(差分ファイルは渡していません。もう一度押すと作り直します)';
 
 /** 本文が参照する添付の key(`asset:<key>`)。 */
 function referencedAssets(body: string): string[] {

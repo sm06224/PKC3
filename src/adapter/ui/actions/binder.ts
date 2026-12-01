@@ -2423,6 +2423,10 @@ export interface BinderServices {
     connectRemote?(form: SyncRemoteForm): Promise<boolean>;
     /** 🔴 端末間の同期の暗号化(#2000 段 4b-B)。 */
     e2e?: SyncE2EServices;
+    /** 🔴 別の端末へ設定を渡す窓を開く(#2146 段 1。接続している端末だけ)。 */
+    giveSetup?(host: HTMLElement): void | Promise<void>;
+    /** 🔴 別の端末から設定を引き継ぐ窓を開く(#2146 段 1)。 */
+    takeSetup?(host: HTMLElement): void | Promise<unknown>;
   };
   /**
    * 🔴 **聞くときだけ音を整えるか**(#772 段① B)。⚠ **省略可**。
@@ -20027,6 +20031,13 @@ const ACTIONS: Record<string, ActionHandler> = {
       if (ok) for (const el of form.secrets) el.value = '';
       showSyncS3Result(target, ok ? '接続しました' : '接続できませんでした(理由はメッセージに残しました)');
     });
+  },
+  // 🔴 同期の設定の引き継ぎ(#2146 段 1)── 窓・暗号化・接続は配線側(`sync-transfer.ts`)
+  'give-sync-setup': (_dispatcher, target, services) => {
+    void services.syncFolder?.giveSetup?.(target);
+  },
+  'take-sync-setup': (_dispatcher, target, services) => {
+    void services.syncFolder?.takeSetup?.(target);
   },
   'disconnect-sync-s3': (_dispatcher, _target, services) => {
     void services.syncFolder?.stop();

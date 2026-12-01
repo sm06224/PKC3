@@ -13,7 +13,7 @@ import type { SyncFolderViewSource } from '../sync-folder-view';
 import type { SyncEnabledStore } from '../sync-enabled';
 import type { SettingsSection } from './section';
 import { buildSettingsNote } from './note';
-import { buildE2EPanel, syncE2EPanel } from './sync-e2e';
+import { applyNoAutoFix, buildE2EPanel, syncE2EPanel } from './sync-e2e';
 
 export const SYNC_S3_LABEL = 'S3 互換の保管先';
 export const SYNC_S3_DISCONNECT_LABEL = '接続を外す(認証情報を消す)';
@@ -29,6 +29,9 @@ const FIELDS: readonly { key: string; label: string; placeholder: string; secret
   { key: 'access-key-id', label: 'アクセスキー ID', placeholder: '', secret: true, title: 'この保管先だけを読み書きできる、権限を絞ったアクセスキーをおすすめします' },
   { key: 'secret', label: 'シークレットアクセスキー', placeholder: '', secret: true, title: 'この端末にだけ、暗号化して保存します(画面・バックアップ・設定ファイルには残りません)' },
 ];
+
+export const SYNC_SETUP_GIVE_LABEL = '他の端末へ設定を渡す…';
+export const SYNC_SETUP_TAKE_LABEL = '他の端末から引き継ぐ…';
 
 function button(action: string, label: string, title: string): HTMLButtonElement {
   const b = document.createElement('button');
@@ -81,8 +84,9 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
         input.setAttribute('data-pkc-field', `sync-s3-${f.key}`);
         input.placeholder = f.placeholder;
         input.title = f.title;
-        input.spellcheck = false;
-        input.autocomplete = f.secret === true ? 'off' : 'on';
+        // 🔴 iPhone で先頭大文字化・自動修正・候補が入らないように(#2146 段 1)── どの欄も綴りどおりに読む値である
+        applyNoAutoFix(input, f.key === 'endpoint' ? 'url' : f.secret === true ? 'off' : 'on');
+        if (f.key === 'endpoint') input.inputMode = 'url';
         if (f.key === 'prefix') input.value = 'pkc3/';
         label.append(span, input);
         grid.append(label);
@@ -93,6 +97,13 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
         button('connect-sync-s3', '接続する', '確かめてから、認証情報をこの端末に暗号化して保存し、保管先と同期し始めます。同期フォルダを使っていたら、そちらはやめます'),
         button('sync-folder-now', '今すぐ同期', '保管先と、いますぐ同期します。初めての端末があれば、ここで確認します'),
         button('disconnect-sync-s3', SYNC_S3_DISCONNECT_LABEL, 'この端末で保管先を使うのをやめ、保存した認証情報を消します(保管先の中のファイルは消しません)'),
+      );
+      // 🔴 別の端末への引き継ぎ(#2146 段 1)── 欄を手で打たずに、接続済みの端末から暗号化して渡す
+      const transfer = document.createElement('div');
+      transfer.setAttribute('data-pkc-field', 'sync-s3-transfer');
+      transfer.append(
+        button('give-sync-setup', SYNC_SETUP_GIVE_LABEL, '接続先と認証情報を合言葉で暗号化して、ファイルか字で別の端末(iPhone など)へ渡します。受け取る端末では欄を打たずに接続できます'),
+        button('take-sync-setup', SYNC_SETUP_TAKE_LABEL, '別の端末の「他の端末へ設定を渡す」で作った暗号文と合言葉で、欄を打たずに接続します'),
       );
       const result = document.createElement('p');
       result.setAttribute('data-pkc-field', 'sync-s3-result');
@@ -113,7 +124,7 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
         '条件付き書き込みに対応した保管先(AWS S3・Cloudflare R2・MinIO など)で使えます。',
       ]) notes.push(buildSettingsNote(t));
       // 🔴 中身の暗号化(#2000 段 4b-B。S3 は既定オン)── 接続の前に選べる(欄は接続のボタンが読む)
-      dd.append(grid, buildE2EPanel('s3'), bar, result, corsHead, cors, copy, ...notes);
+      dd.append(transfer, grid, buildE2EPanel('s3'), bar, result, corsHead, cors, copy, ...notes);
       return [dt, dd];
     },
     sync(): void {
@@ -161,6 +172,14 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
         now.disabled = !usable || v?.phase === 'running';
       }
       if (disconnect !== null) disconnect.hidden = !connected;
+      // 渡す = 接続している端末だけ / 受け取る = 保管先を使える環境なら(「端末間の同期」がオフでも、引き継ぐときにオンにする)
+      const give = q('give-sync-setup');
+      const take = q('take-sync-setup');
+      if (give !== null) {
+        give.hidden = !connected;
+        give.disabled = !usable;
+      }
+      if (take !== null) take.disabled = unavailable !== null || v === null;
       const copy = q('copy-sync-s3-cors');
       if (copy !== null) copy.disabled = unavailable !== null;
       const e2e = dd.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]');
