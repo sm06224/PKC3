@@ -91,6 +91,7 @@ import { createWidgetPermissionsSection } from './settings/widget-permissions';
 import { widgetAssetLabel, widgetPermissionGate } from './widget-bridge';
 import { createExtensionsSection } from './settings/extensions';
 import { createAgentsSection } from './settings/agents';
+import { buildSettingsNote } from './settings/note';
 import { appFlags } from '@adapter/platform/flag-store';
 import { FLAG_EMBED } from '@features/flags';
 import { createEmbedOriginsSection } from './settings/embed-origins';
@@ -311,13 +312,16 @@ export class SettingsRenderer {
       createVoiceBoostSection(region, voiceBoost),
       createOpenPlaceSection(region),
       createAppOpenTargetSection(region),
-      createExternalImagesSection(region, externalImages),
+      // 🔴 「許可」は種類ごとに 1 枚のカードで並べる(#2119 2026-11-28 実地レビュー ③)。並びは
+      //    ブラウザの AI → ノートを渡して開くアプリ → ノート一覧を見せているアプリ → 埋め込み先のページの AI →
+      //    添付 HTML ウィジェットの追加権限 → 外部の画像(AI とアプリ、ページ、ノートの中身の順)
+      createAgentsSection(agentGrants, agentTabStatus, agentOriginGrants),
       createSameOriginSection(sameOriginGrants),
+      createExtensionsSection(extensionGrants),
+      createEmbedOriginsSection(embedOrigins, () => appFlags.isOn(FLAG_EMBED.name)),
       // 🔴 添付 HTML ウィジェットの追加権限(#2090 ②)── 台帳は widget-bridge と同じ物を読む(test の差し替えも同じ口)
       createWidgetPermissionsSection(widgetPermissionGate, widgetAssetLabel),
-      createExtensionsSection(extensionGrants),
-      createAgentsSection(agentGrants, agentTabStatus, agentOriginGrants),
-      createEmbedOriginsSection(embedOrigins, () => appFlags.isOn(FLAG_EMBED.name)),
+      createExternalImagesSection(region, externalImages),
       createOpenedHistorySection(),
       createSearchHistorySection(),
       createCopyHistorySection(),
@@ -508,7 +512,11 @@ export class SettingsRenderer {
     permSection.setAttribute('data-pkc-region', 'settings-permissions');
     const permHead = document.createElement('h3');
     permHead.textContent = '許可';
-    permSection.append(permHead);
+    // 🔑 何の一覧かを 1 行で言う(#2119 実地レビュー ③ ── 種類が 5 つ以上並ぶので、見出しの下で先に整理する)
+    const permNote = buildSettingsNote(
+      'この端末で許したことを相手の種類ごとに並べています。どれも取り消せます。',
+    );
+    permSection.append(permHead, permNote);
     permSection.append(...this.buildGroup('permissions'));
     body.append(permSection);
 

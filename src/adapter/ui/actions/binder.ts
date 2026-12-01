@@ -2387,6 +2387,8 @@ export interface BinderServices {
    * ⚠ 片付けるのは**どの知らせか**を渡す(複数同時に鳴りうる)。
    */
   dismissAlarm?(key: string): void;
+  /** 🔴 ブラウザの AI 連携(WebMCP)を有効 / 無効にする(#2119。旧フラグ `agent.webmcp`)。⚠ その場で登録を付け外しする。 */
+  setAgentWebMcp?(on: boolean): void;
   /** 🔴 予定の知らせを入 / 切にする(#280)。⚠ 入にした瞬間に予定を数え直す。 */
   setAlarmEnabled?(on: boolean): void;
   /** 🔴 端末間の同期を入 / 切にする(#2000 段 2。checkbox の押した後の値。worker にも教える)。 */
@@ -20079,6 +20081,10 @@ const ACTIONS: Record<string, ActionHandler> = {
   },
   'export-sync-diff-all': (_dispatcher, _target, services) => {
     services.exportSyncDiff?.(true);
+  },
+  'set-agent-webmcp': (_dispatcher, target, services) => {
+    // ⚠ checkbox の**押した後**の値を渡す(binder は state を持たない)
+    if (target instanceof HTMLInputElement) services.setAgentWebMcp?.(target.checked);
   },
   'set-alarm-enabled': (_dispatcher, target, services) => {
     // ⚠ checkbox の**押した後**の値を渡す(binder は state を持たない)

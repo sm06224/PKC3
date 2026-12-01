@@ -242,22 +242,10 @@ export const FLAG_PASTE_INSPECT = defineFlag('paste.inspect', {
   summary: '貼り付けたとき、何が届いてどれを使ったかを画面に出す(中身は出さない)',
 });
 
-/**
- * 🔴 **ブラウザの AI から、ノートを探す・読む・作れるようにする**(#1407 段⓪)。
- *
- * ⚠ 仕様(W3C WebML CG の WebMCP)はまだ草案で、`document.modelContext` を出すブラウザは
- * 一部の先行版だけである。⚠ **既定はオフ** ── オンにしても、AI が実際に呼んだとき
- * 「この 1 回だけ / 常に許す / 許さない」を聞くまでは何も渡さない(許可は端末に残り、
- * 設定の「許可」で取り消せる)。
- * ⚠ **起動時に 1 度だけ登録する**(メインのタブだけ)ので、切り替えたら再起動が要る。
- */
-export const FLAG_WEBMCP = defineFlag('agent.webmcp', {
-  default: false,
-  foldWhen: 'Chrome / Edge がフラグなしでブラウザの AI 用の機能を提供したら(設定へ昇格)',
-  summary:
-    'ブラウザの AI(WebMCP: ブラウザに付いている AI がページの機能を呼ぶための仕様)に、ノートを探す・作るツールを渡す。既定はオフ。使うときに許可を聞きます(探す・読むを許すと、当たったノートの本文が AI の提供元へ送られます)',
-  needsRestart: true,
-});
+// 🔴 `agent.webmcp` は 2026-12-01 に**退役**した(#2119 セクション B / v4.4 PR-2)。設定の「許可」の
+//    「ブラウザの AI 連携を有効にする」(`pkc3.webmcp`。既定オフ・許可制・取り消し可)へ昇格。
+//    フラグをオンにしていた端末は、設定の側が 1 度だけ引き継ぐ(`agent-webmcp-enabled.ts`)。
+//    保存に残る残骸は `resolveFlags` が捨てる。⚠ flag として再宣言しない ── `tests/features/flags.test.ts` が落とす。
 
 // 🔴 `editor.rich` は 2026-11-26 に**退役**した(v4.0 Phase 1 / PR-06。ビジョン 4-B)。foldWhen
 //    「ブロック挿入・並べ替え・Undo 統合が完了し、editor-mode の正規設定へ昇格したら」が成就し、

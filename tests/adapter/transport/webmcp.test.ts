@@ -158,6 +158,27 @@ describe('createWebMcpRegistration', () => {
     expect(f.registered).toHaveLength(1);
   });
 
+  it('🔴 設定をオフにして sync すれば、メインのタブでも登録を消す(取り消し可能・再起動を求めない ── #2119)', () => {
+    const f = fakeModelContext();
+    let on = true;
+    const reg = createWebMcpRegistration({
+      enabled: () => on,
+      host: { document: { modelContext: f.mc } },
+      tools: () => [tool('a'), tool('b')],
+    });
+    reg.sync(true);
+    expect(f.alive()).toEqual(['a', 'b']);
+    on = false;
+    reg.sync(true);
+    expect(f.alive(), 'オフにしたのに道具が見えたまま').toEqual([]);
+    expect(reg.active()).toBe(false);
+    expect(reg.status()).toBe('off');
+    // 戻せば、もう一度登録できる
+    on = true;
+    reg.sync(true);
+    expect(f.alive()).toEqual(['a', 'b']);
+  });
+
   it('🔴 登録が落ちても(同期で投げる / 非同期で reject)起動を止めない・未処理の reject を出さない', async () => {
     const sync = createWebMcpRegistration({
       enabled: () => true,
@@ -202,18 +223,18 @@ describe('status() ── このタブの状態(設定の一覧が 1 行で言�
     return { reg, seen, f };
   };
 
-  it('フラグ → メインのタブか → ブラウザが対応しているか の順で 4 値を返す', () => {
+  it('設定 → メインのタブか → ブラウザが対応しているか の順で 4 値を返す', () => {
     const ready = make({});
     ready.reg.sync(true);
     expect(ready.reg.status()).toBe('ready');
 
     const off = make({ enabled: false });
     off.reg.sync(true);
-    // フラグがオフなら、メインのタブでも未対応のブラウザでも「フラグがオフ」(まず直せる所から言う)
-    expect(off.reg.status()).toBe('flag-off');
+    // 設定がオフなら、メインのタブでも未対応のブラウザでも「オフ」(まず直せる所から言う)
+    expect(off.reg.status()).toBe('off');
     const offUnsupported = make({ enabled: false, host: {} });
     offUnsupported.reg.sync(false);
-    expect(offUnsupported.reg.status()).toBe('flag-off');
+    expect(offUnsupported.reg.status()).toBe('off');
 
     const follower = make({});
     follower.reg.sync(false);
@@ -295,7 +316,14 @@ describe('main.ts の配線(原文 pin)', () => {
     expect(main).toMatch(/'pagehide',\s*\(\)\s*=>\s*agentRegistration\.stop\(\)/);
   });
 
-  it('flag は FLAG_WEBMCP を読む', () => {
-    expect(main).toMatch(/enabled:\s*\(\)\s*=>\s*appFlags\.isOn\(FLAG_WEBMCP\.name\)/);
+  it('🔴 有効かどうかは設定(appAgentWebMcpEnabled)を読む ── フラグ agent.webmcp は退役(#2119)', () => {
+    expect(main).toMatch(/enabled:\s*\(\)\s*=>\s*appAgentWebMcpEnabled\.enabled\(\)/);
+    expect(main).not.toMatch(/FLAG_WEBMCP/);
+  });
+
+  it('🔴 設定を切り替えたら、その場で登録と組み込み先の登録を付け外しする(再起動を求めない)', () => {
+    expect(main).toMatch(
+      /appAgentWebMcpEnabled\.onChange\(\(\) => \{\s*agentRegistration\.sync\(writerHolder \|\| followerConn === null\);\s*agentEmbed\.sync\(\);/,
+    );
   });
 });

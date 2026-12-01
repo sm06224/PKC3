@@ -21,7 +21,7 @@
  * 4. **取り消すと即座に消える** ── `revoke(origin)` は登録の `AbortController` を abort し、飛んでいる
  *    依頼とダイアログも畳む。
  * 5. 回数の上限は origin ごとの組(`buildAgentTools`)+ 窓口の上限(`message-bridge`)の**両方**。
- * 6. flag `agent.webmcp` がオフなら、登録も JSON-RPC の応答も**しない**。
+ * 6. 設定「ブラウザの AI 連携を有効にする」(`pkc3.webmcp`。旧フラグ `agent.webmcp`)がオフなら、登録も JSON-RPC の応答も**しない**。
  *
  * 🔑 判断はここに在る(`main.ts` はどの test からも実行されない)。
  * ⚠ 道具の説明・結果は**信用しない字**として扱われる側(組み込み先の AI)へ渡る物で、PKC3 の画面には
@@ -36,7 +36,7 @@ import {
 import { RPC } from './protocol';
 
 export interface AgentEmbedDeps {
-  /** flag `agent.webmcp` がオンか(呼ぶたびに読む)。 */
+  /** 設定「ブラウザの AI 連携を有効にする」がオンか(呼ぶたびに読む)。 */
   enabled: () => boolean;
   /** 許可リスト(`EmbedOriginsStore.list()` ── flag `transport.embed` がオフなら空)。 */
   allowed: () => readonly string[];

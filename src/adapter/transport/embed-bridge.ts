@@ -33,7 +33,7 @@ export interface EmbedDeps {
     via: Via,
   ) => Promise<string | null> | string | null;
   /**
-   * 🔴 組み込み先の AI に道具を使わせる口(#1407 段⑥)。⚠ 渡されない / flag `agent.webmcp` がオフのときは
+   * 🔴 組み込み先の AI に道具を使わせる口(#1407 段⑥)。⚠ 渡されない / 設定「ブラウザの AI 連携を有効にする」(`pkc3.webmcp`。旧フラグ `agent.webmcp`)がオフのときは
    * `tools/list` / `tools/call` を申告せず、呼ばれても `METHOD_NOT_FOUND` で返す。
    */
   agent?: AgentEmbed & { enabled: () => boolean };

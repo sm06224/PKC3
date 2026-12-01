@@ -336,6 +336,10 @@ export const SKIPPED_KEYS: readonly { readonly key: string; readonly why: string
     why: '許可である。その端末でブラウザの AI に許したもの(書き出して渡すと、相手の端末でも「AI に読ませてよい」が立ってしまう)',
   },
   {
+    key: 'pkc3.webmcp',
+    why: '許可である。その端末で、ブラウザの AI 連携を有効にしたもの(#2119。旧フラグ agent.webmcp)。書き出して渡すと、相手の端末でもブラウザの AI にノートを探す・読む機能が見えてしまう',
+  },
+  {
     key: 'pkc3.agent-origin-grants',
     why: '許可である。その端末で、組み込み先のページの AI に許したもの(書き出して渡すと、相手の端末でも「そのページの AI に読ませてよい」が立ってしまう)',
   },

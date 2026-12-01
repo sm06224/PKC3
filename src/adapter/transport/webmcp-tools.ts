@@ -1,5 +1,5 @@
 /**
- * ブラウザの AI(WebMCP)に渡す**道具 5 本**の定義(#1407 段① / 段④)。
+ * ブラウザの AI(WebMCP)に渡す**道具 7 本**の定義(#1407 段① / 段④ / #2119 セクション B)。
  *
  * | 道具 | 範囲 | できること |
  * |---|---|---|
@@ -8,6 +8,8 @@
  * | `pkc_list_tags` | read | タグの一覧(件数つき) |
  * | `pkc_create_note` | write | ノートを 1 件作る |
  * | `pkc_append_note` | write | ノートの末尾に字を書き足す(#1407 段④) |
+ * | `pkc_inspect_note` | read | ノートの構造(見出し木・ブロック構成・データフロー)を返す(#2119) |
+ * | `pkc_read_note_data` | read | ノートの中のデータセット / ビュー / グラフの元データを列と行で返す(#2119) |
  *
  * ## 守っていること
  *
@@ -28,6 +30,10 @@
  * 7. 🔴 **書き足す道は既存の追記(`APPEND_TO_ENTRY`)と同じ 1 本**(`appendAndSettle` ── PDF の
  *    「ノートへ引く」と同じ口)。「書き足しました」は **disk に着いてから**返す。編集中などで
  *    断られたら、その理由を返す(AI が「書いた」と user に言ってしまわない)。
+ * 8. 🔴 **データを読む道(`pkc_read_note_data`)は、ノートに人が書いた名前だけを受ける**(#2119)。任意の SQL 文字列は
+ *    受けない(`sql` / `query` を渡されたら断る)── ビューの評価は既存の `evaluateNoteDataflowTarget`(使い捨ての
+ *    `:memory:`・行数 / 歩数 / 時間の上限・DuckDB への振り分け)と同じ 1 本を通る。返す行数と字数には上限を置き、
+ *    切ったら `truncated: true` / `totalRows` / `returnedRows` で言う。
  *
  * ⚠ 画面に出る字(説明文・断り文)は `ui-terms` の門を通る。
  */
@@ -42,6 +48,39 @@ import type { Via } from './message-bridge';
 import { MAX_PER_MINUTE } from './protocol';
 import type { AppendOutcome } from '@adapter/state/append-settle';
 import { appendHeadingFor, appendableKindsLabel, isAppendable } from '@features/flavor/append-spec';
+import {
+  findNoteDataset,
+  findNoteView,
+  inspectNote,
+  listChartFences,
+  type ChartFence,
+} from '@features/agent/note-inspect';
+import { buildNoteDataflow } from '@features/dataflow/dataflow-dag';
+import { DATAFLOW_VIEW_LIMITS, type DataflowEvalLimits } from '@features/dataflow/eval-request';
+import type { NoteDataflowGraph } from '@features/dataflow/types';
+import {
+  DataflowCancelled,
+  evaluateNoteDataflowTarget,
+  type DataflowTargetResult,
+} from '@adapter/ui/render/dataflow-engine';
+
+/** `pkc_read_note_data` の行数の既定と上限(#2119)。 */
+export const DATA_DEFAULT_ROWS = 200;
+export const DATA_MAX_ROWS = 500;
+/** `pkc_read_note_data` の 1 回に返す字数の上限(列と行の JSON の長さ)。 */
+export const DATA_MAX_CHARS = 100_000;
+/** `pkc_inspect_note` が返す見出しの上限(長いノートで答えが膨らみすぎない)。 */
+export const INSPECT_MAX_HEADINGS = 500;
+
+/** ノート内のデータフローを評価する口(既定 = `evaluateNoteDataflowTarget`。キャッシュは持たない)。 */
+export type AgentDataflowEvaluator = (
+  body: string,
+  name: string,
+  limits: DataflowEvalLimits,
+) => Promise<DataflowTargetResult>;
+
+const defaultDataflow: AgentDataflowEvaluator = (body, name, limits) =>
+  evaluateNoteDataflowTarget(body, name, {}, { limits });
 
 /** 探す件数の既定と上限。 */
 export const SEARCH_DEFAULT_LIMIT = 10;
@@ -103,6 +142,11 @@ export interface AgentToolDeps {
    * 他の相手の枠を食わない。
    */
   from?: string;
+  /**
+   * 🔴 ノート内のビュー / 添付のデータセットを評価する口(#2119 `pkc_read_note_data`)。
+   * 省略 = `evaluateNoteDataflowTarget`(本文の下見・グラフ・HTML ツールと同じ 1 本)。⚠ test は偽物を渡す。
+   */
+  dataflow?: AgentDataflowEvaluator;
 }
 
 /** 回数の上限に当たったときの断り。 */
@@ -134,6 +178,72 @@ function ok(value: unknown): ToolResult {
 
 function fail(text: string): ToolResult {
   return { content: [{ type: 'text', text }], isError: true };
+}
+
+/** データを読む道の断り(AI が理由で分岐できるよう、印〔`code`〕と文〔`message`〕の JSON で返す)。 */
+export type DataErrorCode =
+  | 'bad-input'
+  | 'sql-not-accepted'
+  | 'not-found'
+  | 'unknown-name'
+  | 'not-dataset'
+  | 'not-view'
+  | 'cycle'
+  | 'missing-ref'
+  | 'asset-unreadable'
+  | 'eval-failed'
+  | 'chart-not-found'
+  | 'chart-spec-invalid';
+
+function dataFail(code: DataErrorCode, message: string): ToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify({ error: { code, message } }) }], isError: true };
+}
+
+/** 🔴 任意の SQL として読める物は受けない(名前の欄に SQL を書いて通す道も塞ぐ)。 */
+const SQL_LIKE_RE = /\b(select|with|insert|update|delete|drop|create|alter|pragma|attach|replace|from)\b\s/i;
+
+type Cell = string | number | null;
+
+/**
+ * 🔴 **行を上限で切る**(行数 → 字数の順)。切ったら必ず言う(黙って切ると、AI は「これで全部」と読む)。
+ * @param more 評価の側でまだ続きが在った(`maxRows + 1` 行目が在った)
+ * @param totalRows 全部の行数が分かっていればその数、分からなければ `null`
+ */
+export function clipDataRows(
+  columns: readonly string[],
+  rows: ReadonlyArray<readonly Cell[]>,
+  maxRows: number,
+  more: boolean,
+  totalRows: number | null,
+): Record<string, unknown> {
+  let size = JSON.stringify(columns).length;
+  const out: (readonly Cell[])[] = [];
+  let byChars = false;
+  for (const row of rows) {
+    if (out.length >= maxRows) break;
+    const n = JSON.stringify(row).length + 1;
+    if (size + n > DATA_MAX_CHARS) {
+      byChars = true;
+      break;
+    }
+    size += n;
+    out.push(row);
+  }
+  const truncated = more || out.length < rows.length;
+  return {
+    columns: [...columns],
+    rows: out,
+    truncated,
+    returnedRows: out.length,
+    totalRows,
+    ...(truncated
+      ? {
+          truncatedReason: byChars
+            ? `字数の上限(${String(DATA_MAX_CHARS)} 字)で切りました`
+            : `行数の上限(${String(maxRows)} 行)で切りました`,
+        }
+      : {}),
+  };
 }
 
 function asRecord(input: unknown): Record<string, unknown> {
@@ -389,5 +499,269 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     },
   };
 
-  return [search, read, tags, create, append];
+  /** 名前と ID を確かめ、許可を聞いて、本文を返す(2 本の読む道で同じ順)。断りは `ToolResult`。 */
+  const openForRead = async (
+    id: string,
+    signal: AbortSignal | undefined,
+  ): Promise<{ meta: AgentMeta; body: string } | ToolResult> => {
+    const meta = deps.meta(id);
+    // ⚠ 見取りに無い ID は読ませない(system 領域)。⚠ 許可を聞く前に断る(読めないノートの題名をダイアログに出さない)
+    if (meta === undefined) return dataFail('not-found', 'そのノートは見つかりません');
+    // 🔴 範囲は「読む」(構造もデータも本文から作る物 ── 本文を渡すのと同じ重さで聞く)
+    if (!(await gate({ action: 'read', title: meta.title }, signal))) return fail(AGENT_DENIED_TEXT);
+    const body = (await deps.bodies([id])).get(id);
+    if (body === undefined) return dataFail('not-found', 'そのノートは見つかりません');
+    return { meta, body };
+  };
+  const isResult = (v: unknown): v is ToolResult =>
+    typeof v === 'object' && v !== null && 'content' in v;
+
+  const inspect: ModelContextTool = {
+    name: 'pkc_inspect_note',
+    title: 'ノートの構造を読む',
+    description:
+      'ID を指定して、PKC3 のノート 1 件の構造を返します。見出し木(level・text・line)、ブロック構成(段落・リスト・表・コード・図・グラフ・HTML ツールの件数と行番号)、ノート内のデータフロー(データセット・SQL ビュー・グラフの参照先・HTML ツール・診断)が分かります。行番号は 1 始まりです。本文の全文は pkc_read_note、表やビューの中身は pkc_read_note_data で読みます。',
+    inputSchema: {
+      type: 'object',
+      properties: { lid: { type: 'string', description: 'ノートの ID(pkc_search_notes などで分かる)' } },
+      required: ['lid'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
+    execute: async (raw, options) => {
+      if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
+      const input = asRecord(raw);
+      const lid = typeof input.lid === 'string' ? input.lid : typeof input.id === 'string' ? input.id : '';
+      if (lid === '') return dataFail('bad-input', 'ノートの ID を空でない文字列で指定してください');
+      const opened = await openForRead(lid, options.signal);
+      if (isResult(opened)) return opened;
+      const inspected = inspectNote(opened.body);
+      const headingsTruncated = inspected.headings.length > INSPECT_MAX_HEADINGS;
+      return ok({
+        id: lid,
+        title: opened.meta.title,
+        kind: opened.meta.archetype,
+        updatedAt: opened.meta.updatedAt,
+        ...inspected,
+        headings: headingsTruncated ? inspected.headings.slice(0, INSPECT_MAX_HEADINGS) : inspected.headings,
+        // ⚠ 切ったことは言う
+        ...(headingsTruncated ? { headingsTruncated: true, totalHeadings: inspected.headings.length } : {}),
+      });
+    },
+  };
+
+  /** ビュー / 添付のデータセットを評価して、列と行の JSON にする(断りは印つき)。 */
+  const evaluateTo = async (
+    body: string,
+    graph: NoteDataflowGraph,
+    name: string,
+    maxRows: number,
+  ): Promise<Record<string, unknown> | ToolResult> => {
+    const view = findNoteView(graph, name);
+    if (view !== null) {
+      // 🔴 循環・見つからない名前は、評価の前に印つきで断る(SQLite を起動しない)
+      if (graph.cycles.some((c) => c.includes(view.name))) {
+        return dataFail('cycle', `ビュー「${view.name}」は循環して参照しているため評価できません`);
+      }
+      if (view.missingRefs.length > 0) {
+        return dataFail(
+          'missing-ref',
+          `ビュー「${view.name}」が参照する「${view.missingRefs.join('」「')}」は、このノートにありません`,
+        );
+      }
+    }
+    const limits: DataflowEvalLimits = {
+      maxRows,
+      maxSteps: DATAFLOW_VIEW_LIMITS.maxSteps,
+      maxMs: DATAFLOW_VIEW_LIMITS.maxMs,
+    };
+    let r: DataflowTargetResult;
+    try {
+      r = await (deps.dataflow ?? defaultDataflow)(body, name, limits);
+    } catch (e) {
+      if (e instanceof DataflowCancelled) return dataFail('eval-failed', '評価を取り消しました');
+      return dataFail('eval-failed', e instanceof Error ? e.message : String(e));
+    }
+    if (!r.ok) {
+      const ds = findNoteDataset(graph, name);
+      const viaAsset =
+        ds?.kind === 'asset' ||
+        (view !== null && view.deps.some((d) => findNoteDataset(graph, d)?.kind === 'asset'));
+      return dataFail(viaAsset && r.error.includes('添付') ? 'asset-unreadable' : 'eval-failed', r.error);
+    }
+    const a = r.answer;
+    return {
+      name: r.target,
+      targetKind: r.targetKind,
+      engine: a.engine ?? 'sqlite',
+      ...clipDataRows(a.columns, a.rows, maxRows, a.truncated, a.truncated ? null : a.rows.length),
+    };
+  };
+
+  /** グラフ 1 つ:仕様のメタと元データ。 */
+  const chartData = async (
+    body: string,
+    graph: NoteDataflowGraph,
+    chart: ChartFence,
+    maxRows: number,
+  ): Promise<ToolResult> => {
+    if (chart.spec === null) return dataFail('chart-spec-invalid', chart.parseError ?? 'グラフの仕様を読めません');
+    // 仕様のメタ(元データの本体 `data` は別に返す)
+    const { data: inlineData, ...meta } = chart.spec;
+    const head = { kind: 'chart', index: chart.index, line: chart.line, title: chart.title, type: chart.type, spec: meta };
+    if (chart.source === null) {
+      // インラインのデータ ── 仕様の `data` をそのまま返す(大きすぎたら切ったと言う)
+      const text = JSON.stringify(inlineData ?? null);
+      if (text.length > DATA_MAX_CHARS) {
+        return ok({
+          ...head,
+          source: null,
+          data: null,
+          truncated: true,
+          truncatedReason: `インラインのデータが字数の上限(${String(DATA_MAX_CHARS)} 字)を超えるため返しません。pkc_read_note で本文を読んでください`,
+        });
+      }
+      return ok({ ...head, source: null, data: inlineData ?? null, truncated: false });
+    }
+    if (chart.source.kind === 'asset') {
+      return dataFail(
+        'asset-unreadable',
+        `このグラフは添付(asset:${chart.source.key})を直に描いているため、元データを読めません。データセットとして名前を付けると pkc_read_note_data で読めます`,
+      );
+    }
+    const got = await evaluateTo(body, graph, chart.source.name, maxRows);
+    if (isResult(got)) return got;
+    return ok({ ...head, source: [chart.source.kind, chart.source.name].join(':'), data: got });
+  };
+
+  const readData: ModelContextTool = {
+    name: 'pkc_read_note_data',
+    title: 'ノートのデータを読む',
+    description:
+      `ID を指定して、PKC3 のノートの中のデータを列と行の JSON で返します。kind は dataset(名前付きの表・CSV・添付のデータセット)/ view(ノートに定義済みの SQL ビュー。名前を指定すると評価して結果を返します)/ chart(グラフの仕様と、その元データ)のどれかです。名前は pkc_inspect_note で分かります。任意の SQL は受け付けません。行数は既定 ${String(DATA_DEFAULT_ROWS)} 行・上限 ${String(DATA_MAX_ROWS)} 行で、切ったときは truncated: true と totalRows・returnedRows を返します。`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        lid: { type: 'string', description: 'ノートの ID' },
+        kind: { type: 'string', enum: ['dataset', 'view', 'chart'], description: '読む物の種類' },
+        name: { type: 'string', description: 'データセット名かビュー名(kind が dataset / view のとき必須)' },
+        chartIndex: {
+          type: 'integer',
+          minimum: 0,
+          description: 'ノートの中のグラフの通し番号(0 始まり・本文の順。kind が chart のとき。省略 = 0)',
+        },
+        maxRows: {
+          type: 'integer',
+          minimum: 1,
+          maximum: DATA_MAX_ROWS,
+          description: `返す行数(既定 ${String(DATA_DEFAULT_ROWS)}、上限 ${String(DATA_MAX_ROWS)})`,
+        },
+      },
+      required: ['lid', 'kind'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
+    execute: async (raw, options) => {
+      if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
+      const input = asRecord(raw);
+      // 🔴 任意の SQL は受けない(許可を聞く前に断る)
+      if ('sql' in input || 'query' in input || 'statement' in input) {
+        return dataFail(
+          'sql-not-accepted',
+          '任意の SQL は受け付けません。ノートに定義済みのビューの名前を name に指定してください',
+        );
+      }
+      const lid = typeof input.lid === 'string' ? input.lid : '';
+      if (lid === '') return dataFail('bad-input', 'ノートの ID を空でない文字列で指定してください');
+      const kind = input.kind;
+      if (kind !== 'dataset' && kind !== 'view' && kind !== 'chart') {
+        return dataFail('bad-input', 'kind は dataset / view / chart のどれかである必要があります');
+      }
+      const askedRows = input.maxRows;
+      if (
+        askedRows !== undefined &&
+        (typeof askedRows !== 'number' || !Number.isInteger(askedRows) || askedRows < 1)
+      ) {
+        return dataFail('bad-input', 'maxRows は 1 以上の整数である必要があります');
+      }
+      const maxRows = Math.min(DATA_MAX_ROWS, askedRows ?? DATA_DEFAULT_ROWS);
+      let name = '';
+      let chartIndex = 0;
+      if (kind === 'chart') {
+        const ci = input.chartIndex;
+        if (ci !== undefined && (typeof ci !== 'number' || !Number.isInteger(ci) || ci < 0)) {
+          return dataFail('bad-input', 'chartIndex は 0 以上の整数である必要があります');
+        }
+        chartIndex = ci ?? 0;
+      } else {
+        name = typeof input.name === 'string' ? input.name.trim() : '';
+        if (name === '') return dataFail('bad-input', `kind が ${kind} のときは name が必要です`);
+        if (SQL_LIKE_RE.test(`${name} `) && /\s/.test(name)) {
+          return dataFail(
+            'sql-not-accepted',
+            '任意の SQL は受け付けません。ノートに定義済みのデータセットかビューの名前を指定してください',
+          );
+        }
+      }
+      const opened = await openForRead(lid, options.signal);
+      if (isResult(opened)) return opened;
+      const body = opened.body;
+      const graph = buildNoteDataflow(body);
+      if (kind === 'chart') {
+        const charts = listChartFences(body);
+        const chart = charts[chartIndex];
+        if (chart === undefined) {
+          return dataFail(
+            'chart-not-found',
+            charts.length === 0
+              ? 'このノートにグラフはありません'
+              : `chartIndex は 0〜${String(charts.length - 1)} のどれかです(このノートのグラフは ${String(charts.length)} 個)`,
+          );
+        }
+        return chartData(body, graph, chart, maxRows);
+      }
+      const ds = findNoteDataset(graph, name);
+      const view = findNoteView(graph, name);
+      if (ds === null && view === null) {
+        const names = [...graph.datasets.keys(), ...graph.views.keys()];
+        return dataFail(
+          'unknown-name',
+          names.length === 0
+            ? `「${name}」は見つかりません。このノートにデータセットもビューもありません`
+            : `「${name}」は見つかりません。このノートで使える名前: ${names.join(', ')}`,
+        );
+      }
+      if (kind === 'dataset' && ds === null) {
+        return dataFail('not-dataset', `「${name}」はビューです。kind に view を指定してください`);
+      }
+      if (kind === 'view' && view === null) {
+        return dataFail('not-view', `「${name}」はデータセットです。kind に dataset を指定してください`);
+      }
+      // 🔑 本文の中の表は SQLite を起動せずに返す(読むだけ ── 型が数の列は数にする)
+      if (kind === 'dataset' && ds !== null && ds.kind !== 'asset') {
+        const rows = ds.rows.map((r) =>
+          r.map((cell, i): Cell => {
+            if (ds.types[i] !== 'REAL') return cell;
+            const t = cell.trim();
+            if (t === '') return null;
+            const n = Number(t);
+            return Number.isFinite(n) ? n : cell;
+          }),
+        );
+        return ok({
+          kind,
+          name: ds.name,
+          line: ds.line + 1,
+          sourceKind: ds.kind,
+          types: [...ds.types],
+          ...clipDataRows(ds.columns, rows, maxRows, false, rows.length),
+        });
+      }
+      const got = await evaluateTo(body, graph, name, maxRows);
+      if (isResult(got)) return got;
+      return ok({ kind, ...got });
+    },
+  };
+
+  return [search, read, tags, create, append, inspect, readData];
 }

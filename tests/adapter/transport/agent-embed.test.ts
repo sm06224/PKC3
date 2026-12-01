@@ -86,10 +86,10 @@ describe('exposedOrigins(WebMCP の exposedTo に載せる origin)', () => {
 });
 
 describe('sync(WebMCP への登録)', () => {
-  it('🔴 載った origin にだけ、道具 5 本を exposedTo:[その origin] で登録する', () => {
+  it('🔴 載った origin にだけ、道具 7 本を exposedTo:[その origin] で登録する', () => {
     const { embed, registered } = setup();
     embed.sync();
-    expect(registered).toHaveLength(5);
+    expect(registered).toHaveLength(7);
     for (const r of registered) {
       expect(r.exposedTo).toEqual([A]);
       expect(r.signal?.aborted).toBe(false);
@@ -97,7 +97,7 @@ describe('sync(WebMCP への登録)', () => {
     expect(embed.registered()).toEqual([A]);
     // 二度呼んでも二重に登録しない
     embed.sync();
-    expect(registered).toHaveLength(5);
+    expect(registered).toHaveLength(7);
   });
 
   it('🔴 flag オフ・入口が無いブラウザでは何も登録しない', () => {
@@ -114,7 +114,7 @@ describe('sync(WebMCP への登録)', () => {
     const { embed, state, registered } = setup();
     state.granted = [A, B];
     embed.sync();
-    expect(registered).toHaveLength(10);
+    expect(registered).toHaveLength(14);
     embed.revoke(A);
     const forA = registered.filter((r) => r.exposedTo?.[0] === A);
     const forB = registered.filter((r) => r.exposedTo?.[0] === B);
@@ -137,8 +137,8 @@ describe('sync(WebMCP への登録)', () => {
     embed.sync();
     embed.revoke(A);
     embed.sync(); // まだ granted に A が居る → 再登録
-    expect(registered).toHaveLength(10);
-    expect(registered.slice(5).every((r) => r.signal?.aborted === false)).toBe(true);
+    expect(registered).toHaveLength(14);
+    expect(registered.slice(7).every((r) => r.signal?.aborted === false)).toBe(true);
     expect(state.granted).toEqual([A]);
   });
 });
@@ -150,8 +150,10 @@ describe('list / call(JSON-RPC の道)', () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
       'pkc_append_note',
       'pkc_create_note',
+      'pkc_inspect_note',
       'pkc_list_tags',
       'pkc_read_note',
+      'pkc_read_note_data',
       'pkc_search_notes',
     ]);
     expect(tools.every((t) => !('execute' in t))).toBe(true);
@@ -169,7 +171,7 @@ describe('list / call(JSON-RPC の道)', () => {
     state.allowed = ['*', 'null', A];
     expect(() => embed.list('*'), '`*` を名乗る相手に道具を見せた').toThrow();
     expect(() => embed.list('null'), '`null`(file: や sandbox の iframe)に道具を見せた').toThrow();
-    expect(embed.list(A).length, '対照群: 名指しの origin には見せる').toBe(5);
+    expect(embed.list(A).length, '対照群: 名指しの origin には見せる').toBe(7);
     state.allowed = [A];
     state.enabled = false;
     expect(() => embed.list(A)).toThrow();
@@ -187,7 +189,7 @@ describe('list / call(JSON-RPC の道)', () => {
   it('🔴 門が断れば本文は返らない(isError)', async () => {
     const { embed } = setup();
     const tools = embed.list(A);
-    expect(tools.length).toBe(5);
+    expect(tools.length).toBe(7);
     const deny = setup();
     // gate を断る側へ差し替えた組み
     const denied = createAgentEmbed({
@@ -305,7 +307,7 @@ describe('窓口(embed-bridge)経由の tools/list・tools/call', () => {
     expect(hello.methods).toContain('tools/list');
     expect(hello.methods).toContain('tools/call');
     const list = h.sent.find((s) => s.payload.id === 2)!.payload.result as { tools: { name: string }[] };
-    expect(list.tools).toHaveLength(5);
+    expect(list.tools).toHaveLength(7);
     h.detach();
   });
 

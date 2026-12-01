@@ -160,14 +160,17 @@ const ALL_IDS = [
   'voice-boost',
   'open-place',
   'app-open-target',
-  'external-images',
-  'same-origin',
-  // 2026-11-27(#2090 ②): 添付 HTML ウィジェットの追加権限の一覧(個別・一括の取り消し)を足した ── 節 +1
-  'widget-permissions',
-  'extensions',
+  // 2026-12-01(#2119 実地レビュー ③): 「許可」を相手の種類ごとのカードに並べ替えた
+  //   (ブラウザの AI → ノートを渡して開くアプリ → ノート一覧を見せているアプリ → 埋め込み先のページの AI →
+  //    添付 HTML ウィジェットの追加権限 → 外部の画像)
   'agents',
+  'same-origin',
+  'extensions',
   // 2026-10-11(#1407): 埋め込み先のページの AI を許すページの一覧(アドレスの追加・外す)を足した ── 節 +1
   'embed-origins',
+  // 2026-11-27(#2090 ②): 添付 HTML ウィジェットの追加権限の一覧(個別・一括の取り消し)を足した ── 節 +1
+  'widget-permissions',
+  'external-images',
   'opened-history',
   'search-history',
   'copy-history',

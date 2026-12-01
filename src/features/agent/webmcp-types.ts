@@ -95,15 +95,21 @@ export function resolveModelContext(host: {
  *
  * 判定の順は **フラグ → メインのタブか → ブラウザが対応しているか**(user がまず直せる所から言う)。
  * - `ready` … このタブが登録している
- * - `flag-off` … フラグがオフ
+ * - `off` … 設定「ブラウザの AI 連携を有効にする」がオフ(#2119 でフラグから昇格)
  * - `not-holder` … メインのタブではない(別のタブが使える)
  * - `unsupported` … このブラウザに入口(`document.modelContext`)が無い
  */
-export type WebMcpTabStatus = 'ready' | 'flag-off' | 'not-holder' | 'unsupported';
+export type WebMcpTabStatus = 'ready' | 'off' | 'not-holder' | 'unsupported';
 
+/**
+ * 🔴 設定の「許可」に出す 1 行(#2119 2026-11-28 実地レビュー ②)。**理由と次にすることを添える**
+ * ── 「メインのタブではありません」だけでは、user はどのタブがメインで、どうすれば使えるかが分からなかった。
+ */
 export const WEBMCP_TAB_STATUS_TEXT: Readonly<Record<WebMcpTabStatus, string>> = {
   ready: 'このタブ: 使えます',
-  'flag-off': 'このタブ: フラグがオフです',
-  'not-holder': 'このタブ: メインのタブではありません(別のタブが使えます)',
-  unsupported: 'このタブ: このブラウザは対応していません',
+  off: 'このタブ: オフです(上のチェックを入れると使えます)',
+  'not-holder':
+    'このタブ: メインのタブではありません。最初に開いたタブがメインになります。そのタブで使うか、ほかのタブを閉じてください',
+  unsupported:
+    'このタブ: このブラウザは対応していません(WebMCP に対応したブラウザか拡張機能が必要です。ほかの機能はそのまま使えます)',
 };
