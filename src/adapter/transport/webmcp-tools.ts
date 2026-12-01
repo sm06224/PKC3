@@ -71,6 +71,8 @@ export const DATA_MAX_ROWS = 500;
 export const DATA_MAX_CHARS = 100_000;
 /** `pkc_inspect_note` が返す見出しの上限(長いノートで答えが膨らみすぎない)。 */
 export const INSPECT_MAX_HEADINGS = 500;
+/** `pkc_inspect_note` が返すビューの SQL 1 本の字数の上限。 */
+export const INSPECT_MAX_SQL = 4000;
 
 /** ノート内のデータフローを評価する口(既定 = `evaluateNoteDataflowTarget`。キャッシュは持たない)。 */
 export type AgentDataflowEvaluator = (
@@ -147,7 +149,17 @@ export interface AgentToolDeps {
    * 省略 = `evaluateNoteDataflowTarget`(本文の下見・グラフ・HTML ツールと同じ 1 本)。⚠ test は偽物を渡す。
    */
   dataflow?: AgentDataflowEvaluator;
+  /**
+   * 🔴 設定「ブラウザの AI 連携を有効にする」がオンか(#2119。呼ぶたびに読む)。オフなら、どの道具も**何も読まず・
+   * 書かず**断る ── 登録の取り外しが届く前(別のタブで外した直後など)に呼ばれても、取り消しを確実に効かせる。
+   * 省略 = 常にオン(test)。
+   */
+  enabled?: () => boolean;
 }
+
+/** 設定がオフのときの断り。 */
+export const AGENT_DISABLED_TEXT =
+  'PKC3 でブラウザの AI 連携がオフになっています。同じ依頼を繰り返さず、そのことをユーザーに伝えてください。';
 
 /** 回数の上限に当たったときの断り。 */
 export const AGENT_RATE_LIMIT_TEXT = '呼び出しが多すぎます。1 分ほど待ってください';
@@ -319,6 +331,7 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     },
     annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: async (raw, options) => {
+      if (deps.enabled !== undefined && !deps.enabled()) return fail(AGENT_DISABLED_TEXT);
       if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
       const input = asRecord(raw);
       const query = typeof input.query === 'string' ? input.query.trim() : '';
@@ -365,6 +378,7 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     },
     annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: async (raw, options) => {
+      if (deps.enabled !== undefined && !deps.enabled()) return fail(AGENT_DISABLED_TEXT);
       if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
       const input = asRecord(raw);
       const id = typeof input.id === 'string' ? input.id : '';
@@ -399,6 +413,7 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     execute: async (_raw, options) => {
+      if (deps.enabled !== undefined && !deps.enabled()) return fail(AGENT_DISABLED_TEXT);
       if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
       if (!(await gate({ action: 'tags' }, options.signal))) return fail(AGENT_DENIED_TEXT);
       const scanned = await deps.tags();
@@ -425,6 +440,7 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     },
     annotations: { consequentialHint: true },
     execute: async (raw, options) => {
+      if (deps.enabled !== undefined && !deps.enabled()) return fail(AGENT_DISABLED_TEXT);
       if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
       const input = asRecord(raw);
       if (typeof input.body !== 'string') return fail('body は文字列である必要があります');
@@ -457,6 +473,7 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     },
     annotations: { consequentialHint: true },
     execute: async (raw, options) => {
+      if (deps.enabled !== undefined && !deps.enabled()) return fail(AGENT_DISABLED_TEXT);
       if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
       const input = asRecord(raw);
       const id = typeof input.id === 'string' ? input.id : '';
@@ -529,13 +546,24 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     },
     annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: async (raw, options) => {
+      if (deps.enabled !== undefined && !deps.enabled()) return fail(AGENT_DISABLED_TEXT);
       if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
       const input = asRecord(raw);
       const lid = typeof input.lid === 'string' ? input.lid : typeof input.id === 'string' ? input.id : '';
       if (lid === '') return dataFail('bad-input', 'ノートの ID を空でない文字列で指定してください');
       const opened = await openForRead(lid, options.signal);
       if (isResult(opened)) return opened;
-      const inspected = inspectNote(opened.body);
+      const full = inspectNote(opened.body);
+      // ⚠ ビューの SQL は 1 本 INSPECT_MAX_SQL 字まで(長いノートで答えが膨らみすぎない)。切ったら言う
+      const inspected = {
+        ...full,
+        dataflow: {
+          ...full.dataflow,
+          views: full.dataflow.views.map((v) =>
+            v.sql.length > INSPECT_MAX_SQL ? { ...v, sql: v.sql.slice(0, INSPECT_MAX_SQL), sqlTruncated: true } : v,
+          ),
+        },
+      };
       const headingsTruncated = inspected.headings.length > INSPECT_MAX_HEADINGS;
       return ok({
         id: lid,
@@ -662,6 +690,7 @@ export function buildAgentTools(deps: AgentToolDeps): ModelContextTool[] {
     },
     annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: async (raw, options) => {
+      if (deps.enabled !== undefined && !deps.enabled()) return fail(AGENT_DISABLED_TEXT);
       if (!withinRate()) return fail(AGENT_RATE_LIMIT_TEXT);
       const input = asRecord(raw);
       // 🔴 任意の SQL は受けない(許可を聞く前に断る)

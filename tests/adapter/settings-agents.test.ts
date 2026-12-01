@@ -22,6 +22,7 @@ import {
   AgentWebMcpEnabledStore,
   LEGACY_FLAGS_KEY,
   legacyFlagOn,
+  wireAgentWebMcpStorage,
 } from '@adapter/platform/agent-webmcp-enabled';
 import { createAgentsSection } from '@adapter/ui/render/settings/agents';
 import { bindActions } from '@adapter/ui/actions/binder';
@@ -295,6 +296,22 @@ describe('ブラウザの AI に許したこと(#1407)', () => {
       enabled.setEnabled(true);
       enabled.setEnabled(true);
       enabled.setEnabled(false);
+      expect(seen).toEqual([true, false]);
+    });
+
+    it('🔴 別のタブが書き換えたら(storage イベント)、このタブの onChange が今の値で鳴る(どのタブからでも取り消せる)', () => {
+      const st = fakeStorage();
+      const enabled = new AgentWebMcpEnabledStore(st);
+      const seen: boolean[] = [];
+      enabled.onChange((on) => seen.push(on));
+      const win = new EventTarget();
+      wireAgentWebMcpStorage(enabled, win as unknown as Window);
+      st.setItem(AGENT_WEBMCP_KEY, '1'); // 別のタブがオンにした
+      win.dispatchEvent(Object.assign(new Event('storage'), { key: AGENT_WEBMCP_KEY }));
+      st.setItem(AGENT_WEBMCP_KEY, '0'); // 別のタブが外した
+      win.dispatchEvent(Object.assign(new Event('storage'), { key: AGENT_WEBMCP_KEY }));
+      // 関係の無い鍵では鳴らない
+      win.dispatchEvent(Object.assign(new Event('storage'), { key: 'pkc3.theme' }));
       expect(seen).toEqual([true, false]);
     });
 

@@ -77,7 +77,21 @@ export class AgentWebMcpEnabledStore {
   setEnabled(on: boolean): void {
     const before = this.enabled();
     this.write(on);
-    if (before !== on) for (const fn of [...this.listeners]) fn(on);
+    if (before !== on) this.notify();
+  }
+
+  /**
+   * 🔴 **別のタブが書き換えた**ことを知らせる(`storage` イベント → {@link wireAgentWebMcpStorage})。
+   * ⚠ 切り替えはメインのタブ以外でも押せる ── 知らせないと、2 枚目のタブで外しても、メインのタブの登録が
+   *   残る(取り消したつもりで AI から見えたまま)。
+   */
+  notifyExternal(): void {
+    this.notify();
+  }
+
+  private notify(): void {
+    const on = this.enabled();
+    for (const fn of [...this.listeners]) fn(on);
   }
 
   /** 切り替わったら呼ぶ(登録をその場で付け外しする)。戻り値で外す。 */
@@ -97,6 +111,17 @@ export class AgentWebMcpEnabledStore {
       this.saveFailed = true;
     }
   }
+}
+
+/** 他のタブの書き換え(`storage` イベント)を店へ知らせる。`main.ts` が 1 度呼ぶ。 */
+export function wireAgentWebMcpStorage(
+  store: Pick<AgentWebMcpEnabledStore, 'notifyExternal'>,
+  win: Pick<Window, 'addEventListener'>,
+): void {
+  win.addEventListener('storage', (ev: StorageEvent) => {
+    if (ev.key !== AGENT_WEBMCP_KEY && ev.key !== null) return;
+    store.notifyExternal();
+  });
 }
 
 /** アプリ共有の 1 個。⚠ test は自分で `new AgentWebMcpEnabledStore(storage)` を作る。 */

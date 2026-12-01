@@ -20,8 +20,10 @@ import {
   AGENT_RATE_LIMIT_TEXT,
   SEARCH_DEFAULT_LIMIT,
   SEARCH_MAX_LIMIT,
+  AGENT_DISABLED_TEXT,
   DATA_MAX_CHARS,
   DATA_MAX_ROWS,
+  INSPECT_MAX_SQL,
   buildAgentTools,
   clipDataRows,
   type AgentToolDeps,
@@ -939,6 +941,56 @@ describe('🔴 #2119 pkc_inspect_note / pkc_read_note_data(構造とデータを
       expect(seen[0]!.limits.maxMs).toBe(DATAFLOW_VIEW_LIMITS.maxMs);
     } finally {
       setDataflowRunner(null);
+    }
+  });
+});
+
+describe('🔴 #2119: 設定がオフなら、登録が残っていても道具は何もしない(取り消しの二重の守り)', () => {
+  it.each([
+    ['pkc_search_notes', { query: 'x' }],
+    ['pkc_read_note', { id: 'a1' }],
+    ['pkc_list_tags', {}],
+    ['pkc_create_note', { body: 'x' }],
+    ['pkc_append_note', { id: 'a1', text: 'x' }],
+    ['pkc_inspect_note', { lid: 'df' }],
+    ['pkc_read_note_data', { lid: 'df', kind: 'view', name: '月別' }],
+  ] as const)('%s', async (name, input) => {
+    let on = false;
+    const evals: unknown[] = [];
+    const { tool, calls } = setup({
+      enabled: () => on,
+      dataflow: async () => {
+        evals.push(1);
+        return { ok: false, error: 'x', deps: [] };
+      },
+    });
+    const r = await tool(name).execute(input, SIGNAL);
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toBe(AGENT_DISABLED_TEXT);
+    expect(calls.targets, 'オフなのに許可を聞いた').toEqual([]);
+    expect(calls.bodies, 'オフなのに本文を読んだ').toEqual([]);
+    expect(calls.create).toEqual([]);
+    expect(calls.append).toEqual([]);
+    expect(evals).toEqual([]);
+    // 対照群: オンに戻せば通る(断りの字ではなくなる)
+    on = true;
+    const r2 = await tool(name).execute(input, SIGNAL);
+    expect(r2.content[0]!.text).not.toBe(AGENT_DISABLED_TEXT);
+  });
+});
+
+describe('pkc_inspect_note の SQL の上限', () => {
+  it('長いビューの SQL は切って sqlTruncated と言う', async () => {
+    const long = `SELECT ${'1 + '.repeat(INSPECT_MAX_SQL)}1 AS x`;
+    NOTES.long = { title: '長い', archetype: 'text', updatedAt: null, body: ['```sql view=長い', long, '```'].join('\n') };
+    try {
+      const { tool } = setup();
+      const j = json(await tool('pkc_inspect_note').execute({ lid: 'long' }, SIGNAL));
+      const v = j.dataflow.views[0];
+      expect(v.sql).toHaveLength(INSPECT_MAX_SQL);
+      expect(v.sqlTruncated).toBe(true);
+    } finally {
+      delete NOTES.long;
     }
   });
 });

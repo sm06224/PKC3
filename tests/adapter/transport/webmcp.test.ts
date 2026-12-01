@@ -321,6 +321,11 @@ describe('main.ts の配線(原文 pin)', () => {
     expect(main).not.toMatch(/FLAG_WEBMCP/);
   });
 
+  it('🔴 別のタブの切り替えも届ける(storage の配線)・道具にも設定を渡す(二重の守り)', () => {
+    expect(main).toMatch(/wireAgentWebMcpStorage\(appAgentWebMcpEnabled, window\)/);
+    expect(main).toMatch(/const agentToolBase = \{[\s\S]{0,200}enabled: \(\) => appAgentWebMcpEnabled\.enabled\(\)/);
+  });
+
   it('🔴 設定を切り替えたら、その場で登録と組み込み先の登録を付け外しする(再起動を求めない)', () => {
     expect(main).toMatch(
       /appAgentWebMcpEnabled\.onChange\(\(\) => \{\s*agentRegistration\.sync\(writerHolder \|\| followerConn === null\);\s*agentEmbed\.sync\(\);/,

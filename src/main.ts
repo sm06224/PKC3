@@ -178,7 +178,7 @@ import { createAgentEmbed } from '@adapter/transport/agent-embed';
 import { appEmbedOrigins } from '@adapter/transport/embed-origins';
 import { wireEmbedOrigins } from '@adapter/transport/embed-origins-wiring';
 import { appFlags } from '@adapter/platform/flag-store';
-import { appAgentWebMcpEnabled } from '@adapter/platform/agent-webmcp-enabled';
+import { appAgentWebMcpEnabled, wireAgentWebMcpStorage } from '@adapter/platform/agent-webmcp-enabled';
 import {
   FLAG_CAPTURE,
   FLAG_EMBED,
@@ -2976,6 +2976,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   appAgentOriginGrants.onChange(() => center.render(dispatcher.getState()));
   /** 道具の材料(このブラウザの AI にも、組み込み先の AI にも同じ物を渡す ── 実行の道は 1 本)。 */
   const agentToolBase = {
+    // 🔴 二重の守り: 設定がオフなら、登録が残っていても道具は何もしない(#2119)
+    enabled: () => appAgentWebMcpEnabled.enabled(),
     ...agentStoreDeps({
       entryMetas: () => dispatcher.getState().entryMetas,
       client: () => client,
@@ -3056,6 +3058,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     agentRegistration.sync(writerHolder || followerConn === null);
     agentEmbed.sync();
   });
+  // 🔴 別のタブで切り替えても、このタブ(メインのタブ)の登録へ届ける(取り消しをどのタブからでも効かせる)
+  wireAgentWebMcpStorage(appAgentWebMcpEnabled, window);
   /**
    * 🔗 組み込みタイルから Office を開く(#148 / #174)。
    * ⚠ 既存窓への focus-request は user から**無反応に見える**(レポート #11 ──
