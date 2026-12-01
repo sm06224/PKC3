@@ -51,10 +51,22 @@ body {
  * ⚠ 値は `env()` を**この 4 つの変数だけ**が読む(各規則は変数を読む)── 縁の無い端末(PC・タブレット・
  *   通常の Android)では `0px` に落ち、版面は 1px も変わらない。smoke はこの変数に iPhone の値を入れて確かめる。 */
 :root {
-  --pkc-safe-top: env(safe-area-inset-top, 0px);
+  --pkc-safe-top-edge: env(safe-area-inset-top, 0px);
+  --pkc-safe-top: var(--pkc-safe-top-edge);
   --pkc-safe-right: env(safe-area-inset-right, 0px);
   --pkc-safe-bottom: env(safe-area-inset-bottom, 0px);
   --pkc-safe-left: env(safe-area-inset-left, 0px);
+  /* 🔴 iOS のホーム画面の PWA の、上端のぼかしの帯の逃げ幅(#2141。実機の縦向きで 34〜38pt)── 数はこの 1 か所 */
+  --pkc-ios-pwa-blur-clear: 38px;
+}
+
+/* 🔴 **iOS のホーム画面の PWA・縦向き・スマホ用画面のときだけ、上端を逃げ幅の分だけ広げる**(#2141)。
+ * OS の縁のぼかしはステータスバーの下からさらに約 38pt 伸び、最上段のタブ行が浸かる(Safari の通常のタブ・横向きでは出ない)。
+ * 印は `standalone.ts` の `installIosPwaTopPad` が `<html>` に立てる(幅は JS の `PhoneLayout` 1 か所で見る ── ここに `@media` を書かない)。
+ * 🔑 `--pkc-safe-top` を広げるだけで、版面の上の余白・上端の不透明な板(`body::before`)・メニューの高さ・ライトボックスが一斉に揃う。
+ * ⚠ 印が無い端末(PC・タブレット・Android・Safari のタブ・横向きの iPhone)では、この規則は効かず 1px も動かない。 */
+:root[data-pkc-ios-pwa-top-pad] {
+  --pkc-safe-top: calc(var(--pkc-safe-top-edge) + var(--pkc-ios-pwa-blur-clear));
 }
 
 /* 🔑 縁の領域にも地の色を敷く(白い帯・黒い帯を出さない)── 版面の外側に見えるのは `html` の地 */

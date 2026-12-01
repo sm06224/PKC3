@@ -1834,6 +1834,47 @@ test('🔴 390px の空の PKC で、一覧に「作る」と「取り込む」�
   await clickReal(page, '[data-pkc-field="phone-back"]');
   await expectInsideSafeArea(page, IPHONE, ['browse-tabs', 'collection-bar', 'sidebar'], '390px 一覧ページ');
   await expectTopPlate(page, IPHONE, ['browse-tabs'], '390px 一覧ページ');
+
+  /**
+   * 🔴 **iOS のホーム画面の PWA の縦向きでは、上端のぼかしの帯(縁 + 38px)の外から版面を始める**(#2141)。
+   *   実機では OS の縁のぼかしがステータスバーの下からさらに約 38pt 伸び、最上段のタブ行が浸かっていた。
+   *   ① 印の無いとき(上 = Safari のタブ)は縁ちょうど(59px)── 逃げ幅は足さない(対照群)
+   *   ② `navigator.standalone = true` にして横 → 縦へ回す(向きの change で付け直す道を通す)
+   *   ③ 横向きでは逃げ幅を足さない(上の縁は 0)/ 縦へ戻すと タブ行・帯の上端 ≥ 97px、上端の板の高さ = 97px、はみ出し 0
+   * ⚠ 新しい起動は足さない(この test の道中。`scripts/smoke-budget.mjs`)。
+   */
+  const IOS_PWA = { ...IPHONE, top: IPHONE.top + 38 };
+  const topPad = () => page.evaluate(() => document.documentElement.hasAttribute('data-pkc-ios-pwa-top-pad'));
+  expect(await topPad(), 'Safari のタブ(印なし)で逃げ幅の印が付いた').toBe(false);
+  const tabsTop0 = await page.evaluate(() => document.querySelector('[data-pkc-region="browse-tabs"]')!.getBoundingClientRect().top);
+  expect(tabsTop0, '印なしでタブ行が縁(59px)より下へずれた').toBeLessThan(IOS_PWA.top - 0.5);
+  await page.evaluate(() => Object.defineProperty(navigator, 'standalone', { value: true, configurable: true }));
+  const vp = page.viewportSize()!;
+  await page.setViewportSize({ width: 844, height: 390 });
+  await setSafeArea(page, { top: 0, right: 59, bottom: 21, left: 59 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.hasAttribute('data-pkc-ios-standalone'))).toBe(true);
+  expect(await topPad(), '横向きの iOS の PWA で逃げ幅の印が付いた').toBe(false);
+  await expectTopPlate(page, { top: 0, right: 59, bottom: 21, left: 59 }, [], '844×390 iOS の PWA');
+  await page.setViewportSize(vp);
+  await setSafeArea(page, IPHONE);
+  await expect.poll(topPad, '縦向きの iOS の PWA で逃げ幅の印が付かない').toBe(true);
+  await setSafeArea(page, IPHONE); // 2 コマ待つ(印が付いた後の組み直し)
+  await expectInsideSafeArea(page, IOS_PWA, ['browse-tabs', 'collection-bar', 'sidebar'], '390px iOS の PWA 一覧ページ');
+  await expectTopPlate(page, IOS_PWA, ['browse-tabs'], '390px iOS の PWA 一覧ページ');
+  const tabsTop1 = await page.evaluate(() => document.querySelector('[data-pkc-region="browse-tabs"]')!.getBoundingClientRect().top);
+  expect(tabsTop1 - tabsTop0, 'タブ行が逃げ幅(38px)ちょうど下がっていない').toBeCloseTo(38, 0);
+  // 本文ページの帯も逃げ幅の外から始まる
+  await clickReal(page, '[data-pkc-browse-pane="filer"] tbody [data-pkc-entry]');
+  await expect(page.locator('[data-pkc-region="phone-bar"]')).toBeVisible();
+  await expectInsideSafeArea(page, IOS_PWA, ['phone-bar', 'center'], '390px iOS の PWA 本文ページ');
+  await expectTopPlate(page, IOS_PWA, ['phone-bar'], '390px iOS の PWA 本文ページ');
+  await clickReal(page, '[data-pkc-field="phone-back"]');
+  await page.evaluate(() => {
+    delete (navigator as { standalone?: boolean }).standalone;
+  });
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.setViewportSize(vp);
+  await expect.poll(topPad, 'iOS の PWA でなくなっても印が残った').toBe(false);
   await setSafeArea(page, null);
 
   await expectSettingsChoiceRowsDoNotWrap(page, 390);

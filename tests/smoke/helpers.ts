@@ -1498,14 +1498,17 @@ export type SafeArea = { top: number; right: number; bottom: number; left: numbe
 /**
  * 🔴 **iPhone 相当のセーフエリアを差し込む**(#2136)。
  * ⚠ Chromium は `env(safe-area-inset-*)` を外から決められないので、`app.css` が値を受ける
- *   `--pkc-safe-*`(正本は `:root` の 1 か所)を `html` の style で上書きする。`null` で外す(縁の無い端末)。
+ *   `--pkc-safe-*`(上は `--pkc-safe-top-edge`。正本は `:root` の 1 か所)を `html` の style で上書きする。`null` で外す(縁の無い端末)。
  */
 export async function setSafeArea(page: Page, s: SafeArea | null): Promise<void> {
   await page.evaluate((v) => {
     const st = document.documentElement.style;
     for (const k of ['top', 'right', 'bottom', 'left'] as const) {
-      if (v === null) st.removeProperty(`--pkc-safe-${k}`);
-      else st.setProperty(`--pkc-safe-${k}`, `${v[k]}px`);
+      // 🔑 上は縁の値 `--pkc-safe-top-edge` へ差し込む(#2141)── `--pkc-safe-top` はそこへ iOS の PWA の逃げ幅を足した値なので、
+      //   直に上書きすると逃げ幅の規則(`:root[data-pkc-ios-pwa-top-pad]`)を測れない
+      const name = k === 'top' ? '--pkc-safe-top-edge' : `--pkc-safe-${k}`;
+      if (v === null) st.removeProperty(name);
+      else st.setProperty(name, `${v[k]}px`);
     }
   }, s);
   // 2 コマ待つ(組み直しと、寸法を測る側の ResizeObserver の後)
@@ -1561,9 +1564,12 @@ export async function expectNoSafeAreaShift(page: Page, label: string): Promise<
       shell: [shell.left, shell.top, shell.width, shell.height],
       view: [0, 0, window.innerWidth, window.innerHeight],
       pad: [root.paddingTop, root.paddingRight, root.paddingBottom, root.paddingLeft],
+      iosPad: document.documentElement.hasAttribute('data-pkc-ios-pwa-top-pad'),
     };
   });
   expect(m.pad, `${label}: 縁の無い端末で root に余白が付いた`).toEqual(['0px', '0px', '0px', '0px']);
+  // 🔴 #2141 の iOS の PWA の印も無い(Safari のタブ・PC・タブレット・Android では逃げ幅を足さない)
+  expect(m.iosPad, `${label}: iOS の PWA でないのに上端の逃げ幅の印が付いた`).toBe(false);
   expect(m.shell, `${label}: 縁の無い端末で版面が画面からずれた`).toEqual(m.view);
   // 🔴 #2141 の上端の板も、縁の無い端末では高さ 0(何も描かない)
   await expectTopPlate(page, { top: 0, right: 0, bottom: 0, left: 0 }, [], label);
@@ -1622,7 +1628,8 @@ export async function expectTopPlate(page: Page, s: SafeArea, under: readonly st
       lb.remove();
       const menu = document.createElement('div');
       menu.setAttribute('data-pkc-region', 'context-menu');
-      menu.style.cssText = 'position:fixed;top:0;left:0;width:120px;height:40px;';
+      // ⚠ 高さは上の縁以上(#2141 の iOS の PWA は 97px ── 40px 固定だと縁の真ん中が見本の外になり空振る)
+      menu.style.cssText = `position:fixed;top:0;left:0;width:120px;height:${Math.max(40, top)}px;`;
       document.querySelector('[data-pkc-slot="root"]')!.append(menu);
       over.menu = document.elementFromPoint(20, y) === menu;
       menu.remove();
