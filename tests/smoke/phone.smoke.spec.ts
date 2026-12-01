@@ -8,6 +8,7 @@ import {
   dismissAnnounce,
   expectInsideSafeArea,
   expectNoSafeAreaShift,
+  expectTopPlate,
   setSafeArea,
   openViewPane,
   useSplitEditor,
@@ -940,6 +941,7 @@ test('🔴 横に倒したスマホ(844×390)でもスマホ用画面になり�
   const LAND = { top: 0, right: 59, bottom: 21, left: 59 };
   await setSafeArea(page, LAND);
   await expectInsideSafeArea(page, LAND, ['browse-tabs', 'collection-bar', 'sidebar'], '844×390 一覧ページ');
+  await expectTopPlate(page, LAND, [], '844×390 一覧ページ'); // 横向きは上の縁が 0 ── 板も高さ 0(#2141)
   await setSafeArea(page, null);
 
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
@@ -1820,6 +1822,8 @@ test('🔴 390px の空の PKC で、一覧に「作る」と「取り込む」�
   const IPHONE = { top: 59, right: 0, bottom: 34, left: 0 };
   await setSafeArea(page, IPHONE);
   await expectInsideSafeArea(page, IPHONE, ['phone-bar', 'center'], '390px 本文ページ');
+  // 🔴 #2141 上端の固定の不透明な板(iOS 26 以降の PWA の縁のぼかしを止める)── 帯を邪魔しない・メニュー等を隠さない
+  await expectTopPlate(page, IPHONE, ['phone-bar'], '390px 本文ページ');
   // 🔑 本文は帯の下から始まる(帯と本文の頭が重ならない)
   const head = await page.evaluate(() => {
     const bar = document.querySelector('[data-pkc-region="phone-bar"]')!.getBoundingClientRect();
@@ -1829,6 +1833,7 @@ test('🔴 390px の空の PKC で、一覧に「作る」と「取り込む」�
   expect(head.bodyTop, '本文の頭が帯の下へ潜っている').toBeGreaterThanOrEqual(head.barBottom - 0.5);
   await clickReal(page, '[data-pkc-field="phone-back"]');
   await expectInsideSafeArea(page, IPHONE, ['browse-tabs', 'collection-bar', 'sidebar'], '390px 一覧ページ');
+  await expectTopPlate(page, IPHONE, ['browse-tabs'], '390px 一覧ページ');
   await setSafeArea(page, null);
 
   await expectSettingsChoiceRowsDoNotWrap(page, 390);

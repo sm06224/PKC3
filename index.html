@@ -6,10 +6,13 @@
       🔴 `viewport-fit=cover`(#2136)── iPhone の縁(ステータスバー・Dynamic Island・ホームインジケータ・横向きのノッチ)の
       寸法を `env(safe-area-inset-*)` で読めるようにする。版面は `app.css` の `--pkc-safe-*` の内側に組むので、
       縁のぼかしに字やボタンが被らない。縁の無い端末では値が 0 で、見た目は変わらない。
-      ⚠ `apple-mobile-web-app-status-bar-style` は置かない(既定)── `black-translucent` は文字が常に白なので、
-        明るい配色 4 種でステータスバーの字が読めなくなる。背面の色は `theme-color`(`theme.ts` が `--bg` を同期)に任せる。
+      🔴 `apple-mobile-web-app-status-bar-style` は `default` を明示する(#2141)── iOS 27 のホーム画面の PWA で、
+        上端のぼかしを出さずステータスバーの直下から描かせる。ライト・ダークどちらの配色でも字が読める。
+      ⚠ `black-translucent` は使わない ── 文字が常に白で、明るい配色 4 種でステータスバーの字が読めなくなり、ぼかしも誘発する。
+        背面の色は `theme-color`(`theme.ts` が `--bg` を同期)と `app.css` の上端の固定の板(`body::before`)が持つ。
     -->
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="theme-color" content="#0f172a" />
     <title>PKC3</title>
     <!--

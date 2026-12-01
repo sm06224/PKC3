@@ -1565,4 +1565,81 @@ export async function expectNoSafeAreaShift(page: Page, label: string): Promise<
   });
   expect(m.pad, `${label}: 縁の無い端末で root に余白が付いた`).toEqual(['0px', '0px', '0px', '0px']);
   expect(m.shell, `${label}: 縁の無い端末で版面が画面からずれた`).toEqual(m.view);
+  // 🔴 #2141 の上端の板も、縁の無い端末では高さ 0(何も描かない)
+  await expectTopPlate(page, { top: 0, right: 0, bottom: 0, left: 0 }, [], label);
+}
+
+/**
+ * 🔴 **上端のセーフエリアの固定の不透明な板**(#2141。`app.css` の `body::before`)を測って assert する。
+ * iOS 26 以降のホーム画面の PWA は、上端 4px 以内・幅 80% 以上・高さ 6px 以上・不透明な `position: fixed` の要素が無いと
+ * 最上段のタブ行に縁のぼかしを掛ける。ここでは:
+ *   ① 板が `position: fixed` / `top: 0` / 高さ = 上の縁 / 幅 ≥ 画面の 80% / 地の色(`html` の `--bg`)と同じ不透明な色 / `pointer-events: none`
+ *   ② `under` に挙げた区画の真ん中を押すと、板が当たり判定を持っても区画自身に当たる(板と重ならない)
+ *   ③ ライトボックスとメニューは板より上に描かれる(板に当たり判定を一時的に持たせ、上端に置いた見本で確かめる)
+ * ⚠ `s.top === 0`(縁の無い端末)では高さ 0 だけを見る。
+ */
+export async function expectTopPlate(page: Page, s: SafeArea, under: readonly string[], label: string): Promise<void> {
+  const m = await page.evaluate(
+    ({ names, top }) => {
+      const cs = getComputedStyle(document.body, '::before');
+      const bg = getComputedStyle(document.documentElement).backgroundColor;
+      const plate = {
+        content: cs.content,
+        position: cs.position,
+        top: cs.top,
+        left: cs.left,
+        height: parseFloat(cs.height),
+        width: parseFloat(cs.width),
+        bg: cs.backgroundColor,
+        pe: cs.pointerEvents,
+      };
+      if (top === 0) return { plate, bg, vw: window.innerWidth, hits: {}, over: {} };
+      // 板に当たり判定を一時的に持たせる(当たると `body` が返る)
+      const probe = document.createElement('style');
+      probe.textContent = 'body::before{pointer-events:auto !important}';
+      document.head.append(probe);
+      const hits: Record<string, string> = {};
+      for (const n of names) {
+        const el = [...document.querySelectorAll(`[data-pkc-region="${n}"]`)].find((e) => {
+          const r = e.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && e.checkVisibility({ visibilityProperty: true });
+        });
+        if (!el) {
+          hits[n] = '(出ていない)';
+          continue;
+        }
+        const r = el.getBoundingClientRect();
+        const at = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 8));
+        hits[n] = at === document.body ? 'body(板)' : el.contains(at) ? 'self' : (at?.tagName ?? 'null');
+      }
+      // 上端に置く見本: ライトボックス(body の直下)とメニュー(root の直下)
+      const y = top / 2;
+      const over: Record<string, boolean> = {};
+      const lb = document.createElement('div');
+      lb.className = 'pkc-lightbox-overlay';
+      document.body.append(lb);
+      over.lightbox = lb.contains(document.elementFromPoint(window.innerWidth / 2, y));
+      lb.remove();
+      const menu = document.createElement('div');
+      menu.setAttribute('data-pkc-region', 'context-menu');
+      menu.style.cssText = 'position:fixed;top:0;left:0;width:120px;height:40px;';
+      document.querySelector('[data-pkc-slot="root"]')!.append(menu);
+      over.menu = document.elementFromPoint(20, y) === menu;
+      menu.remove();
+      probe.remove();
+      return { plate, bg, vw: window.innerWidth, hits, over };
+    },
+    { names: under, top: s.top },
+  );
+  expect(m.plate.content, `${label}: 上端の板が無い`).not.toBe('none');
+  expect(m.plate.height, `${label}: 上端の板の高さが上の縁と違う`).toBeCloseTo(s.top, 1);
+  if (s.top === 0) return;
+  expect(m.plate.position, `${label}: 上端の板が固定でない`).toBe('fixed');
+  expect([m.plate.top, m.plate.left], `${label}: 上端の板が左上の角に無い`).toEqual(['0px', '0px']);
+  expect(m.plate.width, `${label}: 上端の板の幅が画面の 80% に届かない`).toBeGreaterThanOrEqual(m.vw * 0.8);
+  expect(m.plate.bg, `${label}: 上端の板の色が地の色と違う`).toBe(m.bg);
+  expect(m.plate.bg, `${label}: 上端の板が透けている`).toMatch(/^rgb\(/);
+  expect(m.plate.pe, `${label}: 上端の板がタップを奪う`).toBe('none');
+  for (const n of under) expect(m.hits[n], `${label}: ${n} が上端の板と重なる`).toBe('self');
+  expect(m.over, `${label}: ライトボックス・メニューが上端の板の下に隠れる`).toEqual({ lightbox: true, menu: true });
 }
