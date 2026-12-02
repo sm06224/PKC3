@@ -79,6 +79,7 @@ import { createAlarmEnabledSection } from './settings/alarm-enabled';
 import { createSyncEnabledSection } from './settings/sync-enabled';
 import { createSyncFolderSection } from './settings/sync-folder';
 import { createSyncS3Section } from './settings/sync-s3';
+import { createSyncWebDavSection } from './settings/sync-webdav';
 import { createSyncSelectiveSection } from './settings/sync-selective';
 import { appSyncFolderView, type SyncFolderViewSource } from './sync-folder-view';
 import { appSyncEnabled, type SyncEnabledStore } from './sync-enabled';
@@ -332,6 +333,8 @@ export class SettingsRenderer {
       createSyncSelectiveSection(region, syncEnabled),
       // 🔴 同期フォルダ(#2000 段 3)── 端末間の同期のすぐ下(オンのときだけ押せる)
       createSyncFolderSection(region, syncFolderView, syncEnabled),
+      // 🔴 WebDAV の保管先(#2146 段 2)── S3 / R2 の契約なしで iPhone とパソコンを直接同期する(同時には 1 つ)
+      createSyncWebDavSection(region, syncFolderView, syncEnabled),
       // 🔴 S3 互換の保管先(#2000 段 4a-4)── 同期フォルダのすぐ下(同時にはどちらか一方)
       createSyncS3Section(region, syncFolderView, syncEnabled),
       createNoticesSection(region, notices),

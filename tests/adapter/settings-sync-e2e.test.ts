@@ -20,7 +20,7 @@ vi.mock('../../src/adapter/platform/download', () => ({
 
 import { S3Box, webSigCrypto } from '../../src/adapter/platform/s3-box';
 import { SyncE2E } from '../../src/adapter/platform/sync-e2e';
-import { SyncKeystore } from '../../src/adapter/platform/sync-keystore';
+import { SyncKeystore, type S3BoxConfig, type S3BoxSecret } from '../../src/adapter/platform/sync-keystore';
 import {
   SyncFolder,
   type SyncFolderSaved,
@@ -471,7 +471,7 @@ describe('🔴 画面から実体へ通す + 秘密が画面・保存・メッ�
           open: (id) => ks.open(id),
           save: (id, cfg, sec) => ks.save(id, cfg, sec),
           remove: (id) => ks.remove(id),
-          box: (config, secret) => new S3Box({ config, secret, crypto: webSigCrypto(), fetch: s3.fetch }),
+          box: (config, secret) => new S3Box({ config: config as S3BoxConfig, secret: secret as S3BoxSecret, crypto: webSigCrypto(), fetch: s3.fetch }),
         },
         e2e,
         store: st,

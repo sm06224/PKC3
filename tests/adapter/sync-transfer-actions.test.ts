@@ -13,13 +13,13 @@ import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runGiveSyncSetup, runTakeSyncSetup, deliverText, type SyncTransferDeps } from '../../src/adapter/ui/actions/sync-transfer';
 import { giveSyncSetupInApp, resetAppDialogForTest } from '../../src/adapter/ui/render/app-dialog';
-import { SYNC_SETUP_TEXT_PREFIX, SYNC_SETUP_WRONG_PASSCODE, openSyncSetupText, type SyncSetupPayload } from '../../src/features/sync/sync-transfer';
+import { SYNC_SETUP_TEXT_PREFIX, SYNC_SETUP_WRONG_PASSCODE, openSyncSetupText, type SyncSetupS3 } from '../../src/features/sync/sync-transfer';
 import type { E2ECrypto } from '../../src/features/sync/e2e-crypto';
 
 const c: E2ECrypto = { subtle: webcrypto.subtle as SubtleCrypto, random: (n) => webcrypto.getRandomValues(new Uint8Array(n)) };
 const SECRET = 'SEC-canary-9931';
 const PASS = 'e2e-pass-canary';
-const S3: SyncSetupPayload['s3'] = { endpoint: 'https://r2.example', bucket: 'b', region: 'auto', prefix: 'pkc3/', accessKeyId: 'AKID-canary', secretAccessKey: SECRET, encrypt: true };
+const S3: SyncSetupS3 = { endpoint: 'https://r2.example', bucket: 'b', region: 'auto', prefix: 'pkc3/', accessKeyId: 'AKID-canary', secretAccessKey: SECRET, encrypt: true };
 
 afterEach(() => {
   resetAppDialogForTest();

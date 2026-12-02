@@ -16334,24 +16334,29 @@ h6:hover > .pkc-heading-anchor,
   color: var(--danger);
 }
 
-/* #2000 段 4a-4 S3 互換の保管先: 欄はラベルと入力を 2 列に並べる。github.io の注意だけ注意の色(色は意味にだけ) */
-[data-pkc-field='sync-s3-fields'] {
+/* #2000 段 4a-4 S3 互換の保管先(#2146 段 2 の WebDAV の保管先も同じ): 欄はラベルと入力を 2 列に並べる。github.io の注意だけ注意の色(色は意味にだけ) */
+[data-pkc-field='sync-s3-fields'],
+[data-pkc-field='sync-webdav-fields'] {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--s2) var(--s3);
   align-items: center;
   margin: var(--s2) 0;
 }
-[data-pkc-field='sync-s3-fields'] label {
+[data-pkc-field='sync-s3-fields'] label,
+[data-pkc-field='sync-webdav-fields'] label {
   display: contents;
 }
-[data-pkc-field='sync-s3-fields'] input {
+[data-pkc-field='sync-s3-fields'] input,
+[data-pkc-field='sync-webdav-fields'] input {
   min-width: 0;
 }
-[data-pkc-field='sync-s3-shared-origin'][data-pkc-state='caution'] {
+[data-pkc-field='sync-s3-shared-origin'][data-pkc-state='caution'],
+[data-pkc-field='sync-webdav-shared-origin'][data-pkc-state='caution'] {
   color: var(--warn);
 }
-[data-pkc-field='sync-s3-cors'] {
+[data-pkc-field='sync-s3-cors'],
+[data-pkc-field='sync-webdav-cors'] {
   max-height: 14em;
   overflow: auto;
   margin: var(--s2) 0;
@@ -16509,7 +16514,8 @@ h6:hover > .pkc-heading-anchor,
   margin-top: var(--s2);
 }
 /* 設定の S3 の欄: 引き継ぎの 2 つのボタンは折り返して並べる */
-[data-pkc-field='sync-s3-transfer'] {
+[data-pkc-field='sync-s3-transfer'],
+[data-pkc-field='sync-webdav-transfer'] {
   display: flex;
   flex-wrap: wrap;
   gap: var(--s2);

@@ -94,6 +94,11 @@ const UNRESOLVED: readonly string[] = [
   // ⚠ 2026-12-01(#2146 段 1)で 2 件増えた ── 別の端末へ設定を渡す / 別の端末から引き継ぐ。設定の節(`settings/sync-s3.ts`)が `button(action, …)` の変数で組む(上の 4 件と同じ)
   'give-sync-setup',
   'take-sync-setup',
+  // ⚠ 2026-12-02(#2146 段 2)で 4 件増えた ── WebDAV の保管先の接続の確認 / 接続する / 切断する / CORS の設定をコピー。設定の節(`settings/sync-webdav.ts`)が `button(action, …)` の変数で組む(S3 の 4 件と同じ)
+  'connect-sync-webdav',
+  'copy-sync-webdav-cors',
+  'disconnect-sync-webdav',
+  'test-sync-webdav',
   // 台帳 #1852 束 T1(依頼 156 ②)── Office 一式の取り込みをやめる。押し所は設定の節の `button()` ヘルパーで組む(`cancel-asr-install` と同じ)
   'cancel-office-install',
   // #952 仕上げ ▾ の項目 ── メニューの項目として動的に組む(binder が MenuItem の attrs で焼く)ので、静的な data-pkc-action が source に無い

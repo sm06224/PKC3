@@ -15,7 +15,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { memKeystoreBackend } from '../helpers/mem-keystore-backend';
-import { s3ConfigProblem, SyncKeystore, SYNC_KEYS_DB, type S3BoxConfig } from '../../src/adapter/platform/sync-keystore';
+import { s3ConfigProblem, SyncKeystore, SYNC_KEYS_DB, type S3BoxConfig, type S3BoxSecret } from '../../src/adapter/platform/sync-keystore';
 
 const CANARY_ID = 'AKIA-CANARY-ID-7Q3';
 const CANARY_SECRET = 'canary/SECRET+value=Zx81';
@@ -76,7 +76,7 @@ describe('SyncKeystore', () => {
     await ks.remove('c1');
     expect(await ks.open('c1')).toBeNull();
     expect(await be.getKey(), '他の接続があるのに鍵を消した').not.toBeNull();
-    expect((await ks.open('c2'))?.secret.accessKeyId).toBe('c');
+    expect(((await ks.open('c2'))?.secret as S3BoxSecret | undefined)?.accessKeyId).toBe('c');
     await ks.remove('c2');
     expect(await be.getKey(), '全部外したのに鍵が残った').toBeNull();
   });
@@ -99,7 +99,7 @@ describe('🔴 着地前レビュー 🔴1: 暗号文は置いたワークスペ
     await ks.save('c1', CONFIG, { accessKeyId: CANARY_ID, secretAccessKey: CANARY_SECRET });
     await be.putBox('c2', (await be.getBox('c1'))!);
     expect(await ks.open('c2'), '差し込んだ暗号文で c2 の秘密として開いた').toBeNull();
-    expect((await ks.open('c1'))?.secret.accessKeyId, '対照群: 元のワークスペースでは開く').toBe(CANARY_ID);
+    expect(((await ks.open('c1'))?.secret as S3BoxSecret | undefined)?.accessKeyId, '対照群: 元のワークスペースでは開く').toBe(CANARY_ID);
   });
   it('🔴 接続先(エンドポイント)だけ書き換えられたら開かない(秘密を別の宛先へ送らない)', async () => {
     const be = memBackend();
@@ -148,14 +148,14 @@ describe('🔴 着地前レビュー 🔴2: 書く操作は 1 つずつ(鍵の�
       ks.save('c1', CONFIG, { accessKeyId: 'one', secretAccessKey: 's1' }),
       ks.save('c2', CONFIG, { accessKeyId: 'two', secretAccessKey: 's2' }),
     ]);
-    expect((await ks.open('c1'))?.secret.accessKeyId).toBe('one');
-    expect((await ks.open('c2'))?.secret.accessKeyId).toBe('two');
+    expect(((await ks.open('c1'))?.secret as S3BoxSecret | undefined)?.accessKeyId).toBe('one');
+    expect(((await ks.open('c2'))?.secret as S3BoxSecret | undefined)?.accessKeyId).toBe('two');
   });
   it('🔴 外すと保存が重なっても、保存した秘密は開ける(外した側が鍵を消して古い鍵の暗号文を残さない)', async () => {
     const ks = new SyncKeystore(slowBackend());
     await ks.save('c1', CONFIG, { accessKeyId: 'one', secretAccessKey: 's1' });
     await Promise.all([ks.remove('c1'), ks.save('c2', CONFIG, { accessKeyId: 'two', secretAccessKey: 's2' })]);
-    expect((await ks.open('c2'))?.secret.accessKeyId).toBe('two');
+    expect(((await ks.open('c2'))?.secret as S3BoxSecret | undefined)?.accessKeyId).toBe('two');
   });
   it('タブをまたぐ口(navigator.locks)を渡せば、書く操作はその中で動く', async () => {
     const inside: string[] = [];
@@ -307,5 +307,63 @@ describe('🔴 鍵が書き出しの経路に混ざらない(user の必須ガ�
       g.sessionStorage = before.s;
     }
     expect(writes).toEqual([]);
+  });
+});
+
+describe('🔴 WebDAV の保管先(#2146 段 2)── 同じ鍵の保管に、S3 と後方互換で置く', () => {
+  const DAV = { kind: 'webdav' as const, url: 'https://dav.example.test/dav/files/me/pkc3/' };
+  const DAV_SECRET = { username: 'me-CANARY-user', password: 'パスワード-CANARY-pw' };
+
+  it('🔴 置いて開ける / 置き場にユーザー名・パスワードの平文が 1 バイトも無い(UTF-8 の bytes でも)', async () => {
+    const be = memBackend();
+    const ks = new SyncKeystore(be);
+    await ks.save('c1', DAV, DAV_SECRET);
+    expect(await ks.config('c1')).toEqual(DAV);
+    expect(await ks.open('c1')).toEqual({ config: DAV, secret: DAV_SECRET });
+    const flat = be.dump().map(flatten).join('||');
+    expect(flat, '空振り防止: URL は平文で在る').toContain('dav.example.test');
+    for (const c of ['CANARY', DAV_SECRET.username, Buffer.from(DAV_SECRET.password, 'utf8').toString('latin1')]) expect(flat, `平文の ${c} が置き場に在る`).not.toContain(c);
+  });
+
+  it('🔴 S3 の保存済みの記録と並べて置ける(S3 の形は段 4a のまま開ける)', async () => {
+    const be = memBackend();
+    const ks = new SyncKeystore(be);
+    await ks.save('s3', CONFIG, { accessKeyId: CANARY_ID, secretAccessKey: CANARY_SECRET });
+    await ks.save('dav', DAV, DAV_SECRET);
+    expect(await ks.open('s3')).toEqual({ config: CONFIG, secret: { accessKeyId: CANARY_ID, secretAccessKey: CANARY_SECRET } });
+    expect(await ks.open('dav')).toEqual({ config: DAV, secret: DAV_SECRET });
+    // 同じワークスペースで S3 → WebDAV へ切り替え(上書き)
+    await ks.save('s3', DAV, DAV_SECRET);
+    expect(await ks.open('s3')).toEqual({ config: DAV, secret: DAV_SECRET });
+  });
+
+  it('🔴 URL だけ書き換えられたら開かない / 種類と秘密の形が合わなければ置かない / http(手元以外)・埋め込みの認証情報は断る', async () => {
+    const be = memBackend();
+    const ks = new SyncKeystore(be);
+    await ks.save('c1', DAV, DAV_SECRET);
+    const saved = (await be.getBox('c1')) as unknown as { config: typeof DAV; sealed: unknown };
+    await be.putBox('c1', { ...saved, config: { ...DAV, url: 'https://evil.example/dav/' } } as never);
+    expect(await ks.open('c1'), '書き換えた宛先で秘密を開いた').toBeNull();
+    await expect(ks.save('c2', DAV, { accessKeyId: 'a', secretAccessKey: 'b' } as never)).rejects.toThrow('種類と合いません');
+    await expect(ks.save('c2', CONFIG, DAV_SECRET as never)).rejects.toThrow('種類と合いません');
+    await expect(ks.save('c2', { ...DAV, url: 'http://dav.example.test/x/' }, DAV_SECRET)).rejects.toThrow('https://');
+    const e = await ks.save('c2', { ...DAV, url: 'https://me:CANARY@dav.example.test/x/' }, DAV_SECRET).catch((x: Error) => x);
+    expect((e as Error).message).not.toContain('CANARY');
+    expect(await ks.config('c2'), '断った物は置かない').toBeNull();
+  });
+});
+
+describe('🔴 段 4a の S3 の記録をそのまま開ける(着地前レビュー: aadOf を通さない独立の形で固定)', () => {
+  it('段 4a の封の形(AAD = 7 要素の JSON の配列・中身 = {a, s})で、手で置いた記録を open で開ける', async () => {
+    const be = memBackend();
+    const subtle = globalThis.crypto.subtle;
+    const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    await be.putKey(key);
+    const iv = new Uint8Array(12).fill(7);
+    // ⚠ 字は手で書く(実装の aadOf を呼ばない)── 並びを入れ替える変異はここで落ちる
+    const aad = new TextEncoder().encode('["pkc3-sync-box","c-old","s3","https://s3.example.test","notes","auto","pkc3/"]');
+    const data = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, new TextEncoder().encode(JSON.stringify({ a: CANARY_ID, s: CANARY_SECRET })));
+    await be.putBox('c-old', { config: CONFIG, sealed: { iv, data } } as never);
+    expect(await new SyncKeystore(be).open('c-old')).toEqual({ config: CONFIG, secret: { accessKeyId: CANARY_ID, secretAccessKey: CANARY_SECRET } });
   });
 });

@@ -11,7 +11,7 @@
 import { PASSPHRASE_HINT, PASSPHRASE_MIN_LENGTH, passphraseStrength } from '@features/sync/passphrase';
 import type { SyncFolderView } from '@adapter/platform/sync-folder';
 
-export type E2EPanelKind = 's3' | 'folder';
+export type E2EPanelKind = 's3' | 'webdav' | 'folder';
 export const SYNC_E2E_REGION = 'sync-e2e';
 export const SYNC_E2E_ON_LABEL = '中身を暗号化する';
 export const SYNC_E2E_ASK_LABEL = '開くたびにパスフレーズを入れる';
@@ -92,7 +92,7 @@ export function buildE2EPanel(kind: E2EPanelKind): HTMLElement {
   panel.setAttribute('data-pkc-region', SYNC_E2E_REGION);
   panel.setAttribute('data-pkc-e2e-kind', kind);
   const on = checkRow('sync-e2e-on', 'set-sync-e2e', SYNC_E2E_ON_LABEL, SYNC_E2E_ON_TITLE);
-  on.box.checked = kind === 's3';
+  on.box.checked = kind !== 'folder';
   const status = field(document.createElement('p'), 'sync-e2e-status');
 
   // ── 設定(置き場に暗号化キーが無いとき)
@@ -185,7 +185,7 @@ export function syncE2EPanel(panel: HTMLElement, v: SyncFolderView | null, opts:
   let status: string;
   let phase: 'off' | 'unknown' | 'broken' | 'none' | 'locked' | 'open' | 'hidden' = 'hidden';
   if (!connected) {
-    status = panel.getAttribute('data-pkc-e2e-kind') === 's3' ? (on.checked ? '接続すると、暗号化して同期します(接続のあとで、パスフレーズを決めます)' : '暗号化しません(保管先には、ノートの中身がそのまま置かれます)') : '同期フォルダを選んでから、暗号化できます';
+    status = panel.getAttribute('data-pkc-e2e-kind') !== 'folder' ? (on.checked ? '接続すると、暗号化して同期します(接続のあとで、パスフレーズを決めます)' : '暗号化しません(保管先には、ノートの中身がそのまま置かれます)') : '同期フォルダを選んでから、暗号化できます';
   } else if (e === null || !e.available) {
     status = STATUS_NOTE.unavailable;
   } else if (!e.on) {

@@ -25,12 +25,17 @@
  *   **種類(`kind: 's3'`)だけ**を置く。🔴 認証情報はこの記録・バックアップ・差分 zip・設定ファイル・メッセージのどれにも入れない。
  * - フォルダと保管先は同時には使わない(選び直すと、前の方をやめる。保管先をやめるときは認証情報も消す ── 片道にしない)。
  * - 📌 `file://` では選べない(「HTTPS で開いたときだけ使えます」)。
+ *
+ * ## WebDAV の保管先(#2146 段 2)
+ * - S3 / R2 の契約なしで、Nextcloud・自宅の NAS などの WebDAV フォルダを保管先にできる(`WebDavBox`。回の中身は同じ)。
+ * - 記録には種類(`kind: 'webdav'`)だけ、URL・ユーザー名・パスワードは鍵の保管に置く(S3 と同じ)。同期フォルダ・S3・WebDAV は同時に 1 つ。
  */
 import { errorText } from '@features/error-text';
 import type { DiffManifest } from '@features/sync/diff-file';
 import { E2EError, createKeyMaterial, openDataKey, rewrapKeyring, type E2ECrypto, type OpenedKey } from '@features/sync/e2e-crypto';
 import { KeyringFormatError } from '@features/sync/keyring';
-import type { SyncSetupPayload } from '@features/sync/sync-transfer';
+import type { SyncSetupPayload, SyncSetupTarget } from '@features/sync/sync-transfer';
+import { normalizeWebDavConfig, webdavConfigProblem, webdavLabel, webdavSecretProblem } from '@features/sync/webdav';
 import type { E2EKeyState } from './sync-e2e';
 import {
   backoffMinutes,
@@ -58,7 +63,7 @@ import type { SyncDirLike, SyncLock } from './folder-sync';
 import { EncryptedBox, KeyringConflictError } from './encrypted-box';
 import { folderBox, type RemoteBox } from './sync-box';
 import { BoxConflictError } from './s3-box';
-import { normalizeS3Config, s3ConfigProblem, type S3BoxConfig, type S3BoxSecret } from './sync-keystore';
+import { normalizeS3Config, s3ConfigProblem, type RemoteBoxConfig, type RemoteBoxSecret, type RemoteConnection, type S3BoxSecret, type WebDavBoxSecret } from './sync-keystore';
 import type { ApplyOutcome, BuiltDiff, DiffTarget } from '@adapter/ui/actions/sync-diff';
 
 /** 許可を確かめ・頼める handle。 */
@@ -69,16 +74,27 @@ export interface SyncFolderDirLike extends SyncDirLike {
 export type SyncFolderPicker = (options: { mode: 'readwrite'; id?: string }) => Promise<SyncFolderDirLike>;
 
 /**
- * 🔴 **S3 互換の保管先の口**(#2000 段 4a-4)。認証情報の置き場(鍵の保管)と、保管先の口(`S3Box`)を作る所。
+ * 🔴 **保管先の口**(#2000 段 4a-4 の S3 互換 / #2146 段 2 の WebDAV)。認証情報の置き場(鍵の保管)と、保管先の口
+ * (`S3Box` / `WebDavBox`)を作る所。
  * ⚠ 認証情報はこの口の外へ出さない(`SyncFolder` は開いた認証情報を口(`box`)へ渡すだけで、自分の記録には置かない)。
  */
 export interface SyncRemoteDeps {
   /** 使えない理由(`file://` で開いた等)。使えるなら `null`。 */
   unavailable(): string | null;
-  open(cid: string): Promise<{ config: S3BoxConfig; secret: S3BoxSecret } | null>;
-  save(cid: string, config: S3BoxConfig, secret: S3BoxSecret): Promise<void>;
+  open(cid: string): Promise<RemoteConnection | null>;
+  save(cid: string, config: RemoteBoxConfig, secret: RemoteBoxSecret): Promise<void>;
   remove(cid: string): Promise<void>;
-  box(config: S3BoxConfig, secret: S3BoxSecret): RemoteBox;
+  box(config: RemoteBoxConfig, secret: RemoteBoxSecret): RemoteBox;
+}
+
+/** 保管先の種類の呼び名(画面・メッセージ)。 */
+export function remoteKindName(kind: RemoteBoxConfig['kind']): string {
+  return kind === 'webdav' ? 'WebDAV の保管先' : 'S3 互換の保管先';
+}
+
+/** 同じ接続先か(記録・暗号化キーを引き継ぐか)を見分ける字。 */
+function remoteTargetKey(c: RemoteBoxConfig): string {
+  return c.kind === 'webdav' ? `webdav|${c.url}` : `s3|${c.endpoint}|${c.bucket}|${c.region}|${c.prefix}`;
 }
 
 /**
@@ -136,6 +152,7 @@ export type E2EVia = { passphrase: string } | { recoveryKey: string };
 
 /** 画面で入れた接続先(確かめる前の生の字)。 */
 export interface SyncRemoteForm {
+  kind?: 's3';
   endpoint: string;
   bucket: string;
   region: string;
@@ -146,15 +163,28 @@ export interface SyncRemoteForm {
   encrypt?: boolean;
 }
 
+/** 🔴 画面で入れた WebDAV の接続先(#2146 段 2)。 */
+export interface SyncWebDavForm {
+  kind: 'webdav';
+  url: string;
+  username: string;
+  password: string;
+  /** 中身を暗号化するか(省略 = オン)。 */
+  encrypt?: boolean;
+}
+
+/** 保管先の欄(S3 互換 / WebDAV)。 */
+export type SyncRemoteInput = SyncRemoteForm | SyncWebDavForm;
+
 /** 📌 `file://` などで保管先を選べない理由(user 裁定 2026-11-22)。 */
 export const SYNC_REMOTE_HTTPS_ONLY = 'HTTPS で開いたときだけ使えます';
 export const SYNC_REMOTE_UNREADABLE_NOTE =
-  'この端末に保存した保管先の認証情報を読めません(ブラウザがデータを消した可能性があります)。設定の「S3 互換の保管先」で接続し直してください';
+  'この端末に保存した保管先の認証情報を読めません(ブラウザがデータを消した可能性があります)。設定の「端末間の同期」の保管先の欄で接続し直してください';
 
 /** IndexedDB に置く 1 件(ワークスペースごと)。 */
 export interface SyncFolderSaved {
   /** 何と同期するか(既定 = フォルダ)。⚠ `s3` のときの接続情報・認証情報は鍵の保管にある(ここには置かない)。 */
-  kind?: 'folder' | 's3';
+  kind?: 'folder' | 's3' | 'webdav';
   /** 🔴 同期フォルダを暗号化するか(段 4b。**既定オフ**)。⚠ S3 互換は接続情報の `encrypt`(既定オン)。 */
   encrypt?: boolean;
   /** 🔴 「開くたびにパスフレーズを入れる」を選んでいるか(段 4b-B。偽・無し = この端末に取り出せない形で置いて自動で開く)。 */
@@ -187,13 +217,13 @@ export interface SyncFolderView {
   /** いま同期している物の名前(フォルダの名前 / 保管先のバケットと置き場)。 */
   folderName: string | null;
   /** いま同期している物の種類(`null` = 選んでいない)。 */
-  kind: 'folder' | 's3' | null;
+  kind: 'folder' | 's3' | 'webdav' | null;
   /** フォルダを選べるブラウザか(Chrome・Edge のパソコン版)。 */
   folderSupported: boolean;
   /** 保管先を選べない理由(`null` = 選べる)。 */
   remoteUnavailable: string | null;
   /** 保管先の接続先(秘密でない物だけ ── 画面の欄に戻す)。 */
-  remoteConfig: S3BoxConfig | null;
+  remoteConfig: RemoteBoxConfig | null;
   minutes: SyncFolderMinutes;
   /** 直近の同期の時刻(`HH:MM`)。 */
   lastAt: string | null;
@@ -268,7 +298,7 @@ export const SYNC_E2E_KEYRING_NOTE =
   '置き場の暗号化キーの束(keyring.json)が、この端末で開いている暗号化キーと一致しないか、読めません。同期を止めています(暗号化キーを開き直してください)';
 
 export const SYNC_FOLDER_UNSUPPORTED_NOTE =
-  'このブラウザは同期フォルダに対応していません(フォルダを読み書きする仕組みは、パソコンの Chrome・Edge にだけあります)。下の「S3 互換の保管先」(「他の端末から引き継ぐ…」で、接続済みの端末から設定を受け取れます)か、コレクションの「書き出す ▾」の「差分を書き出す」と差分ファイルの取り込みで同期できます';
+  'このブラウザは同期フォルダに対応していません(フォルダを読み書きする仕組みは、パソコンの Chrome・Edge にだけあります)。下の「WebDAV の保管先」(Nextcloud・NAS など)か「S3 互換の保管先」(どちらも「他の端末から引き継ぐ…」で、接続済みの端末から設定を受け取れます)か、コレクションの「書き出す ▾」の「差分を書き出す」と差分ファイルの取り込みで同期できます';
 export const SYNC_FOLDER_PERMISSION_NOTE = 'このフォルダを読み書きする許可が切れています。「許可を出し直す」を押してください';
 const LOCK_PREFIX = 'pkc3-sync-folder:';
 
@@ -279,7 +309,7 @@ export class SyncFolder {
   private phase: SyncFolderPhase;
   private dir: SyncFolderDirLike | null = null;
   /** S3 互換の保管先(`dir` とどちらか一方)。⚠ 認証情報は `box` の中にだけある。 */
-  private remote: { box: RemoteBox; config: S3BoxConfig } | null = null;
+  private remote: { box: RemoteBox; config: RemoteBoxConfig } | null = null;
   /** 保管先へ接続している途中(回を始めない・二重に接続しない)。 */
   private connecting = false;
   private minutes: SyncFolderMinutes = SYNC_FOLDER_DEFAULT_MINUTES;
@@ -329,7 +359,8 @@ export class SyncFolder {
     return this.dir !== null || this.remote !== null;
   }
 
-  private remoteLabel(c: S3BoxConfig): string {
+  private remoteLabel(c: RemoteBoxConfig): string {
+    if (c.kind === 'webdav') return webdavLabel(c.url);
     return `${c.bucket}${c.prefix === '' ? '' : `/${c.prefix.replace(/\/$/, '')}`}`;
   }
 
@@ -350,7 +381,7 @@ export class SyncFolder {
       version: this.version,
       phase: this.phase,
       folderName: this.dir?.name ?? (this.remote === null ? null : this.remoteLabel(this.remote.config)),
-      kind: this.dir !== null ? 'folder' : this.remote !== null ? 's3' : null,
+      kind: this.dir !== null ? 'folder' : this.remote !== null ? this.remote.config.kind : null,
       folderSupported: this.deps.picker !== null,
       remoteUnavailable: this.remoteUnavailable(),
       remoteConfig: this.remote?.config ?? null,
@@ -430,7 +461,7 @@ export class SyncFolder {
     if (this.remote !== null) {
       // 🔴 種類だけ(接続情報・認証情報は鍵の保管にある)
       await this.deps.store.save(this.deps.cid(), {
-        kind: 's3',
+        kind: this.remote.config.kind,
         handle: null,
         minutes: this.minutes,
         record: this.record,
@@ -500,7 +531,7 @@ export class SyncFolder {
     } finally {
       await this.mark(SYNC_FOLDER_LOADING_MARK, null);
     }
-    if (saved !== null && saved.kind === 's3') return this.bootRemote(saved);
+    if (saved !== null && (saved.kind === 's3' || saved.kind === 'webdav')) return this.bootRemote(saved);
     if (saved !== null && saved.handle === null) {
       // 憶えない端末: 間隔と記録だけ戻す(フォルダは選び直す)
       this.minutes = isSyncFolderMinutes(saved.minutes) ? saved.minutes : SYNC_FOLDER_DEFAULT_MINUTES;
@@ -550,7 +581,7 @@ export class SyncFolder {
     if (why !== null || r === undefined || r === null) {
       // 📌 file:// で開いた等 ── 記録は残す(HTTPS で開き直せば続きから)
       this.phase = 'none';
-      this.message = `S3 互換の保管先と同期する設定ですが、${why ?? ''}`;
+      this.message = `${remoteKindName(saved.kind === 'webdav' ? 'webdav' : 's3')}と同期する設定ですが、${why ?? ''}`;
       this.changed();
       return;
     }
@@ -573,7 +604,17 @@ export class SyncFolder {
   }
 
   /** 画面の欄から接続先を作る(確かめて、通らなければ理由)。 */
-  private remoteFrom(form: SyncRemoteForm): { config: S3BoxConfig; secret: S3BoxSecret } | { problem: string } {
+  private remoteFrom(form: SyncRemoteInput): { config: RemoteBoxConfig; secret: RemoteBoxSecret } | { problem: string } {
+    if (form.kind === 'webdav') {
+      const config = normalizeWebDavConfig(form);
+      const problem = webdavConfigProblem(config);
+      if (problem !== null) return { problem };
+      // ⚠ パスワードの前後の空白は落とさない(空白を含むパスワードもある)。ユーザー名だけ前後を落とす
+      const secret = { username: form.username.trim(), password: form.password };
+      const bad = webdavSecretProblem(secret);
+      if (bad !== null) return { problem: bad };
+      return { config, secret };
+    }
     const config = normalizeS3Config(form);
     const problem = s3ConfigProblem(config);
     if (problem !== null) return { problem };
@@ -587,14 +628,14 @@ export class SyncFolder {
    * 🔴 **「接続の確認」** ── 保存せずに、保管先の一覧を 1 度読んでみる。結果は字で返す(メッセージにも残す)。
    * ⚠ 一覧を読めても、書けるか(PUT の CORS・権限)は最初の同期で分かる ── そう言う。
    */
-  async testRemote(form: SyncRemoteForm): Promise<{ ok: boolean; text: string }> {
+  async testRemote(form: SyncRemoteInput): Promise<{ ok: boolean; text: string }> {
     const why = this.remoteUnavailable();
     const r = this.deps.remote;
     const done = (ok: boolean, text: string): { ok: boolean; text: string } => {
       (ok ? this.deps.say : this.deps.fail)(text);
       return { ok, text };
     };
-    if (why !== null || r === undefined || r === null) return done(false, `S3 互換の保管先は ${why ?? ''}`);
+    if (why !== null || r === undefined || r === null) return done(false, `${remoteKindName(form.kind ?? 's3')}は ${why ?? ''}`);
     const got = this.remoteFrom(form);
     if ('problem' in got) return done(false, `接続を確認できません: ${got.problem}`);
     try {
@@ -612,7 +653,7 @@ export class SyncFolder {
    * 🔴 **「接続する」** ── 確かめて(一覧を読めたら)認証情報を鍵の保管へ置き、保管先と同期し始める。
    * フォルダを選んでいたら、フォルダをやめる(同時には使わない)。
    */
-  async connectRemote(form: SyncRemoteForm, opts: { firstSync?: boolean } = {}): Promise<boolean> {
+  async connectRemote(form: SyncRemoteInput, opts: { firstSync?: boolean } = {}): Promise<boolean> {
     if (!this.deps.enabled()) {
       this.deps.fail('設定の「端末間の同期」をオンにしてから、保管先に接続してください');
       return false;
@@ -620,7 +661,7 @@ export class SyncFolder {
     const why = this.remoteUnavailable();
     const r = this.deps.remote;
     if (why !== null || r === undefined || r === null) {
-      this.deps.fail(`S3 互換の保管先は ${why ?? ''}`);
+      this.deps.fail(`${remoteKindName(form.kind ?? 's3')}は ${why ?? ''}`);
       return false;
     }
     const got = this.remoteFrom(form);
@@ -655,8 +696,7 @@ export class SyncFolder {
       this.clearTimer();
       await this.waitCurrent();
       // 🔴 別の接続先(バケット・置き場が違う)へ替えるなら、前の置き場の暗号化キーを引き継がない(開いたままに見えて止まる行き止まりを作らない)
-      const sameTarget =
-        this.remote !== null && (['endpoint', 'bucket', 'region', 'prefix'] as const).every((k) => this.remote?.config[k] === got.config[k]);
+      const sameTarget = this.remote !== null && remoteTargetKey(this.remote.config) === remoteTargetKey(got.config);
       if (!sameTarget && this.hasTarget()) {
         this.resetE2E();
         await this.deps.e2e?.forget(this.deps.cid()).catch(() => undefined);
@@ -680,12 +720,17 @@ export class SyncFolder {
    * 🔴 **別の端末へ渡すために、いまの保管先の接続先と認証情報を開く**(#2146 段 1)。
    * ⚠ 認証情報は包む直前の一瞬だけ呼び側のメモリに在る(呼び側は暗号化したらすぐ手放す)。画面・設定・メッセージには出さない。
    */
-  async remoteSetupForTransfer(): Promise<{ s3: SyncSetupPayload['s3'] } | { problem: string }> {
+  async remoteSetupForTransfer(): Promise<SyncSetupTarget | { problem: string }> {
     const r = this.deps.remote;
-    if (this.remote === null || r === undefined || r === null) return { problem: 'この端末は S3 互換の保管先に接続していません(先に「接続する」で接続してください)' };
+    if (this.remote === null || r === undefined || r === null) return { problem: 'この端末は保管先(S3 互換・WebDAV)に接続していません(先に「接続する」で接続してください)' };
     const opened = await r.open(this.deps.cid()).catch(() => null);
     if (opened === null) return { problem: SYNC_REMOTE_UNREADABLE_NOTE };
-    const { config, secret } = opened;
+    if (opened.config.kind === 'webdav') {
+      const sec = opened.secret as WebDavBoxSecret;
+      return { webdav: { url: opened.config.url, username: sec.username, password: sec.password, encrypt: opened.config.encrypt !== false } };
+    }
+    const config = opened.config;
+    const secret = opened.secret as S3BoxSecret;
     return {
       s3: {
         endpoint: config.endpoint,
@@ -700,11 +745,14 @@ export class SyncFolder {
   }
 
   /**
-   * 🔴 **別の端末から受け取った設定で接続する**(#2146 段 1)── 確かめる → 接続の確認 → 認証情報を暗号化して保存 →
+   * 🔴 **別の端末から受け取った設定で接続する**(#2146 段 1・段 2)── 確かめる → 接続の確認 → 認証情報を暗号化して保存 →
    * (同梱なら)暗号化キーを開く → 最初の同期、までを 1 度に。結果の字に秘密を混ぜない。
    */
   async adoptRemoteSetup(p: SyncSetupPayload): Promise<E2EResult> {
-    const form: SyncRemoteForm = { ...p.s3, encrypt: p.s3.encrypt !== false };
+    const form: SyncRemoteInput =
+      p.webdav !== undefined
+        ? { kind: 'webdav', url: p.webdav.url, username: p.webdav.username, password: p.webdav.password, encrypt: p.webdav.encrypt !== false }
+        : { ...p.s3, encrypt: p.s3.encrypt !== false };
     if (!(await this.connectRemote(form, { firstSync: false }))) return { ok: false, text: '保管先に接続できませんでした(理由はメッセージに残しました)' };
     if (!this.wantsEncrypt()) {
       await this.syncNow(true);
@@ -721,12 +769,10 @@ export class SyncFolder {
   }
 
   /** 保管先へ差し替える(同じ接続先なら記録を引き継ぐ)。⚠ 待たずに一気に書く(途中で回が割り込まない)。 */
-  private swapToRemote(box: RemoteBox, config: S3BoxConfig): void {
+  private swapToRemote(box: RemoteBox, config: RemoteBoxConfig): void {
     const got = { config };
     const wasFolder = this.dir !== null;
-    const same =
-      this.remote !== null &&
-      (['endpoint', 'bucket', 'region', 'prefix'] as const).every((k) => this.remote?.config[k] === got.config[k]);
+    const same = this.remote !== null && remoteTargetKey(this.remote.config) === remoteTargetKey(got.config);
     this.dir = null;
     this.remote = { box, config: got.config };
     if (!same) {
@@ -737,7 +783,7 @@ export class SyncFolder {
     this.message = null;
     this.failures = 0;
     this.pending.clear();
-    if (wasFolder) this.deps.say('同期フォルダをやめて、S3 互換の保管先と同期します(フォルダの中のファイルはそのままです)');
+    if (wasFolder) this.deps.say(`同期フォルダをやめて、${remoteKindName(config.kind)}と同期します(フォルダの中のファイルはそのままです)`);
   }
 
   /** 設定「端末間の同期」を切り替えたとき。 */
@@ -797,6 +843,7 @@ export class SyncFolder {
     await this.waitCurrent();
     // 保管先を使っていたら、やめる(同時には使わない。🔴 認証情報も消す ── 使わない秘密を端末に残さない)
     if (this.remote !== null) {
+      const was = remoteKindName(this.remote.config.kind);
       this.remote = null;
       this.record = emptyFolderRecord();
       this.own = null;
@@ -810,7 +857,7 @@ export class SyncFolder {
           return false;
         },
       );
-      if (removed) this.deps.say('S3 互換の保管先をやめて、同期フォルダと同期します(保管先の認証情報はこの端末から消しました)');
+      if (removed) this.deps.say(`${was}をやめて、同期フォルダと同期します(保管先の認証情報はこの端末から消しました)`);
     }
     const sameFolder = this.dir !== null && typeof (this.dir as { isSameEntry?: unknown }).isSameEntry === 'function'
       ? await (this.dir as unknown as { isSameEntry(o: unknown): Promise<boolean> }).isSameEntry(dir).catch(() => false)
@@ -866,6 +913,7 @@ export class SyncFolder {
     this.clearTimer();
     await this.waitCurrent();
     const wasRemote = this.remote !== null;
+    const wasName = this.remote === null ? '' : remoteKindName(this.remote.config.kind);
     const r = this.deps.remote;
     if (wasRemote && r !== undefined && r !== null) {
       // 🔴 **認証情報を先に消す**(着地前レビュー 🔴1)── 消せなかったら接続したままにして「接続を外す」をもう 1 度押せるようにする
@@ -900,7 +948,7 @@ export class SyncFolder {
     //   (`file://` で開いた端末などでフォルダをやめるたびに失敗を言わない)
     if (!wasRemote && r !== undefined && r !== null && r.unavailable() === null) await r.remove(this.deps.cid()).catch(() => undefined);
     this.changed();
-    if (wasRemote) this.deps.say('S3 互換の保管先との接続を外しました(この端末から認証情報を消しました。保管先の中のファイルはそのままです)');
+    if (wasRemote) this.deps.say(`${wasName}との接続を外しました(この端末から認証情報を消しました。保管先の中のファイルはそのままです)`);
     else this.deps.say('同期フォルダとの同期をやめました(フォルダの中のファイルはそのままです。他の端末が使っていなければ、手で消せます)');
   }
 
@@ -1018,7 +1066,7 @@ export class SyncFolder {
     const raw = this.rawBoxNow();
     const e2e = this.deps.e2e;
     if (e2e === undefined || e2e === null) return { ok: false, text: SYNC_E2E_UNAVAILABLE_NOTE };
-    if (raw === null) return { ok: false, text: 'まだ同期先を選んでいません(先に同期フォルダか S3 互換の保管先を選んでください)' };
+    if (raw === null) return { ok: false, text: 'まだ同期先を選んでいません(先に同期フォルダか保管先(WebDAV・S3 互換)を選んでください)' };
     return { raw, e2e };
   }
 
@@ -1044,7 +1092,7 @@ export class SyncFolder {
       const r = this.deps.remote;
       const opened = r === undefined || r === null ? null : await r.open(this.deps.cid()).catch(() => null);
       if (r === undefined || r === null || opened === null) return { ok: false, text: SYNC_REMOTE_UNREADABLE_NOTE };
-      const config: S3BoxConfig = { ...opened.config, encrypt: on };
+      const config: RemoteBoxConfig = { ...opened.config, encrypt: on };
       try {
         await r.save(this.deps.cid(), config, opened.secret);
       } catch (e) {
@@ -1260,7 +1308,8 @@ export class SyncFolder {
     if (rawBox === null) return;
     let box: RemoteBox = rawBox;
     const remote = this.remote !== null;
-    const where = remote ? 'S3 互換の保管先' : '同期フォルダ';
+    const where = this.remote !== null ? remoteKindName(this.remote.config.kind) : '同期フォルダ';
+    const davRemote = this.remote?.config.kind === 'webdav';
     this.phase = 'running';
     this.changed();
     let imported = 0;
@@ -1425,7 +1474,7 @@ export class SyncFolder {
         await this.persist();
         this.phase = 'stopped';
         this.message = ownUnresolved.includes('別のワークスペース')
-          ? `${ownUnresolved}(ワークスペースごとに別の${remote ? '置き場の接頭辞' : '同期フォルダ'}を選んでください)`
+          ? `${ownUnresolved}(ワークスペースごとに別の${davRemote ? 'WebDAV のフォルダ' : remote ? '置き場の接頭辞' : '同期フォルダ'}を選んでください)`
           : ownUnresolved;
         if (manual || this.message !== this.lastFail) this.deps.fail(this.message);
         this.lastFail = this.message;
@@ -1505,7 +1554,7 @@ export class SyncFolder {
       else if (remote)
         // 保管先: 許可の出し直しは無い(認証情報・権限・CORS の設定を直す)── 間隔を延ばしながら回り続ける
         this.message = lost
-          ? `保管先を読み書きできません(アクセスキー・権限・バケット名を確かめてください。直したら「接続する」で入れ直します): ${errorText(e)}`
+          ? `保管先を読み書きできません(${davRemote ? 'ユーザー名・パスワード・権限・URL' : 'アクセスキー・権限・バケット名'}を確かめてください。直したら「接続する」で入れ直します): ${errorText(e)}`
           : `同期に失敗しました(次の回にやり直します): ${errorText(e)}`;
       else this.message = lost ? `同期フォルダを読み書きできません(移動・削除されたか、許可が切れました)。選び直してください: ${errorText(e)}` : `同期に失敗しました(次の回にやり直します): ${errorText(e)}`;
       if (lost && !remote) this.phase = 'permission';

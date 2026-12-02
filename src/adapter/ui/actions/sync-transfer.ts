@@ -16,7 +16,9 @@ import {
   packageToFileText,
   packageToText,
   sealSyncSetup,
+  setupEncrypts,
   type SyncSetupPayload,
+  type SyncSetupTarget,
 } from '@features/sync/sync-transfer';
 import type { ShareOutcome } from '@adapter/platform/share-file';
 import { giveSyncSetupInApp, takeSyncSetupInApp } from '../render/app-dialog';
@@ -24,7 +26,7 @@ import { giveSyncSetupInApp, takeSyncSetupInApp } from '../render/app-dialog';
 export interface SyncTransferDeps {
   readonly crypto: E2ECrypto;
   /** 接続中の保管先の接続先と認証情報(接続していなければ理由)。 */
-  remoteSetup(): Promise<{ s3: SyncSetupPayload['s3'] } | { problem: string }>;
+  remoteSetup(): Promise<SyncSetupTarget | { problem: string }>;
   /** 受け取った設定で接続する(`SyncFolder.adoptRemoteSetup`)。 */
   adopt(p: SyncSetupPayload): Promise<{ ok: boolean; text: string }>;
   /** 「端末間の同期」をオンにする(オンなら何もしない)。オンになったか。 */
@@ -54,17 +56,17 @@ export async function runGiveSyncSetup(host: HTMLElement, d: SyncTransferDeps): 
     d.fail(`設定を渡せません: ${got.problem}`);
     return;
   }
-  let s3: SyncSetupPayload['s3'] | null = got.s3;
+  let target: SyncSetupTarget | null = got;
   const passcode = generatePasscode(d.crypto);
   const shareable = d.canShare(new File([fileBlob('{}')], SYNC_SETUP_FILE_NAME, { type: SYNC_SETUP_MIME }));
   try {
     await giveSyncSetupInApp(host, {
       passcode,
-      e2e: s3.encrypt !== false,
+      e2e: setupEncrypts(got),
       fileLabel: shareable ? 'ファイルを共有' : 'ファイルを保存',
       seal: async (pass) => {
-        if (s3 === null) throw new Error('ダイアログを閉じたあとです');
-        const p = await sealSyncSetup(d.crypto, { s3, ...(pass === null ? {} : { e2ePassphrase: pass }) }, passcode);
+        if (target === null) throw new Error('ダイアログを閉じたあとです');
+        const p = await sealSyncSetup(d.crypto, { ...target, ...(pass === null ? {} : { e2ePassphrase: pass }) }, passcode);
         return { text: packageToText(p), fileText: packageToFileText(p) };
       },
       copy: (text, done) => d.copy(text, done),
@@ -72,7 +74,7 @@ export async function runGiveSyncSetup(host: HTMLElement, d: SyncTransferDeps): 
     });
   } finally {
     // 🔴 認証情報を手放す(窓を閉じたら、もう包まない)
-    s3 = null;
+    target = null;
   }
 }
 
