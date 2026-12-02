@@ -26,6 +26,8 @@ import { safeName } from '@features/export/file-name';
 import { dayStamp } from '@features/datetime/date-math';
 import { assetSourceSize, readAssetSource, type ReadableAssetSource } from '@features/import/zip-reader';
 import type { NoticeAction } from './import-undo';
+import { peerNeedsReview, type PeerKind, type PeerPref } from '@features/sync/sync-peers';
+import { buildSyncReview, reviewConfirmText, type SyncReview } from '@features/sync/sync-review';
 import type { ResultMap, StorageRequest, SyncUndoToken } from '@adapter/platform/storage/protocol';
 
 type SyncOp = 'syncSnapshot' | 'syncCommitExport' | 'syncApply' | 'syncUndo' | 'syncSeed' | 'syncMeasureNotes' | 'getBodies' | 'listAssetMetas';
@@ -72,6 +74,13 @@ export interface SyncDeps {
   rememberUndo?(info: { count: number; run: () => Promise<{ restored: number; skipped: number }>; token: SyncUndoToken }): void;
   /** system 領域のメッセージ(競合の知らせ・同期の設定の失敗)。 */
   postMessage?(input: { kind: 'caution' | 'result' | 'problem'; source: string; text: string; fixedHead?: string }): void;
+  /**
+   * 🔴 **相手(ピア)の設定**(#2119 C)── 表示名・「取り込む前に毎回確認する」・名乗りの記録。省略 = 記録しない(確認は手で選んだファイルだけ)。
+   */
+  peers?: {
+    get(device: string): PeerPref | undefined;
+    noteSeen(device: string, seen: { kind?: PeerKind; label?: string; at?: string }): void;
+  };
 }
 
 /** 取り込み結果の面に出す「競合のノートを一覧する」ボタン(受け口は binder の `show-sync-conflicts`)。 */
@@ -435,7 +444,9 @@ export interface ApplyOutcome {
    * 無人の回(`auto`)で、人の確認が要るので取り込まなかった理由。`pair` = 初めての相手(ワークスペースの対応)/
    * `device` = 自分の端末 id のファイルが自分の記録に無い(端末のデータの複製)。手で同期すると確認を出す。
    */
-  pending?: 'pair' | 'device';
+  pending?: 'pair' | 'device' | 'review';
+  /** 🔴 `pending: 'review'` のときの変更サマリ(#2119 C。同期フォルダが「確認待ち」の知らせに使う)。 */
+  review?: SyncReview;
   /** 手で同期した回で、確認に「やめる」と答えた(取り込んでいない ── 取り込んだことにしない)。 */
   declined?: boolean;
   /** 取り込めなかった理由(`ok: false`)。⚠ 無人の回は自分では言わず、ここで返す(呼び手が同じ理由を繰り返さないように束ねる)。 */
@@ -482,6 +493,13 @@ export async function applySyncDiff(
     const snap = await deps.request({ op: 'syncSnapshot', cid: deps.cid, ensureDevice: true });
     if (snap.device === null) return fail('端末の記録を作れませんでした');
     const peerDevice = diff.manifest.device;
+    // 🔴 相手を憶える(設定の「同期の相手」の一覧。名乗りは写す ── AI と一度名乗った端末は AI のまま)。対応づけ済みの相手も一覧へ
+    for (const d of Object.keys(snap.pairs)) if (d !== peerDevice && d !== snap.device && deps.peers?.get(d) === undefined) deps.peers?.noteSeen(d, {});
+    if (!isSameDevice(snap.device, peerDevice)) deps.peers?.noteSeen(peerDevice, {
+      ...(diff.manifest.peerKind === undefined ? {} : { kind: diff.manifest.peerKind }),
+      ...(diff.manifest.peerLabel === undefined ? {} : { label: diff.manifest.peerLabel }),
+      at: (deps.now?.() ?? new Date()).toISOString(),
+    });
     const from = `${peerLabel(peerDevice)}、${exportStamp(diff.manifest.exported_at) || '書き出しの日時は不明'}`;
     // ── 端末 id の重複(約束 4)
     let regenerate: string | undefined;
@@ -557,6 +575,33 @@ export async function applySyncDiff(
       genLid: deps.genLid,
       ...(localClosure === null ? {} : { localSelective: { selectedLids: new Set(localClosure.lids), directAndDescendantLids: localClosure.directAndDescendant } }),
     });
+
+    // ── 🔴 取り込む前の人の確認(#2119 C)。手で選んだファイルは毎回、同期フォルダ・保管先は「毎回確認する」相手(AI は既定)だけ。
+    //   自動の回は確認を出さずに確認待ち(`pending: 'review'`)で返す ── 黙って反映しない。やめたら 1 バイトも書かない
+    const peerPref = deps.peers?.get(peerDevice);
+    if (opts.folder !== true || peerNeedsReview(peerPref, diff.manifest.peerKind)) {
+      const stored = await deps.listStoredBlobKeys();
+      const newAssets = new Set<string>();
+      for (const u of plan.upserts) if (u.content !== undefined) for (const k of referencedAssets(u.content.body)) if (!stored.has(k)) newAssets.add(k);
+      const review = buildSyncReview({
+        plan,
+        localTitles: new Map(snap.notes.map((n) => [n.lid, n.title] as const)),
+        peer: {
+          device: peerDevice,
+          ...(diff.manifest.peerKind === undefined ? {} : { kind: diff.manifest.peerKind }),
+          ...(diff.manifest.peerLabel === undefined ? {} : { label: diff.manifest.peerLabel }),
+          ...(peerPref === undefined ? {} : { pref: peerPref }),
+        },
+        newAssets: newAssets.size,
+      });
+      if (review.hasChanges) {
+        if (auto) return quiet({ pending: 'review', review });
+        if (!(await deps.confirmAction(reviewConfirmText(review, from), { okLabel: '取り込む', cancelLabel: 'やめる' }))) {
+          deps.notify?.('取り込みをやめました(何も書き換えていません)');
+          return quiet({ declined: true });
+        }
+      }
+    }
 
     // ── 反映(1 つの tx)。⚠ 添付の実体は**反映のあとに**書く(失敗したら何も書かれていない = 言葉どおり)
     const applied = await deps.request({

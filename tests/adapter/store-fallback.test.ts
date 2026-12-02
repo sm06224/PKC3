@@ -34,6 +34,7 @@ import { join } from 'node:path';
 import { OpenInEditStore } from '@adapter/ui/render/open-in-edit';
 import { AlarmEnabledStore } from '@adapter/ui/render/alarm-enabled';
 import { SyncEnabledStore } from '@adapter/ui/render/sync-enabled';
+import { SyncPeerStore } from '@adapter/ui/render/sync-peers-store';
 import { VoiceBoostStore } from '@adapter/ui/render/voice-boost';
 import { MissingLinksStore } from '@adapter/ui/render/missing-links';
 import { ExportWatchTagsStore } from '@adapter/ui/render/export-watch-tags';
@@ -130,6 +131,16 @@ const CASES: readonly {
     },
     a: true,
     b: false,
+  },
+  {
+    // 🔴 #2119 C: 同期の相手の表示名・確認方針。保存が使えなくても、この session では名前と確認の切り替えが効く
+    name: 'SyncPeerStore',
+    make: (st: StorageLike | null = null) => {
+      const s = new SyncPeerStore(st);
+      return { write: (v) => s.update('0123456789abcdef', { name: v as string }), read: () => s.get('0123456789abcdef')?.name };
+    },
+    a: '自分の iPhone',
+    b: 'Claude 作業用',
   },
   {
     name: 'VoiceBoostStore',

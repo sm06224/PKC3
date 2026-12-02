@@ -1,0 +1,120 @@
+/**
+ * 🔴 **取り込む前の変更サマリ**(#2119 セクション C-1)── 人が最終の判断者として、相手(AI ピアを含む)の差分を見てから反映する。
+ *
+ * `planSyncImport` の計画(`SyncPlan`)と相手の情報から、件数(追加・更新・削除・競合・添付)と、影響するノートの題名
+ * (上限で丸めて「他 N 件」)と、相手の呼び名を組み立てる。ここは何も書かない。
+ *
+ * ⚠ pure module。題名は user・相手のデータなので、制御文字を除いて 1 行に畳み、長さで切る(確認の字を崩さない)。
+ */
+import type { SyncPlan } from './sync-plan';
+import { cleanLine, peerDisplayName, type PeerKind, type PeerPref } from './sync-peers';
+
+/** 確認に出す題名の上限(件)。超えた分は「他 N 件」。 */
+export const REVIEW_TITLE_LIMIT = 8;
+/** 題名 1 件の上限(字)。 */
+export const REVIEW_TITLE_CHARS = 40;
+
+export interface SyncReview {
+  /** 相手の呼び名(`peerDisplayName`)。 */
+  peer: string;
+  isAi: boolean;
+  added: number;
+  updated: number;
+  deleted: number;
+  conflicts: number;
+  /** 新しく入る添付(こちらに無い物)。 */
+  assets: number;
+  /** つながり・色ラベル・ピン留めの変更。 */
+  others: number;
+  /** 影響するノートの題名(上限まで)。 */
+  titles: string[];
+  /** 上限を超えて載せなかった題名の数。 */
+  more: number;
+  /** 反映する物が 1 つでもあるか(無ければ確認を出さない)。 */
+  hasChanges: boolean;
+}
+
+export interface ReviewInput {
+  plan: Pick<SyncPlan, 'upserts' | 'trash' | 'conflicts' | 'summary'>;
+  /** こちらで生きているノートの題名(場所だけ動く・ゴミ箱へ移す物の題名)。 */
+  localTitles: ReadonlyMap<string, string>;
+  /** 相手の端末 id・名乗り・この端末での設定。 */
+  peer: { device: string; kind?: PeerKind; label?: string; pref?: PeerPref };
+  /** 新しく入る添付の数(呼び手が数える)。 */
+  newAssets?: number;
+}
+
+const cleanTitle = (t: string): string => {
+  const s = cleanLine(t.length > 400 ? t.slice(0, 400) : t);
+  const chars = [...s];
+  const cut = chars.length > REVIEW_TITLE_CHARS ? `${chars.slice(0, REVIEW_TITLE_CHARS).join('')}…` : s;
+  return cut === '' ? '(無題)' : cut;
+};
+
+export function buildSyncReview(input: ReviewInput): SyncReview {
+  const { plan, localTitles, peer } = input;
+  const s = plan.summary;
+  const added = s.created + s.restored;
+  const updated = s.updated + s.merged;
+  const deleted = s.trashed;
+  const conflicts = s.conflicts; // ⚠ 初回の同期の競合(`firstSync`)は `conflicts` の内数
+  const assets = input.newAssets ?? 0;
+  const others = s.relationsAdded + s.relationsRemoved + s.labelsChanged + s.pinsChanged;
+  const seen = new Set<string>();
+  const all: string[] = [];
+  const push = (lid: string, title: string | undefined): void => {
+    if (seen.has(lid)) return;
+    seen.add(lid);
+    all.push(cleanTitle(title ?? localTitles.get(lid) ?? lid));
+  };
+  for (const c of plan.conflicts) push(c.lid, c.title);
+  for (const u of plan.upserts) push(u.lid, u.content?.title);
+  for (const lid of plan.trash) push(lid, undefined);
+  const titles = all.slice(0, REVIEW_TITLE_LIMIT);
+  const kindIsAi = peer.pref?.kind === 'ai' || peer.kind === 'ai';
+  return {
+    peer: peerDisplayName(peer.device, peer.pref, { ...(peer.kind === undefined ? {} : { kind: peer.kind }), ...(peer.label === undefined ? {} : { label: peer.label }) }),
+    isAi: kindIsAi,
+    added,
+    updated,
+    deleted,
+    conflicts,
+    assets,
+    others,
+    titles,
+    more: all.length - titles.length,
+    hasChanges: added + updated + deleted + conflicts + others > 0 || plan.upserts.length > 0 || plan.trash.length > 0,
+  };
+}
+
+/** 件数の 1 行(確認・保留の知らせ・結果で同じ字)。 */
+export function reviewCountsLine(r: SyncReview): string {
+  const parts = [`追加 ${r.added}`, `更新 ${r.updated}`, `削除 ${r.deleted}`, `競合 ${r.conflicts}`, `添付 ${r.assets}`];
+  if (r.others > 0) parts.push(`つながり・色ラベル・ピン留め ${r.others}`);
+  return parts.join('・');
+}
+
+/** 対象ノートの 1 行(無ければ `null`)。 */
+export function reviewTitlesLine(r: SyncReview): string | null {
+  if (r.titles.length === 0) return null;
+  return `対象: ${r.titles.map((t) => `「${t}」`).join('')}${r.more > 0 ? ` 他 ${r.more} 件` : ''}`;
+}
+
+/** 取り込む前の確認の文。 */
+export function reviewConfirmText(r: SyncReview, from: string): string {
+  return [
+    `${r.peer}から届いた変更を取り込みますか?`,
+    reviewCountsLine(r),
+    reviewTitlesLine(r),
+    '相手だけが変えたノートは相手の版に置き換えます(前の本文は履歴に残ります)。両方で変えたノートは競合として両方残し、こちらのノートは上書きしません。',
+    '取り込んだ後は「取り込みを取り消す」で 1 回分戻せます。やめると何も書き換えません。',
+    `(${from})`,
+  ]
+    .filter((x): x is string => x !== null)
+    .join('\n');
+}
+
+/** 自動の同期で確認待ちにしたときの知らせ。 */
+export function reviewPendingText(r: SyncReview): string {
+  return `${r.peer}から変更が届いています(追加 ${r.added}・更新 ${r.updated}・競合 ${r.conflicts})。「今すぐ同期」を押すと、内容を確認してから取り込みます`;
+}

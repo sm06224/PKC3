@@ -107,7 +107,9 @@ describe('初回の同期 A → B(全件)', () => {
     const rels = await b.request({ op: 'listRelations', cid: b.cid });
     expect(rels.filter((r) => r.kind === 'semantic').map((r) => [r.from_lid, r.to_lid])).toEqual([['n1', 'n2']]);
     expect(rels.filter((r) => r.kind === 'structural').map((r) => [r.from_lid, r.to_lid])).toEqual([['f1', 'n1']]);
-    expect(b.confirms.length).toBe(1);
+    // 🔴 対応の確認は 1 回(#2119 C: 手で選んだ差分ファイルは、反映の前に変更サマリの確認も 1 回出る)
+    expect(b.confirms.filter((m) => m.includes('同じ物として取り込みますか')).length).toBe(1);
+    expect(b.confirms.filter((m) => m.includes('から届いた変更を取り込みますか')).length).toBe(1);
     const sb = await snap(b);
     const peer = (await snap(a)).device!;
     expect(sb.pairs[peer]).toBe('c-A');
@@ -124,7 +126,7 @@ describe('初回の同期 A → B(全件)', () => {
     await send(a, b);
     await a.put('n2', '二つ目', '本文2');
     await send(a, b);
-    expect(b.confirms.length).toBe(1);
+    expect(b.confirms.filter((m) => m.includes('同じ物として取り込みますか')).length).toBe(1);
     expect((await live(b)).length).toBe(2);
     // 同じ端末 id のまま、別の cid の差分(同じ DB を別の cid で開いた想定)
     const a2 = await dev('A2');
