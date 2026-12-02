@@ -1,6 +1,6 @@
 /** @vitest-environment node */
 /**
- * ブラウザの AI(WebMCP)に渡す道具 5 本(#1407 段① / 段④)。
+ * ブラウザの AI(WebMCP)に渡す道具 7 本(#1407 段① / 段④ / #2119 セクション B)。
  *
  * 守る主張:
  * 1. 名前・注釈(読むだけ / 結果が残る)・入力の形
@@ -20,11 +20,16 @@ import {
   AGENT_RATE_LIMIT_TEXT,
   SEARCH_DEFAULT_LIMIT,
   SEARCH_MAX_LIMIT,
+  AGENT_DISABLED_TEXT,
+  DATA_MAX_CHARS,
+  DATA_MAX_ROWS,
+  INSPECT_MAX_SQL,
   buildAgentTools,
+  clipDataRows,
   type AgentToolDeps,
 } from '@adapter/transport/webmcp-tools';
 import { readFileSync } from 'node:fs';
-import { FLAG_WEBMCP } from '@features/flags';
+import { findFlag } from '@features/flags';
 import { MAX_BODY, MAX_TITLE } from '@adapter/transport/create-entry-params';
 import { MAX_PER_MINUTE } from '@adapter/transport/protocol';
 import {
@@ -35,6 +40,8 @@ import {
 } from '@features/agent/agent-gate';
 import type { ModelContextTool, ToolResult } from '@features/agent/webmcp-types';
 import type { AppendOutcome } from '@adapter/state/append-settle';
+import { setDataflowRunner } from '@adapter/ui/render/dataflow-engine';
+import { DATAFLOW_VIEW_LIMITS, type DataflowEvalRequest } from '@features/dataflow/eval-request';
 
 const SIGNAL = { signal: new AbortController().signal };
 
@@ -53,6 +60,49 @@ const NOTES: Record<string, Note> = {
   att: { title: '見積.pdf', archetype: 'attachment', updatedAt: null, body: '説明' },
   dir: { title: '資料', archetype: 'folder', updatedAt: null, body: '' },
   todo: { title: '買う', archetype: 'todo', updatedAt: null, body: '' },
+  // 🔴 #2119: 構造とデータを読む道具の対象(データセット・ビュー・グラフ・添付・循環)
+  df: {
+    title: '売上の記録',
+    archetype: 'text',
+    updatedAt: null,
+    body: [
+      '# 売上',
+      '```csv name=売上',
+      '月,金額',
+      ...Array.from({ length: 300 }, (_, i) => `${String(i + 1)},${String((i + 1) * 10)}`),
+      '```',
+      '```sql view=月別',
+      'SELECT 月, sum(金額) AS 合計 FROM 売上 GROUP BY 月',
+      '```',
+      '```sql view=輪a',
+      'SELECT * FROM 輪b',
+      '```',
+      '```sql view=輪b',
+      'SELECT * FROM 輪a',
+      '```',
+      '```sql view=迷子',
+      'SELECT * FROM 無い表',
+      '```',
+      '```chart',
+      '{ "source": "view:月別", "title": "月別", "type": "bar" }',
+      '```',
+      '```chart',
+      '{ "type": "line", "data": { "labels": ["a", "b"], "datasets": [{ "label": "x", "data": [1, 2] }] } }',
+      '```',
+      '```chart',
+      '{ "source": "asset:ast-9", "type": "line" }',
+      '```',
+      '```chart',
+      '{ 壊れている',
+      '```',
+    ].join('\n'),
+  },
+  ad: {
+    title: '添付のデータ',
+    archetype: 'text',
+    updatedAt: null,
+    body: ['%% dataset: 気温=asset:ast-1 csv %%'].join('\n'),
+  },
 };
 
 function setup(over: Partial<AgentToolDeps> = {}, allow: boolean | ((s: AgentScope) => boolean) = true) {
@@ -127,7 +177,7 @@ function setup(over: Partial<AgentToolDeps> = {}, allow: boolean | ((s: AgentSco
 const json = (r: ToolResult): any => JSON.parse(r.content[0]!.text);
 
 describe('道具の一覧', () => {
-  it('5 本・名前は snake_case・注釈は「読むだけ」3 本 + 「結果が残る」2 本', () => {
+  it('7 本・名前は snake_case・注釈は「読むだけ」5 本 + 「結果が残る」2 本', () => {
     const { tools } = setup();
     expect(tools.map((t) => t.name)).toEqual([
       'pkc_search_notes',
@@ -135,6 +185,8 @@ describe('道具の一覧', () => {
       'pkc_list_tags',
       'pkc_create_note',
       'pkc_append_note',
+      'pkc_inspect_note',
+      'pkc_read_note_data',
     ]);
     for (const t of tools) {
       expect(t.name).toMatch(/^[a-z]+(_[a-z]+)+$/);
@@ -149,6 +201,8 @@ describe('道具の一覧', () => {
     expect(by.pkc_create_note).not.toHaveProperty('readOnlyHint');
     expect(by.pkc_append_note).toMatchObject({ consequentialHint: true });
     expect(by.pkc_append_note).not.toHaveProperty('readOnlyHint');
+    expect(by.pkc_inspect_note).toMatchObject({ readOnlyHint: true, untrustedContentHint: true });
+    expect(by.pkc_read_note_data).toMatchObject({ readOnlyHint: true, untrustedContentHint: true });
   });
 
   it('必須の入力: search は query / read は id / create は body', () => {
@@ -457,10 +511,8 @@ describe('画面・マニュアルの字が実装と食い違わない', () => {
   it('マニュアルの回数の上限は MAX_PER_MINUTE と同じ数', () => {
     expect(manual).toContain(`1 分に ${String(MAX_PER_MINUTE)} 回まで`);
   });
-  it('フラグの説明は、探す・読むを許すと本文が AI の提供元へ送られると先に言う', () => {
-    expect(FLAG_WEBMCP.summary).toContain('探す・読むを許すと、当たったノートの本文が AI の提供元へ送られます');
-    expect(FLAG_WEBMCP.summary).toContain('ブラウザに付いている AI がページの機能を呼ぶための仕様');
-    expect(FLAG_WEBMCP.summary).not.toContain('道具');
+  it('🔴 フラグ agent.webmcp は退役し、設定へ昇格した(#2119 ── flag に戻さない)', () => {
+    expect(findFlag('agent.webmcp')).toBeNull();
   });
   it('マニュアルはメインのタブだけで使えること・前面にしておくことを 1 行ずつ言う', () => {
     expect(manual).toContain('使えるのはメインのタブだけ');
@@ -552,7 +604,15 @@ describe('pkc_append_note ── 追記欄と同じ門(#1407 段④ レビュー
     expect(calls.append[0]![1]).toBe('一\n二\n三四');
   });
 
-  it.each(['pkc_search_notes', 'pkc_read_note', 'pkc_list_tags', 'pkc_create_note', 'pkc_append_note'])(
+  it.each([
+    'pkc_search_notes',
+    'pkc_read_note',
+    'pkc_list_tags',
+    'pkc_create_note',
+    'pkc_append_note',
+    'pkc_inspect_note',
+    'pkc_read_note_data',
+  ])(
     '%s も 1 分の回数の上限で断る(書く道具も逃れない)',
     async (name) => {
       const { tool, calls } = setup({ now: () => 7 });
@@ -564,6 +624,8 @@ describe('pkc_append_note ── 追記欄と同じ門(#1407 段④ レビュー
         pkc_list_tags: {},
         pkc_create_note: { body: 'x' },
         pkc_append_note: { id: 'a1', text: 'x' },
+        pkc_inspect_note: { lid: 'a1' },
+        pkc_read_note_data: { lid: 'a1', kind: 'chart' },
       }[name]!;
       const r = await tool(name).execute(input, SIGNAL);
       expect(r.content[0]!.text).toBe(AGENT_RATE_LIMIT_TEXT);
@@ -689,5 +751,246 @@ describe('🔴 依頼 365: ノートを読むとき、続きの位置(offset)を
     const props = tool('pkc_read_note').inputSchema.properties as Record<string, unknown>;
     expect(props).toHaveProperty('offset');
     expect(tool('pkc_read_note').description).toContain('nextOffset');
+  });
+});
+
+describe('🔴 #2119 pkc_inspect_note / pkc_read_note_data(構造とデータを読む道具)', () => {
+  type Eval = NonNullable<AgentToolDeps['dataflow']>;
+  /** 評価の偽物: 呼ばれた名前と上限を控え、上限の行数 + 続きありを返す。 */
+  function fakeEval(calls: Array<[string, number]>, fail?: string): Eval {
+    return async (_body, name, limits) => {
+      calls.push([name, limits.maxRows]);
+      if (fail !== undefined) return { ok: false, error: fail, deps: [] };
+      return {
+        ok: true,
+        target: name,
+        targetKind: 'view',
+        deps: ['売上'],
+        hash: 'h',
+        cached: false,
+        answer: {
+          columns: ['月', '合計'],
+          rows: Array.from({ length: limits.maxRows }, (_, i) => [i + 1, (i + 1) * 10]),
+          columnTypes: ['INTEGER', 'INTEGER'],
+          truncated: true,
+          ms: 1,
+        },
+      };
+    };
+  }
+
+  it('pkc_inspect_note は見出し木・ブロック構成・データフローを返し、read の範囲で許可を聞く', async () => {
+    const { tool, calls } = setup();
+    const r = await tool('pkc_inspect_note').execute({ lid: 'df' }, SIGNAL);
+    expect(r.isError).toBeUndefined();
+    const j = json(r);
+    expect(calls.gate).toEqual(['read']);
+    expect(calls.targets[0]).toMatchObject({ action: 'read', title: '売上の記録' });
+    expect(j.headings).toEqual([{ level: 1, text: '売上', line: 1 }]);
+    expect(j.blocks.chart.count).toBe(4);
+    expect(j.dataflow.datasets.map((d: { name: string }) => d.name)).toEqual(['売上']);
+    expect(j.dataflow.views.map((v: { name: string }) => v.name)).toEqual(['月別', '輪a', '輪b', '迷子']);
+    expect(j.dataflow.charts[0]).toMatchObject({ index: 0, source: 'view:月別' });
+    expect(j.dataflow.problems.length).toBeGreaterThan(0);
+    // ⚠ 本文そのものは返さない(全文は pkc_read_note の役目)
+    expect(r.content[0]!.text).not.toContain('300,3000');
+  });
+
+  it('🔴 断られたら構造も返さない / 見取りに無い ID(system 領域)は許可を聞く前に断る', async () => {
+    const denied = setup({}, false);
+    const r = await denied.tool('pkc_inspect_note').execute({ lid: 'df' }, SIGNAL);
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toBe(AGENT_DENIED_TEXT);
+    expect(denied.calls.bodies, '断られたのに本文を読んだ').toEqual([]);
+    const sys = setup();
+    const r2 = await sys.tool('pkc_inspect_note').execute({ lid: 'system-msg' }, SIGNAL);
+    expect(json(r2).error.code).toBe('not-found');
+    expect(sys.calls.gate).toEqual([]);
+    const bad = await sys.tool('pkc_inspect_note').execute({}, SIGNAL);
+    expect(json(bad).error.code).toBe('bad-input');
+  });
+
+  it('dataset: 本文の表は評価せずに列と行で返す。数の列は数。既定 200 行で切り、切ったと言う', async () => {
+    const evals: Array<[string, number]> = [];
+    const { tool } = setup({ dataflow: fakeEval(evals) });
+    const r = await tool('pkc_read_note_data').execute({ lid: 'df', kind: 'dataset', name: '売上' }, SIGNAL);
+    const j = json(r);
+    expect(evals, '本文の表なのに評価した(SQLite を起動した)').toEqual([]);
+    expect(j).toMatchObject({ kind: 'dataset', name: '売上', columns: ['月', '金額'], types: ['REAL', 'REAL'] });
+    expect(j.rows[0]).toEqual([1, 10]);
+    expect(j).toMatchObject({ truncated: true, totalRows: 300, returnedRows: 200 });
+    expect(j.rows).toHaveLength(200);
+    // 上限の 500 まで頼める。超えた数は 500 に丸める
+    const all = json(await tool('pkc_read_note_data').execute({ lid: 'df', kind: 'dataset', name: '売上', maxRows: 9999 }, SIGNAL));
+    expect(all).toMatchObject({ truncated: false, totalRows: 300, returnedRows: 300 });
+    expect(all).not.toHaveProperty('truncatedReason');
+  });
+
+  it('view: ノートに定義済みの名前だけを評価し、行数の上限を評価へ渡す。続きがあれば truncated', async () => {
+    const evals: Array<[string, number]> = [];
+    const { tool } = setup({ dataflow: fakeEval(evals) });
+    const j = json(await tool('pkc_read_note_data').execute({ lid: 'df', kind: 'view', name: '月別', maxRows: 50 }, SIGNAL));
+    expect(evals).toEqual([['月別', 50]]);
+    expect(j).toMatchObject({ kind: 'view', name: '月別', columns: ['月', '合計'], truncated: true, returnedRows: 50, totalRows: null });
+    expect(j.truncatedReason).toContain('行数の上限');
+    // 🔴 上限(500)を超える数を頼まれても、評価へ渡すのは 500 まで
+    const big = json(await tool('pkc_read_note_data').execute({ lid: 'df', kind: 'view', name: '月別', maxRows: 9999 }, SIGNAL));
+    expect(evals[1]).toEqual(['月別', DATA_MAX_ROWS]);
+    expect(big.returnedRows).toBe(DATA_MAX_ROWS);
+  });
+
+  it('🔴 任意の SQL は受けない(sql / query の欄・名前の欄の SQL)── 許可も聞かず評価もしない', async () => {
+    const evals: Array<[string, number]> = [];
+    const { tool, calls } = setup({ dataflow: fakeEval(evals) });
+    for (const input of [
+      { lid: 'df', kind: 'view', sql: 'SELECT * FROM 売上' },
+      { lid: 'df', kind: 'view', name: '月別', query: 'DROP TABLE x' },
+      { lid: 'df', kind: 'view', name: 'SELECT * FROM 売上' },
+    ]) {
+      const r = await tool('pkc_read_note_data').execute(input, SIGNAL);
+      expect(r.isError).toBe(true);
+      expect(json(r).error.code).toBe('sql-not-accepted');
+    }
+    expect(evals).toEqual([]);
+    expect(calls.gate).toEqual([]);
+    // スキーマも任意の欄を許さない
+    expect(tool('pkc_read_note_data').inputSchema).toMatchObject({ additionalProperties: false });
+    expect(Object.keys(tool('pkc_read_note_data').inputSchema.properties as object)).not.toContain('sql');
+  });
+
+  it('未定義の名前・種類の取り違え・循環・見つからない参照は、印つきの JSON で断る(評価しない)', async () => {
+    const evals: Array<[string, number]> = [];
+    const { tool } = setup({ dataflow: fakeEval(evals) });
+    const code = async (input: Record<string, unknown>): Promise<string> =>
+      json(await tool('pkc_read_note_data').execute({ lid: 'df', ...input }, SIGNAL)).error.code;
+    expect(await code({ kind: 'view', name: '無い' })).toBe('unknown-name');
+    expect(await code({ kind: 'view', name: '売上' })).toBe('not-view');
+    expect(await code({ kind: 'dataset', name: '月別' })).toBe('not-dataset');
+    expect(await code({ kind: 'view', name: '輪a' })).toBe('cycle');
+    expect(await code({ kind: 'view', name: '迷子' })).toBe('missing-ref');
+    expect(await code({ kind: 'view' })).toBe('bad-input');
+    expect(await code({ kind: 'table', name: '売上' })).toBe('bad-input');
+    expect(await code({ kind: 'view', name: '月別', maxRows: 0 })).toBe('bad-input');
+    expect(evals, '断る回なのに評価した').toEqual([]);
+    const msg = json(await tool('pkc_read_note_data').execute({ lid: 'df', kind: 'view', name: '無い' }, SIGNAL));
+    expect(msg.error.message).toContain('売上');
+  });
+
+  it('評価の失敗・添付が読めないときは、その理由を印つきで返す', async () => {
+    const failing = setup({ dataflow: fakeEval([], 'ビュー「月別」: no such column: x') });
+    const r = json(await failing.tool('pkc_read_note_data').execute({ lid: 'df', kind: 'view', name: '月別' }, SIGNAL));
+    expect(r.error).toEqual({ code: 'eval-failed', message: 'ビュー「月別」: no such column: x' });
+    const asset = setup({ dataflow: fakeEval([], '添付「気温」(ast-1)が見つかりません') });
+    const a = json(await asset.tool('pkc_read_note_data').execute({ lid: 'ad', kind: 'dataset', name: '気温' }, SIGNAL));
+    expect(a.error.code).toBe('asset-unreadable');
+  });
+
+  it('chart: 参照先のビューの元データ・インラインのデータ・添付・壊れた仕様・番号の外', async () => {
+    const evals: Array<[string, number]> = [];
+    const { tool } = setup({ dataflow: fakeEval(evals) });
+    const read = async (chartIndex?: number) =>
+      tool('pkc_read_note_data').execute({ lid: 'df', kind: 'chart', ...(chartIndex === undefined ? {} : { chartIndex }) }, SIGNAL);
+    const c0 = json(await read());
+    expect(c0).toMatchObject({ kind: 'chart', index: 0, title: '月別', type: 'bar', source: 'view:月別' });
+    expect(c0.spec).toMatchObject({ source: 'view:月別' });
+    expect(c0.data).toMatchObject({ columns: ['月', '合計'], truncated: true, returnedRows: 200 });
+    expect(evals).toEqual([['月別', 200]]);
+    const c1 = json(await read(1));
+    expect(c1).toMatchObject({ source: null, truncated: false, data: { labels: ['a', 'b'] } });
+    expect(c1.spec).not.toHaveProperty('data');
+    expect(json(await read(2)).error.code).toBe('asset-unreadable');
+    expect(json(await read(3)).error.code).toBe('chart-spec-invalid');
+    const out = json(await read(4));
+    expect(out.error.code).toBe('chart-not-found');
+    expect(out.error.message).toContain('0〜3');
+  });
+
+  it('🔴 断られたらデータを返さない・評価もしない', async () => {
+    const evals: Array<[string, number]> = [];
+    const { tool, calls } = setup({ dataflow: fakeEval(evals) }, false);
+    const r = await tool('pkc_read_note_data').execute({ lid: 'df', kind: 'view', name: '月別' }, SIGNAL);
+    expect(r.content[0]!.text).toBe(AGENT_DENIED_TEXT);
+    expect(calls.gate).toEqual(['read']);
+    expect(evals).toEqual([]);
+    expect(calls.bodies).toEqual([]);
+  });
+
+  it('字数の上限で切ったときも truncated と理由を言う', () => {
+    const rows = Array.from({ length: 300 }, () => ['x'.repeat(1000)]);
+    const j = clipDataRows(['c'], rows, DATA_MAX_ROWS, false, 300);
+    expect(j.truncated).toBe(true);
+    expect(j.returnedRows as number).toBeLessThan(300);
+    expect(j.returnedRows as number).toBeGreaterThan(0);
+    expect(String(j.truncatedReason)).toContain('字数の上限');
+    expect(JSON.stringify(j.rows).length).toBeLessThanOrEqual(DATA_MAX_CHARS);
+  });
+
+  it('🔴 既定の評価口は既存の evaluateNoteDataflowTarget(使い捨ての評価・本文のビューの SQL だけを走らせる)', async () => {
+    const seen: DataflowEvalRequest[] = [];
+    setDataflowRunner(async (req) => {
+      seen.push(req);
+      return { columns: ['月', '合計'], rows: [[1, 10]], columnTypes: ['INTEGER', 'INTEGER'], truncated: false, ms: 1 };
+    });
+    try {
+      const { tool } = setup();
+      const j = json(await tool('pkc_read_note_data').execute({ lid: 'df', kind: 'view', name: '月別', maxRows: 30 }, SIGNAL));
+      expect(j).toMatchObject({ rows: [[1, 10]], truncated: false, totalRows: 1, returnedRows: 1 });
+      expect(seen).toHaveLength(1);
+      expect(JSON.stringify(seen[0])).toContain('sum(金額)');
+      expect(seen[0]!.limits.maxRows).toBe(30);
+      expect(seen[0]!.limits.maxMs).toBe(DATAFLOW_VIEW_LIMITS.maxMs);
+    } finally {
+      setDataflowRunner(null);
+    }
+  });
+});
+
+describe('🔴 #2119: 設定がオフなら、登録が残っていても道具は何もしない(取り消しの二重の守り)', () => {
+  it.each([
+    ['pkc_search_notes', { query: 'x' }],
+    ['pkc_read_note', { id: 'a1' }],
+    ['pkc_list_tags', {}],
+    ['pkc_create_note', { body: 'x' }],
+    ['pkc_append_note', { id: 'a1', text: 'x' }],
+    ['pkc_inspect_note', { lid: 'df' }],
+    ['pkc_read_note_data', { lid: 'df', kind: 'view', name: '月別' }],
+  ] as const)('%s', async (name, input) => {
+    let on = false;
+    const evals: unknown[] = [];
+    const { tool, calls } = setup({
+      enabled: () => on,
+      dataflow: async () => {
+        evals.push(1);
+        return { ok: false, error: 'x', deps: [] };
+      },
+    });
+    const r = await tool(name).execute(input, SIGNAL);
+    expect(r.isError).toBe(true);
+    expect(r.content[0]!.text).toBe(AGENT_DISABLED_TEXT);
+    expect(calls.targets, 'オフなのに許可を聞いた').toEqual([]);
+    expect(calls.bodies, 'オフなのに本文を読んだ').toEqual([]);
+    expect(calls.create).toEqual([]);
+    expect(calls.append).toEqual([]);
+    expect(evals).toEqual([]);
+    // 対照群: オンに戻せば通る(断りの字ではなくなる)
+    on = true;
+    const r2 = await tool(name).execute(input, SIGNAL);
+    expect(r2.content[0]!.text).not.toBe(AGENT_DISABLED_TEXT);
+  });
+});
+
+describe('pkc_inspect_note の SQL の上限', () => {
+  it('長いビューの SQL は切って sqlTruncated と言う', async () => {
+    const long = `SELECT ${'1 + '.repeat(INSPECT_MAX_SQL)}1 AS x`;
+    NOTES.long = { title: '長い', archetype: 'text', updatedAt: null, body: ['```sql view=長い', long, '```'].join('\n') };
+    try {
+      const { tool } = setup();
+      const j = json(await tool('pkc_inspect_note').execute({ lid: 'long' }, SIGNAL));
+      const v = j.dataflow.views[0];
+      expect(v.sql).toHaveLength(INSPECT_MAX_SQL);
+      expect(v.sqlTruncated).toBe(true);
+    } finally {
+      delete NOTES.long;
+    }
   });
 });

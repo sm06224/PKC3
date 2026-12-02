@@ -12779,6 +12779,29 @@ h3[data-pkc-section] {
   font-size: max(11px, calc(var(--pkc-text-size, 13px) * 11 / 13));
 }
 
+/* 🔴 設定の「許可」(#2119 2026-11-28 実地レビュー ③)── 相手の種類ごとに 1 枚のカードにする。
+   紙の地・角丸・ヘアラインで 1 単位を囲み、見出しの下に短い説明を置く(業務画面の「カード」)。
+   ⚠ 中身の幅を超えない(`min-width: 0` と `overflow-wrap`)── 長い origin やファイル名で横にはみ出さない。 */
+[data-pkc-region='settings-permissions'] > section {
+  margin: var(--s3) 0 0;
+  padding: var(--s2) var(--s3) var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+[data-pkc-region='settings-permissions'] > section > h4 {
+  margin: 0;
+}
+[data-pkc-region='settings-permissions'] > section h5 {
+  margin: var(--s3) 0 0;
+  font-size: inherit;
+}
+[data-pkc-region='settings-permissions'] [data-pkc-field='agent-tab-status'] {
+  margin: var(--s2) 0 0;
+}
+
 /* フラグの面(P11)。⚠ **色は情報にだけ**(user 指示 2026-08-03) ──
    既定と違う行だけ印を付ける。地は無彩色のまま。 */
 [data-pkc-field='flag-fold'] {

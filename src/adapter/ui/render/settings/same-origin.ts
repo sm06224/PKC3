@@ -30,7 +30,7 @@ export function createSameOriginSection(grants: SameOriginGrants): SettingsSecti
       const wrap = document.createElement('section');
       wrap.setAttribute('data-pkc-region', 'settings-same-origin');
       const h = document.createElement('h4');
-      h.textContent = 'ノートを渡して開くことを許したアプリ';
+      h.textContent = 'ノートを渡して開くアプリ';
       // ⚠ この 1 行の警告は落とさない(不可侵指示「不可逆は必ず言う」に準じる ──
       //   このアプリは一覧そのものも書き換えられるので、hover やマニュアルへ逃がさない)。
       const note = buildSettingsNote(

@@ -84,7 +84,7 @@ export function createEmbedOriginsSection(
       const wrap = document.createElement('section');
       wrap.setAttribute('data-pkc-region', 'settings-embed-origins');
       const h = document.createElement('h4');
-      h.textContent = '埋め込み先のページの AI を許すページ';
+      h.textContent = '埋め込み先のページの AI';
       const note = buildSettingsNote(
         'PKC3 を埋め込んだページのうち、ここに入れたページの AI だけが使えます。',
       );

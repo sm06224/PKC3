@@ -8,15 +8,26 @@
 import type { WebMcpTabStatus } from '@features/agent/webmcp-types';
 
 export class AgentTabStatus {
-  /** 起動の配線が知らせるまでは「フラグがオフ」(登録していないので、嘘ではない)。 */
-  private value: WebMcpTabStatus = 'flag-off';
+  /** 起動の配線が知らせるまでは「オフ」(登録していないので、嘘ではない)。 */
+  private value: WebMcpTabStatus = 'off';
+  private readonly listeners = new Set<(status: WebMcpTabStatus) => void>();
 
   get(): WebMcpTabStatus {
     return this.value;
   }
 
   set(next: WebMcpTabStatus): void {
+    if (this.value === next) return;
     this.value = next;
+    for (const fn of [...this.listeners]) fn(next);
+  }
+
+  /** 状態が変わったら呼ぶ(設定の 1 行を、切り替えた直後に追いつかせる)。戻り値で外す。 */
+  onChange(fn: (status: WebMcpTabStatus) => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
   }
 }
 

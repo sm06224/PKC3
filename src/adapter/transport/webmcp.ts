@@ -3,7 +3,7 @@
  *
  * ## 登録の条件は 2 つ
  *
- * 1. **flag `agent.webmcp` がオン**(既定オフ)
+ * 1. **設定「ブラウザの AI 連携を有効にする」がオン**(既定オフ。#2119 でフラグ `agent.webmcp` から昇格)
  * 2. **メインのタブ(holder)だけ** ── 2 枚目以降のタブ(follower)では登録しない。
  *    同じ ID・同じ道具が複数のタブに並ぶと、AI がどのタブへ呼ぶかを選べず、
  *    follower は保存領域を本体のタブ経由で触る(道具の中身が二重に回る)。
@@ -28,7 +28,7 @@ import {
 } from '@features/agent/webmcp-types';
 
 export interface WebMcpDeps {
-  /** flag `agent.webmcp` がオンか(呼ぶたびに読む)。 */
+  /** 設定「ブラウザの AI 連携を有効にする」がオンか(呼ぶたびに読む)。 */
   enabled: () => boolean;
   /** 入口の置き場(`{ document, navigator }`)。⚠ test は偽物を渡す。 */
   host: { document?: unknown; navigator?: unknown };
@@ -41,8 +41,8 @@ export interface WebMcpDeps {
 export interface WebMcpRegistration {
   /**
    * メインのタブかどうかを知らせる。
-   * - `true` かつ flag オン かつ入口あり かつ未登録 → 登録する
-   * - `false` で登録済み → 全部消す
+   * - `true` かつ設定オン かつ入口あり かつ未登録 → 登録する
+   * - `false`、または設定がオフ → 全部消す(🔑 設定をオフにしたら、その場で道具を引っ込める ── 取り消し可能)
    */
   sync: (holder: boolean) => void;
   /** 全部消す(タブを閉じるとき)。 */
@@ -51,7 +51,7 @@ export interface WebMcpRegistration {
   active: () => boolean;
   /**
    * このタブの状態(設定の一覧に 1 行で出す)。
-   * 順は フラグ → メインのタブか → ブラウザが対応しているか。
+   * 順は 設定 → メインのタブか → ブラウザが対応しているか。
    */
   status: () => WebMcpTabStatus;
 }
@@ -62,7 +62,7 @@ export function createWebMcpRegistration(deps: WebMcpDeps): WebMcpRegistration {
   let lastHolder = false;
 
   const status = (): WebMcpTabStatus => {
-    if (!deps.enabled()) return 'flag-off';
+    if (!deps.enabled()) return 'off';
     if (!lastHolder) return 'not-holder';
     return resolveModelContext(deps.host) === null ? 'unsupported' : 'ready';
   };
@@ -96,7 +96,8 @@ export function createWebMcpRegistration(deps: WebMcpDeps): WebMcpRegistration {
   return {
     sync: (holder) => {
       lastHolder = holder;
-      if (holder) start();
+      // 🔴 設定がオフなら、メインのタブでも消す(切り替えた瞬間に効かせる ── 再起動を求めない)
+      if (holder && deps.enabled()) start();
       else abort();
       publish();
     },

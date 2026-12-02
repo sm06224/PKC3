@@ -1,5 +1,5 @@
 /**
- * 🔴 **ブラウザの AI(WebMCP)に渡す道具 5 本**(#1407 段① / 段④)。
+ * 🔴 **ブラウザの AI(WebMCP)に渡す道具 7 本**(#1407 段① / 段④ / #2119 セクション B)。
  *
  * ## なぜ実ブラウザで見るのか
  *
@@ -20,9 +20,9 @@
  * ⚠ 言えるのは「アプリの側の登録・許可・結果の返し方」まで。**本物のブラウザが
  * AI からこの入口を呼ぶ経路**は見ていない(実機の Chrome で確かめる物)。
  *
- * 🔑 起動は 3 つ(OFF の起動 → ON へ再起動 → 2 枚目のタブ)。フラグは起動時に
- * 1 度だけ読む(`needsRestart`)ので、OFF と ON を 1 起動には載せられない。
- * ON の起動の道中に、動線 2〜9 を全部載せた。
+ * 🔑 起動は 3 つ(OFF の起動 → 旧フラグの引き継ぎを見る再読み込み → 2 枚目のタブ)。
+ * #2119 で切替はフラグから設定(「許可」の「ブラウザの AI 連携を有効にする」)へ昇格し、**その場で効く**
+ * ようになった ── OFF の起動の中で、チェックを入れる → 7 本 / 外す → 0 本(取り消し)まで見る。
  */
 import { createServer } from 'node:http';
 import { test, expect, type Page } from '@playwright/test';
@@ -38,6 +38,16 @@ import {
 } from './helpers';
 
 const FLAGS_KEY = 'pkc3.flags';
+const WEBMCP_KEY = 'pkc3.webmcp';
+const ALL_TOOLS = [
+  'pkc_append_note',
+  'pkc_create_note',
+  'pkc_inspect_note',
+  'pkc_list_tags',
+  'pkc_read_note',
+  'pkc_read_note_data',
+  'pkc_search_notes',
+];
 const GRANTS_KEY = 'pkc3.agent-grants';
 const MARKER = 'zqmarker7391';
 
@@ -127,7 +137,7 @@ async function expectAsk(page: Page, noteHas: string): Promise<void> {
   await expect(page.locator(ASK_DENY)).toHaveText('許さない');
 }
 
-test('🔴 WebMCP: OFF では登録されず / ON で 5 本 / 許可のダイアログ → 結果 / 作っても選択は動かず / 取り消すとまた聞く / 2 枚目のタブには無い', async ({
+test('🔴 WebMCP: OFF では登録されず / 設定のチェックでその場で 7 本・外すと 0 本 / 旧フラグを引き継ぐ / 許可のダイアログ → 結果 / 作っても選択は動かず / 取り消すとまた聞く / 2 枚目のタブには無い', async ({
   page,
   context,
 }) => {
@@ -136,32 +146,97 @@ test('🔴 WebMCP: OFF では登録されず / ON で 5 本 / 許可のダイア
   await useSplitEditor(page);
   await installModelContext(page);
 
-  // ── 1. フラグ OFF(既定): 入口は在るのに、登録されない ──
+  // ── 1. 既定はオフ: 入口は在るのに、登録されない ──
   await gotoApp(page);
-  expect(await toolNames(page), 'フラグがオフなのに道具が登録された').toEqual([]);
+  expect(await toolNames(page), '既定がオフなのに道具が登録された').toEqual([]);
+  await dismissAnnounce(page);
 
-  // ── 2. フラグを立てて再起動(フラグ画面の「再起動」と同じ ── 起動時に 1 度だけ読む) ──
+  // ── 2. 設定 → 許可 の「ブラウザの AI(WebMCP)」: オフの 1 行 → チェックでその場で 7 本 → 外すと 0 本(#2119) ──
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+  const agents = page.locator('[data-pkc-region="settings-agents"]');
+  const status1 = agents.locator('[data-pkc-field="agent-tab-status"]');
+  await expect(status1).toHaveText('このタブ: オフです(上のチェックを入れると使えます)');
+  const enable = agents.locator('[data-pkc-field="agent-webmcp-enabled"]');
+  await expect(enable).not.toBeChecked();
+  // 🔴 許可の画面が 5 幅で崩れない・横にはみ出さない(カードの右端が画面の中、カードの中身がカードの中)
+  for (const width of [390, 720, 950, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(agents, `${String(width)}px で許可の節が見えない`).toBeVisible();
+    const over = await page.evaluate(() => {
+      const out: string[] = [];
+      const vw = document.documentElement.clientWidth;
+      if (document.documentElement.scrollWidth > vw + 1) out.push(`文書 ${String(document.documentElement.scrollWidth)} > ${String(vw)}`);
+      const cards = document.querySelectorAll<HTMLElement>('[data-pkc-region="settings-permissions"] > section');
+      if (cards.length < 5) out.push(`カードが ${String(cards.length)} 枚`);
+      for (const c of cards) {
+        const r = c.getBoundingClientRect();
+        const name = c.getAttribute('data-pkc-region') ?? '?';
+        if (r.right > vw + 1) out.push(`${name} の右端 ${String(Math.round(r.right))} > ${String(vw)}`);
+        if (c.scrollWidth > c.clientWidth + 1) out.push(`${name} の中身 ${String(c.scrollWidth)} > ${String(c.clientWidth)}`);
+      }
+      return out;
+    });
+    expect(over, `${String(width)}px で横にはみ出した`).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await clickReal(page, enable);
+  await expect
+    .poll(() => toolNames(page), { message: 'チェックを入れても、その場で 7 本が登録されない', timeout: 15_000 })
+    .toEqual(ALL_TOOLS);
+  await expect(status1).toHaveText('このタブ: 使えます');
+  await clickReal(page, enable);
+  await expect
+    .poll(() => toolNames(page), { message: 'チェックを外しても道具が残っている(取り消せない)' })
+    .toEqual([]);
+  await expect(status1).toContainText('オフです');
+  await clickReal(page, '[data-pkc-action="close-pane"]');
+
+  // ── 2b. 旧フラグ agent.webmcp をオンにしていた端末: 設定の鍵が無ければ引き継いでオン(#2119) ──
   await page.evaluate(
-    ([k]) => localStorage.setItem(k, JSON.stringify({ 'agent.webmcp': true })),
-    [FLAGS_KEY] as const,
+    ([k, w]) => {
+      localStorage.removeItem(w);
+      localStorage.setItem(k, JSON.stringify({ 'agent.webmcp': true }));
+    },
+    [FLAGS_KEY, WEBMCP_KEY] as const,
   );
   await page.reload();
   await bootedHere(page);
   await expect
-    .poll(() => toolNames(page), { message: 'メインのタブで 5 本が登録されない', timeout: 15_000 })
-    .toEqual(['pkc_append_note', 'pkc_create_note', 'pkc_list_tags', 'pkc_read_note', 'pkc_search_notes']);
-  await dismissAnnounce(page);
+    .poll(() => toolNames(page), { message: '旧フラグを引き継いだメインのタブで 7 本が登録されない', timeout: 15_000 })
+    .toEqual(ALL_TOOLS);
+  expect(await page.evaluate((w) => localStorage.getItem(w), WEBMCP_KEY), '引き継いだ値を設定へ書き移していない').toBe('1');
+  // ⚠ お知らせは 1. で既読にした(同じタブ)── 読み込み直しても出ない
 
   // 設定 → システム → 許可 の節:「このタブ: 使えます」。許したことはまだ無い。
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
-  const agents = page.locator('[data-pkc-region="settings-agents"]');
+  await expect(agents.locator('[data-pkc-field="agent-webmcp-enabled"]')).toBeChecked();
   await expect(agents.locator('[data-pkc-field="agent-tab-status"]')).toHaveText('このタブ: 使えます');
   await expect(agents.locator('[data-pkc-field="agent-list"]')).toContainText('まだ許したことはありません');
   await clickReal(page, '[data-pkc-action="close-pane"]');
 
   // ── 3. ノートを 2 件作る。目印の語は 1 件目だけ。**最後に作った 2 件目を読んでいる**状態にする ──
   await createEntry(page, 'text');
-  await page.locator('[data-pkc-field="editor-body"]').fill(`# 探される側\n\n${MARKER} が入った本文`);
+  // 🔴 #2119: データセットとビューも置く(構造とデータを読む道具を、本物の SQLite の評価まで通す)
+  await page
+    .locator('[data-pkc-field="editor-body"]')
+    .fill(
+      [
+        '# 探される側',
+        '',
+        `${MARKER} が入った本文`,
+        '',
+        '```csv name=売上',
+        '月,金額',
+        '1,10',
+        '1,5',
+        '2,20',
+        '```',
+        '',
+        '```sql view=月別',
+        'SELECT 月, sum(金額) AS 合計 FROM 売上 GROUP BY 月 ORDER BY 月',
+        '```',
+      ].join('\n'),
+    );
   await clickReal(page, '[data-pkc-action="commit-edit"]');
   await expect(page.locator('[data-pkc-field="detail-body"] h1')).toContainText('探される側');
   await createEntry(page, 'text');
@@ -227,6 +302,37 @@ test('🔴 WebMCP: OFF では登録されず / ON で 5 本 / 許可のダイア
   expect(tagsRes.isError, `タグの一覧が失敗した: ${textOf(tagsRes)}`).toBeFalsy();
   expect(JSON.parse(textOf(tagsRes))).toHaveProperty('tags');
   await expect(page.locator(ASK_NOTE)).toBeHidden();
+
+  // ── 7b. 構造とデータを読む(#2119)── 同じ「探す・読む」の許可で、ダイアログ無し。ビューは本物の SQLite で評価する ──
+  await callNoWait(page, 'pkc_inspect_note', { lid: foundId });
+  const inspected = await takeResult(page);
+  expect(inspected.isError, `構造を読めなかった: ${textOf(inspected)}`).toBeFalsy();
+  const ins = JSON.parse(textOf(inspected)) as {
+    headings: { text: string; line: number }[];
+    dataflow: { datasets: { name: string }[]; views: { name: string; deps: string[] }[] };
+  };
+  expect(ins.headings[0]).toMatchObject({ text: '探される側', line: 1 });
+  expect(ins.dataflow.datasets.map((d) => d.name)).toEqual(['売上']);
+  expect(ins.dataflow.views).toMatchObject([{ name: '月別', deps: ['売上'] }]);
+  await callNoWait(page, 'pkc_read_note_data', { lid: foundId, kind: 'view', name: '月別' });
+  const viewRes = await takeResult(page);
+  expect(viewRes.isError, `ビューを読めなかった: ${textOf(viewRes)}`).toBeFalsy();
+  expect(JSON.parse(textOf(viewRes))).toMatchObject({
+    name: '月別',
+    columns: ['月', '合計'],
+    rows: [
+      [1, 15],
+      [2, 20],
+    ],
+    truncated: false,
+    returnedRows: 2,
+  });
+  // 🔴 任意の SQL は受けない
+  await callNoWait(page, 'pkc_read_note_data', { lid: foundId, kind: 'view', sql: 'SELECT 1' });
+  const sqlRes = await takeResult(page);
+  expect(sqlRes.isError).toBe(true);
+  expect(JSON.parse(textOf(sqlRes))).toMatchObject({ error: { code: 'sql-not-accepted' } });
+  await expect(page.locator(ASK_NOTE), '常に許したのにダイアログが出た').toBeHidden();
 
   // ── 8. create → 作る側のダイアログ(別の範囲なので聞く)。選択は動かず、一覧が 1 件増え、知らせに「開く」 ──
   await callNoWait(page, 'pkc_create_note', { title: 'AI が作った', body: 'AI の本文' });
@@ -302,7 +408,7 @@ test('🔴 WebMCP: OFF では登録されず / ON で 5 本 / 許可のダイア
     pageB.locator('[data-pkc-region="settings-agents"] [data-pkc-field="agent-tab-status"]'),
   ).toContainText('メインのタブではありません');
   // メインのタブの登録は 2 枚目のタブに左右されない
-  expect(await toolNames(page)).toHaveLength(5);
+  expect(await toolNames(page)).toHaveLength(7);
 
   expect(errors, 'pageerror が出た(1 枚目)').toEqual([]);
   expect(errorsB, 'pageerror が出た(2 枚目)').toEqual([]);
@@ -313,7 +419,7 @@ test('🔴 WebMCP: OFF では登録されず / ON で 5 本 / 許可のダイア
  *
  * 別の origin のページ(親)が PKC3 を iframe に入れ、AI の道具を使う物語を、実ブラウザで通す:
  *   許可リストに無い間は `tools/list` も `tools/call` も断られる → 許可リストに入れる →
- *   `tools/list` が 5 本返る → 作る(ダイアログに親の origin がそのまま出る)→ 探す・読む(「常に許す」)→
+ *   `tools/list` が 7 本返る → 作る(ダイアログに親の origin がそのまま出る)→ 探す・読む(「常に許す」)→
  *   題名が返る → 設定の一覧に「親の origin の行」→ 取り消す → 登録が畳まれ、次の依頼はまた聞かれる。
  *
  * ## 差し込み(⚠ 本物の WebMCP の `exposedTo` ではない)
@@ -325,7 +431,7 @@ test('🔴 WebMCP: OFF では登録されず / ON で 5 本 / 許可のダイア
  * 呼ぶ経路**は見ていない(実機の Chrome で確かめる物)。JSON-RPC の道は本物どうしで通る。
  * ⚠ iframe の中の操作は `clickReal`(page の座標)ではなく frame の locator で押す。
  */
-test('🔴 WebMCP 段⑥: 組み込み先の AI ── 許可リストの外は断る / 許すと 5 本 / origin 名指しのダイアログ / 取り消しで畳む', async ({
+test('🔴 WebMCP 段⑥: 組み込み先の AI ── 許可リストの外は断る / 許すと 7 本 / origin 名指しのダイアログ / 取り消しで畳む', async ({
   page,
   baseURL,
 }) => {
@@ -356,11 +462,12 @@ window.rpc=(method,params,ms)=>new Promise(res=>{const id=++n;
   });
   await new Promise<void>((ok) => parentServer.listen(Number(new URL(PARENT).port), ok));
   try {
-    // iframe の中の PKC3 だけ: フラグを立て、WebMCP の登録を記録する入口を置く
+    // iframe の中の PKC3 だけ: 設定「ブラウザの AI 連携を有効にする」と埋め込みのフラグを立て、WebMCP の登録を記録する入口を置く
     await page.addInitScript((pkc: string) => {
       if (location.origin !== pkc || window.top === window) return;
       try {
-        localStorage.setItem('pkc3.flags', JSON.stringify({ 'agent.webmcp': true, 'transport.embed': true }));
+        localStorage.setItem('pkc3.webmcp', '1');
+        localStorage.setItem('pkc3.flags', JSON.stringify({ 'transport.embed': true }));
       } catch {
         return;
       }
@@ -454,13 +561,7 @@ window.rpc=(method,params,ms)=>new Promise(res=>{const id=++n;
     const hello = await rpc('pkc.hello');
     expect(hello?.result?.methods).toEqual(expect.arrayContaining(['tools/list', 'tools/call']));
     const list = await rpc('tools/list');
-    expect(list?.result?.tools?.map((t) => t.name).sort()).toEqual([
-      'pkc_append_note',
-      'pkc_create_note',
-      'pkc_list_tags',
-      'pkc_read_note',
-      'pkc_search_notes',
-    ]);
+    expect(list?.result?.tools?.map((t) => t.name).sort()).toEqual(ALL_TOOLS);
     expect(await regOf(), '何も許していない origin に登録した(道具の一覧を黙って見せた)').toEqual([]);
     await frame.locator('[data-pkc-action="close-pane"]').click();
 
@@ -501,9 +602,9 @@ window.rpc=(method,params,ms)=>new Promise(res=>{const id=++n;
     expect(await ls('pkc3.agent-grants'), 'このブラウザの AI の台帳に入った(台帳が混ざった)').toBeNull();
     await expect
       .poll(async () => (await regOf()).filter((r) => r.exposedTo?.[0] === PARENT && r.aborted === false).length, {
-        message: '常に許した origin だけへ exposedTo で 5 本登録される',
+        message: '常に許した origin だけへ exposedTo で 7 本登録される',
       })
-      .toBe(5);
+      .toBe(7);
     expect((await regOf()).every((r) => r.exposedTo?.length === 1 && r.exposedTo[0] === PARENT)).toBe(true);
     // 許可済みなので 2 回目はダイアログ無し
     const again = await rpc('tools/call', { name: 'pkc_search_notes', arguments: { query: MARK } });

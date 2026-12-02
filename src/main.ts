@@ -178,12 +178,12 @@ import { createAgentEmbed } from '@adapter/transport/agent-embed';
 import { appEmbedOrigins } from '@adapter/transport/embed-origins';
 import { wireEmbedOrigins } from '@adapter/transport/embed-origins-wiring';
 import { appFlags } from '@adapter/platform/flag-store';
+import { appAgentWebMcpEnabled, wireAgentWebMcpStorage } from '@adapter/platform/agent-webmcp-enabled';
 import {
   FLAG_CAPTURE,
   FLAG_EMBED,
   FLAG_OFFICE_INPUT_LOG,
   FLAG_PASTE_INSPECT,
-  FLAG_WEBMCP,
   registeredFlags,
 } from '@features/flags';
 import { appBrowseMode, browseScanOf, hasPaneHome, isBrowseMode } from '@adapter/ui/render/browse-mode';
@@ -2976,6 +2976,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   appAgentOriginGrants.onChange(() => center.render(dispatcher.getState()));
   /** 道具の材料(このブラウザの AI にも、組み込み先の AI にも同じ物を渡す ── 実行の道は 1 本)。 */
   const agentToolBase = {
+    // 🔴 二重の守り: 設定がオフなら、登録が残っていても道具は何もしない(#2119)
+    enabled: () => appAgentWebMcpEnabled.enabled(),
     ...agentStoreDeps({
       entryMetas: () => dispatcher.getState().entryMetas,
       client: () => client,
@@ -2997,7 +2999,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
    *   (許可リストの origin だけ・取り消すと即座に畳む・flag オフなら何もしない)。
    */
   const agentEmbed = createAgentEmbed({
-    enabled: () => appFlags.isOn(FLAG_WEBMCP.name),
+    enabled: () => appAgentWebMcpEnabled.enabled(),
     allowed: () => (appFlags.isOn(FLAG_EMBED.name) ? appEmbedOrigins.list() : []),
     granted: () => appAgentOriginGrants.origins(),
     host: { document, navigator },
@@ -3023,7 +3025,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     createEntry: createEntryFromOutside,
     // 🔴 許可リストの相手の `pkc.createEntry` も「ノートを作る」の許可を同じ門で見る(依頼 364)
     gate: agentGate,
-    agent: { ...agentEmbed, enabled: () => appFlags.isOn(FLAG_WEBMCP.name) },
+    agent: { ...agentEmbed, enabled: () => appAgentWebMcpEnabled.enabled() },
   });
   /**
    * 🔴 **ブラウザの AI(WebMCP)へ道具を渡す**(#1407 段①)。
@@ -3036,7 +3038,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
    * ⚠ `client` は昇格で差し替わる `let` ── 呼ぶたびに読むので、乗り換えた後も正しい口を叩く。
    */
   const agentRegistration = createWebMcpRegistration({
-    enabled: () => appFlags.isOn(FLAG_WEBMCP.name),
+    enabled: () => appAgentWebMcpEnabled.enabled(),
     host: { document, navigator },
     onStatus: (status) => appAgentTabStatus.set(status),
     tools: () => buildAgentTools(agentToolBase),
@@ -3048,6 +3050,16 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   window.addEventListener('pageshow', (ev) => {
     if (ev.persisted) agentRegistration.sync(writerHolder || followerConn === null);
   });
+  /**
+   * 🔴 **設定「ブラウザの AI 連携を有効にする」を切り替えたら、その場で効かせる**(#2119 ── フラグの頃は再起動が要った)。
+   * オフ = このタブの登録と組み込み先への登録を消す(取り消し可能)/ オン = メインのタブなら登録する。
+   */
+  appAgentWebMcpEnabled.onChange(() => {
+    agentRegistration.sync(writerHolder || followerConn === null);
+    agentEmbed.sync();
+  });
+  // 🔴 別のタブで切り替えても、このタブ(メインのタブ)の登録へ届ける(取り消しをどのタブからでも効かせる)
+  wireAgentWebMcpStorage(appAgentWebMcpEnabled, window);
   /**
    * 🔗 組み込みタイルから Office を開く(#148 / #174)。
    * ⚠ 既存窓への focus-request は user から**無反応に見える**(レポート #11 ──
@@ -5328,6 +5340,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         acceptPeerAgain: (device) => syncFolder.acceptPeerAgain(device),
       },
     },
+    setAgentWebMcp: (on) => appAgentWebMcpEnabled.setEnabled(on),
     setAlarmEnabled: (on) => {
       appAlarmEnabled.setEnabled(on);
       // 🔴 切入の直後に 1 度見る(#1087)── 入にした時刻から見る / 切にしたら見た位置を忘れる。次の刻み(最大 30 秒)を待たない
