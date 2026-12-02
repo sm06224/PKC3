@@ -65,6 +65,7 @@ import { folderBox, type RemoteBox } from './sync-box';
 import { BoxConflictError } from './s3-box';
 import { normalizeS3Config, s3ConfigProblem, type RemoteBoxConfig, type RemoteBoxSecret, type RemoteConnection, type S3BoxSecret, type WebDavBoxSecret } from './sync-keystore';
 import type { ApplyOutcome, BuiltDiff, DiffTarget } from '@adapter/ui/actions/sync-diff';
+import { reviewPendingText } from '@features/sync/sync-review';
 
 /** 許可を確かめ・頼める handle。 */
 export interface SyncFolderDirLike extends SyncDirLike {
@@ -323,6 +324,10 @@ export class SyncFolder {
   private failures = 0;
   private lastRunMs = 0;
   private pending = new Set<string>();
+  /** 🔴 確認待ちの相手の変更サマリの知らせ(#2119 C。相手の端末 id → 字)。 */
+  private reviews = new Map<string, string>();
+  /** 直近に言った確認待ちの知らせ(同じ物を定期の回ごとに言い直さない)。 */
+  private lastReviewSaid: string | null = null;
   private current: Promise<void> | null = null;
   /** 「やめる」「選び直す」で増える(古い回の続きを捨てる)。 */
   private generation = 0;
@@ -1398,6 +1403,7 @@ export class SyncFolder {
       const foreignOwn = ownFile !== null && (this.own === null || !sameFileVersion(this.own, ownFile));
       const reads = foreignOwn && ownFile !== null ? [...plan.toRead, ownFile] : plan.toRead;
       this.pending.clear();
+      this.reviews.clear();
       let ownUnresolved: string | null = null;
       for (const f of reads) {
         if (gen !== this.generation) return;
@@ -1426,6 +1432,8 @@ export class SyncFolder {
           if (outcome.pending !== undefined || outcome.declined === true) {
             // 確認待ち / 確認に「やめる」と答えた ── 取り込んでいない。控え(`seen`)も頼み(`want`)も動かさない(次の回も確認待ちのまま)
             this.pending.add(peer);
+            // 🔴 AI ピアなど「毎回確認する」相手の変更は、黙って反映せず、件数を添えて知らせる(#2119 C)
+            if (outcome.pending === 'review' && outcome.review !== undefined) this.reviews.set(peer, reviewPendingText(outcome.review));
             if (peer === self) ownUnresolved = `この端末と同じ ID の端末が${where}に書いています(端末のデータを複製した可能性があります)。「今すぐ同期」を押して確認してください`;
             continue;
           }
@@ -1527,8 +1535,13 @@ export class SyncFolder {
         ...(chosen.peersEncOnly.length > 0 ? [syncE2EPeerEncNote(chosen.peersEncOnly)] : []),
       ];
       const guide = guides.length === 0 ? null : guides.join(' / ');
-      const pendingText = this.pending.size > 0 ? `確認が要る端末が ${this.pending.size} 台あります。「今すぐ同期」を押すと確認します` : null;
-      this.message = [pendingText, guide].filter((x): x is string => x !== null).join(' / ') || null;
+      const otherPending = this.pending.size - this.reviews.size;
+      const reviewText = this.reviews.size > 0 ? [...this.reviews.values()].join(' / ') : null;
+      const pendingText = otherPending > 0 ? `確認が要る端末が ${otherPending} 台あります。「今すぐ同期」を押すと確認します` : null;
+      this.message = [reviewText, pendingText, guide].filter((x): x is string => x !== null).join(' / ') || null;
+      // 🔴 確認待ちの変更は、届いたとき(中身が変わったとき)に 1 度だけメッセージへ積む
+      if (reviewText !== null && reviewText !== this.lastReviewSaid) this.deps.say(reviewText);
+      this.lastReviewSaid = reviewText;
       // 平文の相手の案内は、その版を初めて見たときだけ言う(定期の回で言い続けない)/ 暗号化された相手の案内は、変わったときだけ
       const encNote = chosen.peersEncOnly.length > 0 ? syncE2EPeerEncNote(chosen.peersEncOnly) : null;
       const sayParts = [

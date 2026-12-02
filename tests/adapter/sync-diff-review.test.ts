@@ -446,7 +446,7 @@ describe('D2 同期の記録を消す', () => {
     // 対応が消えているので、次の取り込みは確認からやり直す(片道にしない)
     await b.setEnabled(true);
     await send(a, b);
-    expect(b.confirms.length).toBe(2);
+    expect(b.confirms.filter((m) => m.includes('同じ物として取り込みますか')).length).toBe(2);
   });
 });
 

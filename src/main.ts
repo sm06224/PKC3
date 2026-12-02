@@ -255,6 +255,7 @@ import { idbSyncFolderStore, SyncFolder, watchSyncResume, type SyncFolderPicker 
 import { windowSyncRemoteAndE2E } from '@adapter/platform/sync-remote';
 import { appSyncFolderView } from '@adapter/ui/render/sync-folder-view';
 import { SyncScopeKeeper, wireSyncScope } from '@adapter/ui/actions/sync-scope';
+import { appSyncPeers } from '@adapter/ui/render/sync-peers-store';
 import { readDiffZip } from '@features/sync/diff-file';
 import { connectMessageSync, MESSAGES_CHANNEL } from '@adapter/platform/message-sync';
 import { appStorageVacuum } from '@adapter/platform/storage/vacuum-run';
@@ -4095,6 +4096,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       genLid: generateLid,
       rememberUndo: (info) => importUndo.rememberCustom(info),
       postMessage: (m) => appMessagePost.post(m),
+      // 🔴 同期の相手の設定(#2119 C)── 表示名・取り込む前の確認・名乗りの記録
+      peers: appSyncPeers,
     };
   };
 

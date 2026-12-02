@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { clickReal, collectPageErrors, createEntry, gotoApp, openExportMenu } from './helpers';
 import { readDiffZip, type DiffFile } from '../../src/features/sync/diff-file';
 import { SELECTIVE_EMPTY_TEXT } from '../../src/features/sync/selective-view';
+import { ZipWriter } from '../../src/features/export/zip-writer';
 
 /**
  * 🔴 **選択同期(#2066 段 5-B)── 実ブラウザで、設定 → 右クリック → 一覧の印・情報ペイン → 差分ファイル → 全体へ戻す**。
@@ -34,6 +35,45 @@ async function rightClickRow(page: Page, title: string, action: string): Promise
   await expect(page.locator(MENU)).toBeVisible();
   await clickReal(page, `${MENU} [data-pkc-action="${action}"]`);
 }
+
+/** 🔴 #2119 C: 外部の AI が書いた差分ファイル(`docs/ai-sync-peer.md` の形。zip と JSON だけで作る)。 */
+const AI_DEVICE = 'a1a1a1a1a1a1a1a1';
+async function aiPeerZip(): Promise<Buffer> {
+  const w = new ZipWriter();
+  await w.add('manifest.json', [
+    JSON.stringify({
+      format: 'pkc3-diff', version: 3, scope: 'selective', exported_at: '2026-12-02T10:00:00.000Z', device: AI_DEVICE, seq: 1,
+      cid: 'ai-ws', title: 'AI の作業場', complete: false, peerKind: 'ai', peerLabel: 'Claude CLI',
+      counts: { notes: 1, relations: 0, deletions: 0, assets: 0, total: 0 },
+    }),
+  ]);
+  await w.add('container.json', [
+    JSON.stringify({
+      notes: [{ lid: 'ai-note-1', title: 'AI の要約', archetype: 'text', parentLid: null, body: '# 要約\n\nAI が書いた本文' }],
+      relations: [], tombstones: [], fingerprints: [], peerBase: [], assets: [], labels: [], pins: [],
+    }),
+  ]);
+  return Buffer.from(await w.finish().arrayBuffer());
+}
+
+/** 横にはみ出していないか(ページ全体と、指定した要素)。 */
+async function noOverflow(page: Page, sel: string, what: string): Promise<void> {
+  const r = await page.evaluate((s) => {
+    const el = document.querySelector(s);
+    const b = el?.getBoundingClientRect();
+    return {
+      page: document.documentElement.scrollWidth - window.innerWidth,
+      right: b === undefined ? -1 : b.right - window.innerWidth,
+      left: b?.left ?? -1,
+      inner: el === null ? -1 : el.scrollWidth - el.clientWidth,
+    };
+  }, sel);
+  expect(r.page, `${what}: ページが横にはみ出した`).toBeLessThanOrEqual(0);
+  expect(r.right, `${what}: 右へはみ出した`).toBeLessThanOrEqual(1);
+  expect(r.left, `${what}: 左へはみ出した`).toBeGreaterThanOrEqual(0);
+  expect(r.inner, `${what}: 中身が横にはみ出した`).toBeLessThanOrEqual(1);
+}
+const WIDTHS = [390, 720, 950, 1280, 1920];
 
 async function exportDiff(page: Page): Promise<DiffFile> {
   // 何も選んでいない右の列の「書き出す ▾」(コレクション)から
@@ -131,6 +171,45 @@ test('🔴 選択同期: フォルダを同期対象にすると配下だけが�
   await expect(page.locator(`${MENU} [data-pkc-action="sync-select-entry"]`)).toHaveCount(0);
   await expect(page.locator(`${MENU} [data-pkc-action="sync-unselect-entry"]`)).toHaveCount(0);
   await page.keyboard.press('Escape');
+
+  // ── ⑤ #2119 C: AI ピアの差分を手で取り込む → 対応の確認 → 変更サマリの確認(件数・題名)→ 取り込む → 「同期の相手」に AI が並ぶ
+  await page.setInputFiles('[data-pkc-field="import-input"]', { name: `pkc3-${AI_DEVICE}.pkc3-diff.zip`, mimeType: 'application/zip', buffer: await aiPeerZip() });
+  const dlgBody = page.locator('[data-pkc-region="app-dialog"] [data-pkc-field="dialog-body"]');
+  await expect(dlgBody).toContainText('同じ物として取り込みますか');
+  await clickReal(page, '[data-pkc-field="dialog-ok"]');
+  await expect(dlgBody).toContainText('AI ピア「Claude CLI」(a1a1a1a1)から届いた変更を取り込みますか');
+  await expect(dlgBody).toContainText('追加 1・更新 0・削除 0・競合 0・添付 0');
+  await expect(dlgBody).toContainText('「AI の要約」');
+  expect(await row(page, 'AI の要約').count(), '確認の前に反映した').toBe(0);
+  for (const width of WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(dlgBody).toBeVisible();
+    await noOverflow(page, '[data-pkc-region="app-dialog"]', `変更サマリの確認 ${width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await clickReal(page, '[data-pkc-field="dialog-ok"]');
+  await expect(row(page, 'AI の要約'), '取り込むを押したのに入らない').toBeVisible();
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+  const peerRow = page.locator(`[data-pkc-region="settings-sync-peers"] [data-pkc-sync-peer="${AI_DEVICE}"]`);
+  await expect(peerRow.locator('[data-pkc-field="sync-peer-name"]')).toHaveText('AI ピア「Claude CLI」(a1a1a1a1)');
+  await expect(peerRow.locator('[data-pkc-field="sync-peer-review"]'), 'AI ピアは既定で確認する').toBeChecked();
+  await peerRow.locator('[data-pkc-field="sync-peer-name-input"]').fill('Claude 作業用');
+  await clickReal(page, `[data-pkc-sync-peer="${AI_DEVICE}"] [data-pkc-field="sync-peer-rename"]`);
+  await expect(peerRow.locator('[data-pkc-field="sync-peer-name"]')).toHaveText('AI ピア「Claude 作業用」(a1a1a1a1)');
+  await clickReal(page, `[data-pkc-sync-peer="${AI_DEVICE}"] [data-pkc-field="sync-peer-review"]`);
+  await expect(peerRow.locator('[data-pkc-field="sync-peer-review"]')).not.toBeChecked();
+  const saved = await page.evaluate(() => localStorage.getItem('pkc3.sync-peers'));
+  expect(JSON.parse(saved ?? '{}')[AI_DEVICE], '保存された設定').toMatchObject({ name: 'Claude 作業用', review: false, kind: 'ai', label: 'Claude CLI' });
+  for (const width of WIDTHS) {
+    // ⚠ 設定は開いたまま幅だけ変える(スマホ幅では左のバーが上のバーに替わり、同じボタンは押せない)
+    await page.setViewportSize({ width, height: 900 });
+    await peerRow.scrollIntoViewIfNeeded();
+    await expect(peerRow).toBeVisible();
+    await noOverflow(page, `[data-pkc-sync-peer="${AI_DEVICE}"]`, `同期の相手 ${width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // 中央をノートへ戻す(次の段は「システム」を押して設定を開く ── 開いたまま押すと閉じる)
+  await clickReal(page, `${ROW}:has-text("AI の要約")`);
 
   // ── 同期をオフにすると「同期の範囲」は見出しごと隠れる(確認: オフにする → 同期の記録は残す)
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');

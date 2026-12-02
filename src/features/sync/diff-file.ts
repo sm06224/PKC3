@@ -27,6 +27,7 @@ import type { Tombstone } from './change-set';
 import { isReservedSyncLid, isSyncRelationKind } from './sync-guard';
 import { attrKeyTouchesReserved, isAttrKey } from './sync-attr';
 import { isNoteLabelColor } from '../note-label';
+import { isPeerKind, isValidPeerLabel, type PeerKind } from './sync-peers';
 
 export { isReservedSyncLid, isSyncRelationKind };
 
@@ -96,6 +97,13 @@ export interface DiffManifest {
    * (受け手は相手の一覧に無いノートを消えたと見なさない)。
    */
   scope?: DiffScope;
+  /**
+   * 🔴 **書き手の種類**(#2119 セクション C)。`'ai'` = AI(CLI・エージェント)が書いた差分 ── 受け手は既定で、取り込む前に人の確認を取る。
+   * ⚠ 省略可(省略 = 従来どおりの一般の端末)。版は上げない(知らない古い PKC3 は読み飛ばす)。不正な値のファイルは断る。
+   */
+  peerKind?: PeerKind;
+  /** 書き手の名乗り(例: `Claude CLI`。40 字まで・制御文字なし)。⚠ 省略可。 */
+  peerLabel?: string;
 }
 
 export interface DiffNote {
@@ -281,6 +289,9 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
     if (m.scope !== 'all' && m.scope !== 'selective') throw new ZipReadError('差分ファイルの概要の形が違います(運ぶ範囲が読み取れません)');
     scope = m.scope;
   }
+  // 🔴 書き手の種類・名乗り(#2119 C)。省略は従来どおり。⚠ 値が在って読めないときは断る(AI の名乗りを黙って捨てて確認を抜けさせない)
+  if (m.peerKind !== undefined && !isPeerKind(m.peerKind)) throw new ZipReadError('差分ファイルの概要の形が違います(書き手の種類 peerKind は "human" か "ai" です)');
+  if (m.peerLabel !== undefined && !isValidPeerLabel(m.peerLabel)) throw new ZipReadError('差分ファイルの概要の形が違います(書き手の名前 peerLabel は 40 字までの 1 行です)');
   if (!isDeviceId(m.device) || typeof m.seq !== 'number' || !Number.isInteger(m.seq) || m.seq < 0 || !isStr(m.cid) || m.cid === '' || !isStr(m.title) || typeof m.complete !== 'boolean') {
     throw new ZipReadError('差分ファイルの概要の形が違います(書き出した端末の情報が読み取れません)');
   }
@@ -297,6 +308,8 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
     ...(isObj(m.pairs) ? { pairs: Object.fromEntries(Object.entries(m.pairs).filter((e): e is [string, string] => isDeviceId(e[0]) && isStr(e[1]) && e[1] !== '')) } : {}),
     counts: isObj(m.counts) ? (m.counts as unknown as DiffManifest['counts']) : { notes: 0, relations: 0, deletions: 0, assets: 0, total: 0 },
     scope,
+    ...(isPeerKind(m.peerKind) ? { peerKind: m.peerKind } : {}),
+    ...(isValidPeerLabel(m.peerLabel) ? { peerLabel: m.peerLabel } : {}),
   };
   const c = await parse(CONTAINER, '差分ファイルの本体');
   if (!isObj(c) || !Array.isArray(c.notes)) throw new ZipReadError('差分ファイルの本体に、ノートの記載がありません');
