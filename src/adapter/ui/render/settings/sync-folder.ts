@@ -91,12 +91,12 @@ export function createSyncFolderSection(region: HTMLElement, source: SyncFolderV
       const persist = q('allow-sync-folder-persist');
       const select = dd.querySelector<HTMLSelectElement>('[data-pkc-field="sync-folder-minutes"]');
       // ⚠ 保管先(S3)を使っている間は、この節は「フォルダに切り替える」だけ(状態・ボタンは保管先の節)
-      const onS3 = v?.kind === 's3';
+      const onS3 = v?.kind === 's3' || v?.kind === 'webdav';
       const hasFolder = v?.folderName != null && !onS3;
       const folderUnsupported = phase === 'unsupported' || v?.folderSupported === false;
       let text: string;
       if (folderUnsupported) text = SYNC_FOLDER_UNSUPPORTED_NOTE;
-      else if (onS3) text = '使っていません(いまは S3 互換の保管先と同期しています)';
+      else if (onS3) text = `使っていません(いまは${v?.kind === 'webdav' ? ' WebDAV ' : ' S3 互換'}の保管先と同期しています)`;
       else if (!on) text = '設定の「端末間の同期」をオンにすると使えます';
       // ⚠ 選んでいない状態にも理由がありうる(読み込みの見張りが handle を捨てた等)── 言わずに「まだ」とだけ出さない
       else if (!hasFolder) text = v?.message != null ? `まだ選んでいません。${v.message}` : 'まだ選んでいません';

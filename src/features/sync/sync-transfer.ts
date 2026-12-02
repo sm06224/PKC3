@@ -32,21 +32,38 @@ const IV_BYTES = 12;
 /** 貼り付けの上限(ふつうは 1 KB 前後。大きすぎる字を復号に回さない)。 */
 const MAX_TEXT = 64 * 1024;
 
-/** 渡す中身。⚠ 秘密を含む ── 画面・保存・メッセージに出さない。 */
-export interface SyncSetupPayload {
-  readonly s3: {
-    readonly endpoint: string;
-    readonly bucket: string;
-    readonly region: string;
-    readonly prefix: string;
-    readonly accessKeyId: string;
-    readonly secretAccessKey: string;
-    /** 中身を暗号化して置くか(省略 = オン。渡す側の設定をそのまま運ぶ)。 */
-    readonly encrypt?: boolean;
-  };
+/** S3 互換の保管先の接続先と認証情報(段 1 の形のまま)。 */
+export interface SyncSetupS3 {
+  readonly endpoint: string;
+  readonly bucket: string;
+  readonly region: string;
+  readonly prefix: string;
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
+  /** 中身を暗号化して置くか(省略 = オン。渡す側の設定をそのまま運ぶ)。 */
+  readonly encrypt?: boolean;
+}
+
+/** 🔴 WebDAV の保管先の接続先と認証情報(#2146 段 2)。 */
+export interface SyncSetupWebDav {
+  readonly url: string;
+  readonly username: string;
+  readonly password: string;
+  /** 中身を暗号化して置くか(省略 = オン)。 */
+  readonly encrypt?: boolean;
+}
+
+/** 渡す保管先(どちらか 1 つ)。 */
+export type SyncSetupTarget = { readonly s3: SyncSetupS3; readonly webdav?: undefined } | { readonly webdav: SyncSetupWebDav; readonly s3?: undefined };
+
+/**
+ * 渡す中身。⚠ 秘密を含む ── 画面・保存・メッセージに出さない。
+ * 🔴 段 1 の包み(`s3` だけ)はそのまま開ける(後方互換)。`s3` と `webdav` の両方を持つ包みは断る。
+ */
+export type SyncSetupPayload = SyncSetupTarget & {
   /** 暗号化(E2E)のパスフレーズ(渡す側が選んだときだけ)。 */
   readonly e2ePassphrase?: string;
-}
+};
 
 export interface SyncSetupPackage {
   readonly v: 1;
@@ -116,18 +133,12 @@ async function deriveKey(c: E2ECrypto, passcode: string, salt: Uint8Array<ArrayB
 
 const isText = (v: unknown, max = 2048): v is string => typeof v === 'string' && v.length <= max;
 
-/** 中身の形を確かめる(余計な鍵は捨て、要る物だけ取り出す)。 */
-export function parsePayload(v: unknown): SyncSetupPayload | null {
+function parseS3(v: unknown): SyncSetupS3 | null {
   if (typeof v !== 'object' || v === null) return null;
-  const o = v as Record<string, unknown>;
-  const s = o['s3'];
-  if (typeof s !== 'object' || s === null) return null;
-  const q = s as Record<string, unknown>;
+  const q = v as Record<string, unknown>;
   const keys = ['endpoint', 'bucket', 'region', 'prefix', 'accessKeyId', 'secretAccessKey'] as const;
   for (const k of keys) if (!isText(q[k])) return null;
   if (q['encrypt'] !== undefined && typeof q['encrypt'] !== 'boolean') return null;
-  const pass = o['e2ePassphrase'];
-  if (pass !== undefined && (!isText(pass, 4096) || pass === '')) return null;
   const s3 = {
     endpoint: q['endpoint'] as string,
     bucket: q['bucket'] as string,
@@ -138,7 +149,45 @@ export function parsePayload(v: unknown): SyncSetupPayload | null {
     ...(typeof q['encrypt'] === 'boolean' ? { encrypt: q['encrypt'] } : {}),
   };
   if (s3.accessKeyId.trim() === '' || s3.secretAccessKey.trim() === '' || s3.endpoint.trim() === '' || s3.bucket.trim() === '') return null;
-  return { s3, ...(typeof pass === 'string' ? { e2ePassphrase: pass } : {}) };
+  return s3;
+}
+
+function parseWebDav(v: unknown): SyncSetupWebDav | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const q = v as Record<string, unknown>;
+  for (const k of ['url', 'username', 'password'] as const) if (!isText(q[k])) return null;
+  if (q['encrypt'] !== undefined && typeof q['encrypt'] !== 'boolean') return null;
+  const w = {
+    url: q['url'] as string,
+    username: q['username'] as string,
+    password: q['password'] as string,
+    ...(typeof q['encrypt'] === 'boolean' ? { encrypt: q['encrypt'] } : {}),
+  };
+  if (w.url.trim() === '' || w.username === '' || w.password === '') return null;
+  return w;
+}
+
+/** 中身の形を確かめる(余計な鍵は捨て、要る物だけ取り出す)。`s3` か `webdav` のどちらか 1 つだけを受ける。 */
+export function parsePayload(v: unknown): SyncSetupPayload | null {
+  if (typeof v !== 'object' || v === null) return null;
+  const o = v as Record<string, unknown>;
+  const hasS3 = o['s3'] !== undefined;
+  const hasDav = o['webdav'] !== undefined;
+  if (hasS3 === hasDav) return null;
+  const pass = o['e2ePassphrase'];
+  if (pass !== undefined && (!isText(pass, 4096) || pass === '')) return null;
+  const extra = typeof pass === 'string' ? { e2ePassphrase: pass } : {};
+  if (hasS3) {
+    const s3 = parseS3(o['s3']);
+    return s3 === null ? null : { s3, ...extra };
+  }
+  const webdav = parseWebDav(o['webdav']);
+  return webdav === null ? null : { webdav, ...extra };
+}
+
+/** 渡す保管先の「中身を暗号化するか」(省略 = オン)。 */
+export function setupEncrypts(t: SyncSetupTarget): boolean {
+  return (t.s3 !== undefined ? t.s3.encrypt : t.webdav.encrypt) !== false;
 }
 
 /** 渡す中身を暗号化する。合言葉が短すぎれば `weak-passcode`。 */

@@ -224,3 +224,29 @@ describe('sync-transfer: 合言葉', () => {
     expect(canonicalPasscode('ＡＢＣＤ－ＥＦＧＨ')).toBe('ABCDEFGH');
   });
 });
+
+describe('🔴 sync-transfer: WebDAV(#2146 段 2)', () => {
+  const DAV_PW = 'ダヴ-PASSWORD-canary-55';
+  const DAV: SyncSetupPayload = { webdav: { url: 'https://cloud.example.com/remote.php/dav/files/me/pkc3/', username: 'me', password: DAV_PW, encrypt: true }, e2ePassphrase: PASS };
+
+  it('往復(字・ファイル)/ 出力にパスワード・パスフレーズの平文が無い', async () => {
+    const code = generatePasscode(c);
+    const p = await sealSyncSetup(c, DAV, code);
+    expect(await openSyncSetupText(c, packageToText(p), code)).toEqual(DAV);
+    expect(await openSyncSetupText(c, packageToFileText(p), code.toLowerCase())).toEqual(DAV);
+    const inner = new TextDecoder().decode(b64urlDecode(packageToText(p).slice(SYNC_SETUP_TEXT_PREFIX.length))!);
+    for (const out of [packageToText(p), packageToFileText(p), inner]) for (const s of [DAV_PW, PASS, 'canary', 'cloud.example.com']) expect(out).not.toContain(s);
+  });
+
+  it('🔴 段 1 の S3 の包みはそのまま開ける(後方互換)/ s3 と webdav の両方・どちらも無い包みは断る', async () => {
+    const code = generatePasscode(c);
+    expect(await openSyncSetup(c, await sealSyncSetup(c, S3_ONLY, code), code)).toEqual(S3_ONLY);
+    expect(parsePayload({ s3: S3_ONLY.s3, webdav: DAV.webdav })).toBeNull();
+    expect(parsePayload({ e2ePassphrase: PASS })).toBeNull();
+    expect(parsePayload({ webdav: { url: 'https://x/', username: 'u' } })).toBeNull();
+    expect(parsePayload({ webdav: { url: 'https://x/', username: 'u', password: '' } })).toBeNull();
+    expect(parsePayload({ webdav: { url: 'https://x/', username: 'u', password: 'p', encrypt: 'yes' } })).toBeNull();
+    expect(parsePayload({ webdav: { url: 'https://x/', username: 'u', password: 'p', extra: 1 } })).toEqual({ webdav: { url: 'https://x/', username: 'u', password: 'p' } });
+    expect(await codeOf(sealSyncSetup(c, { s3: S3_ONLY.s3, webdav: DAV.webdav } as never, code))).toBe('content');
+  });
+});

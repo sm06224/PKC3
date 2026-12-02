@@ -1,5 +1,5 @@
 /**
- * 🔴 **S3 互換の保管先の口を組む所**(#2000 段 4a-4)── 鍵の保管(`sync-keystore.ts`)と保管先(`S3Box`)をつないで、
+ * 🔴 **保管先の口を組む所**(#2000 段 4a-4 / #2146 段 2)── 鍵の保管(`sync-keystore.ts`)と保管先(`S3Box` / `WebDavBox`)をつないで、
  * 同期の実行部(`SyncFolder`)へ渡す 1 つの口(`SyncRemoteDeps`)にする。
  * ⚠ 鍵の保管を読む file はここと `sync-folder.ts` / `s3-box.ts` だけ(`tests/adapter/sync-keystore.test.ts` が import を数える)。
  *   `main.ts` はここだけを読む(書き出し・バックアップの経路と同じ file に鍵の口を置かない)。
@@ -7,7 +7,8 @@
 import { S3Box, webSigCrypto } from './s3-box';
 import type { SyncRemoteDeps } from './sync-folder';
 import { SYNC_REMOTE_HTTPS_ONLY } from './sync-folder';
-import { idbKeystoreBackend, SyncKeystore, windowKeystoreLock } from './sync-keystore';
+import { idbKeystoreBackend, SyncKeystore, windowKeystoreLock, type S3BoxSecret, type WebDavBoxSecret } from './sync-keystore';
+import { WebDavBox } from './webdav-box';
 import { webE2ECrypto } from './encrypted-box';
 import { SyncE2E } from './sync-e2e';
 
@@ -57,6 +58,10 @@ function windowRemote(ks: () => SyncKeystore): SyncRemoteDeps {
     open: (cid) => ks().open(cid),
     save: (cid, config, secret) => ks().save(cid, config, secret),
     remove: (cid) => ks().remove(cid),
-    box: (config, secret) => new S3Box({ config, secret, crypto: webSigCrypto() }),
+    // 🔴 種類で保管先の口を選ぶ(#2146 段 2)── 秘密の形は鍵の保管が種類と対で確かめて置いた物
+    box: (config, secret) =>
+      config.kind === 'webdav'
+        ? new WebDavBox({ config, secret: secret as WebDavBoxSecret })
+        : new S3Box({ config, secret: secret as S3BoxSecret, crypto: webSigCrypto() }),
   };
 }

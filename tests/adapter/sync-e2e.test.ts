@@ -25,7 +25,7 @@ import {
   type SyncRemoteForm,
 } from '../../src/adapter/platform/sync-folder';
 import { S3Box, webSigCrypto } from '../../src/adapter/platform/s3-box';
-import { SyncKeystore } from '../../src/adapter/platform/sync-keystore';
+import { SyncKeystore, type S3BoxConfig, type S3BoxSecret } from '../../src/adapter/platform/sync-keystore';
 import { SyncE2E } from '../../src/adapter/platform/sync-e2e';
 import { applySyncDiff, buildSyncDiff } from '../../src/adapter/ui/actions/sync-diff';
 import { writeArchive } from '../../src/features/export/pkc3-archive';
@@ -155,7 +155,7 @@ async function rig(
     open: (cid) => ks.open(cid),
     save: (cid, c, sec) => ks.save(cid, c, sec),
     remove: (cid) => ks.remove(cid),
-    box: (config, secret) => new S3Box({ config, secret, crypto: webSigCrypto(), fetch: s3.fetch }),
+    box: (config, secret) => new S3Box({ config: config as S3BoxConfig, secret: secret as S3BoxSecret, crypto: webSigCrypto(), fetch: s3.fetch }),
   };
   const says: string[] = [];
   const fails: string[] = [];
@@ -1118,7 +1118,7 @@ describe('別の端末へ設定を渡す(#2146 段 1)', () => {
     expect(await A.sf.connectRemote(FORM)).toBe(true);
     // 渡す側: 接続先 + 認証情報を開く(秘密はここだけ)
     const got = await A.sf.remoteSetupForTransfer();
-    if ('problem' in got) throw new Error(got.problem);
+    if ('problem' in got || got.s3 === undefined) throw new Error('S3 の設定を開けません');
     expect(got.s3).toMatchObject({ endpoint: 'https://s3.example.test', bucket: 'my notes', prefix: 'pkc3/', accessKeyId: KEY_ID, secretAccessKey: SECRET_KEY, encrypt: true });
     const code = generatePasscode(wc);
     const text = packageToText(await sealSyncSetup(wc, { s3: got.s3, e2ePassphrase: PASS }, code));
@@ -1144,7 +1144,7 @@ describe('別の端末へ設定を渡す(#2146 段 1)', () => {
     await provisionFirst(A, s3);
     await A.sf.connectRemote(FORM);
     const got = await A.sf.remoteSetupForTransfer();
-    if ('problem' in got) throw new Error(got.problem);
+    if ('problem' in got || got.s3 === undefined) throw new Error('S3 の設定を開けません');
     const B = await rig('B', s3);
     const r = await B.sf.adoptRemoteSetup({ s3: got.s3 });
     expect(r.ok).toBe(true);

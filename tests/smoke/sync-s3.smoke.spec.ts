@@ -2,6 +2,7 @@ import { test, expect, type Browser, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { gotoApp, clickReal, collectPageErrors, createEntry, openMessagePopover } from './helpers';
 import { SECRET, PASS, startMockS3 } from './mock-s3';
+import { DAV_ORIGIN, DAV_PATH, fakeWebDav } from '../helpers/fake-webdav';
 
 /**
  * 🔴 **S3 互換の保管先(#2000 段 4a-4。user 必須ガード)── COOP/COEP で分離した実ブラウザの 2 台から、作り物の S3 サーバを読み書きする**。
@@ -141,20 +142,22 @@ async function syncAndSettle(page: Page, done: RegExp = /最終同期/): Promise
   await page.evaluate(() => (window as unknown as { __pkcS3Obs?: MutationObserver }).__pkcS3Obs?.disconnect());
 }
 
-const e2eField = (page: Page, name: string) => page.locator(`[data-pkc-region="settings-sync-s3"] [data-pkc-field="${name}"]`);
+const e2eField = (page: Page, name: string, kind: 's3' | 'webdav' = 's3') => page.locator(`[data-pkc-region="settings-sync-${kind}"] [data-pkc-field="${name}"]`);
 
 /**
  * 設定 → 回復キーの窓 → 保存 → 打ち直し → 完了(実クリック)。回復キーを返す。
  * 🔴 打ち直しが合うまで「完了」が押せないこと・保存のファイルに回復キーが入ることもここで見る。
  */
-async function setupEncryption(page: Page, opts: { ask?: boolean } = {}): Promise<string> {
+async function setupEncryption(page: Page, opts: { ask?: boolean; kind?: 's3' | 'webdav' } = {}): Promise<string> {
+  const kind = opts.kind ?? 's3';
+  const e2eField = (p: Page, name: string) => p.locator(`[data-pkc-region="settings-sync-${kind}"] [data-pkc-field="${name}"]`);
   await expect(e2eField(page, 'sync-e2e-setup'), '設定の欄が出ない').toBeVisible({ timeout: 20_000 });
   await e2eField(page, 'sync-e2e-pass').fill(PASS);
   await e2eField(page, 'sync-e2e-pass2').fill(PASS);
   if (opts.ask === true) await e2eField(page, 'sync-e2e-ask-setup').check();
   await e2eField(page, 'sync-e2e-setup').scrollIntoViewIfNeeded();
   await shot(page, 'e2e-1-setup');
-  await clickReal(page, '[data-pkc-region="settings-sync-s3"] [data-pkc-action="start-sync-e2e-setup"]');
+  await clickReal(page, `[data-pkc-region="settings-sync-${kind}"] [data-pkc-action="start-sync-e2e-setup"]`);
   const keyEl = page.locator('[data-pkc-region="app-dialog"] [data-pkc-field="recovery-key"]');
   await expect(keyEl, '回復キーの窓が出ない').toBeVisible({ timeout: 20_000 });
   await shot(page, 'e2e-2-recovery-dialog');
@@ -165,7 +168,7 @@ async function setupEncryption(page: Page, opts: { ask?: boolean } = {}): Promis
   await e2eField(page, 'sync-e2e-pass').fill(PASS);
   await e2eField(page, 'sync-e2e-pass2').fill(PASS);
   if (opts.ask === true) await e2eField(page, 'sync-e2e-ask-setup').check();
-  await clickReal(page, '[data-pkc-region="settings-sync-s3"] [data-pkc-action="start-sync-e2e-setup"]');
+  await clickReal(page, `[data-pkc-region="settings-sync-${kind}"] [data-pkc-action="start-sync-e2e-setup"]`);
   await expect(keyEl, '2 回目の回復キーの窓が出ない').toBeVisible({ timeout: 20_000 });
   const key = ((await keyEl.textContent()) ?? '').trim();
   expect(key).toMatch(/^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
@@ -457,6 +460,91 @@ test('🔴 暗号化キーの置き方: 端末に置けば開き直しても自�
     for (const c of [SECRET.accessKeyId, SECRET.secretAccessKey, PASS, code, code.replace(/-/g, '')])
       for (const [where, text] of Object.entries({ localStorage: st2.local, 同期の記録: st2.folder, 鍵の保管: st2.keys })) expect(text, `${where} に秘密`).not.toContain(c);
 
+    // ── 🔴 #2146 段 2: WebDAV の保管先(page.route の作り物の WebDAV サーバー。起動を増やさない)
+    //    S3 から切り替える → 既定の暗号化を設定 → 置き場は .enc と keyring.json だけ → 渡す → 切断 → 390px で引き継ぐ → 切断
+    const davSecret = { username: 'smoke-山田', password: 'smoke-dav-パス-2146' };
+    const dav = fakeWebDav(davSecret);
+    const davUrl = `${DAV_ORIGIN}${DAV_PATH.split('/').map((x) => encodeURIComponent(x)).join('/')}`;
+    const appOrigin = await A.evaluate(() => location.origin);
+    const davMethods: string[] = [];
+    await A.context().route(`${DAV_ORIGIN}/**`, async (route) => {
+      const req = route.request();
+      const cors = {
+        'access-control-allow-origin': appOrigin,
+        'access-control-allow-methods': 'PROPFIND, GET, PUT, DELETE, OPTIONS',
+        'access-control-allow-headers': 'Authorization, Content-Type, Depth, If-Match, If-None-Match',
+        'access-control-expose-headers': 'ETag',
+        'cross-origin-resource-policy': 'cross-origin',
+        vary: 'Origin',
+      };
+      davMethods.push(req.method());
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const body = req.postDataBuffer();
+      const res = await dav.fetch(req.url(), { method: req.method(), headers: req.headers(), ...(body === null ? {} : { body: new Uint8Array(body) }) });
+      await route.fulfill({ status: res.status, headers: { ...cors, ...Object.fromEntries(res.headers.entries()) }, body: Buffer.from(await res.arrayBuffer()) });
+    });
+    const davStatus = A.locator('[data-pkc-field="sync-webdav-status"]');
+    const davBtn = (a: string): string => `[data-pkc-region="settings-sync-webdav"] [data-pkc-action="${a}"]`;
+    const davField = (k: string) => A.locator(`[data-pkc-field="sync-webdav-${k}"]`);
+    await A.setViewportSize({ width: 1440, height: 900 });
+    await A.locator(davBtn('connect-sync-webdav')).evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await davField('url').fill(davUrl);
+    await davField('username').fill(davSecret.username);
+    await davField('password').fill('wrong-password');
+    await clickReal(A, davBtn('test-sync-webdav'));
+    await expect(A.locator('[data-pkc-field="sync-webdav-result"]'), '違うパスワードの理由を言わない').toContainText('ユーザー名かパスワードが違います', { timeout: 20_000 });
+    await davField('password').fill(davSecret.password);
+    await clickReal(A, davBtn('test-sync-webdav'));
+    await expect(A.locator('[data-pkc-field="sync-webdav-result"]')).toContainText('接続できました', { timeout: 20_000 });
+    expect(dav.files.size, '確認だけでは何も書かない').toBe(0);
+    await clickReal(A, davBtn('connect-sync-webdav'));
+    await expect(davField('password'), '接続したらパスワードの欄を空にする').toHaveValue('', { timeout: 20_000 });
+    await expect(status(A), 'S3 の節に「WebDAV と同期しています」が出ない').toContainText('WebDAV の保管先と同期しています');
+    expect([...dav.files.keys()], '暗号化キーを決めるまで平文で何も書かない').toEqual([]);
+    await setupEncryption(A, { kind: 'webdav' });
+    await expect(davStatus, 'WebDAV と同期しない').toContainText('最終同期', { timeout: 30_000 });
+    const davNames = [...dav.files.keys()].sort();
+    expect(davNames.length).toBe(2);
+    expect(davNames.every((n) => n === 'keyring.json' || n.endsWith('.pkc3-diff.zip.enc')), `置き場に平文: ${davNames.join(', ')}`).toBe(true);
+    for (const f of dav.files.values()) expect(Buffer.from(f.body).includes(Buffer.from(NOTE_TITLE)), '置き場にノートの字').toBe(false);
+    expect(davMethods).toEqual(expect.arrayContaining(['PROPFIND', 'PUT']));
+    const st3 = await storageText(A);
+    expect(st3.keyCount, 'S3 の認証情報を上書きして 1 つだけ').toBe(1);
+    for (const c of [davSecret.password, SECRET.secretAccessKey, PASS])
+      for (const [where, text] of Object.entries({ localStorage: st3.local, 同期の記録: st3.folder, 鍵の保管: st3.keys })) expect(text, `${where} に秘密`).not.toContain(c);
+    await shot(A, 'webdav-1-connected');
+    // 渡す(ファイル)→ 切断 → 390px で引き継ぐ
+    await A.locator(davBtn('give-sync-setup')).evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await clickReal(A, davBtn('give-sync-setup'));
+    await expect(setupField('sync-setup-passcode')).toBeVisible({ timeout: 20_000 });
+    const davCode = ((await setupField('sync-setup-passcode').textContent()) ?? '').trim();
+    await setupField('sync-setup-e2e').check();
+    await setupField('sync-setup-e2e-passphrase').fill(PASS);
+    await expect(setupField('sync-setup-status')).toHaveText('準備ができました(パスフレーズも入っています)', { timeout: 20_000 });
+    const davDl = A.waitForEvent('download');
+    await clickReal(A, setupField('sync-setup-file'));
+    const davPkgPath = await (await davDl).path();
+    const davPkg = await readFile(davPkgPath, 'utf8');
+    for (const c of [davSecret.password, davSecret.username, PASS, 'dav.example.test']) expect(davPkg, `暗号文に ${c.slice(0, 6)}…`).not.toContain(c);
+    await clickReal(A, setupField('dialog-ok'));
+    await expect(dlg).toBeHidden();
+    await clickReal(A, davBtn('disconnect-sync-webdav'));
+    await expect(davStatus).toHaveText('使っていません');
+    expect((await storageText(A)).keyCount, '切断したので認証情報は無い').toBe(0);
+    expect(dav.files.size, 'サーバーのファイルは残す').toBe(2);
+    await A.setViewportSize({ width: 390, height: 844 });
+    await A.locator(davBtn('take-sync-setup')).evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await clickReal(A, davBtn('take-sync-setup'));
+    await expect(setupField('sync-setup-text')).toBeVisible({ timeout: 20_000 });
+    await setupField('sync-setup-file-input').setInputFiles(davPkgPath);
+    await setupField('sync-setup-passcode-input').fill(davCode.toLowerCase());
+    await clickReal(A, setupField('sync-setup-adopt'));
+    await expect(dlg, '引き継いでも窓が閉じない').toBeHidden({ timeout: 30_000 });
+    await expect(davStatus, 'WebDAV の引き継ぎのあと同期しない').toContainText('最終同期', { timeout: 30_000 });
+    await expect(e2eField(A, 'sync-e2e-status', 'webdav'), '同梱したパスフレーズで開いていない').toContainText('暗号化しています');
+    await expect(davField('url'), '接続先 URL を欄に戻す').toHaveValue(davUrl);
+    await shot(A, 'webdav-2-adopted-390');
+
     // 🔴 同期の節(S3 / 暗号化 / フォルダ / 選択同期)は 5 つの幅で横にはみ出さず、ボタンが潰れない
     for (const width of [390, 720, 950, 1280, 1920]) {
       await A.setViewportSize({ width, height: 900 });
@@ -464,7 +552,7 @@ test('🔴 暗号化キーの置き方: 端末に置けば開き直しても自�
         const out: string[] = [];
         const vw = window.innerWidth;
         if (document.documentElement.scrollWidth > vw + 1) out.push(`page ${String(document.documentElement.scrollWidth)} > ${String(vw)}`);
-        const regions = ['settings-sync-s3', 'settings-sync-folder', 'settings-sync-selective', 'sync-e2e'];
+        const regions = ['settings-sync-s3', 'settings-sync-webdav', 'settings-sync-folder', 'settings-sync-selective', 'sync-e2e'];
         let seen = 0;
         for (const name of regions) {
           for (const el of document.querySelectorAll<HTMLElement>(`[data-pkc-region="${name}"]`)) {
@@ -485,7 +573,10 @@ test('🔴 暗号化キーの置き方: 端末に置けば開き直しても自�
       });
       expect(bad, `幅 ${String(width)}px`).toEqual([]);
     }
-    expect(errorsA, `page error A: ${errorsA.join(' / ')}`).toEqual([]);
+    // ⚠ わざと違うパスワードで確かめた 1 回の 401 は、ブラウザが console に出す(想定した失敗。それ以外は 0 件)
+    const davExpected = (e: string): boolean => e.includes('/dav/files/') && e.includes('401 (Unauthorized)');
+    expect(errorsA.filter(davExpected).length, '想定した 401 が出ていない(空振り)').toBe(1);
+    expect(errorsA.filter((e) => !davExpected(e)), `page error A: ${errorsA.join(' / ')}`).toEqual([]);
   } finally {
     await A.context().close();
     await new Promise<void>((r) => mock.server.close(() => r()));

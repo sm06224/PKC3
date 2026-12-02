@@ -171,7 +171,7 @@ import { filerFlattenNow, filerRowOptions, dualListViewOptions } from '@adapter/
 import { appOpenedStore } from '@adapter/platform/opened-store';
 import type { LocalFolder } from '@adapter/platform/local-folder';
 import type { FolderSync } from '@adapter/platform/folder-sync';
-import type { SyncRemoteForm } from '@adapter/platform/sync-folder';
+import type { SyncRemoteForm, SyncRemoteInput, SyncWebDavForm } from '@adapter/platform/sync-folder';
 import { selectiveMenuCtx } from '@features/sync/selective-view';
 import { isReservedSyncLid } from '@features/sync/sync-guard';
 import { SYNC_SCOPE_MODE_ATTR, SYNC_SCOPE_RELATED_ATTR } from '../render/settings/sync-selective';
@@ -2420,9 +2420,9 @@ export interface BinderServices {
     /** 見張りが「保存しない」にした後、保存するように戻す。 */
     allowPersist(): void | Promise<void>;
     /** 🔴 S3 互換の保管先(#2000 段 4a-4)── 保存せずに一覧を読んでみる。 */
-    testRemote?(form: SyncRemoteForm): Promise<{ ok: boolean; text: string }>;
+    testRemote?(form: SyncRemoteInput): Promise<{ ok: boolean; text: string }>;
     /** 🔴 確かめて認証情報を保存し、保管先と同期し始める(接続を外すのは `stop`)。 */
-    connectRemote?(form: SyncRemoteForm): Promise<boolean>;
+    connectRemote?(form: SyncRemoteInput): Promise<boolean>;
     /** 🔴 端末間の同期の暗号化(#2000 段 4b-B)。 */
     e2e?: SyncE2EServices;
     /** 🔴 別の端末へ設定を渡す窓を開く(#2146 段 1。接続している端末だけ)。 */
@@ -20034,6 +20034,29 @@ const ACTIONS: Record<string, ActionHandler> = {
       showSyncS3Result(target, ok ? '接続しました' : '接続できませんでした(理由はメッセージに残しました)');
     });
   },
+  // 🔴 WebDAV の保管先(#2146 段 2)── パスワードの欄は押したときに読み、接続できたら空にする(画面に残さない)
+  'test-sync-webdav': (_dispatcher, target, services) => {
+    const form = readSyncWebDavForm(target);
+    if (form === null || services.syncFolder?.testRemote === undefined) return;
+    showSyncRemoteResult(target, 'webdav', '確かめています…');
+    void services.syncFolder.testRemote(form.form).then((r) => showSyncRemoteResult(target, 'webdav', r.text));
+  },
+  'connect-sync-webdav': (_dispatcher, target, services) => {
+    const form = readSyncWebDavForm(target);
+    if (form === null || services.syncFolder?.connectRemote === undefined) return;
+    showSyncRemoteResult(target, 'webdav', '接続しています…');
+    void services.syncFolder.connectRemote(form.form).then((ok) => {
+      if (ok) for (const el of form.secrets) el.value = '';
+      showSyncRemoteResult(target, 'webdav', ok ? '接続しました' : '接続できませんでした(理由はメッセージに残しました)');
+    });
+  },
+  'disconnect-sync-webdav': (_dispatcher, _target, services) => {
+    void services.syncFolder?.stop();
+  },
+  'copy-sync-webdav-cors': (_dispatcher, target, services) => {
+    const text = target.closest('[data-pkc-region="settings-sync-webdav"]')?.querySelector('[data-pkc-field="sync-webdav-cors"]')?.textContent ?? '';
+    if (text !== '') services.copyText?.(text, 'CORS の設定をコピーしました');
+  },
   // 🔴 同期の設定の引き継ぎ(#2146 段 1)── 窓・暗号化・接続は配線側(`sync-transfer.ts`)
   'give-sync-setup': (_dispatcher, target, services) => {
     void services.syncFolder?.giveSetup?.(target);
@@ -28065,6 +28088,28 @@ function readSyncS3Form(target: HTMLElement): { form: SyncRemoteForm; secrets: H
 }
 
 function showSyncS3Result(target: HTMLElement, text: string): void {
-  const p = target.closest('[data-pkc-region="settings-sync-s3"]')?.querySelector<HTMLElement>('[data-pkc-field="sync-s3-result"]');
+  showSyncRemoteResult(target, 's3', text);
+}
+
+/** 保管先の欄の結果の字(S3 互換 / WebDAV)。 */
+function showSyncRemoteResult(target: HTMLElement, kind: 's3' | 'webdav', text: string): void {
+  const p = target.closest(`[data-pkc-region="settings-sync-${kind}"]`)?.querySelector<HTMLElement>(`[data-pkc-field="sync-${kind}-result"]`);
   if (p !== null && p !== undefined) p.textContent = text;
+}
+
+/** WebDAV の保管先の欄を読む(#2146 段 2)。`secrets` = 接続できたら空にする欄(パスワード)。 */
+function readSyncWebDavForm(target: HTMLElement): { form: SyncWebDavForm; secrets: HTMLInputElement[] } | null {
+  const region = target.closest<HTMLElement>('[data-pkc-region="settings-sync-webdav"]');
+  if (region === null) return null;
+  const input = (f: string): HTMLInputElement | null => region.querySelector<HTMLInputElement>(`[data-pkc-field="sync-webdav-${f}"]`);
+  return {
+    form: {
+      kind: 'webdav',
+      url: input('url')?.value ?? '',
+      username: input('username')?.value ?? '',
+      password: input('password')?.value ?? '',
+      encrypt: region.querySelector<HTMLInputElement>('[data-pkc-field="sync-e2e-on"]')?.checked ?? true,
+    },
+    secrets: [input('password')].filter((x): x is HTMLInputElement => x !== null),
+  };
 }

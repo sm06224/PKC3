@@ -138,7 +138,8 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
       let text: string;
       if (unavailable !== null) text = unavailable;
       else if (!on) text = '設定の「端末間の同期」をオンにすると使えます';
-      else if (!connected) text = v?.kind === 'folder' ? '使っていません(いまは同期フォルダと同期しています)' : '使っていません';
+      else if (!connected)
+        text = v?.kind === 'folder' ? '使っていません(いまは同期フォルダと同期しています)' : v?.kind === 'webdav' ? '使っていません(いまは WebDAV の保管先と同期しています)' : '使っていません';
       else {
         const phase = v?.phase;
         const state =
@@ -149,7 +150,8 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
       if (status !== null && status.textContent !== text) status.textContent = text;
       for (const input of dd.querySelectorAll<HTMLInputElement>('[data-pkc-field="sync-s3-fields"] input')) input.disabled = !usable;
       // 接続しているときは、接続先(秘密でない物)を欄に戻す ── 入れ直しは認証情報だけで済む
-      const cfg = v?.remoteConfig ?? null;
+      const rc = v?.remoteConfig ?? null;
+      const cfg = rc !== null && rc.kind === 's3' ? rc : null;
       if (cfg !== null && dd.getAttribute('data-pkc-s3-filled') !== `${cfg.endpoint}|${cfg.bucket}|${cfg.region}|${cfg.prefix}`) {
         for (const [k, val] of [['endpoint', cfg.endpoint], ['bucket', cfg.bucket], ['region', cfg.region], ['prefix', cfg.prefix]] as const) {
           const el = dd.querySelector<HTMLInputElement>(`[data-pkc-field="sync-s3-${k}"]`);

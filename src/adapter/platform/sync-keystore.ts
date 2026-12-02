@@ -18,6 +18,8 @@
  * - 「接続を外す」で鍵と接続情報を消す(`remove`)。暗号の鍵は全部の接続が無くなったら消す。
  */
 
+import { webdavConfigProblem, type WebDavBoxConfig, type WebDavBoxSecret } from '@features/sync/webdav';
+
 /** S3 互換の保管先の、秘密でない接続情報(画面に出す物)。 */
 export interface S3BoxConfig {
   readonly kind: 's3';
@@ -40,6 +42,33 @@ export interface S3BoxSecret {
   readonly secretAccessKey: string;
 }
 
+export type { WebDavBoxConfig, WebDavBoxSecret } from '@features/sync/webdav';
+
+/** 🔴 保管先の接続情報(#2146 段 2 で WebDAV を足した。⚠ S3 の保存済みの記録はそのまま読める)。 */
+export type RemoteBoxConfig = S3BoxConfig | WebDavBoxConfig;
+export type RemoteBoxSecret = S3BoxSecret | WebDavBoxSecret;
+/** 開いた接続(種類と秘密の形が対になる)。 */
+export type RemoteConnection = { config: S3BoxConfig; secret: S3BoxSecret } | { config: WebDavBoxConfig; secret: WebDavBoxSecret };
+
+/** 保管先の種類ごとの確かめ(1 か所)。 */
+export function remoteConfigProblem(c: RemoteBoxConfig): string | null {
+  return c.kind === 'webdav' ? webdavConfigProblem(c) : s3ConfigProblem(c);
+}
+
+/**
+ * 種類と秘密の形が対になっているかを確かめて、暗号化する中身(短い鍵の JSON)にする(取り違えて別の保管先へ秘密を送らない)。
+ * ⚠ S3 の形(`a` / `s`)は段 4a のまま。
+ */
+function sealBodyOf(config: RemoteBoxConfig, secret: RemoteBoxSecret): Record<string, string> | null {
+  const o = secret as unknown as Record<string, unknown>;
+  if (config.kind === 'webdav') {
+    if (typeof o['username'] !== 'string' || typeof o['password'] !== 'string') return null;
+    return { u: o['username'], p: o['password'] };
+  }
+  if (typeof o['accessKeyId'] !== 'string' || typeof o['secretAccessKey'] !== 'string') return null;
+  return { a: o['accessKeyId'], s: o['secretAccessKey'] };
+}
+
 /** 暗号化した秘密(置き場に置く形)。⚠ 平文の字は 1 つも持たない。 */
 interface SealedSecret {
   readonly iv: Uint8Array<ArrayBuffer>;
@@ -48,7 +77,7 @@ interface SealedSecret {
 
 /** 置き場の 1 件(ワークスペースごと)。 */
 interface SavedBox {
-  readonly config: S3BoxConfig;
+  readonly config: RemoteBoxConfig;
   readonly sealed: SealedSecret;
 }
 
@@ -127,9 +156,13 @@ export function normalizeS3Config(c: { endpoint: string; bucket: string; region:
   };
 }
 
-/** 暗号文を、どのワークスペースのどの接続先の物かに結び付ける字(AES-GCM の追加の認証データ)。 */
-function aadOf(cid: string, c: S3BoxConfig): Uint8Array<ArrayBuffer> {
-  return new TextEncoder().encode(JSON.stringify(['pkc3-sync-box', cid, c.kind, c.endpoint, c.bucket, c.region, c.prefix]));
+/**
+ * 暗号文を、どのワークスペースのどの接続先の物かに結び付ける字(AES-GCM の追加の認証データ)。
+ * ⚠ S3 の形は段 4a のまま(変えると保存済みの認証情報が開けなくなる)。WebDAV は種類と URL に結び付ける。
+ */
+function aadOf(cid: string, c: RemoteBoxConfig): Uint8Array<ArrayBuffer> {
+  const parts = c.kind === 'webdav' ? ['pkc3-sync-box', cid, c.kind, c.url] : ['pkc3-sync-box', cid, c.kind, c.endpoint, c.bucket, c.region, c.prefix];
+  return new TextEncoder().encode(JSON.stringify(parts));
 }
 
 export class SyncKeystore {
@@ -168,21 +201,26 @@ export class SyncKeystore {
    * 保管先の接続情報と秘密を置く(上書き)。
    * ⚠ 鍵が消えていて(ブラウザが退避した等)他の接続が残っていると、その接続の秘密は開けなくなる(`open` が `null` ──
    *   画面は「接続し直してください」と言う)。黙って別の鍵で開けたことにはしない。
-   * @throws 接続先の設定が通らない(`s3ConfigProblem`)
+   * @throws 接続先の設定が通らない(`remoteConfigProblem`)・種類と秘密の形が対でない
    */
-  save(cid: string, config: S3BoxConfig, secret: S3BoxSecret): Promise<void> {
-    const problem = s3ConfigProblem(config);
+  save(cid: string, config: S3BoxConfig, secret: S3BoxSecret): Promise<void>;
+  save(cid: string, config: WebDavBoxConfig, secret: WebDavBoxSecret): Promise<void>;
+  save(cid: string, config: RemoteBoxConfig, secret: RemoteBoxSecret): Promise<void>;
+  save(cid: string, config: RemoteBoxConfig, secret: RemoteBoxSecret): Promise<void> {
+    const problem = remoteConfigProblem(config);
     if (problem !== null) return Promise.reject(new Error(problem));
+    const body = sealBodyOf(config, secret);
+    if (body === null) return Promise.reject(new Error('認証情報の形が保管先の種類と合いません'));
     return this.serial(async () => {
       const iv = this.random(new Uint8Array(12));
-      const plain = new TextEncoder().encode(JSON.stringify({ a: secret.accessKeyId, s: secret.secretAccessKey }));
+      const plain = new TextEncoder().encode(JSON.stringify(body));
       const data = await this.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aadOf(cid, config) }, await this.key(), plain);
       await this.backend.putBox(cid, { config: { ...config }, sealed: { iv, data } });
     });
   }
 
   /** 接続情報だけ(秘密を開かない ── 画面に出すとき)。 */
-  async config(cid: string): Promise<S3BoxConfig | null> {
+  async config(cid: string): Promise<RemoteBoxConfig | null> {
     return (await this.backend.getBox(cid))?.config ?? null;
   }
 
@@ -191,7 +229,7 @@ export class SyncKeystore {
    * 🔴 暗号文は、置いたワークスペース(`cid`)と接続先の設定に結び付いている(追加の認証データ)── 別のワークスペースの
    *   暗号文を差し込まれても、接続先だけ書き換えられても開かない(秘密を別の宛先へ送らない)。
    */
-  async open(cid: string): Promise<{ config: S3BoxConfig; secret: S3BoxSecret } | null> {
+  async open(cid: string): Promise<RemoteConnection | null> {
     const saved = await this.backend.getBox(cid);
     if (saved === null) return null;
     const k = await this.backend.getKey();
@@ -202,7 +240,11 @@ export class SyncKeystore {
         k,
         saved.sealed.data,
       );
-      const o = JSON.parse(new TextDecoder().decode(plain)) as { a?: unknown; s?: unknown };
+      const o = JSON.parse(new TextDecoder().decode(plain)) as { a?: unknown; s?: unknown; u?: unknown; p?: unknown };
+      if (saved.config.kind === 'webdav') {
+        if (typeof o.u !== 'string' || typeof o.p !== 'string') return null;
+        return { config: saved.config, secret: { username: o.u, password: o.p } };
+      }
       if (typeof o.a !== 'string' || typeof o.s !== 'string') return null;
       return { config: saved.config, secret: { accessKeyId: o.a, secretAccessKey: o.s } };
     } catch {

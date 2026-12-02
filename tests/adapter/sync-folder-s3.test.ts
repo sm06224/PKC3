@@ -26,7 +26,7 @@ import {
 } from '../../src/adapter/platform/sync-folder';
 import { remoteUnavailableReason } from '../../src/adapter/platform/sync-remote';
 import { S3Box, webSigCrypto } from '../../src/adapter/platform/s3-box';
-import { SyncKeystore, type KeystoreBackend } from '../../src/adapter/platform/sync-keystore';
+import { SyncKeystore, type KeystoreBackend, type S3BoxConfig, type S3BoxSecret } from '../../src/adapter/platform/sync-keystore';
 import { folderFileName } from '../../src/features/sync/sync-folder';
 import { memKeystoreBackend } from '../helpers/mem-keystore-backend';
 import { fakeS3, type FakeS3 } from '../helpers/fake-s3';
@@ -70,7 +70,7 @@ function remoteDeps(s3: FakeS3, opts: { unavailable?: string | null; backend?: K
     open: (cid) => ks.open(cid),
     save: (cid, c, sec) => ks.save(cid, c, sec),
     remove: (cid) => ks.remove(cid),
-    box: (config, secret) => new S3Box({ config, secret, crypto: webSigCrypto(), fetch: s3.fetch }),
+    box: (config, secret) => new S3Box({ config: config as S3BoxConfig, secret: secret as S3BoxSecret, crypto: webSigCrypto(), fetch: s3.fetch }),
   };
 }
 

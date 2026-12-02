@@ -65,7 +65,7 @@ export async function runSetEncrypt(target: HTMLElement, sf: SyncE2EServices): P
   if (panel === null || !(target instanceof HTMLInputElement)) return;
   const kind = panel.getAttribute('data-pkc-e2e-kind');
   const v = appSyncFolderView.view();
-  const connected = kind === 's3' ? v?.kind === 's3' : v?.kind === 'folder';
+  const connected = kind !== null && v?.kind === kind;
   // 接続していない S3 = 接続のボタンが読む「選び方」だけ(何も起こさない)
   if (!connected) return;
   const on = target.checked;
