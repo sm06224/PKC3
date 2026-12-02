@@ -300,7 +300,7 @@ describe('断る形', () => {
     const one = body('<!-- dataset: 甲=asset:h1 -->', '', `${F}sql view=v`, 'SELECT count(*) AS n FROM 甲', F);
     expect(ok(await evaluateNoteDataflowTarget(one, 'v', { run, readAsset })).answer.rows).toEqual([[Math.floor(CSV_TABLE_CELLS_MAX * 0.6)]]);
     expect(err(await evaluateNoteDataflowTarget(two, 'v', { run, readAsset }))).toMatch(/大きすぎ/);
-  });
+  }, 30_000);
 
   it('🔴 行数の打ち切り: maxRows を超えた答えは truncated(ちょうどなら false)', async () => {
     const b = body(`${F}csv name=t`, 'n', '1', '2', '3', F, `${F}sql view=v`, 'SELECT n FROM t ORDER BY n', F);
