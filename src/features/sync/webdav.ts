@@ -54,7 +54,7 @@ export function webdavConfigProblem(c: WebDavBoxConfig): string | null {
   const at = c.url.indexOf('/', c.url.indexOf('//') + 2);
   const rawPath = at < 0 ? '/' : c.url.slice(at);
   const segs = [...u.pathname.split('/'), ...rawPath.split('/')].map(safeDecode);
-  if (segs.some((s) => s === null || s === '.' || s === '..')) return 'URL のフォルダの名前が読めません(. や .. を使わないでください)';
+  if (segs.some((s) => s === null || s === '.' || s === '..' || s.includes('/') || s.includes('\\'))) return 'URL のフォルダの名前が読めません(. や .. や符号化した / を使わないでください)';
   return null;
 }
 
@@ -213,6 +213,35 @@ export function parseWebDavPropfind(xml: string, baseUrl: string): WebDavItem[] 
     });
   }
   return out;
+}
+
+/**
+ * 🔴 応答がこのフォルダ(自身)を指しているか(#2146 段 2 の着地前レビュー)── リバースプロキシが接頭辞を書き換える等で、
+ * どの href もフォルダと合わないと、一覧が黙って 0 件になり「他の端末のファイルが見えない」まま回る。呼び手はそれを失敗にする。
+ * 応答が 1 つも無いときも偽。
+ */
+export function propfindHasBase(xml: string, baseUrl: string): boolean {
+  const base = new URL(baseUrl);
+  const want = decodedSegments(base.pathname.endsWith('/') ? base.pathname : `${base.pathname}/`);
+  if (want === null) return false;
+  const trim = (a: string[]): string[] => (a[a.length - 1] === '' ? a.slice(0, -1) : a);
+  const w = trim(want);
+  for (const m of xml.matchAll(el('response'))) {
+    const href = firstText(m[1] ?? '', 'href');
+    if (href === null || href === '') continue;
+    let u: URL;
+    try {
+      u = new URL(href, base);
+    } catch {
+      continue;
+    }
+    if (u.origin !== base.origin) continue;
+    const got = decodedSegments(u.pathname);
+    if (got === null) continue;
+    const g = trim(got);
+    if (g.length === w.length && g.every((s, i) => s === w[i])) return true;
+  }
+  return false;
 }
 
 /** 1 ファイルの URL(フォルダの URL + 名前を符号化)。⚠ 名前は `isSafeWebDavName` を通った物だけ。 */

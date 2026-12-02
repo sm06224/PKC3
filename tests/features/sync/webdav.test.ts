@@ -44,7 +44,8 @@ describe('設定の確かめ・正規化', () => {
     expect(ok('https://alice@cloud.example.com/dav/')).toContain('ユーザー名やパスワード');
     expect(ok('https://cloud.example.com/dav/?token=x')).toContain('? や #');
     expect(ok('https://cloud.example.com/dav/#x')).toContain('? や #');
-    expect(ok('https://cloud.example.com/dav/%2e%2e/etc/')).toContain('.. を使わない');
+    expect(ok('https://cloud.example.com/dav/%2e%2e/etc/')).toContain('URL のフォルダの名前が読めません');
+    expect(ok('https://cloud.example.com/dav/%2E%2E%2fb/')).toContain('符号化した /');
     expect(webdavConfigProblem({ kind: 'webdav', url: 'https://cloud.example.com/dav' })).toContain('末尾は /');
   });
 

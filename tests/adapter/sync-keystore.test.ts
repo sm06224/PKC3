@@ -352,3 +352,18 @@ describe('🔴 WebDAV の保管先(#2146 段 2)── 同じ鍵の保管に、S3
     expect(await ks.config('c2'), '断った物は置かない').toBeNull();
   });
 });
+
+describe('🔴 段 4a の S3 の記録をそのまま開ける(着地前レビュー: aadOf を通さない独立の形で固定)', () => {
+  it('段 4a の封の形(AAD = 7 要素の JSON の配列・中身 = {a, s})で、手で置いた記録を open で開ける', async () => {
+    const be = memBackend();
+    const subtle = globalThis.crypto.subtle;
+    const key = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+    await be.putKey(key);
+    const iv = new Uint8Array(12).fill(7);
+    // ⚠ 字は手で書く(実装の aadOf を呼ばない)── 並びを入れ替える変異はここで落ちる
+    const aad = new TextEncoder().encode('["pkc3-sync-box","c-old","s3","https://s3.example.test","notes","auto","pkc3/"]');
+    const data = await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, new TextEncoder().encode(JSON.stringify({ a: CANARY_ID, s: CANARY_SECRET })));
+    await be.putBox('c-old', { config: CONFIG, sealed: { iv, data } } as never);
+    expect(await new SyncKeystore(be).open('c-old')).toEqual({ config: CONFIG, secret: { accessKeyId: CANARY_ID, secretAccessKey: CANARY_SECRET } });
+  });
+});

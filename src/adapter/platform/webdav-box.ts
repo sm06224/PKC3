@@ -16,6 +16,7 @@
 import {
   basicAuthHeader,
   parseWebDavPropfind,
+  propfindHasBase,
   webdavFileUrl,
   webdavLabel,
   WEBDAV_PROPFIND_BODY,
@@ -83,7 +84,11 @@ export class WebDavBox implements RemoteBox {
       if (res.ok) throw new Error(`${what}: サーバーが WebDAV の一覧を返しません(${String(res.status)})。WebDAV のフォルダの URL を確かめてください`);
       this.fail(what, res);
     }
-    const items = parseWebDavPropfind(await res.text(), this.deps.config.url);
+    const xml = await res.text();
+    // 🔴 どの href もこのフォルダと合わない(プロキシが接頭辞を書き換えた等)── 0 件と読まずに止める(他の端末のファイルを見落とさない)
+    if (!propfindHasBase(xml, this.deps.config.url))
+      throw new Error(`${what}: サーバーが返した一覧が、入れた URL のフォルダと合いません(サーバーが示すフォルダの URL をそのまま入れてください)`);
+    const items = parseWebDavPropfind(xml, this.deps.config.url);
     return items.filter((it) => accept(it.name)).map((it) => ({ name: it.name, size: it.size, mtime: it.mtime, ...(it.version === undefined ? {} : { version: it.version }) }));
   }
 
@@ -107,7 +112,8 @@ export class WebDavBox implements RemoteBox {
     let etag = res.headers.get('etag');
     if (etag === null || etag === '') etag = await this.etagOf(name);
     if (etag === null || etag === '') {
-      // ⚠ 版が分からないと、次の回の条件付き書き込みができない(毎回 412 で止まる)── 理由を言って止まる
+      // ⚠ 版が分からないと、次の回の条件付き書き込みができない ── 理由を言って止まる(ETag に対応していないサーバーでは使えない。
+      //   書いたファイルは残るが、次の回も同じ理由で止まり続ける ── 直すのはサーバーの設定である)
       throw new Error(`${what}: サーバーが版(ETag)を返しません(CORS の設定で ETag を見せるようにしてください)`);
     }
     return { name, size: body.byteLength, mtime: 0, version: etag };

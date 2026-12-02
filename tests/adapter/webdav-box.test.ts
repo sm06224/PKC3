@@ -117,3 +117,24 @@ describe('WebDavBox', () => {
     expect(dav.seen).toEqual([]);
   });
 });
+
+describe('WebDavBox(着地前レビュー)', () => {
+  it('🔴 どの href もフォルダと合わない一覧(プロキシの書き換え)は 0 件と読まずに止める / 対照群: 合えば読む', async () => {
+    const bad = fakeWebDav(SECRET, { hrefPrefix: '/proxy' });
+    bad.put('pkc3-a.pkc3-diff.zip', new Uint8Array(3));
+    const e = await errOf(box(bad).list(() => true));
+    expect(e.message).toContain('入れた URL のフォルダと合いません');
+    noSecret(e.message);
+    const good = fakeWebDav(SECRET);
+    good.put('pkc3-a.pkc3-diff.zip', new Uint8Array(3));
+    expect((await box(good).list(() => true)).map((x) => x.name)).toEqual(['pkc3-a.pkc3-diff.zip']);
+  });
+
+  it('🔴 Cookie を送らない・転送に従わない(Authorization を別の宛先へ運ばない)', async () => {
+    const dav = fakeWebDav(SECRET);
+    await box(dav).write('a.zip', new Blob(['a']), null);
+    await box(dav).list(() => true);
+    expect(dav.seen.length).toBeGreaterThan(1);
+    for (const s of dav.seen) expect([s.init.credentials, s.init.redirect, s.init.mode], s.method).toEqual(['omit', 'error', 'cors']);
+  });
+});

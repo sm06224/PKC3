@@ -8,6 +8,7 @@ export interface DavSeen {
   method: string;
   url: string;
   headers: Record<string, string>;
+  init: RequestInit;
 }
 
 export const DAV_ORIGIN = 'https://dav.example.test';
@@ -29,6 +30,8 @@ export function fakeWebDav(
     failFetch?: boolean;
     /** PUT の直前に呼ぶ(書く間に別の端末が書いた、を作る)。 */
     beforePut?: (name: string) => void;
+    /** PROPFIND の href の接頭辞を書き換える(リバースプロキシの書き換えの代わり)。 */
+    hrefPrefix?: string;
     /** 状態コードを決め打ちで返す(方法ごと)。 */
     status?: Partial<Record<string, number>>;
   } = {},
@@ -50,7 +53,7 @@ export function fakeWebDav(
     if (m === null) return false;
     return Buffer.from(m[1]!, 'base64').toString('utf8') === `${secret.username}:${secret.password}`;
   };
-  const response = (href: string, props: string): string => `<${t('response')}><${t('href')}>${href}</${t('href')}><${t('propstat')}><${t('prop')}>${props}</${t('prop')}><${t('status')}>HTTP/1.1 200 OK</${t('status')}></${t('propstat')}></${t('response')}>`;
+  const response = (href: string, props: string): string => `<${t('response')}><${t('href')}>${opts.hrefPrefix ?? ''}${href}</${t('href')}><${t('propstat')}><${t('prop')}>${props}</${t('prop')}><${t('status')}>HTTP/1.1 200 OK</${t('status')}></${t('propstat')}></${t('response')}>`;
   const fileProps = (f: { body: Uint8Array; etag: string; mtime: number }): string =>
     `<${t('resourcetype')}/><${t('getcontentlength')}>${String(f.body.byteLength)}</${t('getcontentlength')}><${t('getlastmodified')}>${new Date(f.mtime).toUTCString()}</${t('getlastmodified')}><${t('getetag')}>${f.etag.replace(/"/g, '&quot;')}</${t('getetag')}>`;
   const collProps = `<${t('resourcetype')}><${t('collection')}/></${t('resourcetype')}>`;
@@ -60,7 +63,7 @@ export function fakeWebDav(
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries((init.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v;
     const method = init.method ?? 'GET';
-    seen.push({ method, url, headers });
+    seen.push({ method, url, headers, init });
     if (opts.failFetch === true) throw new TypeError('Failed to fetch');
     const forced = opts.status?.[method];
     if (forced !== undefined) return new Response('', { status: forced });
