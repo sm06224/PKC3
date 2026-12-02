@@ -20092,6 +20092,17 @@ const ACTIONS: Record<string, ActionHandler> = {
     openView(dispatcher, 'settings');
     root.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]:not([data-pkc-state="off"]):not([data-pkc-state="hidden"])')?.scrollIntoView({ block: 'center' });
   },
+  /**
+   * 🔴 メッセージの「いまの状態」の「同期の詳細」から、設定の接続している同期の節へ(#2151)── 保管先のサイズ・内訳・直近の同期・
+   * 「今すぐ同期」がそこに在る。記録(`<details>`)は開いて見せる。
+   */
+  'open-sync-settings': (dispatcher, _target, _services, root) => {
+    openView(dispatcher, 'settings');
+    const panel = root.querySelector<HTMLElement>('[data-pkc-region="sync-visibility"]:not([hidden])');
+    const history = panel?.querySelector<HTMLDetailsElement>('[data-pkc-field="sync-history"]');
+    if (history !== null && history !== undefined) history.open = true;
+    panel?.scrollIntoView({ block: 'center' });
+  },
   'copy-sync-s3-cors': (_dispatcher, target, services) => {
     const text = target.closest('[data-pkc-region="settings-sync-s3"]')?.querySelector('[data-pkc-field="sync-s3-cors"]')?.textContent ?? '';
     if (text !== '') services.copyText?.(text, 'CORS の設定をコピーしました');

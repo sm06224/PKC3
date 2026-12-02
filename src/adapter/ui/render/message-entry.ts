@@ -137,7 +137,13 @@ export function paintMessageEntries(root: ParentNode, model: MessageStatusModel)
 /** ポップオーバーの骨組みを 1 度だけ組む。⚠ 器は作り直さない(押している最中のボタンが消える)。 */
 export function buildMessagePopover(
   doc: Document,
-  slots: { readonly backup: HTMLElement; readonly captureRecovery: HTMLElement; readonly syncUnlock?: HTMLElement },
+  slots: {
+    readonly backup: HTMLElement;
+    readonly captureRecovery: HTMLElement;
+    readonly syncUnlock?: HTMLElement;
+    readonly syncNow?: HTMLElement;
+    readonly syncDetail?: HTMLElement;
+  },
   lid: string,
 ): HTMLElement {
   const pop = doc.createElement('div');
@@ -172,6 +178,8 @@ export function buildMessagePopover(
   stateActs.setAttribute('data-pkc-field', 'popover-state-actions');
   stateActs.append(slots.backup, slots.captureRecovery);
   if (slots.syncUnlock !== undefined) stateActs.append(slots.syncUnlock);
+  if (slots.syncNow !== undefined) stateActs.append(slots.syncNow);
+  if (slots.syncDetail !== undefined) stateActs.append(slots.syncDetail);
   stateSec.append(stateHead, stateList, stateActs);
 
   const keptSec = doc.createElement('section');

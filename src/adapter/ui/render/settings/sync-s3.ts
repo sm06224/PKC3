@@ -13,6 +13,7 @@ import type { SyncFolderViewSource } from '../sync-folder-view';
 import type { SyncEnabledStore } from '../sync-enabled';
 import type { SettingsSection } from './section';
 import { buildSettingsNote } from './note';
+import { buildSyncVisibilityPanel, syncVisibilityPanel, SYNC_VISIBILITY_REGION } from './sync-visibility';
 import { applyNoAutoFix, buildE2EPanel, syncE2EPanel } from './sync-e2e';
 
 export const SYNC_S3_LABEL = 'S3 互換の保管先';
@@ -64,7 +65,7 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
       dd.setAttribute('data-pkc-region', 'settings-sync-s3');
       const status = document.createElement('p');
       status.setAttribute('data-pkc-field', 'sync-s3-status');
-      dd.append(status);
+      dd.append(status, buildSyncVisibilityPanel());
       // 🔴 github.io の注意(user 裁定)── 該当するときだけ、注意の色で出す
       if (sharedOriginHost(env.hostname())) {
         const warn = document.createElement('p');
@@ -186,6 +187,8 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
       if (copy !== null) copy.disabled = unavailable !== null;
       const e2e = dd.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]');
       if (e2e !== null) syncE2EPanel(e2e, v, { connected, enabled: usable });
+      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${SYNC_VISIBILITY_REGION}"]`);
+      if (vis !== null) syncVisibilityPanel(vis, v, on && connected);
     },
   };
 }

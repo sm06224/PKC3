@@ -102,6 +102,7 @@ import {
   paintStatusBackup,
   paintStatusCaptureRecovery,
   paintStatusSyncUnlock,
+  paintStatusSyncQuick,
   paintStatusCopyRef,
   paintStatusCreate,
   paintStatusOpen,
@@ -256,6 +257,7 @@ import { windowSyncRemoteAndE2E } from '@adapter/platform/sync-remote';
 import { appSyncFolderView } from '@adapter/ui/render/sync-folder-view';
 import { SyncScopeKeeper, wireSyncScope } from '@adapter/ui/actions/sync-scope';
 import { appSyncPeers } from '@adapter/ui/render/sync-peers-store';
+import { appSyncHistory } from '@adapter/ui/render/sync-history-store';
 import { readDiffZip } from '@features/sync/diff-file';
 import { connectMessageSync, MESSAGES_CHANNEL } from '@adapter/platform/message-sync';
 import { appStorageVacuum } from '@adapter/platform/storage/vacuum-run';
@@ -2011,6 +2013,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   let syncFolderStatus: () => string = () => '';
   /** 🔴 同期が「パスフレーズを入れる」で止まっているときの、状態の欄のボタンの字(段 4b-B。`null` = 出さない)。 */
   let syncUnlockLabel: () => string | null = () => null;
+  /** 🔴 端末間の同期の即応の入口(#2151)── 接続している間だけ「今すぐ同期」「同期の詳細」。 */
+  let syncQuick: () => { available: boolean; running: boolean } = () => ({ available: false, running: false });
   const folderSync = new FolderSync({
     picker: windowSyncPicker(),
     // 🔴 別のタブ・ウィンドウが同じフォルダを同期していたら重ならない(`navigator.locks`。無い環境は排他なし)
@@ -2530,6 +2534,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       // 🔴 実害のある保存先の警告は浮き札に常設(時間で消えない。× はこのセッションの間だけ)
       severeToastLine: statusBaseSevere ? statusBase : '',
     };
+    // 🔴 端末間の同期の即応の入口(#2151)── 同期の状態が変わるたびに描く(`paint` は同期の `onChange` から呼ばれる。知らせの口の描画には載せない)
+    paintStatusSyncQuick(regions.statusSyncNow, regions.statusSyncDetail, syncQuick());
     errorAutoHide.track(rawParts.errorLine);
     // 新しい知らせが出たら、前の「直前の操作」は役目を終える
     if (rawParts.noticeLine !== '') messageEntry.setKeptActions([]);
@@ -4149,10 +4155,13 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       paint();
     },
     visible: () => document.visibilityState === 'visible',
+    // 🔴 直近の同期の記録(#2151。端末ローカル・秘密を入れない)
+    history: appSyncHistory,
   });
   appSyncFolderView.attach(() => syncFolder.view());
   syncFolderStatus = () => syncFolder.statusLine();
   syncUnlockLabel = () => syncFolder.unlockButtonLabel();
+  syncQuick = () => ({ available: syncFolder.quickActionsAvailable(), running: syncFolder.view().phase === 'running' });
   // 🔴 画面に戻ったら見る ── visibilitychange に加え、iPhone の PWA・戻るのキャッシュの復帰(pageshow)も(#2146 段 1)
   watchSyncResume(window, document, () => syncFolder.onVisible());
   void syncFolder.boot();

@@ -156,6 +156,18 @@ export function paintStatusSyncUnlock(btn: HTMLElement, label: string | null): v
   if (btn.textContent !== text) btn.textContent = text;
 }
 
+/**
+ * 🔴 **端末間の同期の即応の入口を出し入れする**(#2151)。接続している間だけ「今すぐ同期」「同期の詳細」を出す。
+ * 同期している最中は「今すぐ同期」を押せなくする(二重に押しても回は 1 つだが、押せた手応えが無いボタンを置かない)。
+ */
+export function paintStatusSyncQuick(now: HTMLButtonElement, detail: HTMLElement, state: { readonly available: boolean; readonly running: boolean }): void {
+  const hide = !state.available;
+  if (now.hidden !== hide) now.hidden = hide;
+  if (detail.hidden !== hide) detail.hidden = hide;
+  const disabled = hide || state.running;
+  if (now.disabled !== disabled) now.disabled = disabled;
+}
+
 export interface StatusUndoState {
   /** 直前の塊の移動を戻す材料(`lastMove`)。`null` = 戻す物が無い。 */
   readonly lastMove: object | null;

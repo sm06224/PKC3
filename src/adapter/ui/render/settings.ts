@@ -338,7 +338,7 @@ export class SettingsRenderer {
       // 🔴 同期の範囲(選択同期。#2066 段 5-B)── 端末間の同期のすぐ下(オンのときだけ出す)
       createSyncSelectiveSection(region, syncEnabled),
       // 🔴 同期の相手(#2119 C)── 表示名と「取り込む前に毎回確認する」(オンのときだけ出す)
-      createSyncPeersSection(region, syncEnabled, syncPeers),
+      createSyncPeersSection(region, syncEnabled, syncPeers, syncFolderView),
       // 🔴 同期フォルダ(#2000 段 3)── 端末間の同期のすぐ下(オンのときだけ押せる)
       createSyncFolderSection(region, syncFolderView, syncEnabled),
       // 🔴 WebDAV の保管先(#2146 段 2)── S3 / R2 の契約なしで iPhone とパソコンを直接同期する(同時には 1 つ)

@@ -155,6 +155,10 @@ export interface BuiltDiff {
   counts: { notes: number; relations: number; deletions: number; assets: number; total: number };
   missingAssets: string[];
   complete: boolean;
+  /** 🔴 実際に同梱した添付の合計バイト数(#2151。運んだ添付の `size` の合算 ── 追加の読み書きはしない)。 */
+  assetBytes: number;
+  /** 選択同期(選んだノートだけ)で作ったか(#2151)。 */
+  selective: boolean;
   /** 書いた中身の要約(次に同じなら書かない)。 */
   key: string;
   device: string;
@@ -263,7 +267,21 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
     assets: () => [...carried.values()],
     getAssetBlob: (k) => deps.getAssetBlob(k),
   });
-  return { skipped: false, blob: out.blob, counts: out.counts, missingAssets: out.missingAssets, complete: plan.complete, key, device: committed.device, seq: committed.seq };
+  // 同梱できなかった添付(`missingAssets`)は合計に入れない
+  const missing = new Set(out.missingAssets);
+  const assetBytes = [...carried.values()].reduce((a, m) => a + (missing.has(m.key) || !Number.isFinite(m.size) || m.size < 0 ? 0 : m.size), 0);
+  return {
+    skipped: false,
+    blob: out.blob,
+    counts: out.counts,
+    missingAssets: out.missingAssets,
+    complete: plan.complete,
+    assetBytes,
+    selective: plan.scope === 'selective',
+    key,
+    device: committed.device,
+    seq: committed.seq,
+  };
 }
 
 /** 差分の書き出し(ダウンロード)。 */

@@ -480,9 +480,16 @@ export async function clickReal(page: Page, target: Target): Promise<void> {
 export async function openMessagePopover(page: Page): Promise<Locator> {
   const pop = page.locator('[data-pkc-region="message-popover"]');
   if (!(await pop.isVisible())) {
-    const entry = page.locator('[data-pkc-region="rail"] [data-pkc-field="message-entry"]');
-    // スマホ・タブレット幅では縦のバーが無い ── 上のバーの入口を押す
-    const target = (await entry.isVisible()) ? entry : page.locator('[data-pkc-region="phone-bar"] [data-pkc-field="message-entry"]');
+    // スマホ・タブレット幅では縦のバーが無い ── 本文のページは上のバー、一覧のページは「作る」の行の末尾の入口を押す
+    //   (#2151: 一覧のページの入口を足した。上のバーは一覧のページでは出ない)
+    const places = ['rail', 'phone-bar', 'create-bar'].map((r) => page.locator(`[data-pkc-region="${r}"] [data-pkc-field="message-entry"]`));
+    let target = places[1]!;
+    for (const p of places) {
+      if (await p.isVisible()) {
+        target = p;
+        break;
+      }
+    }
     await clickReal(page, target);
   }
   await pop.waitFor({ state: 'visible' });

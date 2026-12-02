@@ -35,6 +35,7 @@ import { OpenInEditStore } from '@adapter/ui/render/open-in-edit';
 import { AlarmEnabledStore } from '@adapter/ui/render/alarm-enabled';
 import { SyncEnabledStore } from '@adapter/ui/render/sync-enabled';
 import { SyncPeerStore } from '@adapter/ui/render/sync-peers-store';
+import { SyncHistoryStore } from '@adapter/ui/render/sync-history-store';
 import { VoiceBoostStore } from '@adapter/ui/render/voice-boost';
 import { MissingLinksStore } from '@adapter/ui/render/missing-links';
 import { ExportWatchTagsStore } from '@adapter/ui/render/export-watch-tags';
@@ -141,6 +142,17 @@ const CASES: readonly {
     },
     a: '自分の iPhone',
     b: 'Claude 作業用',
+  },
+  {
+    // 🔴 #2151: 直近の同期の記録。保存が使えなくても、この session では記録が見える
+    name: 'SyncHistoryStore',
+    make: (st: StorageLike | null = null) => {
+      const s = new SyncHistoryStore(st);
+      const entry = (n: number) => ({ at: '2026-12-02T00:00:00.000Z', kind: 's3' as const, manual: true, ok: true, imported: n, conflicts: 0, pending: 0, wroteBytes: null });
+      return { write: (v) => s.replace([entry(v as number)]), read: () => s.all()[0]?.imported };
+    },
+    a: 3,
+    b: 7,
   },
   {
     name: 'VoiceBoostStore',
