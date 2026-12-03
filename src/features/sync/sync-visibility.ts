@@ -85,6 +85,17 @@ export interface SyncOwnStats {
   /** 🔴 同期に含める添付の上限(#2152)を超えたので、実体を入れず目録だけ運んだ添付の数と合計。省略 = 0。 */
   skippedAssets?: number;
   skippedAssetBytes?: number;
+  /**
+   * 🔴 保管先の共有添付(`pkc3-blob-*`。#2152 段 2)へ外して参照だけ運んだ添付の数と合計(差分ファイルの大きさには入らない)。省略 = 0。
+   */
+  sharedAssets?: number;
+  sharedAssetBytes?: number;
+}
+
+/** 🔴 保管先の一覧で見えた共有添付(`pkc3-blob-*`。#2152 段 2)の数と合計。 */
+export interface SyncSharedBlobStats {
+  count: number;
+  bytes: number;
 }
 
 /** 🔴 相手が上限で省いていて、この端末にまだ無い添付(#2152)。 */
@@ -115,19 +126,23 @@ export function formatSyncBreakdown(
   totalBytes: number | null,
   ownBytes: number | null = null,
   awaiting: SyncAwaitingAssets | null = null,
+  shared: SyncSharedBlobStats | null = null,
 ): string | null {
   const parts: string[] = [];
   if (own !== null) {
     const assets = own.assets > 0 ? `添付 ${String(own.assets)} 件 ${formatSyncBytes(own.assetBytes)}` : '添付 0 件';
     const scope = [own.complete ? '全件' : '差分', ...(own.selective ? ['選択同期'] : []), ...(own.encrypted ? ['暗号化'] : [])].join('・');
     const skipped = (own.skippedAssets ?? 0) > 0 ? `・上限超え省略 ${String(own.skippedAssets)} 件 ${formatSyncBytes(own.skippedAssetBytes ?? 0)}` : '';
-    parts.push(`この端末 ${formatSyncBytes(own.bytes)}: ノート ${String(own.notes)} 件・${assets}${skipped}(${scope})`);
+    const sharedRef = (own.sharedAssets ?? 0) > 0 ? `・共有添付を参照 ${String(own.sharedAssets)} 件 ${formatSyncBytes(own.sharedAssetBytes ?? 0)}` : '';
+    parts.push(`この端末 ${formatSyncBytes(own.bytes)}: ノート ${String(own.notes)} 件・${assets}${skipped}${sharedRef}(${scope})`);
   } else if (ownBytes !== null && ownBytes > 0) parts.push(`この端末 ${formatSyncBytes(ownBytes)}`);
   if (remotes.length > 0) {
     const sum = remotes.reduce((a, r) => a + (Number.isFinite(r.bytes) && r.bytes > 0 ? r.bytes : 0), 0);
     const waiting = remotes.filter((r) => r.pending).length;
     parts.push(`相手 ${String(remotes.length)} 台 ${formatSyncBytes(sum)}${waiting > 0 ? `(確認待ち ${String(waiting)} 台)` : ''}`);
   }
+  // 🔴 保管先の共有添付(#2152 段 2)── 端末をまたいで 1 度だけ置いた大きな添付。0 件なら出さない
+  if (shared !== null && shared.count > 0) parts.push(`共有添付 ${String(shared.count)} 件 ${formatSyncBytes(shared.bytes)}`);
   // 🔴 相手が上限で省いた添付のうち、まだ取り込んでいない物(#2152)── 直送パックで受け取る合図
   if (awaiting !== null && awaiting.count > 0) parts.push(`未取得の大型添付 ${String(awaiting.count)} 件 ${formatSyncBytes(awaiting.bytes)}`);
   if (totalBytes === null || !Number.isFinite(totalBytes) || totalBytes < 0) return parts.length === 0 ? null : parts.join(' / ');

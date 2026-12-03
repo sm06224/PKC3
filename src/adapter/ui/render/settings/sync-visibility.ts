@@ -38,7 +38,7 @@ export function syncVisibilityPanel(box: HTMLElement, v: SyncFolderView | null, 
   if (!show) return;
   const breakdown = box.querySelector<HTMLElement>('[data-pkc-field="sync-breakdown"]');
   if (breakdown !== null) {
-    const text = formatSyncBreakdown(v.ownStats, v.remoteFiles, v.totalBytes, v.ownBytes, v.awaitingAssets ?? null) ?? '保管先のサイズは、次の同期のあとに出ます';
+    const text = formatSyncBreakdown(v.ownStats, v.remoteFiles, v.totalBytes, v.ownBytes, v.awaitingAssets ?? null, v.sharedBlobs ?? null) ?? '保管先のサイズは、次の同期のあとに出ます';
     if (breakdown.textContent !== text) breakdown.textContent = text;
   }
   const summary = box.querySelector<HTMLElement>('[data-pkc-field="sync-history-summary"]');

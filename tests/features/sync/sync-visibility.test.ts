@@ -186,3 +186,21 @@ describe('直近の同期の記録', () => {
     );
   });
 });
+
+describe('🔴 共有添付の内訳(#2152 段 2)', () => {
+  const own = { bytes: 42 * 1024, notes: 3, assets: 0, assetBytes: 0, complete: false, encrypted: true, selective: false };
+  it('共有添付があれば件数と合計を出す・相手の後ろ', () => {
+    const t = formatSyncBreakdown(own, [{ device: 'd1', bytes: 38 * 1024, encrypted: true, pending: false }], 12.8 * 1024 * 1024, null, null, { count: 3, bytes: 12.7 * 1024 * 1024 });
+    expect(t).toBe('保管先の合計 12.8 MB(この端末 42.0 KB: ノート 3 件・添付 0 件(差分・暗号化) / 相手 1 台 38.0 KB / 共有添付 3 件 12.7 MB)');
+  });
+  it('0 件・null は出さない(対照)', () => {
+    const base = formatSyncBreakdown(own, [], 100 * 1024);
+    expect(formatSyncBreakdown(own, [], 100 * 1024, null, null, { count: 0, bytes: 0 })).toBe(base);
+    expect(formatSyncBreakdown(own, [], 100 * 1024, null, null, null)).toBe(base);
+    expect(base).not.toContain('共有添付');
+  });
+  it('この端末が共有添付を参照している分を、この端末の内訳に出す', () => {
+    const t = formatSyncBreakdown({ ...own, sharedAssets: 2, sharedAssetBytes: 3 * 1024 * 1024 }, [], null);
+    expect(t).toBe('この端末 42.0 KB: ノート 3 件・添付 0 件・共有添付を参照 2 件 3.0 MB(差分・暗号化)');
+  });
+});

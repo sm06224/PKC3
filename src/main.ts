@@ -4150,9 +4150,14 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       return snap.device;
     },
     build: async (target) => buildSyncDiff(await syncFolderDeps(true), target),
-    apply: async (file, name, auto) => {
+    apply: async (file, name, auto, ext) => {
       const diff = await readDiffZip(file);
-      return { outcome: await applySyncDiff(await syncFolderDeps(auto), diff, name, { auto, folder: true }), manifest: diff.manifest };
+      // 🔴 保管先の共有添付(#2152 段 2)は、この回の箱(暗号化していれば復号する)から読む
+      const fetchExternalBlob = ext?.fetchExternalBlob;
+      return {
+        outcome: await applySyncDiff(await syncFolderDeps(auto), diff, name, { auto, folder: true, ...(fetchExternalBlob === undefined ? {} : { fetchExternalBlob }) }),
+        manifest: diff.manifest,
+      };
     },
     say: (text) => appMessagePost.post({ kind: 'result', source: 'sync', text, fixedHead: fixedHeadForLabels(text, SYNC_MESSAGE_LABELS) }),
     fail: (text) => appMessagePost.post({ kind: 'problem', source: 'sync', text, fixedHead: fixedHeadForLabels(text, SYNC_MESSAGE_LABELS) }),
