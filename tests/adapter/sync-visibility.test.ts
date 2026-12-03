@@ -70,7 +70,7 @@ const memStorage = (): Pick<Storage, 'getItem' | 'setItem'> & { map: Map<string,
 interface Rig {
   d: SyncDevice;
   sf: SyncFolder;
-  ctl: { broken: boolean; hold: boolean; leak: boolean };
+  ctl: { broken: boolean; hold: boolean; leak: boolean; gate: { entered: () => void; wait: Promise<void> } | null };
   storage: ReturnType<typeof memStorage>;
   history: SyncHistoryStore;
   lines: string[];
@@ -86,7 +86,7 @@ async function rig(name: string, s3: FakeS3): Promise<Rig> {
   const d = await spawnDevice(name);
   devices.push(d);
   await d.setEnabled(true);
-  const ctl = { broken: false, hold: false, leak: false };
+  const ctl: Rig['ctl'] = { broken: false, hold: false, leak: false, gate: null };
   const storage = memStorage();
   const history = new SyncHistoryStore(storage);
   const lines: string[] = [];
@@ -102,6 +102,11 @@ async function rig(name: string, s3: FakeS3): Promise<Rig> {
     device: async () => (await d.request({ op: 'syncSnapshot', cid: d.cid, ensureDevice: true })).device as string,
     build: async (t) => {
       // `leak` = 失敗の字に署名入りの URL を含めて落ちる(記録に残ってはいけない)
+      // `gate` = 書き出しの途中で止めて待つ(その間に接続を外す)
+      if (ctl.gate !== null) {
+        ctl.gate.entered();
+        await ctl.gate.wait;
+      }
       if (ctl.leak) throw new Error(`build failed: ${LEAKY_URL}`);
       return buildSyncDiff(d.deps(), t);
     },
@@ -164,6 +169,24 @@ describe('同期の見え方(#2151)', () => {
     expect(A.sf.statusLine(), '未接続は出さない').toBe('');
   });
 
+  it('🔴 別の接続先(置き場)へ替えたら、前の接続先のサイズ・内訳・最終同期の時刻を捨てる / 保管先の合計は回のあとの実物と一致する', async () => {
+    const s3 = fakeS3(SECRET);
+    const A = await rig('A', s3);
+    const B = await rig('B', s3);
+    await A.d.put('n1', 'メモ', '本文');
+    await A.sf.connectRemote(FORM);
+    await B.sf.connectRemote(FORM);
+    await A.d.put('n1', 'メモ', '直した');
+    await A.sf.syncNow(true);
+    expect(A.sf.view().totalBytes, '合計 = 回のあとの保管先の実物').toBe(s3Total(s3));
+    expect(A.sf.view().ownBytes).toBe(A.sf.view().ownStats!.bytes);
+    expect(A.sf.statusLine()).toMatch(/^端末間の同期 \d\d:\d\d$/);
+    // 別の置き場へ(最初の同期はまだ)
+    expect(await A.sf.connectRemote({ ...FORM, prefix: 'other' }, { firstSync: false })).toBe(true);
+    expect(A.sf.view()).toMatchObject({ ownStats: null, ownBytes: null, remoteFiles: [], totalBytes: null, lastAt: null });
+    expect(A.sf.statusLine(), '替えた直後に前の接続先の時刻を言った').toBe('端末間の同期: 待機中');
+  });
+
   it('🔴 statusLine: 同期中 → 同期済み(時刻)/ 確認待ち(件数が時刻より先)/ 止まっている', async () => {
     const s3 = fakeS3(SECRET);
     const A = await rig('A', s3);
@@ -209,6 +232,29 @@ describe('同期の見え方(#2151)', () => {
       expect(saved, `記録に ${c} が入った`).not.toContain(c);
       expect(JSON.stringify(h), `view の記録に ${c} が入った`).not.toContain(c);
     }
+  });
+
+  it('🔴 回の途中で接続を外したら、その回の失敗を記録しない(前の接続先の結果を残さない)', async () => {
+    const s3 = fakeS3(SECRET);
+    const A = await rig('A', s3);
+    await A.d.put('n1', 'メモ', '本文');
+    await A.sf.connectRemote(FORM);
+    const before = A.sf.view().history.length;
+    await A.d.put('n1', 'メモ', '直した');
+    let entered!: () => void;
+    const inBuild = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    A.ctl.gate = { entered, wait: new Promise<void>((r) => (release = r)) };
+    A.ctl.leak = true;
+    const round = A.sf.syncNow(true);
+    await inBuild;
+    const stopping = A.sf.stop();
+    A.ctl.gate = null;
+    release();
+    await round;
+    await stopping;
+    expect(A.fails.join('\n'), '対照群: その回は失敗している').toContain('CANARYSIG123');
+    expect(A.sf.view().history.length, '外した後に古い回の失敗が積まれた').toBe(before);
   });
 
   it('何も起きない自動の回は積まない / 記録は 20 件まで(新しい順)', async () => {

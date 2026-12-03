@@ -58,10 +58,12 @@ export const SYNC_STATUS_WAITING = '端末間の同期: 待機中';
  * 未接続・オフ・非対応は空(出さない)。正常時は確認待ち → 最終同期の時刻 → 待機中の順で 1 つ。
  */
 export function formatSyncStatusLine(input: SyncStatusInput): string {
+  // 🔴 接続先が無ければ何も言わない(未接続・オフ・非対応)
+  if (!input.connected) return '';
   if (input.phase === 'running') return SYNC_STATUS_RUNNING;
   if (input.needsPassphrase) return input.keyringMissing ? SYNC_E2E_SETUP_STATUS_TEXT : SYNC_E2E_LOCKED_STATUS_TEXT;
   if (input.phase === 'permission' || input.phase === 'stopped') return SYNC_STATUS_STOPPED;
-  if (input.phase !== 'idle' || !input.connected) return '';
+  if (input.phase !== 'idle') return '';
   if (input.pending > 0) return `端末間の同期: 確認待ち ${String(input.pending)} 件`;
   if (input.lastAt !== null) return `端末間の同期 ${input.lastAt}`;
   return SYNC_STATUS_WAITING;
