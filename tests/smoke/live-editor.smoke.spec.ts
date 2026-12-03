@@ -1575,6 +1575,42 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
   await expect(live.locator('table'), '編集の面が描かれない').toHaveCount(1);
   await expect(page.locator('[data-pkc-held]'), '持ち越した読む面が出たまま').toHaveAttribute('style', /content-visibility:hidden/);
 
+  /**
+   * ── #2159 §2「全文を編集」が 2 回無反応で 3 回目に開いた ── 本文を描くワーカーが冷えている(畳まれた後の)最初の描き直しが届く前に
+   *   押すと、塊の表がまだ空なのを「空のノート」と読んで隠れた面に空の行を開き、届いた描き直しがそれを閉じていた(押しても何も起きない)。
+   *   🔑 最初の描き直しの前に押されたら予約し、着弾後に開く。押した直後からボタンは「開いています…」(`aria-busy`)。
+   */
+  test.setTimeout(180_000);
+  await clickReal(page, '[data-pkc-action="commit-edit"]');
+  await expect(live).toHaveCount(0);
+  await page.waitForTimeout(31_000);
+  const early = await page.evaluate(async () => {
+    document.querySelector<HTMLElement>('[data-pkc-region="detail"] [data-pkc-action="start-edit"]')!.click();
+    let pane: HTMLElement | null = null;
+    for (let i = 0; i < 30 && pane === null; i += 1) {
+      pane = document.querySelector<HTMLElement>('[data-pkc-region="editor-live"]');
+      if (pane === null) await new Promise((r) => requestAnimationFrame(r));
+    }
+    const btn = document.querySelector<HTMLButtonElement>('[data-pkc-region="detail"] [data-pkc-field="edit-all"]');
+    const peeking = pane !== null && pane.style.display === 'none' && pane.childElementCount === 0;
+    btn?.click();
+    return { peeking, busy: btn?.getAttribute('aria-busy') ?? null, label: btn?.textContent ?? '' };
+  });
+  expect(early.peeking, '最初の描き直しの前に押せていない(対照にならない)').toBe(true);
+  expect(early.busy, '押した直後に処理中が分からない').toBe('true');
+  expect(early.label).toBe('開いています…');
+  const wholeRow = live.locator('[data-pkc-field="row-source"][data-pkc-row-whole]');
+  await expect(wholeRow, '最初の描き直しの前に押した「全文を編集」が開かない(空振り)').toBeVisible();
+  await expect(wholeRow).toHaveValue(/\|/);
+  await expect(wholeRow).toBeFocused();
+  const editAllBtn = page.locator('[data-pkc-region="detail"] [data-pkc-field="edit-all"]');
+  await expect(editAllBtn).not.toHaveAttribute('aria-busy', 'true');
+  await expect(editAllBtn).toHaveText('全文を編集');
+  await page.waitForTimeout(800);
+  await expect(wholeRow, '開いた全文の欄が後から閉じられた').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 

@@ -130,6 +130,16 @@ export function resolveFrame(
   return { index: -1, frame: { key: '', label: s.label, spec: null, reason: BIND_MISMATCH_REASON }, mismatch: true };
 }
 
+/** 着地を待つ時計(本文のスクロールが止まったかを見る間隔と、止まったと見る回数・最長の回数)。 */
+const LANDING_TICK_MS = 60;
+const LANDING_STILL_TICKS = 3;
+const LANDING_MAX_TICKS = 40;
+
+/** 2 通の現在地が同じ場所を指すか(配り直しの見分け)。 */
+export function sameChartSignal(a: ChartContextSignal, b: ChartContextSignal): boolean {
+  return a.key === b.key && a.index === b.index && a.total === b.total && a.label === b.label;
+}
+
 /**
  * 🔴 **連動を付ける**。返り値の `dispose()` で現在地の購読を抜ける(最後の 1 人なら見張りごと止まる)。
  */
@@ -149,6 +159,8 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
   /** 縮小に戻した直後、見出しを置き直すまで帯を動かさない(`setExpanded`)。 */
   let relanding = false;
   let lastSignal: ChartContextSignal | null = null;
+  /** 今の絵を描いたときの本文(配り直しで描き直すかの判断 ── 本文が変わっていれば描き直す)。 */
+  let shownBody = body;
   let disposed = false;
 
   /** 本文が変わっていれば時点のデータを作り直す。作り直したら真。 */
@@ -274,6 +286,7 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
   const show = (i: number, frame: BoundChartFrame | null, animate: boolean): void => {
     const total = data.frames.length;
     index = i;
+    shownBody = body;
     label.textContent = bindLabelText(bind.mode, frame, i, total);
     view.element.setAttribute('data-pkc-gpu-chart-bind-key', frame?.key ?? '');
     if (frame === null || frame.spec === null) {
@@ -285,12 +298,57 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     syncButtons();
   };
 
+  /**
+   * 🔴 **着地の控え**(#2159 §1)── 「次へ / 前へ」(追従中)・連動先の字・別ウィンドウの前へ / 次へで本文を動かした先の時点。
+   * ⚠ 動かした先の見出しが、そのまま「読んでいる所」の帯に入るとは限らない:
+   *   - 節が短いと、着いた見出しの次の見出しも帯(画面の上 5%〜50%)に入り、現在地が 1 つ先の節になる(Q2 を押して Q3 になる)
+   *   - 本文の終わりが近いと見出しが帯まで上がらず、現在地が 1 つ前の節のまま残る(Q2 を押して Q1 に戻る)
+   *   直す前はその便りがそのまま届き、押した時点から外れた(別ウィンドウへもその時点を送っていた)。
+   * 🔑 動かし終えるまでに届いた便りは「押した時点に着いた」と読み、着いた場所の便りを覚える。読む人がそこから
+   *   別の場所へ動かしたら(違う便りが届いたら)控えを外し、今までどおり現在地を追う。
+   */
+  let landing: { index: number; key: string | null; settling: boolean } | null = null;
+  const signalKeyOf = (s: ChartContextSignal | null): string | null => (s === null ? null : `${s.key}\u0000${String(s.index)}\u0000${String(s.total)}`);
+  /** 本文のスクロールが止まるまで待つ(滑らかなスクロールの途中で「着いた」としない)。⚠ 裏の窓でも進むよう時計で見る。 */
+  const scrollPos = (): number =>
+    scrollRoot !== null ? (scrollRoot as HTMLElement).scrollTop : ((globalThis as { scrollY?: number }).scrollY ?? 0);
+  const land = (i: number): void => {
+    const mine = { index: i, key: signalKeyOf(lastSignal), settling: true };
+    landing = mine;
+    let prevPos = Number.NaN;
+    let still = 0;
+    let tries = 0;
+    const tick = (): void => {
+      if (disposed || landing !== mine) return;
+      const pos = scrollPos();
+      still = pos === prevPos ? still + 1 : 0;
+      prevPos = pos;
+      tries += 1;
+      if (still >= LANDING_STILL_TICKS || tries > LANDING_MAX_TICKS) {
+        mine.settling = false;
+        mine.key = signalKeyOf(lastSignal);
+        return;
+      }
+      setTimeout(tick, LANDING_TICK_MS);
+    };
+    setTimeout(tick, LANDING_TICK_MS);
+  };
+  /** 現在地 → 見せる時点(着地の控えがあれば、押した時点)。 */
+  const resolveNow = (d: BoundChartDataset, s: ChartContextSignal): { index: number; frame: BoundChartFrame | null } => {
+    if (landing !== null) {
+      const f = d.frames[landing.index];
+      if (f !== undefined) return { index: landing.index, frame: f };
+      landing = null; // 本文が変わって時点が減った ── 控えは捨てる
+    }
+    return resolveFrame(d, s);
+  };
+
   const applySignal = (s: ChartContextSignal, animate: boolean, changedBefore = false): void => {
     // 🔴 同じ場所でも、本文が変わった(保存した)なら描き直す(古い数のまま残さない)
     // ⚠ 先に聞き手へ配るために作り直していたら、その事実を引き継ぐ(2 回目の比較は「変わっていない」と答える)
     const changed = refreshData() || changedBefore;
     const d = data;
-    const r = resolveFrame(d, s);
+    const r = resolveNow(d, s);
     if (!changed && r.index === index && r.frame !== null && r.frame.spec !== null && view.element.getAttribute('data-pkc-gpu-chart-bind-key') === r.frame.key) return;
     show(r.index, r.frame, animate);
   };
@@ -301,7 +359,7 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     if (f === undefined) return;
     const offset = offsetOverride ?? (sticky ? stickyEl.getBoundingClientRect().height : 0);
     const target = bind.mode === 'log-day' ? { key: f.key } : { index: i };
-    scrollToChartContext(bodyRoot, bind, target, { scrollRoot, offset, instant });
+    if (scrollToChartContext(bodyRoot, bind, target, { scrollRoot, offset, instant })) land(i);
   };
 
   const step = (dir: 1 | -1): void => {
@@ -459,22 +517,37 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
   const reading = (): ChartReadingPoint => {
     const d = freshData();
     if (lastSignal === null) return { signal: null, index: d.frames.length > 0 ? 0 : -1, total: d.frames.length, frame: d.frames[0] ?? null, mode: bind.mode };
-    const r = resolveFrame(d, lastSignal);
+    const r = resolveNow(d, lastSignal);
     return { signal: lastSignal, index: r.index, total: d.frames.length, frame: r.frame, mode: bind.mode };
   };
 
   const listener: ChartContextListener = (s) => {
+    const prevSignal = lastSignal;
     lastSignal = s;
     if (disposed) return;
-    let changed = false;
+    const changed = refreshData();
+    /**
+     * 🔴 **同じ場所の便りの配り直しで、見せている時点を巻き戻さない**(#2159 §1)。
+     * ⚠ 見張りは本文の塊が差し替わるたび(保存・描き直し・差分の当て直し)に、今の 1 通を**もう一度**届ける
+     *   (`chart-context-watch.ts` の `collect`)。直す前はそれを「読む場所が変わった」と読み、
+     *   「次へ」で Q2 を見せていた親のグラフを閲覧位置(Q1)へ戻し、開いたばかりの別ウィンドウにも Q1 を送っていた。
+     * 🔑 本文が変わっていない同じ場所の配り直しは何もしない。本文が変わったときは今までどおり描き直す。
+     * ⚠ 本文は別の口(`reading()` など)が先に読み直していることがある ── 追従中の絵が古い本文のものかも見る。
+     */
+    const redraw = changed || (following && shownBody !== body);
+    if (!redraw && prevSignal !== null && sameChartSignal(prevSignal, s)) return;
+    if (landing !== null) {
+      const k = signalKeyOf(s);
+      if (landing.settling) landing.key = k; // まだ動いている ── 着いた場所の便りとして覚える
+      else if (k !== landing.key) landing = null; // 読む人が別の場所へ動かした ── 今までどおり現在地を追う
+    }
     if (readers.size > 0) {
       // 🔑 別ウィンドウへは親の追従 ON / 固定中に関係なく配る
-      changed = refreshData();
       const p = reading();
       for (const fn of [...readers]) fn(p, changed);
     }
     if (!following) return;
-    applySignal(s, true, changed);
+    applySignal(s, true, redraw);
   };
   const unsubscribe = subscribeChartContext({ root: bodyRoot, scrollRoot, lid, bind }, listener);
   onSignal = listener;
@@ -504,7 +577,9 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     framesMeta: () => freshData().frames.map((f) => ({ key: f.key, label: f.label })),
     frameAt: (i) => freshData().frames[i] ?? null,
     jump: (i) => {
-      refreshData();
+      const d = freshData();
+      // 🔑 追従中は親のグラフもその時点へ(本文が動いた先の便りを待たない ── 便りが変わらない短い本文でも揃う)
+      if (following && i !== index && d.frames[i] !== undefined) show(i, d.frames[i]!, true);
       jumpTo(i, true);
     },
     onReading: (fn) => {

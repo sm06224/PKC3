@@ -336,6 +336,103 @@ describe('🔴 開く(noopener・名乗り・一式)', () => {
   });
 });
 
+/**
+ * 🔴 #2159 §1 ── **#2140 の修正後も「別ウィンドウが Q1 へ戻る」が残っていた**。開いた瞬間(`init`)は Q2 でも、その後に
+ *   届く閲覧位置の便り(Q1)が上書きしていた。経路は 3 つ:
+ *   ① 本文の塊が差し替わると、見張りが今の 1 通(Q1)を**配り直す**(`chart-context-watch.ts` の `collect`)
+ *   ② 追従中の「次へ」で本文を動かした先の見出しが帯に入らず、現在地が Q1 のまま / 1 つ先の節になる(着地の控え)
+ *   ③ 保存・描き直しで器が作り直されると、引き継いだ新しい器の閲覧位置(Q1)をそのまま送っていた
+ */
+describe('🔴 #2159 §1 別ウィンドウで開いた時点が、後から届く閲覧位置の便りで巻き戻らない', () => {
+  const mainLabel = (chart: HTMLElement): string => chart.querySelector('[data-pkc-field="gpu-chart-bind-label"]')!.textContent ?? '';
+  const flushMo = async (): Promise<void> => {
+    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 5));
+  };
+
+  it('① 固定中に「次へ」で Q2 → 開く → 本文の塊が差し替わって同じ閲覧位置(Q1)が配り直されても、別ウィンドウも親も Q2 のまま', async () => {
+    const { scope, root, chart, heads, io } = note(BOUND_BODY);
+    io().readTo(heads, 0);
+    chart.querySelector<HTMLButtonElement>('[data-pkc-field="gpu-chart-follow"]')!.click(); // 固定
+    chart.querySelector<HTMLButtonElement>('[data-pkc-gpu-chart-op="bind-next"]')!.click();
+    popoutBtn(chart).click();
+    const p = popouts[0]!;
+    expect(popLabel(p)).toBe('連動: Q2 (2 / 3)');
+    const sentBefore = hub.log.length;
+    // 本文の直下の塊が差し替わる(遅れて描かれる塊・差分の当て直し)── 見張りが Q1 を配り直す
+    root.append(document.createElement('p'));
+    await flushMo();
+    expect(popLabel(p), '配り直しの Q1 で別ウィンドウが戻った').toBe('連動: Q2 (2 / 3)');
+    expect(mainLabel(chart)).toBe('連動: Q2 (2 / 3)');
+    expect(hub.log.length, '同じ場所の配り直しで便りを送った').toBe(sentBefore);
+    // 読む人が本当に動かしたら今までどおり追う
+    io().readTo(heads, 2);
+    expect(popLabel(p)).toBe('連動: Q3 (3 / 3)');
+    scope.dispose();
+  });
+
+  it('① 追従中でも、配り直しで親のグラフが「次へ」で見せた時点から閲覧位置へ戻らない(本文が変わったときは描き直す)', async () => {
+    const { scope, root, chart, heads, io } = note(BOUND_BODY);
+    for (const h of heads) (h as HTMLElement).scrollIntoView = (() => undefined) as never;
+    io().readTo(heads, 0);
+    chart.querySelector<HTMLButtonElement>('[data-pkc-gpu-chart-op="bind-next"]')!.click();
+    expect(mainLabel(chart)).toBe('連動: Q2 (2 / 3)');
+    root.append(document.createElement('p'));
+    await flushMo();
+    expect(mainLabel(chart), '配り直しで親のグラフが Q1 へ戻った').toBe('連動: Q2 (2 / 3)');
+    scope.dispose();
+  });
+
+  it('② 追従中の「次へ」── 本文を動かし終えるまでに届いた便り(帯に次の節も入った Q3 / 届かず Q1)は「Q2 に着いた」と読む', () => {
+    vi.useFakeTimers();
+    const { scope, chart, heads, io } = note(BOUND_BODY);
+    for (const h of heads) (h as HTMLElement).scrollIntoView = (() => undefined) as never;
+    io().readTo(heads, 0);
+    chart.querySelector<HTMLButtonElement>('[data-pkc-gpu-chart-op="bind-next"]')!.click();
+    expect(mainLabel(chart)).toBe('連動: Q2 (2 / 3)');
+    // 節が短く、着いた見出しの次の見出しも帯に入った
+    io().readTo(heads, 2);
+    expect(mainLabel(chart), '「次へ」で 2 つ先へ進んだ').toBe('連動: Q2 (2 / 3)');
+    vi.advanceTimersByTime(2_000); // 動き終えた
+    popoutBtn(chart).click();
+    const p = popouts[0]!;
+    expect(popLabel(p)).toBe('連動: Q2 (2 / 3)');
+    // 着いた場所のまま(同じ便り)── 変わらない
+    io().readTo(heads, 2);
+    expect(mainLabel(chart)).toBe('連動: Q2 (2 / 3)');
+    expect(popLabel(p)).toBe('連動: Q2 (2 / 3)');
+    // 読む人が別の場所へ動かした → 今までどおり追う
+    io().readTo(heads, 0);
+    expect(mainLabel(chart)).toBe('連動: Q1 (1 / 3)');
+    expect(popLabel(p)).toBe('連動: Q1 (1 / 3)');
+    scope.dispose();
+  });
+
+  it('③ 固定中に「次へ」で Q2 から開いた後、保存で器が作り直されても、閲覧位置が動いていなければ Q2 のまま(新しいデータで)', () => {
+    vi.useFakeTimers();
+    const first = note(BOUND_BODY);
+    first.io().readTo(first.heads, 0);
+    first.chart.querySelector<HTMLButtonElement>('[data-pkc-field="gpu-chart-follow"]')!.click();
+    first.chart.querySelector<HTMLButtonElement>('[data-pkc-gpu-chart-op="bind-next"]')!.click();
+    popoutBtn(first.chart).click();
+    const p = popouts[0]!;
+    expect(popLabel(p)).toBe('連動: Q2 (2 / 3)');
+    first.scope.dispose();
+    first.root.remove();
+    ctxIos = [];
+    const second = note(BOUND_BODY.replace('| 月 | 件数 |', '| 月 | 来客数 |'));
+    second.io().readTo(second.heads, 0); // 新しい器の閲覧位置は Q1 のまま(動いていない)
+    expect(popLabel(p), '引き継いだ器の閲覧位置(Q1)で別ウィンドウが戻った').toBe('連動: Q2 (2 / 3)');
+    expect(popAria(p), '引き継いだのに Q2 のデータが新しくならない').toContain('来客数');
+    vi.advanceTimersByTime(REATTACH_GRACE_MS + 1);
+    expect(host.sessionCount).toBe(1);
+    // 閲覧位置が動いたら追う
+    second.io().readTo(second.heads, 2);
+    expect(popLabel(p)).toBe('連動: Q3 (3 / 3)');
+    second.scope.dispose();
+  });
+});
+
 describe('🔴 連動(追従 ON / 固定中)', () => {
   it('親を読み進めると別ウィンドウが切り替わる ── 固定中は変わらず、解除すると最新へ追従する', () => {
     const { scope, chart, heads, io } = note(BOUND_BODY);

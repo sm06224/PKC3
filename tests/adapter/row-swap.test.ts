@@ -862,6 +862,32 @@ describe('RowSwap — 範囲差し替え(S6)', () => {
     expect(r.host.querySelectorAll('[data-pkc-row-slot]')).toHaveLength(1);
   });
 
+  /**
+   * 🔴 #2159 §2 ── **最初の描き直し(`update`)が届く前に「全文を編集」を押す**(本文を描くワーカーが冷えている最初の 1 回)。
+   *   ⚠ 直す前は塊の表が空なのを「空のノート」と読み、末尾に足す空の行を開いていた ── 届いた描き直しが「外から本文が変わった」と
+   *   してそれを閉じ、押しても何も起きなかった(実ブラウザで再現)。🔑 予約に回し、着弾後に本文の全部を開く。
+   */
+  it('🔴 最初の描き直しの前に押した「全文を編集」は予約され、着弾後に本文の全部で開く(空の行を開いて閉じない)', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const notes: string[] = [];
+    const swap = new RowSwap(host, { commit: vi.fn(), notify: (m) => notes.push(m), onInserted: () => {} });
+    expect(swap.activateAll()).toBe(true);
+    expect(swap.pendingAll, '予約に回っていない(押した直後の処理中が出せない)').toBe(true);
+    expect(swap.isActive, '描き直しの前に空の行を開いた').toBe(false);
+    expect(host.querySelector('[data-pkc-field="row-source"]')).toBeNull();
+    const { html, ranges } = renderMarkdownWithRanges(DOC);
+    swap.update(DOC, html, ranges);
+    const ta = box(host)!;
+    expect(ta, '着弾後に開かない').not.toBeNull();
+    expect(ta.value).toBe(DOC);
+    expect(ta.hasAttribute('data-pkc-row-whole')).toBe(true);
+    expect(swap.pendingAll).toBe(false);
+    expect(notes, '開いた欄を「外から本文が変わった」で閉じた').toEqual([]);
+    swap.dispose();
+    host.remove();
+  });
+
   it('🔴 全文を書き換えて確定すると、本文が丸ごと入れ替わる', () => {
     const r = rig();
     r.swap.activateAll();

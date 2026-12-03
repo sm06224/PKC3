@@ -3527,6 +3527,11 @@ li[data-pkc-row-slot] {
   cursor: text;
 }
 
+/* 🔴 「全文を編集」が予約に回っている間(最初の描き直しを待つ ── #2159 §2)。字は「開いています…」に替わる */
+[data-pkc-field='edit-all'][aria-busy='true'] {
+  cursor: progress;
+}
+
 /* お知らせの行(無言で断らない)。⚠ 常に同じ場所に在る = 出ても配置が動かない */
 [data-pkc-field='row-note'] {
   min-height: 1.2em;

@@ -555,6 +555,11 @@ export class RowSwap {
     return this.active !== null;
   }
 
+  /** 🔴 「全文を編集」が予約に回って、まだ開いていないか(押した直後の処理中の表示 ── #2159 §2)。 */
+  get pendingAll(): boolean {
+    return this.pendingOpen?.kind === 'all';
+  }
+
   get isComposing(): boolean {
     return this.active?.composing === true;
   }
@@ -1170,6 +1175,17 @@ export class RowSwap {
      * ⚠ 「片側を直したら対称の反対側を疑う」── 3 つの入口のうち 2 つだけ直っていた。
      */
     if (this.staleAfter !== null) {
+      this.setPending({ kind: 'all' });
+      return true;
+    }
+    /**
+     * 🔴 **最初の描き直しが届く前に押されたら、予約して着弾後に開く**(#2159 §2「2 回押しても開かず、3 回目で開いた」)。
+     * ⚠ 直す前は、塊の表がまだ空(`painted` が偽)なのを「空のノート」と読んで**末尾に足す空の行**を開いていた ──
+     *   その間の編集の面は隠れている(持ち越した読む面を見せている ── `detail.ts` の `peekHeld`)ので何も見えず、
+     *   続いて届いた描き直しが「外から本文が変わった」としてその空の行を閉じた(= 押しても何も起きない)。
+     *   本文を描くワーカーが冷えている最初の 1 回(起動直後・しばらく触らなかった後)ほど、この窓が長い。
+     */
+    if (!this.painted) {
       this.setPending({ kind: 'all' });
       return true;
     }
