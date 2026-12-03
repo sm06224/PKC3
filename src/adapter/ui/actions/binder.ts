@@ -2397,6 +2397,10 @@ export interface BinderServices {
   forgetSyncRecords?(): void | Promise<void>;
   /** 🔴 差分ファイルを書き出す(#2000 段 2。`all` = 全件)。設定が切のときは配線側が断る。 */
   exportSyncDiff?(all: boolean): void;
+  /** 🔴 同期に含める添付の上限を変える(#2152。値はプルダウンの保存形 `'none'` / バイト数の字)。 */
+  setSyncAssetLimit?(raw: string): void;
+  /** 🔴 大型添付をまとめて渡す(#2152 段 3-案 A。共有シート / ダウンロード)。 */
+  exportAssetPack?(): void;
   /**
    * 🔴 **選択同期**(#2066 段 5-B)── 範囲・関連の範囲・直接指定の付け外し・一括解除。実体は `SyncScopeKeeper`(`sync-scope.ts`)。
    * ⚠ 同期が切のときは実体が何もしない(押し所も出ない)。
@@ -19958,6 +19962,14 @@ const ACTIONS: Record<string, ActionHandler> = {
   },
   'forget-sync-records': (_dispatcher, _target, services) => {
     void services.forgetSyncRecords?.();
+  },
+  /** 🔴 同期に含める添付の上限(#2152)── `<select>` の change で来る。 */
+  'set-sync-asset-limit': (_dispatcher, target, services) => {
+    if (target instanceof HTMLSelectElement) services.setSyncAssetLimit?.(target.value);
+  },
+  /** 🔴 大型添付をまとめて渡す(#2152)。対象が 0 件なら実体が知らせる。 */
+  'export-asset-pack': (_dispatcher, _target, services) => {
+    services.exportAssetPack?.();
   },
   /** 🔴 選択同期の範囲(#2066 段 5-B)── 「コレクション全体」/「選んだエントリだけ同期」。値は押した選択肢の属性。 */
   'set-sync-scope-mode': (_dispatcher, target, services) => {

@@ -519,6 +519,11 @@ export class CenterRouter {
     this.detail.invalidate();
   }
 
+  /** 🔴 あとから届いた添付で、開いているノートの「見つからない」絵を借り直す(#2152 の大型添付のパック)。本文は描き直さない。 */
+  retryMissingAssets(): void {
+    this.split.retryMissingAssets();
+  }
+
   /**
    * 箱が「CSP で止めた」と申告してきた ── 帯だけ出し直す。
    *

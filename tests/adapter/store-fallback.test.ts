@@ -36,6 +36,7 @@ import { AlarmEnabledStore } from '@adapter/ui/render/alarm-enabled';
 import { SyncEnabledStore } from '@adapter/ui/render/sync-enabled';
 import { SyncPeerStore } from '@adapter/ui/render/sync-peers-store';
 import { SyncHistoryStore } from '@adapter/ui/render/sync-history-store';
+import { SyncAssetLimitStore } from '@adapter/ui/render/sync-asset-limit';
 import { VoiceBoostStore } from '@adapter/ui/render/voice-boost';
 import { MissingLinksStore } from '@adapter/ui/render/missing-links';
 import { ExportWatchTagsStore } from '@adapter/ui/render/export-watch-tags';
@@ -153,6 +154,16 @@ const CASES: readonly {
     },
     a: 3,
     b: 7,
+  },
+  {
+    // 🔴 #2152: 同期に含める添付の上限。保存が使えなくても、この session では選んだ上限が効く
+    name: 'SyncAssetLimitStore',
+    make: (st: StorageLike | null = null) => {
+      const s = new SyncAssetLimitStore(st);
+      return { write: (v) => s.setLimit(v as number | null), read: () => s.limit() };
+    },
+    a: 1048576,
+    b: 0,
   },
   {
     name: 'VoiceBoostStore',

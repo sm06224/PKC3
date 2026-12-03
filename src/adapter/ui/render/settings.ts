@@ -81,6 +81,8 @@ import { createSyncFolderSection } from './settings/sync-folder';
 import { createSyncS3Section } from './settings/sync-s3';
 import { createSyncWebDavSection } from './settings/sync-webdav';
 import { createSyncSelectiveSection } from './settings/sync-selective';
+import { createSyncAssetLimitSection } from './settings/sync-asset-limit';
+import { appSyncAssetLimit, type SyncAssetLimitStore } from './sync-asset-limit';
 import { createSyncPeersSection } from './settings/sync-peers';
 import { appSyncPeers, type SyncPeerStore } from './sync-peers-store';
 import { appSyncFolderView, type SyncFolderViewSource } from './sync-folder-view';
@@ -274,6 +276,10 @@ export class SettingsRenderer {
      * 🔴 **同期の相手の設定**(#2119 C)。⚠ **末尾に足す**(すぐ上の戒めのとおり)。
      */
     private readonly syncPeers: SyncPeerStore = appSyncPeers,
+    /**
+     * 🔴 **同期に含める添付の上限**(#2152)。⚠ **末尾に足す**(すぐ上の戒めのとおり)。
+     */
+    private readonly syncAssetLimit: SyncAssetLimitStore = appSyncAssetLimit,
   ) {
     /**
      * 🔴 **節の登録表(#1382)── 並びが画面の並びである。** 節を足す = `settings/` に 1 file 足し、
@@ -337,6 +343,8 @@ export class SettingsRenderer {
       createSyncEnabledSection(region, syncEnabled),
       // 🔴 同期の範囲(選択同期。#2066 段 5-B)── 端末間の同期のすぐ下(オンのときだけ出す)
       createSyncSelectiveSection(region, syncEnabled),
+      // 🔴 同期に含める添付の上限と大型添付の直送(#2152)── 範囲のすぐ下(オンのときだけ出す)
+      createSyncAssetLimitSection(region, syncEnabled, syncAssetLimit),
       // 🔴 同期の相手(#2119 C)── 表示名と「取り込む前に毎回確認する」(オンのときだけ出す)
       createSyncPeersSection(region, syncEnabled, syncPeers, syncFolderView),
       // 🔴 同期フォルダ(#2000 段 3)── 端末間の同期のすぐ下(オンのときだけ押せる)

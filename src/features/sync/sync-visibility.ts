@@ -82,6 +82,15 @@ export interface SyncOwnStats {
   encrypted: boolean;
   /** 選択同期(選んだノートだけ)か。 */
   selective: boolean;
+  /** 🔴 同期に含める添付の上限(#2152)を超えたので、実体を入れず目録だけ運んだ添付の数と合計。省略 = 0。 */
+  skippedAssets?: number;
+  skippedAssetBytes?: number;
+}
+
+/** 🔴 相手が上限で省いていて、この端末にまだ無い添付(#2152)。 */
+export interface SyncAwaitingAssets {
+  count: number;
+  bytes: number;
 }
 
 /** 保管先に見えている相手のファイル。 */
@@ -105,18 +114,22 @@ export function formatSyncBreakdown(
   remotes: readonly SyncRemoteFileStat[],
   totalBytes: number | null,
   ownBytes: number | null = null,
+  awaiting: SyncAwaitingAssets | null = null,
 ): string | null {
   const parts: string[] = [];
   if (own !== null) {
     const assets = own.assets > 0 ? `添付 ${String(own.assets)} 件 ${formatSyncBytes(own.assetBytes)}` : '添付 0 件';
     const scope = [own.complete ? '全件' : '差分', ...(own.selective ? ['選択同期'] : []), ...(own.encrypted ? ['暗号化'] : [])].join('・');
-    parts.push(`この端末 ${formatSyncBytes(own.bytes)}: ノート ${String(own.notes)} 件・${assets}(${scope})`);
+    const skipped = (own.skippedAssets ?? 0) > 0 ? `・上限超え省略 ${String(own.skippedAssets)} 件 ${formatSyncBytes(own.skippedAssetBytes ?? 0)}` : '';
+    parts.push(`この端末 ${formatSyncBytes(own.bytes)}: ノート ${String(own.notes)} 件・${assets}${skipped}(${scope})`);
   } else if (ownBytes !== null && ownBytes > 0) parts.push(`この端末 ${formatSyncBytes(ownBytes)}`);
   if (remotes.length > 0) {
     const sum = remotes.reduce((a, r) => a + (Number.isFinite(r.bytes) && r.bytes > 0 ? r.bytes : 0), 0);
     const waiting = remotes.filter((r) => r.pending).length;
     parts.push(`相手 ${String(remotes.length)} 台 ${formatSyncBytes(sum)}${waiting > 0 ? `(確認待ち ${String(waiting)} 台)` : ''}`);
   }
+  // 🔴 相手が上限で省いた添付のうち、まだ取り込んでいない物(#2152)── 直送パックで受け取る合図
+  if (awaiting !== null && awaiting.count > 0) parts.push(`未取得の大型添付 ${String(awaiting.count)} 件 ${formatSyncBytes(awaiting.bytes)}`);
   if (totalBytes === null || !Number.isFinite(totalBytes) || totalBytes < 0) return parts.length === 0 ? null : parts.join(' / ');
   return parts.length === 0 ? `保管先の合計 ${formatSyncBytes(totalBytes)}` : `保管先の合計 ${formatSyncBytes(totalBytes)}(${parts.join(' / ')})`;
 }

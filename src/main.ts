@@ -258,6 +258,10 @@ import { appSyncFolderView } from '@adapter/ui/render/sync-folder-view';
 import { SyncScopeKeeper, wireSyncScope } from '@adapter/ui/actions/sync-scope';
 import { appSyncPeers } from '@adapter/ui/render/sync-peers-store';
 import { appSyncHistory } from '@adapter/ui/render/sync-history-store';
+import { appSyncAssetLimit } from '@adapter/ui/render/sync-asset-limit';
+import { exportAssetPack, importAssetPack, type SyncAssetsDeps } from '@adapter/ui/actions/sync-assets';
+import { parseSyncAssetLimit } from '@features/sync/asset-limit';
+import { sha256Hex as assetSha256Hex } from '@adapter/platform/storage/asset-key';
 import { readDiffZip } from '@features/sync/diff-file';
 import { connectMessageSync, MESSAGES_CHANNEL } from '@adapter/platform/message-sync';
 import { appStorageVacuum } from '@adapter/platform/storage/vacuum-run';
@@ -4073,6 +4077,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         await storeEffects?.settled();
       },
       getAssetBlob: (key) => blobs.get(cid, key),
+      // 🔴 同期に含める添付の上限(#2152。端末の設定)── 超える添付は目録だけ運ぶ
+      assetLimit: () => appSyncAssetLimit.limit(),
       listStoredBlobKeys: async () => new Set(await blobs.listKeys(cid)),
       putBlob: (key, blob) => blobs.put(cid, key, blob),
       putAssetMeta: async (m) => {
@@ -4157,7 +4163,40 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     visible: () => document.visibilityState === 'visible',
     // 🔴 直近の同期の記録(#2151。端末ローカル・秘密を入れない)
     history: appSyncHistory,
+    // 🔴 「未取得の大型添付」から届いた物を外す(#2152)
+    storedAssetKeys: async () => new Set(await blobs.listKeys(cid)),
   });
+  /**
+   * 🔴 **大型添付の直送パック(#2152 段 3-案 A)**。渡す = 設定の「大型添付をまとめて渡す」/ 受け取る = 「取り込む」。
+   * 本文は変えない。置いたあとは一覧を読み直して開いているノートの添付を描き直し、「未取得の大型添付」を外す。
+   */
+  const syncAssetsDeps = async (): Promise<SyncAssetsDeps> => {
+    const ws = await client.request({ op: 'listWorkspaces' }).catch(() => null);
+    const wsTitle = ws?.workspaces.find((w) => w.cid === cid)?.title ?? CONTAINER_TITLE;
+    return {
+      cid,
+      title: () => wsTitle,
+      request: (req) => client.request(req),
+      settle: async () => {
+        await storeEffects?.settled();
+      },
+      assetLimit: () => appSyncAssetLimit.limit(),
+      getAssetBlob: (key) => blobs.get(cid, key),
+      listStoredBlobKeys: async () => new Set(await blobs.listKeys(cid)),
+      putBlob: (key, blob) => blobs.put(cid, key, blob),
+      sha256Hex: (blob) => assetSha256Hex(blob),
+      deliver: (name, blob) => shareOrDownload(name, blob, { title: '大型添付のパック' }),
+      notify: (message) => showStatus(message),
+      report: (title, lines) => showNotices(regions.notices, title, lines),
+      reportProblem: (message) => showNotices(regions.notices, '大型添付のパックの注意', [message]),
+      refreshAssets: async () => {
+        await reloadSnapshot(dispatcher, cid, loadSnapshot);
+        // 🔴 開いているノートの「見つからない」絵を借り直す ── 本文は変わらないので、描き直しでは塊が使い回されて借り直さない
+        center.retryMissingAssets();
+        await syncFolder.refreshAwaitingAssets();
+      },
+    };
+  };
   appSyncFolderView.attach(() => syncFolder.view());
   syncFolderStatus = () => syncFolder.statusLine();
   syncUnlockLabel = () => syncFolder.unlockButtonLabel();
@@ -4171,6 +4210,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       onWriting: (writing) => unloadGuard.setWriting(writing, 'import'),
       // 🔴 端末間の同期の差分ファイル(#2000 段 2)── 設定が切のときの断りも実体側が言う
       importSyncDiff: async (file) => importSyncDiff(await syncDeps(), file, file.name),
+      // 🔴 大型添付の直送パック(#2152)── 手元に無い添付だけを置く(本文は変えない)
+      importAssetPack: async (file) => importAssetPack(await syncAssetsDeps(), file, file.name),
       // 🔴 バックアップに添えられた同期の種(#2000 段 2)── 設定がオンのときだけ記録にする
       seedSync: async (seed, keptLids) => seedSyncFromBackup({ cid, enabled: () => appSyncEnabled.enabled(), request: (req) => client.request(req), ensureConfigured: ensureSyncConfigured }, seed, keptLids),
       // 🔴 バックアップの取り込みを途中でやめる(依頼 253)── 印と欄は `job-control.ts`。やめたときの取り消しは取り込みの取り消しと同じ道
@@ -5323,6 +5364,12 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       await forgetSyncRecords();
     },
     exportSyncDiff: (all) => void withAssetGate(async () => exportSyncDiff(await syncDeps(), { all })),
+    // 🔴 同期に含める添付の上限(#2152)── 端末の設定に書き、同期の画面へ知らせる(次の回で書き直す)
+    setSyncAssetLimit: (raw) => {
+      appSyncAssetLimit.setLimit(parseSyncAssetLimit(raw));
+      syncFolder.setAssetLimit();
+    },
+    exportAssetPack: () => void withAssetGate(async () => exportAssetPack(await syncAssetsDeps())),
     // 🔴 選択同期(#2066 段 5-B)── 範囲・関連・直接指定の付け外し・一括解除
     syncScope: {
       setMode: (mode) => syncScope.setMode(mode),

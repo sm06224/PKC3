@@ -132,6 +132,12 @@ export interface DiffAssetMeta {
   mime: string;
   size: number;
   hash: string | null;
+  /**
+   * 🔴 **実体を入れなかった理由**(#2152 段 1)。`'size-limit'` = 送り手の「同期に含める添付の上限」を超えたので目録だけ運ぶ
+   * (実体は `assets/` に無い。受け手は「足りない添付」ではなく「上限で省いた添付」として案内し、直送パックで受け取る)。
+   * ⚠ 省略可。版は上げない(知らない古い PKC3 は読み飛ばし、今までの「足りない添付」として参照だけ残す)。
+   */
+  omitted?: 'size-limit';
 }
 
 export interface DiffContainer {
@@ -197,6 +203,11 @@ export async function writeDiffZip(input: DiffWriteInput): Promise<{ blob: Blob;
   const blobs: Array<{ key: string; blob: Blob }> = [];
   const missingAssets: string[] = [];
   for (const a of input.assets()) {
+    // 🔴 上限で省いた添付は実体を引かない(メモリに 1 バイトも載せない)── 目録だけ運ぶ
+    if (a.omitted === 'size-limit') {
+      assets.push(a);
+      continue;
+    }
     const blob = await input.getAssetBlob(a.key);
     if (blob === null) {
       missingAssets.push(a.key);
@@ -212,7 +223,8 @@ export async function writeDiffZip(input: DiffWriteInput): Promise<{ blob: Blob;
     notes,
     relations: input.relations.length,
     deletions: input.tombstones.length,
-    assets: assets.length,
+    // ⚠ 実体を入れた添付の数(上限で省いた目録だけの行は数えない)
+    assets: blobs.length,
     total: input.fingerprints.length,
   };
   const w = new ZipWriter();
@@ -361,7 +373,13 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
   const assets: DiffAssetMeta[] = [];
   for (const a of Array.isArray(c.assets) ? c.assets : []) {
     if (isObj(a) && isStr(a.key) && a.key !== '') {
-      assets.push({ key: a.key, mime: isStr(a.mime) ? a.mime : 'application/octet-stream', size: typeof a.size === 'number' ? a.size : 0, hash: isStr(a.hash) ? a.hash : null });
+      assets.push({
+        key: a.key,
+        mime: isStr(a.mime) ? a.mime : 'application/octet-stream',
+        size: typeof a.size === 'number' ? a.size : 0,
+        hash: isStr(a.hash) ? a.hash : null,
+        ...(a.omitted === 'size-limit' ? { omitted: 'size-limit' as const } : {}),
+      });
     }
   }
   // ── 色ラベル・ピン留め(バージョン 2 から)。⚠ 1 では `undefined` のまま(印を運ばないファイル)

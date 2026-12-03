@@ -231,6 +231,12 @@ export class SplitView {
     for (const lid of show) this.frames.get(lid)?.renderer.render(state);
   }
 
+  /** 🔴 あとから届いた添付で、主の枠・留めた枠の「見つからない」絵を借り直す(#2152)。 */
+  retryMissingAssets(): void {
+    this.main.retryMissingAssets();
+    for (const f of this.frames.values()) f.renderer.retryMissingAssets();
+  }
+
   /** 器に何枠置けるか。⚠ 測れないときは**減らさない**(test で全部消えない)。 */
   private fitCount(wanted: number): number {
     if (wanted <= 1) return 1;
