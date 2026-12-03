@@ -13,6 +13,7 @@ import type { SettingsSection } from './section';
 import { buildSettingsNote } from './note';
 import { buildE2EPanel, syncE2EPanel } from './sync-e2e';
 import { SYNC_FOLDER_UNSUPPORTED_NOTE } from '@adapter/platform/sync-folder';
+import { buildSyncVisibilityPanel, syncVisibilityPanel, SYNC_VISIBILITY_REGION } from './sync-visibility';
 
 export const SYNC_FOLDER_LABEL = '同期フォルダ';
 
@@ -73,7 +74,7 @@ export function createSyncFolderSection(region: HTMLElement, source: SyncFolderV
         '「中身を暗号化する」をオンにすると、ファイルを暗号化して置きます(同期フォルダでは任意・既定はオフ)。同じフォルダを使う全部の端末でオンにしてください。',
         'パソコンの Chrome・Edge で使えます。スマホや Safari・Firefox では、差分ファイルの書き出しと取り込みを使ってください。',
       ]) notes.push(buildSettingsNote(t));
-      dd.append(status, bar, buildE2EPanel('folder'), ...notes);
+      dd.append(status, buildSyncVisibilityPanel(), bar, buildE2EPanel('folder'), ...notes);
       return [dt, dd];
     },
     sync(): void {
@@ -135,6 +136,8 @@ export function createSyncFolderSection(region: HTMLElement, source: SyncFolderV
       }
       const e2e = dd.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]');
       if (e2e !== null) syncE2EPanel(e2e, v, { connected: hasFolder, enabled: usable });
+      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${SYNC_VISIBILITY_REGION}"]`);
+      if (vis !== null) syncVisibilityPanel(vis, v, on && hasFolder);
     },
   };
 }

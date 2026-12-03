@@ -10,6 +10,8 @@
 import { effectivePeerKind, peerDisplayName, peerNeedsReview, PEER_NAME_MAX, serializePeerPrefs } from '@features/sync/sync-peers';
 import type { SyncEnabledStore } from '../sync-enabled';
 import type { SyncPeerStore } from '../sync-peers-store';
+import { formatSyncBytes, type SyncRemoteFileStat } from '@features/sync/sync-visibility';
+import type { SyncFolderViewSource } from '../sync-folder-view';
 import { buildSettingsNote } from './note';
 import type { SettingsSection } from './section';
 
@@ -19,13 +21,34 @@ export const SYNC_PEERS_EMPTY = 'まだ同期した相手はありません(差�
 export const SYNC_PEERS_NOTE =
   '確認する相手から届いた変更は、自動では反映せず、件数と対象のノートを見てから「取り込む」を押したときに反映します。AI ピア(AI が書いた差分)は最初から確認する設定です。';
 
-export function createSyncPeersSection(region: HTMLElement, enabled: SyncEnabledStore, store: SyncPeerStore): SettingsSection {
+/** 🔴 保管先で見えている相手のファイルの添え字(#2151)。例: `880 KB` / `880 KB・確認待ち`。見えていなければ `null`。 */
+export function peerFileText(f: SyncRemoteFileStat | undefined): string | null {
+  if (f === undefined) return null;
+  return [formatSyncBytes(f.bytes), ...(f.encrypted ? ['暗号化'] : []), ...(f.pending ? ['確認待ち'] : [])].join('・');
+}
+
+export function createSyncPeersSection(region: HTMLElement, enabled: SyncEnabledStore, store: SyncPeerStore, source: SyncFolderViewSource | null = null): SettingsSection {
   let shown: string | null = null;
+  /** 保管先で見えている相手のファイル(端末 id → 大きさ等)。`sync` のたびに読む。 */
+  const files = (): Map<string, SyncRemoteFileStat> => new Map((source?.view()?.remoteFiles ?? []).map((f) => [f.device, f] as const));
+  /** 組み直す合図(設定だけ ── 大きさは `paintSizes` がその場で書く。入力中の欄を同期の回ごとに作り直さない)。 */
+  const keyOf = (): string => serializePeerPrefs(store.all());
+  const paintSizes = (ul: HTMLElement): void => {
+    const seen = files();
+    for (const span of ul.querySelectorAll<HTMLElement>('[data-pkc-field="sync-peer-size"]')) {
+      const dev = span.closest('[data-pkc-sync-peer]')?.getAttribute('data-pkc-sync-peer') ?? '';
+      const t = peerFileText(seen.get(dev));
+      const text = t === null ? '' : `(${t})`;
+      if (span.hidden !== (t === null)) span.hidden = t === null;
+      if (span.textContent !== text) span.textContent = text;
+    }
+  };
   /** 変えたらすぐ映す(設定の画面の `sync` は state が変わったときにしか呼ばれない)。 */
   const change = (ul: HTMLElement, dev: string, c: { name?: string; review?: boolean }): void => {
     store.update(dev, c);
-    shown = serializePeerPrefs(store.all());
+    shown = keyOf();
     render(ul);
+    paintSizes(ul);
   };
 
   const render = (ul: HTMLElement): void => {
@@ -76,7 +99,12 @@ export function createSyncPeersSection(region: HTMLElement, enabled: SyncEnabled
       box.addEventListener('change', () => change(ul, dev, { review: box.checked }));
       label.append(box, document.createTextNode(` ${SYNC_PEER_REVIEW_LABEL}`));
       label.title = ai ? 'AI ピアは既定で確認します' : '自分の端末は、確認せずに自動で取り込むのが既定です';
-      li.append(name, ' ', input, ' ', save, ' ', label);
+      // 🔴 保管先で見えている相手のファイルの大きさ(#2151)── 分かるときだけ、さりげなく添える(字は `paintSizes`)
+      const size = document.createElement('span');
+      size.setAttribute('data-pkc-field', 'sync-peer-size');
+      size.title = '保管先に置かれている、この相手のファイルの大きさ';
+      size.hidden = true;
+      li.append(name, ' ', size, ' ', input, ' ', save, ' ', label);
       ul.append(li);
     }
   };
@@ -105,11 +133,14 @@ export function createSyncPeersSection(region: HTMLElement, enabled: SyncEnabled
       if (dt !== null && dt.hidden !== !on) dt.hidden = !on;
       if (!on) return;
       // 別のタブが書いた変更も映す(保存の字が変わったときだけ組み直す = 入力中の欄を壊さない)
-      const now = serializePeerPrefs(store.all());
-      if (now === shown) return;
-      shown = now;
       const ul = dd.querySelector<HTMLElement>('[data-pkc-field="sync-peer-list"]');
-      if (ul !== null) render(ul);
+      if (ul === null) return;
+      const now = keyOf();
+      if (now !== shown) {
+        shown = now;
+        render(ul);
+      }
+      paintSizes(ul);
     },
   };
 }

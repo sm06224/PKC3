@@ -1,6 +1,6 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { gotoApp, clickReal, collectPageErrors, createEntry, openMessagePopover } from './helpers';
+import { gotoApp, clickReal, collectPageErrors, createEntry, dismissAnnounce, openMessagePopover } from './helpers';
 import { SECRET, PASS, startMockS3 } from './mock-s3';
 import { DAV_ORIGIN, DAV_PATH, fakeWebDav } from '../helpers/fake-webdav';
 
@@ -282,6 +282,65 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
     await expect(B.locator('[data-pkc-region="sidebar"]'), 'A のノートが B に届かない').toContainText(NOTE_TITLE, { timeout: 20_000 });
     expect([...mock.s3.objects.keys()].filter((k) => k.endsWith('.enc')).length, '端末ごとに 1 つ(暗号化したファイル)').toBe(2);
     expect(mock.s3.objects.size, '2 台ぶん + keyring.json').toBe(3);
+
+    // ── 🔴 #2151: 同期の見え方 ── 通常画面(メッセージの「いまの状態」)に最終同期・確認待ちが出て、そこから「今すぐ同期」「同期の詳細」へ届く。
+    //   設定の節の下に保管先のサイズ・内訳と「直近の同期」(<details>)が出る。5 幅で横はみ出し 0(起動は増やさない ── B をそのまま使う)
+    const vis = B.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-region="sync-visibility"]');
+    await expect(vis.locator('[data-pkc-field="sync-breakdown"]'), '保管先のサイズ・内訳が出ない').toContainText(/保管先の合計 [\d.]+ (B|KB|MB)/);
+    await expect(vis.locator('[data-pkc-field="sync-breakdown"]'), '相手(A)のファイルの大きさが内訳に入らない').toContainText('相手 1 台');
+    const histSummary = vis.locator('[data-pkc-field="sync-history-summary"]');
+    const histCount = async (): Promise<number> => Number(/\((\d+) 件\)/.exec((await histSummary.textContent()) ?? '')?.[1] ?? '-1');
+    const before2151 = await histCount();
+    expect(before2151, '接続した回の記録が無い').toBeGreaterThan(0);
+    expect(await vis.locator('details[data-pkc-field="sync-history"]').evaluate((d) => (d as HTMLDetailsElement).open), '記録は初期で閉じる').toBe(false);
+    const pop2151 = await openMessagePopover(B);
+    await expect(pop2151.locator('[data-pkc-state="folder-sync"]'), '正常時も「いまの状態」に同期の状態が出ない').toHaveText(/^端末間の同期( \d\d:\d\d|: 確認待ち \d+ 件)$/);
+    const quickNow = pop2151.locator('[data-pkc-field="status-sync-now"]');
+    await expect(quickNow, '「今すぐ同期」が出ない').toBeVisible();
+    await expect(pop2151.locator('[data-pkc-field="status-sync-detail"]'), '「同期の詳細」が出ない').toBeVisible();
+    await clickReal(B, quickNow);
+    await expect.poll(histCount, { timeout: 20_000, message: '「いまの状態」の「今すぐ同期」で同期の記録が増えない(dead click)' }).toBeGreaterThan(before2151);
+    if (!(await pop2151.isVisible())) await openMessagePopover(B);
+    await clickReal(B, pop2151.locator('[data-pkc-field="status-sync-detail"]'));
+    await expect(vis.locator('details[data-pkc-field="sync-history"]'), '「同期の詳細」で記録が開かない').toHaveJSProperty('open', true);
+    await expect(vis.locator('[data-pkc-field="sync-history-list"] li').first(), '記録の行が出ない').toContainText(/手動 S3 互換: 取り込み \d+ 件/);
+    await shot(B, 'sync-visibility');
+    if (await pop2151.isVisible()) await B.keyboard.press('Escape');
+    const WIDTHS_2151 = [390, 720, 950, 1280, 1920];
+    // ⚠ スマホ幅ではお知らせが画面いっぱいに出る(`dismissAnnounce` の注記)── 幅を変える前に畳む
+    if (await B.locator('[data-pkc-region="announce"]').isVisible()) await dismissAnnounce(B);
+    const overflow2151 = (): Promise<number> => B.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    // 1 段目: 設定の同期の欄(内訳・開いた記録)を 5 幅で
+    for (const width of WIDTHS_2151) {
+      await B.setViewportSize({ width, height: 900 });
+      await expect(vis, `${width}px: 設定の同期の欄が見えない`).toBeVisible();
+      await vis.scrollIntoViewIfNeeded();
+      expect(await overflow2151(), `${width}px: 設定の同期の欄で横にはみ出す`).toBeLessThanOrEqual(0);
+      const vb = await vis.boundingBox();
+      expect(vb !== null && vb.x >= 0 && vb.x + vb.width <= width + 0.5, `${width}px: 内訳・記録の欄が画面の外へはみ出す`).toBe(true);
+    }
+    // 2 段目: 通常画面(本文へ戻る)のメッセージの窓の「今すぐ同期」「同期の詳細」を 5 幅で
+    //   ⚠ スマホ幅の設定は画面いっぱいで上のバーを隠す ── 本文へ戻ってから見る
+    await clickReal(B, '[data-pkc-action="close-pane"]');
+    await expect(vis).toBeHidden();
+    for (const width of WIDTHS_2151) {
+      await B.setViewportSize({ width, height: 900 });
+      const p = await openMessagePopover(B);
+      await expect(p.locator('[data-pkc-state="folder-sync"]'), `${width}px: 同期の状態が出ない`).toBeVisible();
+      await expect(p.locator('[data-pkc-field="status-sync-now"]'), `${width}px: 「今すぐ同期」が出ない`).toBeVisible();
+      await expect(p.locator('[data-pkc-field="status-sync-detail"]'), `${width}px: 「同期の詳細」が出ない`).toBeVisible();
+      const box = await p.boundingBox();
+      expect(box !== null && box.x >= 0 && box.x + box.width <= width + 0.5, `${width}px: メッセージの窓が画面の外へはみ出す`).toBe(true);
+      expect(await overflow2151(), `${width}px: 横にはみ出す`).toBeLessThanOrEqual(0);
+      await B.keyboard.press('Escape');
+      await expect(p).toBeHidden();
+    }
+    // スマホ幅でも「同期の詳細」から設定の記録へ届く(実クリック)
+    await B.setViewportSize({ width: 390, height: 900 });
+    await clickReal(B, (await openMessagePopover(B)).locator('[data-pkc-field="status-sync-detail"]'));
+    await expect(vis, '390px: 「同期の詳細」で設定の同期の欄へ届かない').toBeVisible();
+    await expect(vis.locator('details[data-pkc-field="sync-history"]')).toHaveJSProperty('open', true);
+    await B.setViewportSize({ width: 1440, height: 900 });
 
     // ── 🔴 412: A が書く間に、別の端末が A のファイルを書き換えた ── 上書きせずに止まる
     //   ⚠ まず A の手の同期を**本当に終わるまで**待つ(前と同じ「最終同期 …」の字で素通りすると、その回が後で確定したノートを書いてしまい、

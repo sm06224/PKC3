@@ -14,6 +14,7 @@ import type { SyncFolderViewSource } from '../sync-folder-view';
 import type { SyncEnabledStore } from '../sync-enabled';
 import type { SettingsSection } from './section';
 import { buildSettingsNote } from './note';
+import { buildSyncVisibilityPanel, syncVisibilityPanel, SYNC_VISIBILITY_REGION } from './sync-visibility';
 import { applyNoAutoFix, buildE2EPanel, syncE2EPanel } from './sync-e2e';
 import { SYNC_S3_SHARED_ORIGIN_NOTE, SYNC_SETUP_GIVE_LABEL, SYNC_SETUP_TAKE_LABEL, type SyncS3Env } from './sync-s3';
 
@@ -62,7 +63,7 @@ export function createSyncWebDavSection(region: HTMLElement, source: SyncFolderV
       dd.setAttribute('data-pkc-region', 'settings-sync-webdav');
       const status = document.createElement('p');
       status.setAttribute('data-pkc-field', 'sync-webdav-status');
-      dd.append(status);
+      dd.append(status, buildSyncVisibilityPanel());
       if (sharedOriginHost(env.hostname())) {
         const warn = document.createElement('p');
         warn.setAttribute('data-pkc-field', 'sync-webdav-shared-origin');
@@ -176,6 +177,8 @@ export function createSyncWebDavSection(region: HTMLElement, source: SyncFolderV
       if (copy !== null) copy.disabled = unavailable !== null;
       const e2e = dd.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]');
       if (e2e !== null) syncE2EPanel(e2e, v, { connected, enabled: usable });
+      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${SYNC_VISIBILITY_REGION}"]`);
+      if (vis !== null) syncVisibilityPanel(vis, v, on && connected);
     },
   };
 }

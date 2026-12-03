@@ -177,9 +177,9 @@ const UNRESOLVED: readonly string[] = [
    */
   'sql-export-pick',
   'sql-history-pick',
-  // ⚠ 2026-11-21(#2000 段 3)── 同期フォルダの「やめる」「今すぐ同期」(上の `pick-sync-folder` と同じ組み方)
+  // ⚠ 2026-11-21(#2000 段 3)── 同期フォルダの「やめる」(上の `pick-sync-folder` と同じ組み方)。
+  //   「今すぐ同期」(`sync-folder-now`)は 2026-12-02(#2151)にメッセージの「いまの状態」の静的なボタン(`shell.ts`)からも出るようになり、静的に追えるので外した
   'stop-sync-folder',
-  'sync-folder-now',
   'toggle-todo',
   /**
    * ⚠ 2026-10-15(#1087): 以前ここに居た `undo-trash` は、命令として登記して `runGlobalCommand` が字で受けるようになったので外した(静的に追えるようになった)。

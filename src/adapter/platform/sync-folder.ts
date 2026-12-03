@@ -66,6 +66,15 @@ import { BoxConflictError } from './s3-box';
 import { normalizeS3Config, s3ConfigProblem, type RemoteBoxConfig, type RemoteBoxSecret, type RemoteConnection, type S3BoxSecret, type WebDavBoxSecret } from './sync-keystore';
 import type { ApplyOutcome, BuiltDiff, DiffTarget } from '@adapter/ui/actions/sync-diff';
 import { reviewPendingText } from '@features/sync/sync-review';
+import {
+  formatSyncStatusLine,
+  pushSyncHistory,
+  SYNC_E2E_LOCKED_STATUS_TEXT,
+  SYNC_E2E_SETUP_STATUS_TEXT,
+  type SyncHistoryEntry,
+  type SyncOwnStats,
+  type SyncRemoteFileStat,
+} from '@features/sync/sync-visibility';
 
 /** 許可を確かめ・頼める handle。 */
 export interface SyncFolderDirLike extends SyncDirLike {
@@ -237,6 +246,22 @@ export interface SyncFolderView {
   persist: boolean;
   /** 🔴 暗号化の見え方(段 4b-B)。 */
   e2e: SyncE2EView;
+  /** 🔴 この端末が直近に書き出したファイルの中身(#2151。この起動で書き出していなければ `null`)。 */
+  ownStats: SyncOwnStats | null;
+  /** 保管先の一覧で見えた自分のファイルの大きさ(`ownStats` が無いときの控え。`null` = 見えていない)。 */
+  ownBytes: number | null;
+  /** 保管先に見えている相手のファイル(直近の回の一覧)。 */
+  remoteFiles: SyncRemoteFileStat[];
+  /** 保管先の同期のファイルの合計(バイト。`null` = まだ一覧を見ていない)。 */
+  totalBytes: number | null;
+  /** 直近の同期の記録(新しい順、最大 20 件。端末ローカル)。 */
+  history: SyncHistoryEntry[];
+}
+
+/** 🔴 直近の同期の記録の置き場(#2151。localStorage の `pkc3.sync-history`)。⚠ 書けなくても同期は止めない。 */
+export interface SyncHistoryStoreLike {
+  all(): SyncHistoryEntry[];
+  replace(list: readonly SyncHistoryEntry[]): void;
 }
 
 export interface SyncFolderDeps {
@@ -267,6 +292,8 @@ export interface SyncFolderDeps {
   clearTimer?(h: unknown): void;
   /** 画面に出ているか(隠れている間は定期の回を回さない)。 */
   visible?(): boolean;
+  /** 直近の同期の記録(#2151)。無ければ記録しない。 */
+  history?: SyncHistoryStoreLike | null;
 }
 
 /** 見張りの印。`loading` = いま handle を読んでいる / `no-persist` = この端末では handle を憶えない。 */
@@ -284,8 +311,8 @@ export const SYNC_E2E_LOCKED_NOTE = '暗号化キーが開かれていないた�
 export const SYNC_E2E_SETUP_NOTE = 'この置き場にはまだ暗号化キーがありません。同期を止めています。設定の「端末間の同期」でパスフレーズを決めると、同期を始めます(暗号化しないときは「中身を暗号化する」をオフにしてください)';
 export const SYNC_E2E_UNAVAILABLE_NOTE = 'このブラウザでは暗号化を使えないため、同期を止めています(暗号化したい接続は、平文では書きません)';
 /** 状態の 1 行(メッセージの「いまの状態」)。 */
-export const SYNC_E2E_LOCKED_STATUS = 'パスフレーズを入れると同期を再開します';
-export const SYNC_E2E_SETUP_STATUS = 'パスフレーズを決めると同期を始めます';
+export const SYNC_E2E_LOCKED_STATUS = SYNC_E2E_LOCKED_STATUS_TEXT;
+export const SYNC_E2E_SETUP_STATUS = SYNC_E2E_SETUP_STATUS_TEXT;
 export const syncE2EPeerPlainNote = (ds: readonly string[]): string =>
   `暗号化していない端末があります(${shortDevices(ds)})。その端末でも暗号化をオンにしてください`;
 export const syncE2EPeerEncNote = (ds: readonly string[]): string =>
@@ -347,6 +374,12 @@ export class SyncFolder {
   /** この端末では handle を憶えない(前に読み込みで画面が落ちた)。起動時に印から読む。 */
   private noPersistFlag = false;
 
+  /** 🔴 保管先のサイズと内訳(#2151)── 接続先を外す・替えるときに `resetStats` で必ず空にする。 */
+  private ownStats: SyncOwnStats | null = null;
+  private ownBytes: number | null = null;
+  private remoteFiles: SyncRemoteFileStat[] = [];
+  private totalBytes: number | null = null;
+
   constructor(private readonly deps: SyncFolderDeps) {
     // ⚠ フォルダを選べなくても、保管先を選べるなら止めない
     this.phase = deps.picker === null && this.remoteUnavailable() !== null ? 'unsupported' : 'none';
@@ -397,7 +430,48 @@ export class SyncFolder {
       pending: this.pending.size,
       persist: !this.noPersistFlag,
       e2e: this.e2eView(),
+      ownStats: this.ownStats === null ? null : { ...this.ownStats },
+      ownBytes: this.ownBytes,
+      remoteFiles: this.remoteFiles.map((r) => ({ ...r })),
+      totalBytes: this.totalBytes,
+      history: this.historyList(),
     };
+  }
+
+  private historyList(): SyncHistoryEntry[] {
+    try {
+      return this.deps.history?.all() ?? [];
+    } catch {
+      return [];
+    }
+  }
+
+  /** 🔴 前の接続先のサイズ・内訳を捨てる(外す・選び直す・接続し直すとき)。 */
+  private resetStats(): void {
+    // ⚠ 最終同期の時刻も前の接続先の物(替えた直後に「端末間の同期 12:30」と言わない)
+    this.lastAt = null;
+    this.lastText = null;
+    this.ownStats = null;
+    this.ownBytes = null;
+    this.remoteFiles = [];
+    this.totalBytes = null;
+  }
+
+  /**
+   * 🔴 直近の同期の記録に 1 件積む(#2151)。⚠ 秘密を入れない ── `note` は決まった短い言葉だけ(エラーの字・URL は渡さない)。
+   * 書けなくても同期は続ける。
+   */
+  private recordHistory(e: Omit<SyncHistoryEntry, 'at' | 'kind'>, kind: SyncHistoryEntry['kind'], gen: number): void {
+    const h = this.deps.history;
+    if (h === undefined || h === null) return;
+    // 🔴 回の途中で接続先を替えた・外した ── 古い回の結果を、いまの接続先の記録として残さない
+    if (gen !== this.generation) return;
+    const d = this.deps.now?.() ?? new Date();
+    try {
+      h.replace(pushSyncHistory(h.all(), { at: d.toISOString(), kind, ...e }));
+    } catch {
+      /* 記録を書けなくても同期は止めない */
+    }
   }
 
   private e2eView(): SyncE2EView {
@@ -425,12 +499,24 @@ export class SyncFolder {
     return this.e2eLocked && this.phase === 'stopped';
   }
 
-  /** ステータスバーの一言(状態。結果はメッセージへ)。 */
+  /**
+   * メッセージの「いまの状態」の一言(状態。結果はメッセージへ)。🔴 正常時も最終同期の時刻・確認待ちの件数を出す(#2151)。
+   * 判断は `formatSyncStatusLine`(features)。
+   */
   statusLine(): string {
-    if (this.phase === 'running') return '端末間の同期をしています…';
-    if (this.needsPassphrase()) return this.keyringState === 'none' ? SYNC_E2E_SETUP_STATUS : SYNC_E2E_LOCKED_STATUS;
-    if (this.phase === 'permission' || this.phase === 'stopped') return '端末間の同期が止まっています';
-    return '';
+    return formatSyncStatusLine({
+      phase: this.phase,
+      connected: this.hasTarget(),
+      needsPassphrase: this.needsPassphrase(),
+      keyringMissing: this.keyringState === 'none',
+      pending: this.pending.size,
+      lastAt: this.lastAt,
+    });
+  }
+
+  /** 通常画面の「今すぐ同期」「同期の詳細」を出すか(接続先があり、設定がオンのとき)。 */
+  quickActionsAvailable(): boolean {
+    return this.hasTarget() && this.deps.enabled() && this.phase !== 'off' && this.phase !== 'none' && this.phase !== 'unsupported';
   }
 
   private changed(): void {
@@ -783,6 +869,7 @@ export class SyncFolder {
     if (!same) {
       this.record = emptyFolderRecord();
       this.own = null;
+      this.resetStats();
     }
     this.phase = 'idle';
     this.message = null;
@@ -878,6 +965,7 @@ export class SyncFolder {
     if (!sameFolder) {
       this.record = emptyFolderRecord();
       this.own = null;
+      this.resetStats();
     }
     this.phase = 'idle';
     this.message = null;
@@ -937,6 +1025,7 @@ export class SyncFolder {
     this.record = emptyFolderRecord();
     this.own = null;
     this.pending.clear();
+    this.resetStats();
     this.resetE2E();
     this.folderEncrypt = false;
     await this.deps.e2e?.forget(this.deps.cid()).catch(() => undefined);
@@ -1315,11 +1404,15 @@ export class SyncFolder {
     const remote = this.remote !== null;
     const where = this.remote !== null ? remoteKindName(this.remote.config.kind) : '同期フォルダ';
     const davRemote = this.remote?.config.kind === 'webdav';
+    /** 記録の種類は回の始めに決める(途中で替えたら記録しない ── `recordHistory`)。 */
+    const histKind: SyncHistoryEntry['kind'] = this.remote !== null ? this.remote.config.kind : 'folder';
     this.phase = 'running';
     this.changed();
     let imported = 0;
     let conflicts = 0;
     let wrote = false;
+    let wroteBytes: number | null = null;
+    let writtenName: string | null = null;
     const problems: string[] = [];
     try {
       if (!(await this.permitted(manual))) {
@@ -1327,6 +1420,7 @@ export class SyncFolder {
         this.message = SYNC_FOLDER_PERMISSION_NOTE;
         this.changed();
         if (manual) this.deps.fail(SYNC_FOLDER_PERMISSION_NOTE);
+        this.recordHistory({ manual, ok: false, imported: 0, conflicts: 0, pending: 0, wroteBytes: null, note: '読み書きの許可が切れています' }, histKind, gen);
         return;
       }
       const self = await this.deps.device();
@@ -1341,6 +1435,7 @@ export class SyncFolder {
           this.message = SYNC_E2E_UNAVAILABLE_NOTE;
           this.changed();
           if (manual || this.message !== this.lastFail) this.deps.fail(this.message);
+          if (manual || this.message !== this.lastFail) this.recordHistory({ manual, ok: false, imported: 0, conflicts: 0, pending: 0, wroteBytes: null, note: '暗号化を使えません' }, histKind, gen);
           this.lastFail = this.message;
           return;
         }
@@ -1352,6 +1447,7 @@ export class SyncFolder {
           this.message = this.keyringState === 'none' ? SYNC_E2E_SETUP_NOTE : SYNC_E2E_LOCKED_NOTE;
           this.changed();
           if (manual || this.message !== this.lastFail) this.deps.fail(this.message);
+          if (manual || this.message !== this.lastFail) this.recordHistory({ manual, ok: false, imported: 0, conflicts: 0, pending: 0, wroteBytes: null, note: 'パスフレーズ待ち' }, histKind, gen);
           this.lastFail = this.message;
           return;
         }
@@ -1367,6 +1463,8 @@ export class SyncFolder {
           this.message = ring === null ? SYNC_E2E_SETUP_NOTE : SYNC_E2E_KEYRING_NOTE;
           this.changed();
           if (manual || this.message !== this.lastFail) this.deps.fail(this.message);
+          if (manual || this.message !== this.lastFail)
+            this.recordHistory({ manual, ok: false, imported: 0, conflicts: 0, pending: 0, wroteBytes: null, note: ring === null ? 'パスフレーズ待ち' : '暗号化キーが一致しません' }, histKind, gen);
           this.lastFail = this.message;
           return;
         }
@@ -1392,6 +1490,12 @@ export class SyncFolder {
       // 🔴 平文と暗号化の両方が在る端末は、ここで 1 つに決める(暗号化していれば暗号化を優先)
       const chosen = chooseRoundFiles(listed, self, encOn);
       const files = chosen.files;
+      // 🔴 保管先のサイズ(#2151)── 一覧で見えた同期のファイルの合計と、自分・相手の大きさ(追加の読み書きはしない)
+      const okSize = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0);
+      this.totalBytes = listed.reduce((a, f) => a + okSize(f.size), 0);
+      const ownListed = listed.filter((f) => deviceOfFileName(f.name) === self);
+      this.ownBytes = ownListed.length === 0 ? null : ownListed.reduce((a, f) => a + okSize(f.size), 0);
+      const peerFiles = files.filter((f) => deviceOfFileName(f.name) !== self);
       // 🔴 暗号化している間、平文の相手のファイルは取り込まない。⚠ 控え(`seen`)には入れない(暗号化をオフに戻したら、次の無人の回で読む)。
       //   案内は別の記録(`guided`)で「その版を初めて見たとき」だけ出す
       const versionKey = (f: FolderFile): string => f.version ?? [f.size, f.mtime].join('/');
@@ -1472,6 +1576,10 @@ export class SyncFolder {
         }
       }
       for (const n of plan.vanished) delete this.record.seen[n];
+      this.remoteFiles = peerFiles.map((f) => {
+        const device = deviceOfFileName(f.name) as string;
+        return { device, bytes: okSize(f.size), encrypted: isEncFileName(f.name), pending: this.pending.has(device) };
+      });
       // 案内した版を控える(平文でなくなった / 暗号化をオフにしたファイルの分は外す ── 次にまた平文になったら案内し直す)
       if (chosen.skippedPlain.length > 0) this.record.guided = Object.fromEntries(chosen.skippedPlain.map((f) => [f.name, versionKey(f)]));
       else delete this.record.guided;
@@ -1485,6 +1593,8 @@ export class SyncFolder {
           ? `${ownUnresolved}(ワークスペースごとに別の${davRemote ? 'WebDAV のフォルダ' : remote ? '置き場の接頭辞' : '同期フォルダ'}を選んでください)`
           : ownUnresolved;
         if (manual || this.message !== this.lastFail) this.deps.fail(this.message);
+        if (manual || this.message !== this.lastFail)
+          this.recordHistory({ manual, ok: false, imported, conflicts, pending: this.pending.size, wroteBytes: null, note: '同じ端末 ID のファイルがあります' }, histKind, gen);
         this.lastFail = this.message;
         return;
       }
@@ -1517,13 +1627,36 @@ export class SyncFolder {
         this.own = { size: after.size, mtime: after.mtime, ...(after.version === undefined ? {} : { version: after.version }), name };
         this.record.lastKey = built.key;
         wrote = true;
+        // 🔴 書いた中身の内訳(#2151)── 作った時に持っている数だけ(追加の読み書きはしない)
+        wroteBytes = okSize(built.blob.size);
+        this.ownStats = {
+          bytes: wroteBytes,
+          notes: built.counts.notes,
+          assets: built.counts.assets,
+          assetBytes: built.assetBytes,
+          complete: built.complete,
+          encrypted: wantEnc,
+          selective: built.selective,
+        };
+        writtenName = name;
       }
       // 🔴 切り替えの片付け: 書けた(または既に在る)後で、もう片方の形の自分のファイルを消す(暗号化へ切り替えたら平文を残さない)。消せなくても同期は続ける
       //   ⚠ 「いまの形のファイルが自分の物と確かめられている」ときだけ(いま書けた / 前に自分が書いた控えと同じ)。他人が置いた同名のファイルが在るだけでは消さない
       const ownVerified =
         wrote || (plan.ownFile !== null && this.own !== null && this.own.name === plan.ownFile.name && sameFileVersion(this.own, plan.ownFile));
-      if (chosen.ownCounterpart !== null && ownVerified && self2 === self) await box.remove(chosen.ownCounterpart).catch(() => undefined);
+      const removedCounterpart =
+        chosen.ownCounterpart !== null && ownVerified && self2 === self ? await box.remove(chosen.ownCounterpart).then(() => chosen.ownCounterpart, () => null) : null;
       if (gen !== this.generation) return;
+      // 🔴 保管先のサイズを、この回の書き込み・片付けのあとの姿に合わせる(#2151)── 書いた物は書いた大きさ、消せた物は除く。
+      //   ⚠ 端末 id を作り直した回の前の名前のファイルは複製元の物で残る(合計に入れたまま)
+      const sizes = new Map(listed.map((f) => [f.name, okSize(f.size)] as const));
+      if (removedCounterpart !== null) sizes.delete(removedCounterpart);
+      if (writtenName !== null && wroteBytes !== null) sizes.set(writtenName, wroteBytes);
+      this.totalBytes = [...sizes.values()].reduce((a, n) => a + n, 0);
+      const mine = [...sizes.entries()].filter(([n]) => deviceOfFileName(n) === self2);
+      this.ownBytes = mine.length === 0 ? null : mine.reduce((a, [, n]) => a + n, 0);
+      // 自分のファイルが保管先から消えた(誰かが消した・作り直した)── 前に書いた内訳はもう当てにならない
+      if (this.ownBytes === null) this.ownStats = null;
       await this.persist();
       this.failures = 0;
       const d = this.deps.now?.() ?? new Date();
@@ -1551,12 +1684,26 @@ export class SyncFolder {
       if (sayParts.length > 0) this.deps.say(sayParts.join(' / '));
       this.lastGuide = encNote;
       this.phase = 'idle';
+      let newProblem = false;
       if (problems.length > 0) {
         const t = `${where}の一部のファイルを取り込めませんでした(${problems.length} 件): ${problems.slice(0, 3).join(' / ')}`;
+        newProblem = manual || t !== this.lastFail;
         if (manual || t !== this.lastFail) this.deps.fail(t);
         this.lastFail = t;
       } else this.lastFail = null;
       if (manual || imported > 0) this.deps.say(`${where}と同期しました(${this.lastText})`);
+      // 🔴 直近の同期の記録(#2151)── 何も起きなかった自動の回は積まない(定期の回で 20 件を埋めない)
+      //   ⚠ 同じ取り込めないファイルを自動の回ごとに積まない(言い直さないのと同じ条件 ── `lastFail`)
+      if (manual || imported > 0 || conflicts > 0 || wrote || newProblem)
+        this.recordHistory({
+          manual,
+          ok: problems.length === 0,
+          imported,
+          conflicts,
+          pending: this.pending.size,
+          wroteBytes,
+          ...(problems.length > 0 ? { note: `取り込めなかったファイル ${String(problems.length)} 件` } : {}),
+        }, histKind, gen);
     } catch (e) {
       this.failures += 1;
       this.phase = 'stopped';
@@ -1572,6 +1719,17 @@ export class SyncFolder {
       else this.message = lost ? `同期フォルダを読み書きできません(移動・削除されたか、許可が切れました)。選び直してください: ${errorText(e)}` : `同期に失敗しました(次の回にやり直します): ${errorText(e)}`;
       if (lost && !remote) this.phase = 'permission';
       if (manual || this.message !== this.lastFail) this.deps.fail(this.message);
+      // 🔴 記録には決まった言葉だけ(エラーの字は URL・署名を含みうる ── 秘密を残さない)
+      if (manual || this.message !== this.lastFail)
+        this.recordHistory({
+          manual,
+          ok: false,
+          imported,
+          conflicts,
+          pending: this.pending.size,
+          wroteBytes,
+          note: e instanceof BoxConflictError ? '相手が先に書き換えていました' : lost ? '読み書きできません' : '同期に失敗しました',
+        }, histKind, gen);
       this.lastFail = this.message;
     } finally {
       this.lastRunMs = this.nowMs();

@@ -59,6 +59,11 @@ const view = (over: Partial<SyncFolderView> = {}, e2e: Partial<SyncFolderView['e
   message: null,
   pending: 0,
   persist: true,
+  ownStats: null,
+  ownBytes: null,
+  remoteFiles: [],
+  totalBytes: null,
+  history: [],
   e2e: { available: true, on: true, open: false, stored: false, ask: false, keyring: 'unknown', refused: [], ...e2e },
   ...over,
 });

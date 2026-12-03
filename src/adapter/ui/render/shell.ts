@@ -116,6 +116,10 @@ export interface ShellRegions {
   statusCaptureRecovery: HTMLElement;
   /** 🔴 端末間の同期が「パスフレーズを入れる」で止まっているときの入口(#2000 段 4b-B。ポップオーバーの状態の欄。押すと設定の暗号化の欄へ)。 */
   statusSyncUnlock: HTMLElement;
+  /** 🔴 端末間の同期の「今すぐ同期」(#2151。接続している間だけ。ポップオーバーの状態の欄)。 */
+  statusSyncNow: HTMLButtonElement;
+  /** 🔴 端末間の同期の「同期の詳細」(#2151。押すと設定の接続している同期の節へ)。 */
+  statusSyncDetail: HTMLElement;
   /** 🔴 **狭すぎる端末への断り書き**(#671)。中身は `too-narrow.ts` が出し入れする。 */
   tooNarrow: HTMLElement;
   /** その断り書きの字を置く所。 */
@@ -1337,6 +1341,24 @@ export function buildShell(root: HTMLElement): ShellRegions {
   statusSyncUnlock.setAttribute('data-pkc-action', 'open-sync-e2e-settings');
   statusSyncUnlock.hidden = true;
   /**
+   * 🔴 **端末間の同期の即応の入口**(#2151)── 接続している間だけ「いまの状態」に出す(`paintStatusSyncQuick`)。
+   * 「今すぐ同期」は設定の同じボタンと同じ受け手(`sync-folder-now`)、「同期の詳細」は設定の接続している節(サイズ・内訳・直近の同期)へ。
+   */
+  const statusSyncNow = document.createElement('button');
+  statusSyncNow.type = 'button';
+  statusSyncNow.setAttribute('data-pkc-field', 'status-sync-now');
+  statusSyncNow.setAttribute('data-pkc-action', 'sync-folder-now');
+  statusSyncNow.title = '端末間の同期を、いますぐ行います';
+  statusSyncNow.textContent = '今すぐ同期';
+  statusSyncNow.hidden = true;
+  const statusSyncDetail = document.createElement('button');
+  statusSyncDetail.type = 'button';
+  statusSyncDetail.setAttribute('data-pkc-field', 'status-sync-detail');
+  statusSyncDetail.setAttribute('data-pkc-action', 'open-sync-settings');
+  statusSyncDetail.title = '設定の端末間の同期を開きます(保管先のサイズ・内訳・直近の同期)';
+  statusSyncDetail.textContent = '同期の詳細';
+  statusSyncDetail.hidden = true;
+  /**
    * 🔴 **狭すぎる端末への断り書き**(user 裁定 2026-09-04、#671)。
    * ⚠ **器は 1 度だけ組む**(`too-narrow.ts` は `hidden` の付け外しだけ)──
    *   作り直すと、押そうとした OK が指の下から消える(収録の帯と同じ理由)。
@@ -1372,7 +1394,7 @@ export function buildShell(root: HTMLElement): ShellRegions {
    */
   const messagePopover = buildMessagePopover(
     document,
-    { backup: statusBackup, captureRecovery: statusCaptureRecovery, syncUnlock: statusSyncUnlock },
+    { backup: statusBackup, captureRecovery: statusCaptureRecovery, syncUnlock: statusSyncUnlock, syncNow: statusSyncNow, syncDetail: statusSyncDetail },
     SYSTEM_MESSAGE_LID,
   );
   const statusBackupToast = document.createElement('button');
@@ -1599,6 +1621,8 @@ export function buildShell(root: HTMLElement): ShellRegions {
     messagePopover,
     statusCaptureRecovery,
     statusSyncUnlock,
+    statusSyncNow,
+    statusSyncDetail,
     tooNarrow,
     tooNarrowText,
     tooNarrowOk,
