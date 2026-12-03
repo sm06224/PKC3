@@ -72,6 +72,7 @@ import {
   SYNC_E2E_LOCKED_STATUS_TEXT,
   SYNC_E2E_SETUP_STATUS_TEXT,
   type SyncHistoryEntry,
+  type SyncAwaitingAssets,
   type SyncOwnStats,
   type SyncRemoteFileStat,
 } from '@features/sync/sync-visibility';
@@ -256,6 +257,8 @@ export interface SyncFolderView {
   totalBytes: number | null;
   /** 直近の同期の記録(新しい順、最大 20 件。端末ローカル)。 */
   history: SyncHistoryEntry[];
+  /** 🔴 相手が上限で省いていて、この端末にまだ無い添付(#2152。`null` = 無い)。 */
+  awaitingAssets?: SyncAwaitingAssets | null;
 }
 
 /** 🔴 直近の同期の記録の置き場(#2151。localStorage の `pkc3.sync-history`)。⚠ 書けなくても同期は止めない。 */
@@ -294,6 +297,8 @@ export interface SyncFolderDeps {
   visible?(): boolean;
   /** 直近の同期の記録(#2151)。無ければ記録しない。 */
   history?: SyncHistoryStoreLike | null;
+  /** 🔴 手元にある添付の key(#2152。「未取得の大型添付」から届いた物を外す)。無ければ外さない。 */
+  storedAssetKeys?(): Promise<ReadonlySet<string>>;
 }
 
 /** 見張りの印。`loading` = いま handle を読んでいる / `no-persist` = この端末では handle を憶えない。 */
@@ -379,6 +384,8 @@ export class SyncFolder {
   private ownBytes: number | null = null;
   private remoteFiles: SyncRemoteFileStat[] = [];
   private totalBytes: number | null = null;
+  /** 🔴 相手が上限で省いていて、まだ手元に無い添付(key → 大きさ。#2152)。接続先に依らない(ワークスペースの事実)。 */
+  private awaiting = new Map<string, number>();
 
   constructor(private readonly deps: SyncFolderDeps) {
     // ⚠ フォルダを選べなくても、保管先を選べるなら止めない
@@ -435,7 +442,40 @@ export class SyncFolder {
       remoteFiles: this.remoteFiles.map((r) => ({ ...r })),
       totalBytes: this.totalBytes,
       history: this.historyList(),
+      awaitingAssets: this.awaitingView(),
     };
+  }
+
+  private awaitingView(): SyncAwaitingAssets | null {
+    if (this.awaiting.size === 0) return null;
+    return { count: this.awaiting.size, bytes: [...this.awaiting.values()].reduce((a, n) => a + n, 0) };
+  }
+
+  /**
+   * 🔴 **同期に含める添付の上限を変えた**(#2152)。次の回の書き出しは上限を入れた要約で書き直す(`buildSyncDiff` の `writeKey`)。
+   * ここは画面へ知らせるだけ(値の正本は端末の設定)。
+   */
+  setAssetLimit(): void {
+    this.changed();
+  }
+
+  /** 🔴 届いた添付を「未取得の大型添付」から外す(直送パックを取り込んだあと・同期の回のはじめ)。 */
+  async refreshAwaitingAssets(): Promise<void> {
+    if (this.awaiting.size === 0 || this.deps.storedAssetKeys === undefined) return;
+    let stored: ReadonlySet<string>;
+    try {
+      stored = await this.deps.storedAssetKeys();
+    } catch {
+      return;
+    }
+    let removed = false;
+    for (const k of [...this.awaiting.keys()]) {
+      if (stored.has(k)) {
+        this.awaiting.delete(k);
+        removed = true;
+      }
+    }
+    if (removed) this.changed();
   }
 
   private historyList(): SyncHistoryEntry[] {
@@ -1564,6 +1604,7 @@ export class SyncFolder {
           this.refused.delete(peer);
           imported += outcome.changed;
           conflicts += outcome.conflicts;
+          for (const a of outcome.omittedAssets ?? []) this.awaiting.set(a.key, a.size);
           this.record.seen[f.name] = {
             size: f.size,
             mtime: f.mtime,
@@ -1576,6 +1617,8 @@ export class SyncFolder {
         }
       }
       for (const n of plan.vanished) delete this.record.seen[n];
+      // 🔴 「未取得の大型添付」から、別の道(直送パック)で届いた物を外す(#2152)
+      await this.refreshAwaitingAssets();
       this.remoteFiles = peerFiles.map((f) => {
         const device = deviceOfFileName(f.name) as string;
         return { device, bytes: okSize(f.size), encrypted: isEncFileName(f.name), pending: this.pending.has(device) };
@@ -1637,6 +1680,7 @@ export class SyncFolder {
           complete: built.complete,
           encrypted: wantEnc,
           selective: built.selective,
+          ...(built.skippedLargeAssets > 0 ? { skippedAssets: built.skippedLargeAssets, skippedAssetBytes: built.skippedLargeBytes } : {}),
         };
         writtenName = name;
       }

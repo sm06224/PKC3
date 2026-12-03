@@ -28,6 +28,7 @@ import { parsePkc2Html } from '@features/import/pkc2-html';
 import { decodeAsset } from '@adapter/platform/asset/asset-codec';
 import { readPkc2Package, peekZipFormat } from '@features/import/pkc2-package';
 import { DIFF_FORMAT } from '@features/sync/diff-file';
+import { ASSET_PACK_FORMAT } from '@features/sync/asset-pack';
 import { isTemplateZip, importTemplateZip } from './import-template';
 import {
   archivePreviewOf,
@@ -278,6 +279,11 @@ export interface ImportDeps {
    * 失敗・断り・やめるは**実体側が自分で言う**(ここでは `null` を返すだけ)。
    */
   importSyncDiff?(file: File): Promise<{ ok: boolean; count: number }>;
+  /**
+   * 🔴 **大型添付の直送パック(`.pkc3-assets.zip`)を取り込む**(#2152 段 3-案 A)。手元に無い添付だけを置く(本文は変えない)。
+   * ⚠ **省略可** ── 渡さない配線はパックを断る。失敗は実体側が自分で言う。
+   */
+  importAssetPack?(file: File): Promise<{ ok: boolean; count: number }>;
   /**
    * 🔴 **バックアップに添えられた同期の種の指紋を、記録にする**(#2000 段 2。設計 doc §12.1 の約束 2)。⚠ **省略可**。
    * 渡るのは lid が変わらずに入ったノートの集合だけ(振り直した物は種にしない)。設定がオフのときは実体側が何もしない。
@@ -654,6 +660,15 @@ async function runImport(
         begin();
         progressShown = true;
         const r = await deps.importSyncDiff(file);
+        clearProgress();
+        return r.ok ? r.count : null;
+      }
+      // 🔴 **大型添付の直送パック(`.pkc3-assets.zip`。#2152)**。判定は manifest.format。ノートは足さず、添付の置き場へ足すだけ
+      if (format === ASSET_PACK_FORMAT) {
+        if (deps.importAssetPack === undefined) return fail(`「${file.name}」: この画面からは添付のパックを取り込めません`);
+        begin();
+        progressShown = true;
+        const r = await deps.importAssetPack(file);
         clearProgress();
         return r.ok ? r.count : null;
       }

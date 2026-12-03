@@ -78,7 +78,7 @@ function setup(bodies: Record<string, string>, lender: AssetLender) {
   });
   const q = <T extends HTMLElement>(sel: string) => root.querySelector<T>(sel);
   const qa = (sel: string) => [...root.querySelectorAll<HTMLElement>(sel)];
-  return { d, q, qa };
+  return { d, q, qa, detail };
 }
 
 const BODY_WITH_REFS = [
@@ -587,5 +587,41 @@ describe('1 面で行を閉じたあとの asset hydrate(#250)', () => {
       () => (img()?.getAttribute('src') ?? '').startsWith('blob:'),
       '閉じたら src が空になった(画面から画像が消える)',
     );
+  });
+});
+
+describe('あとから届いた添付を借り直す(#2152 の大型添付のパック)', () => {
+  it('🔴 「見つからない」のまま描いた絵は、retryMissingAssets で借り直して描ける(本文は描き直さない)/ 届いていない物は印に戻る', async () => {
+    const arrived = new Set<string>();
+    let lends = 0;
+    const lender: AssetLender = {
+      lend: async (key) => {
+        lends++;
+        return arrived.has(key) ? { url: `blob:${key}`, dispose: () => {} } : null;
+      },
+      getBlob: async () => null,
+    };
+    const { d, q, detail } = setup({ e1: '![大きな絵](asset:big)\n\n![まだ](asset:later)' }, lender);
+    d.dispatch({ type: 'SELECT_ENTRY', lid: 'e1' });
+    await waitFor(() => q('img[data-pkc-asset-key="big"]')?.hasAttribute('data-pkc-asset-missing') === true, '前提: 届く前は missing 印');
+    const before = q('img[data-pkc-asset-key="big"]')!;
+    // 対照: 状態の再描画(invalidate + render)では塊が使い回され、借り直さない
+    detail.invalidate();
+    detail.render(d.getState());
+    await tick(20);
+    expect(q('img[data-pkc-asset-key="big"]')!.hasAttribute('src'), '対照: 描き直しだけでは絵は出ない').toBe(false);
+    arrived.add('big');
+    const lendsBefore = lends;
+    detail.retryMissingAssets();
+    await waitFor(() => q('img[data-pkc-asset-key="big"]')?.getAttribute('src') === 'blob:big', '借り直しても絵が出ない');
+    expect(q('img[data-pkc-asset-key="big"]'), '本文を描き直さない(同じ <img> に差す)').toBe(before);
+    expect(q('img[data-pkc-asset-key="big"]')!.hasAttribute('data-pkc-asset-missing')).toBe(false);
+    expect(lends - lendsBefore, 'missing の 2 枚だけ借り直す').toBe(2);
+    await waitFor(() => q('img[data-pkc-asset-key="later"]')?.hasAttribute('data-pkc-asset-missing') === true, 'まだ届かない物は missing 印に戻る');
+    // 差してある絵は借り直さない(二重に ObjectURL を作らない)
+    const n = lends;
+    detail.retryMissingAssets();
+    await tick(20);
+    expect(lends - n, '差してある絵を借り直した').toBe(1);
   });
 });

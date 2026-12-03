@@ -923,6 +923,23 @@ export class DetailRenderer {
     this.lastBody = null;
   }
 
+  /**
+   * 🔴 **あとから届いた添付で、「見つからない」のまま描いた絵を借り直す**(#2152。大型添付のパックを取り込んだあと)。
+   *
+   * ⚠ `invalidate()` では足りない ── 本文は変わらないので、`applyBlocks` が塊を**そのまま使い回し**、
+   *   新しく入った塊にしか掛けない hydrate が走らない(実ブラウザで踏んだ:取り込んでも絵が出ない)。
+   * 🔑 印の付いた `<img>` だけを直接渡す(本文は描き直さない ── scroll も図も生き残る)。
+   *   渡すのは `<img>` だけなので、囲みの中身・音や動画の hydrate(env を読む側)は何も拾わない。
+   */
+  retryMissingAssets(): void {
+    const host = this.bodyHost;
+    if (host === null) return;
+    const imgs = [...host.querySelectorAll<HTMLImageElement>('img[data-pkc-asset-key][data-pkc-asset-missing]')].filter((i) => !i.hasAttribute('src'));
+    if (imgs.length === 0) return;
+    for (const img of imgs) img.removeAttribute('data-pkc-asset-missing');
+    void this.hydrateAssetRefs(imgs, this.hydrateToken, { allowExternalImages: false, currentContainerId: '' });
+  }
+
   /** 編集プレビューの予約を捨てる(編集を抜けるとき)。 */
   private cancelPreview: (() => void) | null = null;
   /**

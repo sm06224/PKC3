@@ -80,6 +80,12 @@ export const ARCHIVE_SUFFIXES: readonly string[] = [
 export const DIFF_ARCHIVE_SUFFIX = '.pkc3-diff.zip';
 
 /**
+ * 🔴 大型添付の直送パック(#2152 段 3-案 A)の末尾。⚠ バックアップでは**ない**(添付の実体だけ)ので `ARCHIVE_SUFFIXES` には入れない。
+ * 落としたときに取り込みの道へ送る判定(`isBackupFileName`)だけが知っている(判定そのものは manifest.format)。
+ */
+export const ASSET_PACK_ARCHIVE_SUFFIX = '.pkc3-assets.zip';
+
+/**
  * 🔴 **配布パッケージ**(#2098 後半)の末尾 ── 複数のノートと HTML のツールを 1 つの zip にまとめ、展開して `index.html` を
  * 開くだけで読める形。⚠ バックアップでは**ない**(取り込み直せない片道の形)ので `ARCHIVE_SUFFIXES` にも
  * `isBackupFileName` にも入れない ── 落としたとき取り込みの道へ送らない。
@@ -97,5 +103,5 @@ export const PORTABLE_HTML_SUFFIX = '.pkc3.html';
  */
 export function isBackupFileName(name: string): boolean {
   const n = name.toLowerCase();
-  return ARCHIVE_SUFFIXES.some((x) => n.endsWith(x)) || n.endsWith(PORTABLE_HTML_SUFFIX) || n.endsWith(DIFF_ARCHIVE_SUFFIX);
+  return ARCHIVE_SUFFIXES.some((x) => n.endsWith(x)) || n.endsWith(PORTABLE_HTML_SUFFIX) || n.endsWith(DIFF_ARCHIVE_SUFFIX) || n.endsWith(ASSET_PACK_ARCHIVE_SUFFIX);
 }

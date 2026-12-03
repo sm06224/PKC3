@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { crc32 as zlibCrc32, deflateSync } from 'node:zlib';
 import { gotoApp, clickReal, collectPageErrors, createEntry, dismissAnnounce, openMessagePopover } from './helpers';
 import { SECRET, PASS, startMockS3 } from './mock-s3';
 import { DAV_ORIGIN, DAV_PATH, fakeWebDav } from '../helpers/fake-webdav';
@@ -17,6 +18,34 @@ import { DAV_ORIGIN, DAV_PATH, fakeWebDav } from '../helpers/fake-webdav';
  *   ⑨画面を開き直しても、端末に置いた暗号化キーで自動で再開する / 「開くたびにパスフレーズを入れる」は、入れるまで待ち、メッセージの「いまの状態」から入れに行ける。
  */
 const NOTE_TITLE = 'S3 で運ぶメモ';
+const BIG_NOTE = '大きな絵のメモ';
+
+/** 🔴 #2152: 1 MB を超える本物の PNG(無圧縮の deflate で 620×620 の乱数 RGB)── 上限 1 MB で省かれる大きさ。 */
+function bigPng(): Buffer {
+  const w = 620;
+  const h = 620;
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  let x = 12345;
+  for (let i = 0; i < raw.length; i++) {
+    x = (x * 1103515245 + 12345) >>> 0;
+    raw[i] = i % (w * 3 + 1) === 0 ? 0 : x >>> 24;
+  }
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, 'latin1'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlibCrc32(td));
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 0 })), chunk('IEND', Buffer.alloc(0))]);
+}
+const BIG_PNG = bigPng();
 
 async function device(browser: Browser): Promise<Page> {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -27,7 +56,8 @@ async function device(browser: Browser): Promise<Page> {
 }
 
 async function openS3(page: Page): Promise<void> {
-  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+  // ⚠ 設定がもう開いているときは押さない(押すと設定を閉じて元の画面へ戻る)
+  if (!(await page.locator('[data-pkc-region="settings-sync-s3"]').isVisible())) await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
   await expect(page.locator('[data-pkc-region="settings-sync-s3"]')).toBeAttached();
 }
 
@@ -341,6 +371,63 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
     await expect(vis, '390px: 「同期の詳細」で設定の同期の欄へ届かない').toBeVisible();
     await expect(vis.locator('details[data-pkc-field="sync-history"]')).toHaveJSProperty('open', true);
     await B.setViewportSize({ width: 1440, height: 900 });
+
+    // ── 🔴 #2152: 同期に含める添付の上限 → 大型添付は目録だけ運ぶ(内訳に出る)→ 「大型添付をまとめて渡す」→ B が取り込むと絵が出る
+    //   (起動は増やさない ── A・B をそのまま使う)
+    await createEntry(A, 'text');
+    await A.locator('[data-pkc-field="editor-title"]').fill(BIG_NOTE);
+    await clickReal(A, '[data-pkc-action="commit-edit"]');
+    await expect(A.locator('[data-pkc-field="detail-title"]').first(), '前提: 大型添付のノートが開いていない').toHaveText(BIG_NOTE);
+    // 読む画面で添付する(本文の末尾に絵の参照が入って保存される)
+    await A.setInputFiles('[data-pkc-field="attach-input"]', { name: '大きな絵.png', mimeType: 'image/png', buffer: BIG_PNG });
+    const aImg = A.locator('[data-pkc-region="detail"] img[data-pkc-asset-key]').first();
+    await expect(aImg, 'A の本文に添付の絵が出ない').toBeAttached({ timeout: 20_000 });
+    const bigKey = await aImg.getAttribute('data-pkc-asset-key');
+    expect(bigKey, 'A の本文に添付の絵が出ない').toBeTruthy();
+    await openS3(A);
+    const limitSel = A.locator('[data-pkc-field="sync-asset-limit-select"]');
+    await expect(limitSel, '「同期に含める添付の上限」が出ない').toBeVisible();
+    await expect(limitSel, '既定は制限なし').toHaveValue('none');
+    await limitSel.selectOption(String(1024 * 1024));
+    expect(await A.evaluate(() => localStorage.getItem('pkc3.sync-asset-limit')), '上限が端末の設定に入らない').toBe(String(1024 * 1024));
+    await syncAndSettle(A);
+    const visA = A.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-region="sync-visibility"] [data-pkc-field="sync-breakdown"]');
+    await expect(visA, 'A の内訳に上限で省いた添付が出ない').toContainText(/上限超え省略 1 件 1\.\d MB/);
+    // 設定の欄(上限・ボタン)を 5 幅で(横はみ出し 0)
+    if (await A.locator('[data-pkc-region="announce"]').isVisible()) await dismissAnnounce(A);
+    const limitSec = A.locator('[data-pkc-region="settings-sync-asset-limit"]');
+    for (const width of [390, 720, 950, 1280, 1920]) {
+      await A.setViewportSize({ width, height: 900 });
+      await limitSec.scrollIntoViewIfNeeded();
+      await expect(limitSec, `${width}px: 添付の上限の欄が見えない`).toBeVisible();
+      expect(await A.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `${width}px: 添付の上限の欄で横にはみ出す`).toBeLessThanOrEqual(0);
+      const lb = await limitSec.boundingBox();
+      expect(lb !== null && lb.x >= 0 && lb.x + lb.width <= width + 0.5, `${width}px: 添付の上限の欄が画面の外へはみ出す`).toBe(true);
+    }
+    await A.setViewportSize({ width: 1440, height: 900 });
+    // B: 同期するとノートは届くが、絵の中身は届かない(内訳に「未取得の大型添付」)
+    await openS3(B);
+    await syncAndSettle(B);
+    await expect(B.locator('[data-pkc-region="sidebar"]'), '大型添付のノートが B に届かない').toContainText(BIG_NOTE, { timeout: 20_000 });
+    await expect(vis.locator('[data-pkc-field="sync-breakdown"]'), 'B の内訳に未取得の大型添付が出ない').toContainText(/未取得の大型添付 1 件 1\.\d MB/);
+    // A: 「大型添付をまとめて渡す」(この幅のパソコンの Chrome はダウンロード)
+    const packDl = A.waitForEvent('download');
+    await clickReal(A, '[data-pkc-action="export-asset-pack"]');
+    const pack = await packDl;
+    expect(pack.suggestedFilename(), 'パックの名前').toMatch(/\.pkc3-assets\.zip$/);
+    const packBuf = await readFile(await pack.path());
+    // B: ノートを開く(絵はまだ描けない)→ 取り込む → 開いたまま絵が出る
+    await clickReal(B, `[data-pkc-region="sidebar"] :text("${BIG_NOTE}")`);
+    const bImg = B.locator(`[data-pkc-region="detail"] img[data-pkc-asset-key="${bigKey}"]`).first();
+    await expect(bImg, 'B で本文の絵の場所が無い').toBeAttached();
+    expect(await bImg.evaluate((el) => (el as HTMLImageElement).naturalWidth), '対照: 取り込む前に絵が描けている').toBe(0);
+    await B.setInputFiles('[data-pkc-field="import-input"]', { name: pack.suggestedFilename(), mimeType: 'application/zip', buffer: packBuf });
+    await expect(B.locator('[data-pkc-region="notices"]'), '取り込みの結果が出ない').toContainText('追加 1 件', { timeout: 20_000 });
+    await expect
+      .poll(() => B.locator(`[data-pkc-region="detail"] img[data-pkc-asset-key="${bigKey}"]`).first().evaluate((el) => (el as HTMLImageElement).naturalWidth).catch(() => 0), { timeout: 20_000, message: 'パックを取り込んでも絵が描けない' })
+      .toBeGreaterThan(0);
+    await openS3(B);
+    await expect(vis.locator('[data-pkc-field="sync-breakdown"]'), '取り込んだのに未取得の大型添付が残る').not.toContainText('未取得の大型添付');
 
     // ── 🔴 412: A が書く間に、別の端末が A のファイルを書き換えた ── 上書きせずに止まる
     //   ⚠ まず A の手の同期を**本当に終わるまで**待つ(前と同じ「最終同期 …」の字で素通りすると、その回が後で確定したノートを書いてしまい、

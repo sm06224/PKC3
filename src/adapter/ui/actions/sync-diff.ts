@@ -18,6 +18,8 @@ import { planSyncImport, type SyncPlan } from '@features/sync/sync-plan';
 import { deviceIdFromBytes, isSameDevice } from '@features/sync/sync-state';
 import { deviceOfFileName, folderWriteKey } from '@features/sync/sync-folder';
 import { sha256Hex as blobSha256Hex } from '@adapter/platform/storage/asset-key';
+import { ASSET_PACK_ACTION_LABEL, serializeSyncAssetLimit, shouldSkipAssetByLimit, type SyncAssetLimit } from '@features/sync/asset-limit';
+import { formatSyncBytes } from '@features/sync/sync-visibility';
 import { seedFromBackup, type SyncSeed } from '@features/sync/sync-seed';
 import { SYNC_FORGET_LABEL, SYNC_OFF_REFUSAL, SYNC_SETTING_LABEL } from '@features/sync/sync-setting';
 import type { Baseline, Fp, KeyedState, Tombstone } from '@features/sync/change-set';
@@ -42,6 +44,11 @@ export interface SyncDeps {
   /** 飛んでいる書込が着地してから読む(書き出しは保存を追い越さない)。 */
   settle(): Promise<void>;
   getAssetBlob(key: string): Promise<Blob | null>;
+  /**
+   * 🔴 **同期に含める添付の上限**(#2152 段 1。端末の設定)。省略 = 制限なし(今までどおり全部入れる)。
+   * 上限を超える添付は実体を読まずに目録だけ運ぶ(`omitted: 'size-limit'`)。
+   */
+  assetLimit?(): SyncAssetLimit;
   listStoredBlobKeys(): Promise<ReadonlySet<string>>;
   putBlob(key: string, blob: Blob): Promise<void>;
   putAssetMeta(meta: { key: string; mime: string; size: number; hash: string | null }): Promise<void>;
@@ -159,6 +166,9 @@ export interface BuiltDiff {
   assetBytes: number;
   /** 選択同期(選んだノートだけ)で作ったか(#2151)。 */
   selective: boolean;
+  /** 🔴 上限(#2152)を超えたので実体を入れず目録だけ運んだ添付の数と合計バイト数。 */
+  skippedLargeAssets: number;
+  skippedLargeBytes: number;
   /** 書いた中身の要約(次に同じなら書かない)。 */
   key: string;
   device: string;
@@ -176,6 +186,7 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   const snap = await deps.request({ op: 'syncSnapshot', cid: deps.cid, ensureDevice: true });
   if (snap.device === null) throw new Error('端末の記録を作れませんでした');
   const nowMs = (deps.now?.() ?? new Date()).getTime();
+  const limit: SyncAssetLimit = deps.assetLimit?.() ?? null;
   // 🔴 選択同期: 運ぶ集合 S と、こちらで生きている全部のキー(選択から外れただけの物を削除と取り違えない)
   const closure = selectiveClosureOf(snap);
   const selected = closure === null ? null : new Set(closure.lids);
@@ -205,6 +216,8 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
       ...(selective === undefined ? {} : { selective }),
     });
     key = folderWriteKey(fp.writeKey, target.want, snap.pairs);
+    // 🔴 上限を変えたら次の回で書き直す(既定の「制限なし」では要約を変えない ── 既存の端末が書き直しに走らない)
+    if (limit !== null) key = `${key}|alim:${serializeSyncAssetLimit(limit)}`;
     if (target.ownFilePresent && target.lastKey === key) return { skipped: true, key };
     plan = { ...fp, peerBase: [] };
   } else {
@@ -240,7 +253,10 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
         if (m === undefined) continue;
         for (const k of assetRefsIn(r.body, assetKeys)) {
           const a = byKey.get(k);
-          if (a !== undefined && !carried.has(k)) carried.set(k, { key: k, mime: a.mime ?? 'application/octet-stream', size: a.size ?? 0, hash: a.hash });
+          if (a === undefined || carried.has(k)) continue;
+          const meta: DiffAssetMeta = { key: k, mime: a.mime ?? 'application/octet-stream', size: a.size ?? 0, hash: a.hash };
+          // 🔴 上限を超える添付は目録だけ(実体は `writeDiffZip` が読まない)。ノートの `asset:<key>` はそのまま
+          carried.set(k, shouldSkipAssetByLimit(meta.size, limit) ? { ...meta, omitted: 'size-limit' } : meta);
         }
         yield { lid: r.lid, title: m.title, archetype: m.archetype, parentLid: m.parentLid, body: r.body };
       }
@@ -269,7 +285,9 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   });
   // 同梱できなかった添付(`missingAssets`)は合計に入れない
   const missing = new Set(out.missingAssets);
-  const assetBytes = [...carried.values()].reduce((a, m) => a + (missing.has(m.key) || !Number.isFinite(m.size) || m.size < 0 ? 0 : m.size), 0);
+  const okBytes = (m: DiffAssetMeta): number => (!Number.isFinite(m.size) || m.size < 0 ? 0 : m.size);
+  const assetBytes = [...carried.values()].reduce((a, m) => a + (missing.has(m.key) || m.omitted === 'size-limit' ? 0 : okBytes(m)), 0);
+  const skipped = [...carried.values()].filter((m) => m.omitted === 'size-limit');
   return {
     skipped: false,
     blob: out.blob,
@@ -278,6 +296,8 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
     complete: plan.complete,
     assetBytes,
     selective: plan.scope === 'selective',
+    skippedLargeAssets: skipped.length,
+    skippedLargeBytes: skipped.reduce((a, m) => a + okBytes(m), 0),
     key,
     device: committed.device,
     seq: committed.seq,
@@ -305,6 +325,7 @@ export async function exportSyncDiff(deps: SyncDeps, opts: { all?: boolean } = {
     const lines = [
       `差分ファイルを${how === 'shared' ? '共有しました' : '書き出しました'}(${out.complete ? '全件' : '前回の同期から変わった分'}: ノート ${out.counts.notes} 件 / 削除の記録 ${out.counts.deletions} 件 / 添付 ${out.counts.assets} 件)`,
     ];
+    if (out.skippedLargeAssets > 0) lines.push(syncSkippedLargeLine(out.skippedLargeAssets, out.skippedLargeBytes));
     if (out.missingAssets.length > 0) lines.push(`添付の実体が見つからず、入れられなかった物が ${out.missingAssets.length} 件あります(参照は残っています)`);
     if (!out.complete) lines.push('初めての端末や、前回から日が空いた端末には「差分を書き出す(全件)」で書き出してください');
     deps.notify?.(lines[0] as string);
@@ -312,6 +333,16 @@ export async function exportSyncDiff(deps: SyncDeps, opts: { all?: boolean } = {
   } catch (e) {
     fail(`差分を書き出せませんでした: ${errorText(e)}`);
   }
+}
+
+/** 書き出しで上限により省いた添付の 1 行(#2152)。 */
+export function syncSkippedLargeLine(count: number, bytes: number): string {
+  return `同期に含める添付の上限を超えたので、実体を入れずに省いた添付: ${count} 件(合計 ${formatSyncBytes(bytes)})。設定の「端末間の同期」の「${ASSET_PACK_ACTION_LABEL}」で別に渡せます`;
+}
+
+/** 取り込みで上限により省かれていた添付の 1 行(#2152)。⚠ 「足りない添付」(壊れ・行方不明)とは分けて言う。 */
+export function syncOmittedAssetsLine(count: number, bytes: number): string {
+  return `サイズ上限により省かれた添付: ${count} 件(合計 ${formatSyncBytes(bytes)})。元の端末から『${ASSET_PACK_ACTION_LABEL}』で取り込めます(ノートの参照は残しています)`;
 }
 
 /** 共有シートでやめたときの字(#2146)。 */
@@ -356,6 +387,8 @@ export function summaryLines(
     regenerated: boolean;
     /** 内容が添付の一覧の hash と合わず、取り込まなかった添付。 */
     badAssets: string[];
+    /** 🔴 送り手の上限(#2152)で省かれていて、こちらにまだ無い添付(件数と合計)。省略 = 無し。 */
+    omittedAssets?: { count: number; bytes: number };
     /** 計画の後・反映の前にこちらで編集されていた物。 */
     raced: ReadonlyArray<{ lid: string; title: string; copyLid?: string; copyTitle?: string; trash?: boolean }>;
     warnings: readonly string[];
@@ -411,6 +444,7 @@ export function summaryLines(
     out.push(`足りない添付: ${extra.missingAssets.length} 件(ノートの参照は残しています。相手の端末で書き出し直すと入ります)`);
     for (const t of extra.missingAssets.slice(0, 20)) out.push(`  ・${t}`);
   }
+  if (extra.omittedAssets !== undefined && extra.omittedAssets.count > 0) out.push(syncOmittedAssetsLine(extra.omittedAssets.count, extra.omittedAssets.bytes));
   if (extra.badAssets.length > 0) {
     out.push(`内容が差分ファイルの添付の一覧(hash)と合わず、取り込まなかった添付: ${extra.badAssets.length} 件(ファイルが読めない状態か、書き換えられた可能性があります。参照は残しています)`);
     for (const t of extra.badAssets.slice(0, 20)) out.push(`  ・${t}`);
@@ -474,6 +508,8 @@ export interface ApplyOutcome {
   /** 反映した件数(ノート・印)と競合の数。 */
   changed: number;
   conflicts: number;
+  /** 🔴 送り手の上限(#2152)で省かれていて、こちらにまだ無い添付(同期フォルダが「未取得の大型添付」として出す)。 */
+  omittedAssets?: Array<{ key: string; size: number }>;
 }
 
 /**
@@ -656,6 +692,7 @@ export async function applySyncDiff(
     const metaByKey = new Map<string, DiffAssetMeta>(diff.container.assets.map((a) => [a.key, a] as const));
     const missing: string[] = [];
     const bad: string[] = [];
+    const omitted = new Map<string, number>();
     const done = new Set<string>();
     for (const u of plan.upserts) {
       if (u.content === undefined) continue;
@@ -664,7 +701,10 @@ export async function applySyncDiff(
         const label = `「${u.content.title || '(無題)'}」の添付`;
         const src = available.get(key);
         if (src === undefined) {
-          missing.push(label);
+          // 🔴 送り手が上限で省いた添付は「足りない(壊れ・行方不明)」ではない ── 分けて数え、直送パックへ案内する
+          const om = metaByKey.get(key);
+          if (om?.omitted === 'size-limit') omitted.set(key, Number.isFinite(om.size) && om.size > 0 ? om.size : 0);
+          else missing.push(label);
           continue;
         }
         done.add(key);
@@ -712,13 +752,14 @@ export async function applySyncDiff(
       placedAtRoot: applied.placedAtRoot,
       regenerated: regenerate !== undefined,
       badAssets: bad,
+      ...(omitted.size === 0 ? {} : { omittedAssets: { count: omitted.size, bytes: [...omitted.values()].reduce((a, n) => a + n, 0) } }),
       raced: applied.raced,
       warnings: diff.warnings,
       undoable,
     });
     const conflictCount = plan.conflicts.length + applied.raced.filter((x) => x.copyLid !== undefined).length;
     const changed = applied.written + applied.trashed + applied.relationsAdded + applied.relationsRemoved + applied.labelsChanged + applied.pinsChanged;
-    const worthReport = changed > 0 || conflictCount > 0 || plan.needFull.length > 0 || missing.length > 0 || bad.length > 0 || plan.summary.attrConflicts > 0 || regenerate !== undefined;
+    const worthReport = changed > 0 || conflictCount > 0 || plan.needFull.length > 0 || missing.length > 0 || bad.length > 0 || omitted.size > 0 || plan.summary.attrConflicts > 0 || regenerate !== undefined;
     // 無人の回は、何も変わらず注意も無ければ面を出さない(5 分ごとに空の結果を出さない)
     if (!auto || worthReport) deps.report(lines, { conflicts: conflictCount > 0 });
     if (conflictCount > 0) {
@@ -726,7 +767,14 @@ export async function applySyncDiff(
       deps.postMessage?.({ kind: 'caution', source: 'sync', text, fixedHead: text });
     }
     deps.notify?.(`差分を取り込みました(${plan.summary.created + plan.summary.updated + plan.summary.merged + plan.summary.restored + plan.summary.trashed} 件を反映、競合 ${conflictCount} 件)`);
-    return { ok: true, count: applied.written + applied.trashed, needFull: plan.needFull.length > 0, changed, conflicts: conflictCount };
+    return {
+      ok: true,
+      count: applied.written + applied.trashed,
+      needFull: plan.needFull.length > 0,
+      changed,
+      conflicts: conflictCount,
+      ...(omitted.size === 0 ? {} : { omittedAssets: [...omitted].map(([key, size]) => ({ key, size })) }),
+    };
   } catch (e) {
     return fail(
       committed
