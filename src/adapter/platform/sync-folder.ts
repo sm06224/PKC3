@@ -64,7 +64,8 @@ import { EncryptedBox, KeyringConflictError } from './encrypted-box';
 import { folderBox, type RemoteBox } from './sync-box';
 import { BoxConflictError } from './s3-box';
 import { normalizeS3Config, s3ConfigProblem, type RemoteBoxConfig, type RemoteBoxSecret, type RemoteConnection, type S3BoxSecret, type WebDavBoxSecret } from './sync-keystore';
-import type { ApplyOutcome, BuiltDiff, DiffTarget } from '@adapter/ui/actions/sync-diff';
+import type { ApplyOutcome, BuiltDiff, DiffTarget, FetchExternalBlob } from '@adapter/ui/actions/sync-diff';
+import { blobFileName, parseBlobFileName, SYNC_BLOB_MIN_BYTES } from '@features/sync/sync-blob';
 import { reviewPendingText } from '@features/sync/sync-review';
 import {
   formatSyncStatusLine,
@@ -75,6 +76,7 @@ import {
   type SyncAwaitingAssets,
   type SyncOwnStats,
   type SyncRemoteFileStat,
+  type SyncSharedBlobStats,
 } from '@features/sync/sync-visibility';
 
 /** 許可を確かめ・頼める handle。 */
@@ -259,6 +261,8 @@ export interface SyncFolderView {
   history: SyncHistoryEntry[];
   /** 🔴 相手が上限で省いていて、この端末にまだ無い添付(#2152。`null` = 無い)。 */
   awaitingAssets?: SyncAwaitingAssets | null;
+  /** 🔴 保管先の共有添付(`pkc3-blob-*`。#2152 段 2)の数と合計(直近の回の一覧。`null` = まだ見ていない)。 */
+  sharedBlobs?: SyncSharedBlobStats | null;
 }
 
 /** 🔴 直近の同期の記録の置き場(#2151。localStorage の `pkc3.sync-history`)。⚠ 書けなくても同期は止めない。 */
@@ -283,8 +287,11 @@ export interface SyncFolderDeps {
   device(): Promise<string>;
   /** 自分のファイルを作る(`buildSyncDiff`)。 */
   build(target: Extract<DiffTarget, { kind: 'folder' }>): Promise<BuiltDiff | { skipped: true; key: string }>;
-  /** 相手のファイルを読んで取り込む(`readDiffZip` + `applySyncDiff`)。読めなければ throw。 */
-  apply(file: Blob, name: string, auto: boolean): Promise<{ outcome: ApplyOutcome; manifest: DiffManifest }>;
+  /**
+   * 相手のファイルを読んで取り込む(`readDiffZip` + `applySyncDiff`)。読めなければ throw。
+   * `ext.fetchExternalBlob` = 保管先の共有添付(#2152 段 2)を読む口(この回の箱・暗号化の形で読む)。
+   */
+  apply(file: Blob, name: string, auto: boolean, ext?: { fetchExternalBlob?: FetchExternalBlob }): Promise<{ outcome: ApplyOutcome; manifest: DiffManifest }>;
   /** 結果・失敗の知らせ(メッセージへ。配線は呼び手)。 */
   say(text: string): void;
   fail(text: string): void;
@@ -299,6 +306,8 @@ export interface SyncFolderDeps {
   history?: SyncHistoryStoreLike | null;
   /** 🔴 手元にある添付の key(#2152。「未取得の大型添付」から届いた物を外す)。無ければ外さない。 */
   storedAssetKeys?(): Promise<ReadonlySet<string>>;
+  /** 🔴 共有添付(#2152 段 2)にする大きさの下限(バイト)。省略 = `SYNC_BLOB_MIN_BYTES`(64 KiB)。⚠ テストで差し替える口。 */
+  blobMinBytes?: number;
 }
 
 /** 見張りの印。`loading` = いま handle を読んでいる / `no-persist` = この端末では handle を憶えない。 */
@@ -386,6 +395,13 @@ export class SyncFolder {
   private totalBytes: number | null = null;
   /** 🔴 相手が上限で省いていて、まだ手元に無い添付(key → 大きさ。#2152)。接続先に依らない(ワークスペースの事実)。 */
   private awaiting = new Map<string, number>();
+  /** 🔴 保管先の共有添付の数と合計(#2152 段 2。直近の回の一覧)。 */
+  private sharedBlobs: SyncSharedBlobStats | null = null;
+  /**
+   * 🔴 共有添付をまだ受け取れていない相手のファイル(ファイル名 → hash)。保管先にその hash が現れたら、
+   * 変わっていなくても次の回でそのファイルをもう一度取り込む(受け取り直し)。メモリだけ。
+   */
+  private blobRetry = new Map<string, Set<string>>();
 
   constructor(private readonly deps: SyncFolderDeps) {
     // ⚠ フォルダを選べなくても、保管先を選べるなら止めない
@@ -443,6 +459,7 @@ export class SyncFolder {
       totalBytes: this.totalBytes,
       history: this.historyList(),
       awaitingAssets: this.awaitingView(),
+      sharedBlobs: this.sharedBlobs === null ? null : { ...this.sharedBlobs },
     };
   }
 
@@ -495,6 +512,8 @@ export class SyncFolder {
     this.ownBytes = null;
     this.remoteFiles = [];
     this.totalBytes = null;
+    this.sharedBlobs = null;
+    this.blobRetry.clear();
   }
 
   /**
@@ -1520,19 +1539,29 @@ export class SyncFolder {
       }
       // ── フォルダを見る(同期フォルダのファイルだけ。他のファイルには触らない)
       // ⚠ 版の印(S3 の ETag)も運ぶ(落とすと段 4a-3 で「同じファイルか」を大きさ + 日時でしか見られない)
-      const listed: FolderFile[] = (await box.list((name) => deviceOfFileName(name) !== null)).map((e) => ({
-        name: e.name,
-        size: e.size,
-        mtime: e.mtime,
-        ...(e.version === undefined ? {} : { version: e.version }),
-      }));
+      // 🔴 共有添付(`pkc3-blob-*`。#2152 段 2)も同じ 1 回の一覧で見る(一覧の要求を増やさない)
+      const all = await box.list((name) => deviceOfFileName(name) !== null || parseBlobFileName(name) !== null);
       if (gen !== this.generation) return;
+      const listed: FolderFile[] = all
+        .filter((e) => deviceOfFileName(e.name) !== null)
+        .map((e) => ({ name: e.name, size: e.size, mtime: e.mtime, ...(e.version === undefined ? {} : { version: e.version }) }));
+      // 🔴 いまの形(暗号化していれば `.enc` だけ / していなければ平文だけ)の共有添付(hash → 大きさ)。⚠ 暗号化している間は平文を見ない
+      const presentBlobs = new Map<string, number>();
+      const blobSizes = new Map<string, number>();
+      for (const e of all) {
+        const b = parseBlobFileName(e.name);
+        if (b === null) continue;
+        blobSizes.set(e.name, e.size);
+        if (b.encrypted === encOn) presentBlobs.set(b.hash, e.size);
+      }
       // 🔴 平文と暗号化の両方が在る端末は、ここで 1 つに決める(暗号化していれば暗号化を優先)
       const chosen = chooseRoundFiles(listed, self, encOn);
       const files = chosen.files;
       // 🔴 保管先のサイズ(#2151)── 一覧で見えた同期のファイルの合計と、自分・相手の大きさ(追加の読み書きはしない)
       const okSize = (n: number): number => (Number.isFinite(n) && n > 0 ? n : 0);
-      this.totalBytes = listed.reduce((a, f) => a + okSize(f.size), 0);
+      const blobTotal = (): number => [...blobSizes.values()].reduce((a, n) => a + okSize(n), 0);
+      this.totalBytes = listed.reduce((a, f) => a + okSize(f.size), 0) + blobTotal();
+      this.sharedBlobs = { count: blobSizes.size, bytes: blobTotal() };
       const ownListed = listed.filter((f) => deviceOfFileName(f.name) === self);
       this.ownBytes = ownListed.length === 0 ? null : ownListed.reduce((a, f) => a + okSize(f.size), 0);
       const peerFiles = files.filter((f) => deviceOfFileName(f.name) !== self);
@@ -1545,7 +1574,24 @@ export class SyncFolder {
       const ownFile = plan.ownFile;
       // ⚠ 自分が書いた控えが無い(選び直した・記録が消えた)ときも読んで確かめる ── 自分が書いた物なら核が「取り込む物は無い」と言う
       const foreignOwn = ownFile !== null && (this.own === null || !sameFileVersion(this.own, ownFile));
-      const reads = foreignOwn && ownFile !== null ? [...plan.toRead, ownFile] : plan.toRead;
+      const reads = foreignOwn && ownFile !== null ? [...plan.toRead, ownFile] : [...plan.toRead];
+      // 🔴 共有添付を受け取れていなかった相手のファイル: その hash が保管先に現れたら、変わっていなくても取り込み直す(#2152 段 2)
+      for (const f of files) {
+        const wait = this.blobRetry.get(f.name);
+        if (wait === undefined || reads.some((r) => r.name === f.name)) continue;
+        if ([...wait].some((h) => presentBlobs.has(h))) reads.push(f);
+      }
+      for (const n of [...this.blobRetry.keys()]) if (!files.some((f) => f.name === n)) this.blobRetry.delete(n);
+      /** 🔴 共有添付を読む口(この回の箱 = 暗号化していれば復号する)。⚠ 一覧に無い物は読まない(`null` = まだ届いていない)。 */
+      const fetchExternalBlob: FetchExternalBlob = async (hash) => {
+        if (!presentBlobs.has(hash)) return null;
+        try {
+          return await box.read(blobFileName(hash, encOn));
+        } catch (e) {
+          if (errName(e) === 'NotFoundError') return null;
+          throw e;
+        }
+      };
       this.pending.clear();
       this.reviews.clear();
       let ownUnresolved: string | null = null;
@@ -1572,7 +1618,7 @@ export class SyncFolder {
               continue;
             }
           }
-          const { outcome, manifest } = await this.deps.apply(rd.blob, f.name, !manual);
+          const { outcome, manifest } = await this.deps.apply(rd.blob, f.name, !manual, { fetchExternalBlob });
           if (outcome.pending !== undefined || outcome.declined === true) {
             // 確認待ち / 確認に「やめる」と答えた ── 取り込んでいない。控え(`seen`)も頼み(`want`)も動かさない(次の回も確認待ちのまま)
             this.pending.add(peer);
@@ -1605,6 +1651,8 @@ export class SyncFolder {
           imported += outcome.changed;
           conflicts += outcome.conflicts;
           for (const a of outcome.omittedAssets ?? []) this.awaiting.set(a.key, a.size);
+          if (outcome.missingBlobs !== undefined && outcome.missingBlobs.length > 0) this.blobRetry.set(f.name, new Set(outcome.missingBlobs));
+          else this.blobRetry.delete(f.name);
           this.record.seen[f.name] = {
             size: f.size,
             mtime: f.mtime,
@@ -1658,8 +1706,32 @@ export class SyncFolder {
         want: this.record.want,
         ownFilePresent: self2 === self && plan.ownFilePresent && ownFormOk,
         lastKey: self2 === self && ownFormOk ? this.record.lastKey : null,
+        // 🔴 共有添付(#2152 段 2)── 保管先に既に在る hash は、書き出しで実体を 1 バイトも読まない
+        blobs: { present: new Set(presentBlobs.keys()), minBytes: this.deps.blobMinBytes ?? SYNC_BLOB_MIN_BYTES },
       });
+      let blobBytes = 0;
       if (!built.skipped) {
+        if (gen !== this.generation) return;
+        // 🔴 **共有添付を、自分の差分ファイルより先に置く**(#2152 段 2)── 差分ファイルが参照する添付が保管先に無い時間を作らない。
+        //   1 つずつ(大きな添付を同時にメモリへ載せない)。同じ名前が先に在った(412)= 別の端末が同じ中身を置いた ── 置けたものとして続ける。
+        //   それ以外の失敗は差分ファイルを書かずに回を止める(置けた共有添付は残り、次の回は読みも書きもしない)
+        for (const u of built.blobUploads) {
+          if (gen !== this.generation) return;
+          if (presentBlobs.has(u.hash)) continue;
+          const bn = blobFileName(u.hash, wantEnc);
+          const b = await u.open();
+          if (b === null) throw new Error('共有添付にする添付の実体を読めませんでした(次の回にやり直します)');
+          try {
+            const put = await box.write(bn, b, null);
+            blobBytes += okSize(put.size);
+            presentBlobs.set(u.hash, put.size);
+            blobSizes.set(bn, put.size);
+          } catch (e) {
+            if (!(e instanceof BoxConflictError)) throw e;
+            presentBlobs.set(u.hash, u.size);
+            if (!blobSizes.has(bn)) blobSizes.set(bn, u.size);
+          }
+        }
         if (gen !== this.generation) return;
         const name = wantEnc ? encFileName(self2) : folderFileName(self2);
         // 🔑 条件付き書き込みの控え(S3 の If-Match。フォルダは使わない)── 自分が前に書いた版。控えが無ければ条件なし(`null`)
@@ -1671,9 +1743,12 @@ export class SyncFolder {
         this.record.lastKey = built.key;
         wrote = true;
         // 🔴 書いた中身の内訳(#2151)── 作った時に持っている数だけ(追加の読み書きはしない)
-        wroteBytes = okSize(built.blob.size);
+        // ⚠ 記録の「書き出し」は、この回に実際に送った合計(差分ファイル + 新しく置いた共有添付。既に在って送らなかった物は入れない)
+        //   差分ファイルは保管先が受け取った大きさ(暗号化していれば暗号文)。取れなければ作った大きさ
+        const diffBytes = okSize(after.size) || okSize(built.blob.size);
+        wroteBytes = diffBytes + blobBytes;
         this.ownStats = {
-          bytes: wroteBytes,
+          bytes: diffBytes,
           notes: built.counts.notes,
           assets: built.counts.assets,
           assetBytes: built.assetBytes,
@@ -1681,6 +1756,7 @@ export class SyncFolder {
           encrypted: wantEnc,
           selective: built.selective,
           ...(built.skippedLargeAssets > 0 ? { skippedAssets: built.skippedLargeAssets, skippedAssetBytes: built.skippedLargeBytes } : {}),
+          ...(built.sharedAssets > 0 ? { sharedAssets: built.sharedAssets, sharedAssetBytes: built.sharedAssetBytes } : {}),
         };
         writtenName = name;
       }
@@ -1695,8 +1771,9 @@ export class SyncFolder {
       //   ⚠ 端末 id を作り直した回の前の名前のファイルは複製元の物で残る(合計に入れたまま)
       const sizes = new Map(listed.map((f) => [f.name, okSize(f.size)] as const));
       if (removedCounterpart !== null) sizes.delete(removedCounterpart);
-      if (writtenName !== null && wroteBytes !== null) sizes.set(writtenName, wroteBytes);
-      this.totalBytes = [...sizes.values()].reduce((a, n) => a + n, 0);
+      if (writtenName !== null && this.ownStats !== null) sizes.set(writtenName, this.ownStats.bytes);
+      this.totalBytes = [...sizes.values()].reduce((a, n) => a + n, 0) + blobTotal();
+      this.sharedBlobs = { count: blobSizes.size, bytes: blobTotal() };
       const mine = [...sizes.entries()].filter(([n]) => deviceOfFileName(n) === self2);
       this.ownBytes = mine.length === 0 ? null : mine.reduce((a, [, n]) => a + n, 0);
       // 自分のファイルが保管先から消えた(誰かが消した・作り直した)── 前に書いた内訳はもう当てにならない

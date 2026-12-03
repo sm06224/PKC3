@@ -21,9 +21,7 @@ const NOTE_TITLE = 'S3 で運ぶメモ';
 const BIG_NOTE = '大きな絵のメモ';
 
 /** 🔴 #2152: 1 MB を超える本物の PNG(無圧縮の deflate で 620×620 の乱数 RGB)── 上限 1 MB で省かれる大きさ。 */
-function bigPng(): Buffer {
-  const w = 620;
-  const h = 620;
+function bigPng(w = 620, h = 620): Buffer {
   const raw = Buffer.alloc((w * 3 + 1) * h);
   let x = 12345;
   for (let i = 0; i < raw.length; i++) {
@@ -46,6 +44,9 @@ function bigPng(): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw, { level: 0 })), chunk('IEND', Buffer.alloc(0))]);
 }
 const BIG_PNG = bigPng();
+/** 🔴 #2152 段 2: 64 KiB 以上・上限 1 MB 以下の本物の PNG(300×300 ≒ 264 KB)── 共有添付(`pkc3-blob-*`)へ外れる大きさ。 */
+const MID_PNG = bigPng(300, 300);
+const SHARED_NOTE = '共有添付のメモ';
 
 async function device(browser: Browser): Promise<Page> {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -428,6 +429,50 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
       .toBeGreaterThan(0);
     await openS3(B);
     await expect(vis.locator('[data-pkc-field="sync-breakdown"]'), '取り込んだのに未取得の大型添付が残る').not.toContainText('未取得の大型添付');
+
+    // ── 🔴 #2152 段 2: 共有添付 ── 64 KiB 以上・上限(1 MB)以下の添付は差分ファイルから外れ、`pkc3-blob-<sha256>.enc` に 1 度だけ置く。
+    //   同じノートを直した 2 回目の同期で送り直さない / B は共有添付から受け取って絵が出る / 内訳に「共有添付」(起動は増やさない ── A・B をそのまま使う)
+    await createEntry(A, 'text');
+    await A.locator('[data-pkc-field="editor-title"]').fill(SHARED_NOTE);
+    await clickReal(A, '[data-pkc-action="commit-edit"]');
+    await expect(A.locator('[data-pkc-field="detail-title"]').first(), '前提: 共有添付のノートが開いていない').toHaveText(SHARED_NOTE);
+    await A.setInputFiles('[data-pkc-field="attach-input"]', { name: '中くらいの絵.png', mimeType: 'image/png', buffer: MID_PNG });
+    const midImg = A.locator('[data-pkc-region="detail"] img[data-pkc-asset-key]').first();
+    await expect(midImg, 'A の本文に添付の絵が出ない').toBeAttached({ timeout: 20_000 });
+    const midKey = await midImg.getAttribute('data-pkc-asset-key');
+    expect(midKey).toBeTruthy();
+    await openS3(A);
+    await syncAndSettle(A);
+    const blobKeys = (): string[] => [...mock.s3.objects.keys()].filter((k) => k.includes('pkc3-blob-'));
+    expect(blobKeys().length, '共有添付が置かれない').toBe(1);
+    const blobKey = blobKeys()[0]!;
+    expect(blobKey, '暗号化した共有添付の名前でない(平文の共有添付を置いた)').toMatch(/^pkc3\/pkc3-blob-[0-9a-f]{64}\.enc$/);
+    expect(Buffer.from(mock.s3.objects.get(blobKey)!.body).subarray(0, 8).toString(), '共有添付が暗号化されていない').toBe('PKC3E2E1');
+    const reqs = (method: string, key: string): number => mock.s3.seen.filter((x) => x.method === method && decodeURIComponent(new URL(x.url).pathname) === `/my notes/${key}`).length;
+    expect(reqs('PUT', blobKey)).toBe(1);
+    expect(mock.s3.objects.get(aEncKey)!.body.byteLength, '差分ファイルに添付の実体が入った').toBeLessThan(MID_PNG.length);
+    await expect(visA, 'A の内訳に共有添付が出ない').toContainText(/共有添付 1 件 [\d.]+ KB/);
+    // A: 同じノートの題名を直して同期 ── 差分ファイルは書き直すが、共有添付は送り直さない
+    const aWrites = reqs('PUT', aEncKey);
+    await clickReal(A, `[data-pkc-region="sidebar"] :text("${SHARED_NOTE}")`);
+    await clickReal(A, '[data-pkc-action="start-edit"]');
+    await A.locator('[data-pkc-field="editor-title"]').fill(`${SHARED_NOTE}(直した)`);
+    await clickReal(A, '[data-pkc-action="commit-edit"]');
+    await openS3(A);
+    await syncAndSettle(A);
+    expect(reqs('PUT', aEncKey), '空振り防止: 直したのに差分ファイルを書いていない').toBeGreaterThan(aWrites);
+    expect(reqs('PUT', blobKey), 'ノートの編集で共有添付を送り直した').toBe(1);
+    // B: 同期すると共有添付から受け取り、絵が出る(⚠ 取り込みの知らせの字がボタンの上に浮くので、押す物を中央へ寄せる)
+    await openS3(B);
+    await B.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-action="sync-folder-now"]').evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await syncAndSettle(B);
+    await expect(B.locator('[data-pkc-region="sidebar"]'), '共有添付のノートが B に届かない').toContainText(`${SHARED_NOTE}(直した)`, { timeout: 20_000 });
+    expect(reqs('GET', blobKey), 'B が共有添付を 1 度だけ読まない').toBe(1);
+    await expect(vis.locator('[data-pkc-field="sync-breakdown"]'), 'B の内訳に共有添付が出ない').toContainText(/共有添付 1 件 [\d.]+ KB/);
+    await clickReal(B, `[data-pkc-region="sidebar"] :text("${SHARED_NOTE}(直した)")`);
+    await expect
+      .poll(() => B.locator(`[data-pkc-region="detail"] img[data-pkc-asset-key="${midKey}"]`).first().evaluate((el) => (el as HTMLImageElement).naturalWidth).catch(() => 0), { timeout: 20_000, message: '共有添付から受け取った絵が B で描けない' })
+      .toBe(300);
 
     // ── 🔴 412: A が書く間に、別の端末が A のファイルを書き換えた ── 上書きせずに止まる
     //   ⚠ まず A の手の同期を**本当に終わるまで**待つ(前と同じ「最終同期 …」の字で素通りすると、その回が後で確定したノートを書いてしまい、

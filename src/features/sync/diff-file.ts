@@ -28,6 +28,7 @@ import { isReservedSyncLid, isSyncRelationKind } from './sync-guard';
 import { attrKeyTouchesReserved, isAttrKey } from './sync-attr';
 import { isNoteLabelColor } from '../note-label';
 import { isPeerKind, isValidPeerLabel, type PeerKind } from './sync-peers';
+import { isSha256Hex } from './sync-blob';
 
 export { isReservedSyncLid, isSyncRelationKind };
 
@@ -135,9 +136,11 @@ export interface DiffAssetMeta {
   /**
    * 🔴 **実体を入れなかった理由**(#2152 段 1)。`'size-limit'` = 送り手の「同期に含める添付の上限」を超えたので目録だけ運ぶ
    * (実体は `assets/` に無い。受け手は「足りない添付」ではなく「上限で省いた添付」として案内し、直送パックで受け取る)。
+   * 🔴 `'blob'` = 保管先の共有添付(`pkc3-blob-<hash>`。#2152 段 2)へ外した。`hash` は必ず 64 桁の小文字 hex
+   * (受け手は保管先からその名前を読み、SHA-256 を照らしてから置く)。同期フォルダ・保管先の差分ファイルだけが書く。
    * ⚠ 省略可。版は上げない(知らない古い PKC3 は読み飛ばし、今までの「足りない添付」として参照だけ残す)。
    */
-  omitted?: 'size-limit';
+  omitted?: 'size-limit' | 'blob';
 }
 
 export interface DiffContainer {
@@ -203,8 +206,10 @@ export async function writeDiffZip(input: DiffWriteInput): Promise<{ blob: Blob;
   const blobs: Array<{ key: string; blob: Blob }> = [];
   const missingAssets: string[] = [];
   for (const a of input.assets()) {
-    // 🔴 上限で省いた添付は実体を引かない(メモリに 1 バイトも載せない)── 目録だけ運ぶ
-    if (a.omitted === 'size-limit') {
+    // 🔴 上限で省いた添付・共有添付へ外した添付は実体を引かない(メモリに 1 バイトも載せない)── 目録だけ運ぶ
+    if (a.omitted === 'size-limit' || a.omitted === 'blob') {
+      // ⚠ 共有添付は正しい hash が要る(受け手が保管先の名前を作れない差分ファイルを書かない)
+      if (a.omitted === 'blob' && !isSha256Hex(a.hash)) throw new Error(`共有添付にする添付の hash が正しくありません: ${a.key}`);
       assets.push(a);
       continue;
     }
@@ -223,7 +228,7 @@ export async function writeDiffZip(input: DiffWriteInput): Promise<{ blob: Blob;
     notes,
     relations: input.relations.length,
     deletions: input.tombstones.length,
-    // ⚠ 実体を入れた添付の数(上限で省いた目録だけの行は数えない)
+    // ⚠ 実体を入れた添付の数(上限で省いた・共有添付へ外した目録だけの行は数えない)
     assets: blobs.length,
     total: input.fingerprints.length,
   };
@@ -373,12 +378,14 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
   const assets: DiffAssetMeta[] = [];
   for (const a of Array.isArray(c.assets) ? c.assets : []) {
     if (isObj(a) && isStr(a.key) && a.key !== '') {
+      // 🔴 共有添付(`'blob'`)は正しい hash を持つ行だけ受ける(不正な字で保管先の名前を作らせない)。⚠ 受けない行は「足りない添付」の扱い
+      const omitted = a.omitted === 'size-limit' ? 'size-limit' : a.omitted === 'blob' && isSha256Hex(a.hash) ? 'blob' : undefined;
       assets.push({
         key: a.key,
         mime: isStr(a.mime) ? a.mime : 'application/octet-stream',
         size: typeof a.size === 'number' ? a.size : 0,
         hash: isStr(a.hash) ? a.hash : null,
-        ...(a.omitted === 'size-limit' ? { omitted: 'size-limit' as const } : {}),
+        ...(omitted === undefined ? {} : { omitted }),
       });
     }
   }

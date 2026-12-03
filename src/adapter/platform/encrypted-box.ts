@@ -7,6 +7,9 @@
  * - `list` / `remove` は包んだ保管先をそのまま通す(平文と暗号化の両方の名前が見える ── 見分けて扱うのは同期の回)。
  * - `read` は `.enc` の名前なら復号して**平文**を返す(平文の名前はそのまま通す = 移行の間、まだ暗号化していない相手も読める)。
  * - `write` は `.enc` の名前 + `meta`(端末 id・連番)が要る。⚠ 平文を黙って書かない。
+ * - 🔴 **共有添付**(`pkc3-blob-<hash>.enc`。#2152 段 2)も同じ形式(`PKC3E2E1`)で包む。ヘッダの端末 ID は固定の `blob`・連番 0、
+ *   名前は AAD に入る(別の hash の名前へ付け替えたら開けない)。⚠ 平文の共有添付(`pkc3-blob-<hash>`)は**読みも書きもしない**
+ *   (暗号化している間に、置き場へ書ける者が平文を差し込めないように)。中身の hash の照合は受け手(`applySyncDiff`)が必ずする。
  *
  * ## 暗号化キーの束(`keyring.json`)
  * - 置き場の差分ファイルと同じ階層。**作る**のは `If-None-Match: *`(S3)── 同時に 2 台が作っても、先に在った方を採る(`ensureKeyring`)。
@@ -17,6 +20,7 @@
 import { E2EError, decryptDiff, encryptDiff, type E2ECrypto, type OpenedKey } from '@features/sync/e2e-crypto';
 import { KEYRING_NAME, KeyringFormatError, parseKeyring, serializeKeyring, type Keyring } from '@features/sync/keyring';
 import { deviceOfFileName, isEncFileName } from '@features/sync/sync-folder';
+import { isEncBlobFileName, isPlainBlobFileName, SYNC_BLOB_ENC_DEVICE } from '@features/sync/sync-blob';
 import { BoxConflictError } from './s3-box';
 import type { BoxEntry, ReadMeta, RemoteBox, WriteMeta } from './sync-box';
 
@@ -62,7 +66,15 @@ export class EncryptedBox implements RemoteBox {
   }
 
   async readWithMeta(name: string): Promise<{ blob: Blob; meta: ReadMeta | null }> {
+    // 🔴 暗号化している間、平文の共有添付へは降りない(読む前に断る)
+    if (isPlainBlobFileName(name)) throw new E2EError('format', '暗号化している間は、暗号化していない共有添付を読みません');
     const raw = await this.o.inner.read(name);
+    if (isEncBlobFileName(name)) {
+      const key = this.needKey();
+      const { plain } = await decryptDiff(this.o.crypto, raw, { dataKey: key.dataKey, keyId: key.keyId, expectName: name, expectDevice: SYNC_BLOB_ENC_DEVICE });
+      // ⚠ 中身で名前が決まる不変のファイル ── 連番の巻き戻しの判定には使わない(`meta: null`)
+      return { blob: plain, meta: null };
+    }
     if (!isEncFileName(name)) return { blob: raw, meta: null };
     const key = this.needKey();
     const { plain, header, contentId } = await decryptDiff(this.o.crypto, raw, {
@@ -79,6 +91,12 @@ export class EncryptedBox implements RemoteBox {
   }
 
   async write(name: string, blob: Blob, expect?: BoxEntry | null, meta?: WriteMeta): Promise<BoxEntry> {
+    if (isEncBlobFileName(name)) {
+      // 🔴 共有添付: 固定の端末 ID・連番 0 で包み、同じ名前が在れば書かない(`If-None-Match: *`。412 は呼び手が「先に置かれた」と読む)
+      const key = this.needKey();
+      const enc = await encryptDiff(this.o.crypto, blob, { dataKey: key.dataKey, keyId: key.keyId, device: SYNC_BLOB_ENC_DEVICE, seq: 0, name });
+      return this.o.inner.write(name, enc, null);
+    }
     if (!isEncFileName(name)) throw new E2EError('format', '暗号化の層は .enc の名前にだけ書きます(平文を黙って書きません)');
     if (meta === undefined) throw new E2EError('format', '暗号化して書くには端末 ID と連番が要ります');
     if (deviceOfFileName(name) !== meta.device) throw new E2EError('mismatch', 'ファイル名の端末 ID と書く端末 ID が違います');

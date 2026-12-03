@@ -17,6 +17,7 @@
  * - `403` は `NotAllowedError`、`404`(バケットが無い)は `NotFoundError` の名前で投げる(回が「選び直し」と読む ── 段 3 と同じ読み方)
  * - fetch そのものが落ちた(CORS の設定が無い・繋がらない)ときは理由が JS から見えない ── 「CORS の設定を確かめてください」と言う
  */
+import { isPlainBlobFileName } from '@features/sync/sync-blob';
 import { EMPTY_SHA256, signV4, uriEncode, type SigCrypto } from '@features/sync/sigv4';
 import type { S3BoxConfig, S3BoxSecret } from './sync-keystore';
 import type { BoxEntry, RemoteBox, WriteMeta } from './sync-box';
@@ -90,6 +91,8 @@ export function parseListObjects(xml: string): { items: { key: string; size: num
 export function contentTypeOf(name: string): string {
   if (name.endsWith('.json')) return 'application/json';
   if (name.endsWith('.enc')) return 'application/octet-stream';
+  // 🔴 共有添付(`pkc3-blob-<hash>`。#2152 段 2)は中身の種類を名前に出さない(zip と取り違えさせない)
+  if (isPlainBlobFileName(name)) return 'application/octet-stream';
   return 'application/zip';
 }
 
