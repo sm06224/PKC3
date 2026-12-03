@@ -389,6 +389,8 @@ export const PAINTED_ATTR = 'data-pkc-painted';
  *   スタイルが動かない。
  */
 export const HELD_ATTR = 'data-pkc-held';
+/** 🔴 「全文を編集」が予約に回っている間のボタンの字(#2159 §2)。 */
+export const EDIT_ALL_OPENING = '開いています…';
 /**
  * 🔴 **読む面の本文の器を探す選択子**(持ち越して隠している器を除く)。⚠ 探す所は**これを引く**(綴りを写さない ── §7)。
  * 編集中は読む面の本文の器は無い、が今までの前提 ── 持ち越した器を掴むと「編集中なのに読む面がある」ことになる。
@@ -400,9 +402,13 @@ export const BODY_HOST_SELECTOR = `[data-pkc-field="detail-body"]:not([${HELD_AT
  * 🔴 `height: 0` は**段組みのために要る**: 段組みのとき器には `fitColumnHeight` が `height: Npx` を inline で書いており、
  *   `contain-intrinsic-size` はそれを上書きしない ── 持ち越した器が段の高さのまま居座り、編集の面を押し下げて
  *   「編集に入ると段組みが解ける」(smoke `read-columns` の 2 本が落ちて分かった)。戻すときは saved の style を書き戻す。
+ * 🔴 `min-height: 0` は**印刷レイアウト表示のために要る**(#2159 §3「編集を開いた直後、本文ペインの上部が真っ白」)。
+ *   紙のシートの規則(`app.css` の `:root[data-pkc-print-layout='1'] … [data-pkc-field='detail-body']`)は本文の器に
+ *   `min-height: var(--pkc-paper-h)`(A4 で 297mm)を付ける。`height: 0` は `min-height` に負けるので、持ち越した器が
+ *   **紙 1 枚ぶんの空白**として編集の面の上に居座り、編集の面は画面の下へ押し出されていた(実ブラウザで編集の面の上端が y=1260)。
  */
 export const HELD_STYLE =
-  'content-visibility:hidden;contain-intrinsic-size:0 0;margin:0;padding:0;border:0;height:0;overflow:hidden;flex:none;';
+  'content-visibility:hidden;contain-intrinsic-size:0 0;margin:0;padding:0;border:0;box-shadow:none;height:0;min-height:0;overflow:hidden;flex:none;';
 
 /** 控えの器に付ける style(元の style に {@link HELD_STYLE} を継ぎ足す)。 */
 function withHeldStyle(style: string | null): string {
@@ -3537,15 +3543,38 @@ export class DetailRenderer {
     this.enterBody = () => {
       swap.openFirst();
     };
-    editAll.addEventListener('click', () => {
-      if (!swap.activateAll()) note.textContent = 'この本文は「全文を編集」に切り替えられません';
-    });
+    /**
+     * 🔴 **押した直後から「処理中」が分かるようにする**(#2159 §2)── 「全文を編集」は、最初の描き直しの前・変換中・
+     *   行数の変わる確定の直後には**予約に回って**、描き直しが届いてから開く。その間ボタンを「開いています…」(`aria-busy`)に
+     *   して、押せたのか空振りしたのかを画面で分かるようにする。開いた(または予約が外れた)ら元に戻す(`wholeWatch`)。
+     */
+    const editAllLabel = editAll.textContent;
+    const syncEditAllBusy = (): void => {
+      const busy = swap.pendingAll;
+      if (busy === (editAll.getAttribute('aria-busy') === 'true')) return;
+      if (busy) {
+        editAll.setAttribute('aria-busy', 'true');
+        editAll.textContent = EDIT_ALL_OPENING;
+      } else {
+        editAll.removeAttribute('aria-busy');
+        editAll.textContent = editAllLabel;
+      }
+    };
+    const runEditAll = (): void => {
+      if (!swap.activateAll()) {
+        note.textContent = 'この本文は「全文を編集」に切り替えられません';
+        return;
+      }
+      syncEditAllBusy();
+    };
+    editAll.addEventListener('click', runEditAll);
     /**
      * 🔴 **本文の全部を 1 つの欄で開いている間は、書式の帯の灰色を外す**(台帳 #1852 I2 / 依頼 78-4)。
      * 「全文を編集」を押すと欄は本文の全部になり、「番号を振り直す」「完了項目を末尾へ」が効く(印は `ROW_WHOLE_ATTR`。
      * 効くかの判定は binder の `isLiveBlockField` が同じ印を読む)。閉じる / 別の塊を開くと灰色に戻る。
      */
     const wholeWatch = new MutationObserver(() => {
+      if (editAll.getAttribute('aria-busy') === 'true') syncEditAllBusy();
       if (fellBack) return;
       const bar = this.region?.querySelector<HTMLElement>('[data-pkc-region="format-bar"]');
       if (bar) syncWholeNoteTools(bar, pane.querySelector(`[data-pkc-field="row-source"][${ROW_WHOLE_ATTR}]`) === null);
@@ -3696,7 +3725,7 @@ export class DetailRenderer {
           note.textContent = ALREADY_WHOLE_NOTE;
           return;
         }
-        if (!swap.activateAll()) note.textContent = 'この本文は「全文を編集」に切り替えられません';
+        runEditAll();
         return;
       }
       const forward = cmd === 'redo';

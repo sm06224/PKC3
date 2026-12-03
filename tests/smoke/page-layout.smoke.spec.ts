@@ -169,6 +169,62 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
   expect(printed.label === 'none' || printed.label === 'normal', `印刷に「ページ目」の字が出る(${printed.label})`).toBe(true);
   expect(printed.breakAfter).toBe('page');
 
+  // 🔴 #2159 §3: 印刷レイアウト表示のまま、表と GPU 図表を含むノートを「編集」で開くと、本文ペインの上部が
+  //   真っ白にならない。原因は編集中に裏へ退けておく読む面(`[data-pkc-held]`)へ、印刷レイアウトの
+  //   紙の高さ(`min-height`)が掛かり、高さ 0 のはずの読む面が A4 1 枚分の白紙として編集面の上に残っていたこと。
+  //   観測点: 読む面の高さ ≒ 0、編集面の先頭の見出し・表・図表が本文ペインの見えている範囲に入っている
+  const rich = await makeNote(
+    page,
+    [
+      '# 売上',
+      '',
+      '| 月 | 値 |',
+      '|---|---:|',
+      ...Array.from({ length: 6 }, (_, i) => `| ${i + 1}月 | ${i * 10} |`),
+      '',
+      '```chart live',
+      '{"type":"bar","title":"月次","datasets":[{"label":"値","data":[1,2,3,4,5,6]}]}',
+      '```',
+      '',
+      ...Array.from({ length: 20 }, (_, i) => `段落 ${i} の本文です。\n`),
+    ].join('\n'),
+  );
+  expect(await page.evaluate(() => document.documentElement.getAttribute('data-pkc-print-layout'))).toBe('1');
+  await expect(page.locator('[data-pkc-field="detail-body"] [data-pkc-gpu-chart-src]').first()).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
+  await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'rich'));
+  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  const LIVE = '[data-pkc-region="detail"] [data-pkc-region="editor-live"]';
+  await expect(page.locator(LIVE)).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => page.locator(`${LIVE} table`).count(), { timeout: 15_000 }).toBeGreaterThan(0);
+  const top = await page.evaluate((liveSel) => {
+    const region = document.querySelector<HTMLElement>('[data-pkc-region="detail"]')!.getBoundingClientRect();
+    const live = document.querySelector<HTMLElement>(liveSel)!;
+    const held = document.querySelector<HTMLElement>('[data-pkc-region="detail"] [data-pkc-held]');
+    const at = (sel: string): number | null => {
+      const el = live.querySelector<HTMLElement>(sel);
+      return el === null ? null : el.getBoundingClientRect().top;
+    };
+    return {
+      regionTop: region.top,
+      regionBottom: region.bottom,
+      heldH: held === null ? 0 : held.getBoundingClientRect().height,
+      h1: at('h1'),
+      table: at('table'),
+      chart: at('[data-pkc-gpu-chart-src]'),
+    };
+  }, LIVE);
+  expect(top.heldH, `編集中に退けた読む面が高さを持って白紙として残っている(${top.heldH}px)`).toBeLessThanOrEqual(1);
+  for (const [name, y] of [['見出し', top.h1], ['表', top.table], ['図表', top.chart]] as const) {
+    expect(y, `編集面に${name}が無い`).not.toBeNull();
+    expect(y!, `編集面の${name}が本文ペインの見えている範囲より下にある(${y} / ${top.regionBottom})`).toBeLessThan(top.regionBottom);
+    expect(y!, `編集面の${name}が本文ペインより上へ外れている`).toBeGreaterThanOrEqual(top.regionTop - 1);
+  }
+  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');
+  await page.waitForSelector('[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'split'));
+  expect(rich).not.toBe(target);
+  await selectNote(page, target);
+
   // ④ すべてアプリの設定に戻す → 前書きから 4 つのキーが消える。印刷レイアウト表示も切れる(双方向)
   await clickReal(page, `${LAYOUT} [data-pkc-action="reset-note-layout"]`);
   await expect(page.locator(PANE)).not.toHaveAttribute('data-pkc-page-format', /.*/);

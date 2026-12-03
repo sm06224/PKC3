@@ -565,6 +565,22 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   const pStage = pChart.locator('[data-pkc-gpu-chart-stage]');
   await expect(pLabel, '別ウィンドウが、メインで見せていた Q2 ではなく Q1 から始まった').toHaveText('連動: Q2 (2 / 3)', { timeout: 10_000 });
   await expect(pStage).toHaveAttribute('aria-label', /来客数/);
+  /**
+   * 🔴 #2159 §1 ── 開いた後に本文の直下の塊が差し替わる(遅れて描かれる塊・差分の当て直し)と、見張りが閲覧位置(Q1)を
+   *   **配り直す**。⚠ 直す前はそれを「読む場所が変わった」と読み、別ウィンドウが Q2 から **Q1 へ戻った**(実ブラウザで再現)。
+   */
+  const redeliver = async (): Promise<void> => {
+    await page.locator('[data-pkc-field="detail-body"]').first().evaluate((el) => {
+      const p = document.createElement('p');
+      p.setAttribute('data-pkc-test-redeliver', '');
+      el.append(p);
+    });
+  };
+  await redeliver();
+  await pop.waitForTimeout(1_500);
+  await expect(pLabel, '配り直された閲覧位置(Q1)で別ウィンドウが戻った').toHaveText('連動: Q2 (2 / 3)');
+  await expect(pStage).toHaveAttribute('aria-label', /来客数/);
+  await expect(bLabel).toHaveText('連動: Q2 (2 / 3)');
   await expect(pop).toHaveTitle(/^四半期 - .*連動グラフ.* \| PKC3$/);
   // メインの固定を解く ── メインは閲覧位置(Q1)へ戻り、別ウィンドウは便りが来るまで Q2 のまま
   await page.bringToFront();
@@ -608,6 +624,34 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await pop.close({ runBeforeUnload: true });
   await page.waitForTimeout(400);
   expect(popErrors, popErrors.join('\n')).toEqual([]);
+
+  /**
+   * 🔴 #2159 §1 ── **追従 ON**(上端に固定・縮小のまま)で「次へ」で Q2 へ進めてから開いても、開いた後の配り直しで Q1 へ戻らない。
+   *   起動は増やさない(窓はクリック起点)。
+   */
+  await page.bringToFront();
+  await expect(follow).toHaveText('追従 ON');
+  await page.waitForTimeout(900);
+  await toTop();
+  await expect(bLabel).toHaveText('連動: Q1 (1 / 3)', { timeout: 5_000 });
+  await clickReal(page, bChart.locator('[data-pkc-gpu-chart-op="bind-next"]'));
+  await expect(bLabel).toHaveText('連動: Q2 (2 / 3)');
+  await page.waitForTimeout(900);
+  await expect(bLabel, '「次へ」の後、本文を動かし終えたら Q2 から外れた').toHaveText('連動: Q2 (2 / 3)');
+  await expect(compactPop).toBeVisible();
+  const nextPage2 = page.context().waitForEvent('page');
+  await clickReal(page, compactPop);
+  const pop2 = await nextPage2;
+  const pop2Errors = collectPageErrors(pop2);
+  const p2Label = pop2.locator('[data-pkc-field="chart-popout-bind"]');
+  await expect(p2Label).toHaveText('連動: Q2 (2 / 3)', { timeout: 15_000 });
+  await redeliver();
+  await pop2.waitForTimeout(1_500);
+  await expect(p2Label, '追従中に開いた別ウィンドウが Q1 へ戻った').toHaveText('連動: Q2 (2 / 3)');
+  await expect(bLabel).toHaveText('連動: Q2 (2 / 3)');
+  await pop2.close({ runBeforeUnload: true });
+  await page.waitForTimeout(400);
+  expect(pop2Errors, pop2Errors.join('\n')).toEqual([]);
 
   expect(errors, errors.join('\n')).toEqual([]);
 });

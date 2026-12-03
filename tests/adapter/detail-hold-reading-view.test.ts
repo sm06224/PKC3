@@ -170,6 +170,15 @@ describe('detail: 編集のあいだ読む面を持ち越す(#1467 段 5)', () =
     expect(held!.getAttribute('style')).toContain('content-visibility:hidden');
     // 🔑 持ち越しの style は**末尾**に足す ── 保存していた inline の高さ(段組みの `height: Npx`)より後で勝つ
     expect((held!.getAttribute('style') ?? '').endsWith(HELD_STYLE), '持ち越しの style が末尾に無い').toBe(true);
+    // 🔴 #2159 §3: 印刷レイアウト表示は本文の器へ紙の高さ(`min-height`)と紙の影を掛ける ── `height:0` だけでは
+    //   min-height が勝って A4 1 枚分の白紙が編集面の上に残る。inline で `min-height:0` / 影なしまで打ち消す
+    //   (実ブラウザの観測点は `tests/smoke/page-layout.smoke.spec.ts` の #2159 §3)
+    const heldDecl = new Map(
+      HELD_STYLE.split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]),
+    );
+    expect(heldDecl.get('height')).toBe('0');
+    expect(heldDecl.get('min-height'), '紙の高さ(min-height)を打ち消していない').toBe('0');
+    expect(heldDecl.get('box-shadow'), '紙の影を打ち消していない').toBe('none');
     // 編集の面は在る(押せる)
     expect(root.querySelector('[data-pkc-field="editor-title"]')).not.toBeNull();
   });

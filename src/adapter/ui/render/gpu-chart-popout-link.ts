@@ -61,6 +61,27 @@ interface Route {
 const routes = new Map<string, Route>();
 /** 畳まれて置き直しを待っているセッション(鍵 → token と時計)。 */
 const detached = new Map<string, { tokens: Set<string>; timer: ReturnType<typeof setTimeout> }>();
+
+/**
+ * 🔴 **別ウィンドウが見せている時点の控え**(#2159 §1)── token → 見せている時点の番号と、そのときの本文の閲覧位置。
+ * ⚠ 別ウィンドウが閲覧位置と違う時点を見せていることがある(親の「固定中」で「次へ」・別ウィンドウで開いた瞬間の時点)。
+ *   直す前は、保存・描き直しで器が作り直される(引き継ぐ)と、新しい器の閲覧位置(Q1)をそのまま送り、
+ *   別ウィンドウが **Q2 から Q1 へ戻った**。
+ * 🔑 閲覧位置が控えたときから動いていなければ、見せている時点のまま(本文が変わっていればその時点の新しいデータだけ送る)。
+ *   閲覧位置が動いたら控えを捨て、今までどおり閲覧位置を追う。器を跨いで残す(引き継ぎ)ので token で持つ。
+ */
+interface ShownPin {
+  readonly index: number;
+  /** 控えたときの閲覧位置(`readingKeyOf`)。`null` = まだ閲覧位置が届いていなかった。 */
+  readonly readingKey: string | null;
+}
+const pins = new Map<string, ShownPin>();
+
+/** 閲覧位置の鍵(同じ場所を指すか)。 */
+export function readingKeyOf(p: Pick<ChartReadingPoint, 'signal'>): string | null {
+  const s = p.signal;
+  return s === null ? null : `${s.key}\u0000${String(s.index)}\u0000${String(s.total)}`;
+}
 /** 画面に見えるまで置くのを待っている器(鍵 → 今すぐ置く口)。⚠ 引き継ぎ待ちが在るときに急いで置く。 */
 const waitingMounts = new Map<string, () => void>();
 
@@ -123,6 +144,8 @@ class LinkImpl implements ChartPopoutLink {
   private readonly sentKey = new Map<string, string>();
   /** 時点の名前の一覧を次の便りに載せる token(引き継いだ直後 ── 本文が変わっているかもしれない)。 */
   private readonly metaDirty = new Set<string>();
+  /** token ごとに別ウィンドウへ最後に渡した時点の番号(引き継ぎの控え `pins` に使う)。 */
+  private readonly shownIndex = new Map<string, number>();
 
   constructor(private readonly src: ChartPopoutSource) {
     const view = src.view;
@@ -161,13 +184,36 @@ class LinkImpl implements ChartPopoutLink {
       src.binding === null
         ? null
         : src.binding.onReading((p, changed) => {
-            for (const t of this.tokens) this.send(t, p, changed);
+            for (const t of this.tokens) this.deliver(t, p, changed);
           });
   }
 
   private readonly onClick = (): void => {
     this.open();
   };
+
+  /**
+   * 🔴 **閲覧位置の便りを別ウィンドウへ渡す**(見せている時点の控え `pins` を見る ── #2159 §1)。
+   * @param force 本文が変わったかもしれない(引き継いだ直後)── 控えの時点も新しいデータで送り直す
+   */
+  private deliver(token: string, p: ChartReadingPoint, changed: boolean, force = false): void {
+    const pin = pins.get(token);
+    const binding = this.src.binding;
+    if (pin !== undefined && binding !== null) {
+      const k = readingKeyOf(p);
+      // ⚠ 閲覧位置がまだ届いていない(置き直した直後)なら、控えの時点のまま待つ。最初に届いた閲覧位置を控えの起点にする
+      if (k === null || k === pin.readingKey || pin.readingKey === null) {
+        if (k !== null && pin.readingKey === null) pins.set(token, { index: pin.index, readingKey: k });
+        if (changed || force || this.metaDirty.has(token)) {
+          const frame = binding.frameAt(pin.index);
+          if (frame !== null) this.send(token, { ...p, index: pin.index, frame }, true);
+        }
+        return;
+      }
+      pins.delete(token);
+    }
+    this.send(token, p, changed || force);
+  }
 
   private send(token: string, p: ChartReadingPoint, changed: boolean, extra: Partial<ChartUpdatePayload> = {}): void {
     const key = `${p.index}\u0000${p.frame?.key ?? ''}`;
@@ -176,6 +222,7 @@ class LinkImpl implements ChartPopoutLink {
     const meta = withMeta ? { framesMeta: this.src.binding!.framesMeta() } : {};
     if (chartPopoutHost().pushUpdate(token, updateOf(p, true, { ...meta, ...extra }))) {
       this.sentKey.set(token, key);
+      this.shownIndex.set(token, p.index);
       if (withMeta) this.metaDirty.delete(token);
     }
   }
@@ -190,6 +237,11 @@ class LinkImpl implements ChartPopoutLink {
     }
     const p = shownReadingPoint(binding);
     this.sentKey.set(token, `${p.index}\u0000${p.frame?.key ?? ''}`);
+    // 🔑 閲覧位置と違う時点で開いたら控える(閲覧位置が動くまで、その時点のまま ── #2159 §1)
+    this.shownIndex.set(token, p.index);
+    const r = binding.reading();
+    if (p.index !== r.index) pins.set(token, { index: p.index, readingKey: readingKeyOf(r) });
+    else pins.delete(token);
     const spec = p.frame?.spec ?? null;
     return {
       ...base,
@@ -210,6 +262,8 @@ class LinkImpl implements ChartPopoutLink {
     if (frame === null) return;
     const total = binding.framesMeta().length;
     this.send(token, { signal: null, index, total, frame, mode: binding.reading().mode }, false, { requested: true });
+    // ⚠ 本文は動かすが、着いた場所の閲覧位置は連動の口が「押した時点」として読む(`gpu-chart-bound.ts` の着地の控え)
+    pins.delete(token);
     binding.jump(index);
   }
 
@@ -223,7 +277,8 @@ class LinkImpl implements ChartPopoutLink {
       this.metaDirty.add(token);
       const p = binding.reading();
       // ⚠ 置き直した直後で閲覧位置がまだ届いていなければ送らない(1 つ目の時点へ一瞬戻さない ── 届いた時に送る)
-      if (p.signal !== null) this.send(token, p, true);
+      // 🔴 見せていた時点の控えがあれば、閲覧位置が動いていない限りその時点のまま(#2159 §1)
+      if (p.signal !== null) this.deliver(token, p, true, true);
       return;
     }
     const spec = this.src.view.currentSpec();
@@ -281,6 +336,8 @@ class LinkImpl implements ChartPopoutLink {
     this.tokens.delete(token);
     this.sentKey.delete(token);
     this.metaDirty.delete(token);
+    this.shownIndex.delete(token);
+    pins.delete(token);
   }
 
   private info(text: string): void {
@@ -303,6 +360,22 @@ class LinkImpl implements ChartPopoutLink {
     this.compactButton?.removeEventListener('click', this.onClick);
     this.compactButton?.remove();
     const live = [...this.tokens];
+    // 🔑 引き継ぎに備えて、別ウィンドウが見せている時点を控える(閲覧位置と違うときだけ)
+    const binding = this.src.binding;
+    if (binding !== null && this.src.reattachKey !== null) {
+      const r = binding.reading();
+      for (const t of live) {
+        const shown = this.shownIndex.get(t);
+        if (shown === undefined || shown === r.index) {
+          pins.delete(t);
+          continue;
+        }
+        const old = pins.get(t);
+        // ⚠ 控えが既にあって閲覧位置もそのままなら、控えたときの閲覧位置を引き継ぐ(引き継ぎを重ねても崩さない)
+        pins.set(t, { index: shown, readingKey: old !== undefined && old.index === shown ? old.readingKey : readingKeyOf(r) });
+      }
+    }
+    for (const t of live) this.shownIndex.delete(t);
     this.tokens.clear();
     this.sentKey.clear();
     this.metaDirty.clear();
@@ -361,5 +434,6 @@ export function resetChartPopoutLinksForTest(): void {
   for (const d of detached.values()) clearTimeout(d.timer);
   detached.clear();
   routes.clear();
+  pins.clear();
   waitingMounts.clear();
 }
