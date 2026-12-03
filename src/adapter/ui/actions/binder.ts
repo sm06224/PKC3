@@ -2913,6 +2913,8 @@ export interface BinderServices {
   /** 帯をしまうだけ(読んだことにしない)。カードの「お知らせの一覧を開く」を押したとき(台帳 #1852 束 L2、依頼 80-2)。 */
   hideAnnounce?(): void;
   nextAnnounce?(): void;
+  /** 🔴 お知らせの「詳しく見る」の開閉(#2159 §7)。⚠ 既読にしない。 */
+  toggleAnnounce?(): void;
   muteAnnounce?(): void;
   /**
    * お知らせを出すかの設定(P11 段⑤)。⚠ **flag ではない**(正規設定)──
@@ -20206,6 +20208,9 @@ const ACTIONS: Record<string, ActionHandler> = {
   },
   'next-announce': (_dispatcher, _target, services) => {
     services.nextAnnounce?.();
+  },
+  'toggle-announce': (_dispatcher, _target, services) => {
+    services.toggleAnnounce?.();
   },
   'dismiss-announce': (_dispatcher, _target, services) => {
     services.dismissAnnounce?.();

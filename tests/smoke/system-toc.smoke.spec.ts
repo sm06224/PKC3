@@ -40,13 +40,12 @@ test('🔴 「システム」の目次: お知らせが読め、押すと移動�
 
   // ① 🔴 起動直後のお知らせの題名が改名を告げている(消す前に読む)
   //    ⚠ `announce-title` は帯の見出し行(「お知らせ(残り N 件)」+ 次へ/閉じる)
-  //    であって、個々のお知らせの題名ではない ── 題名は `announce-body` の
-  //    `section[data-pkc-announce] h3` に在る(announce.ts の組み立てを実測して確認)。
-  const announceBody = page.locator('[data-pkc-field="announce-body"]');
-  await expect(announceBody, 'お知らせが出ていない(台の前提が崩れた)').toBeVisible({
+  //    であって、個々のお知らせの題名ではない ── 題名は畳んだバーの `announce-headline`
+  //    に在る(#2159 §7 で本文の h3 からバーへ移した。「日付 題名」の形)。
+  const announceItemTitle = page.locator('[data-pkc-region="announce"] [data-pkc-field="announce-headline"]');
+  await expect(announceItemTitle, 'お知らせが出ていない(台の前提が崩れた)').toBeVisible({
     timeout: 10_000,
   });
-  const announceItemTitle = announceBody.locator('section[data-pkc-announce] h3').first();
   // ⚠ **新しい順**(#1017 段③-2「これまでのお知らせ」の入口をシステムへ、が
   //   NOTICES の先頭 ── 段③-1「システム」を型ごとの 6 節へ、より新しい)。
   expect(
@@ -662,8 +661,9 @@ test('🔴 「システム」の目次: お知らせが読め、押すと移動�
    * ⚠ 2026-12-03(#2152)に `2026-12-03-sync-asset-limit` を先頭へ足したので、ここも 1 段新しい題名へ直した。
    * ⚠ 2026-12-03(#2152)に `2026-12-03-sync-shared-assets` を先頭へ足したので、ここも 1 段新しい題名へ直した。
    * ⚠ 2026-12-03(#2159)に `2026-12-03-chart-popout-edit-fixes` を先頭へ足したので、ここも 1 段新しい題名へ直した。
+   * ⚠ 2026-12-03(#2159)に `2026-12-03-announce-bar-and-hints` を先頭へ足したので、ここも 1 段新しい題名へ直した。
    */
-  ).toContain('図表の別ウィンドウと編集の開き方の不具合を直しました');
+  ).toContain('お知らせを小さく出し、崩れた表と同期の案内を分かりやすくしました');
   await dismissAnnounce(page);
 
   // 「システム」を開く

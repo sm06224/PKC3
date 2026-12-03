@@ -105,6 +105,73 @@ describe('お知らせの帯', () => {
   });
 
   /**
+   * 🔴 **既定は 1〜2 行のバー**(#2159 §7。実機の報告「起動直後、お知らせが本文上に大きく表示され本文確認を遮る」)。
+   * - 畳んだバー: 件数・題名・「詳しく見る」・次へ・閉じる。箇条書きと一覧への導線・「今後は出さない」は隠す
+   * - 「詳しく見る」で開き、もう一度押すと畳む(片道にしない)。開閉では既読にしない
+   * - 送っても開いたまま / 閉じて出し直すと畳んだバーへ戻る
+   */
+  it('🔴 既定は畳んだバー ──「詳しく見る」で開き、もう一度押すと畳む(既読にしない)', () => {
+    const store = new NoticeStore(memory());
+    const a = createAnnounce(region, store, NOTES);
+    a.present();
+    const q = (sel: string): HTMLElement => region.querySelector<HTMLElement>(sel)!;
+    const toggle = (): HTMLElement => q('[data-pkc-action="toggle-announce"]');
+    expect(region.getAttribute('data-pkc-announce-expanded')).toBe('false');
+    expect(q('[data-pkc-field="announce-headline"]').textContent, 'バーに題名が出ていない').toBe('2026-08-08 新しい方');
+    expect(q('[data-pkc-field="announce-body"]').hidden, '畳んでいるのに中身が出ている').toBe(true);
+    expect(q('[data-pkc-field="announce-foot"]').hidden).toBe(true);
+    // 畳んでいても閉じる・次へはバーに在る(閉じる手を中へ隠さない)
+    for (const act of ['dismiss-announce', 'next-announce']) {
+      expect(q(`[data-pkc-action="${act}"]`).closest('[data-pkc-field="announce-title"]'), `${act} がバーに無い`).not.toBeNull();
+    }
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(toggle().getAttribute('aria-controls')).toBe(q('[data-pkc-field="announce-body"]').id);
+    expect(toggle().textContent).toBe('詳しく見る');
+
+    toggle().focus();
+    a.toggle();
+    expect(region.getAttribute('data-pkc-announce-expanded')).toBe('true');
+    expect(q('[data-pkc-field="announce-body"]').hidden).toBe(false);
+    expect(q('[data-pkc-field="announce-foot"]').hidden).toBe(false);
+    expect(q('[data-pkc-action="open-system-notices"]').closest('[hidden]')).toBeNull();
+    expect(q('[data-pkc-action="mute-announce"]').closest('[hidden]')).toBeNull();
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement, '開いたら焦点が落ちた(鍵で戻せない)').toBe(toggle());
+    expect(store.seenIds(), '開いただけで既読にした').toEqual([]);
+
+    // 送っても開いたまま
+    a.next();
+    expect(onScreen()).toEqual(['2026-01-01-a']);
+    expect(q('[data-pkc-field="announce-body"]').hidden, '送ったら畳まれた').toBe(false);
+
+    a.toggle();
+    expect(q('[data-pkc-field="announce-body"]').hidden, 'もう一度押しても畳めない(片道)').toBe(true);
+    expect(toggle().textContent).toBe('詳しく見る');
+
+    // 閉じて出し直すと畳んだバーから
+    a.toggle();
+    a.hide();
+    a.present();
+    expect(region.getAttribute('data-pkc-announce-expanded')).toBe('false');
+  });
+
+  it('🔴 「詳しく見る」は binder から services へ届く(押し所の配線)', () => {
+    const store = new NoticeStore(memory());
+    const a = createAnnounce(region, store, NOTES);
+    a.present();
+    const root = document.createElement('div');
+    document.body.append(root);
+    root.append(region);
+    const stop = bindActions(root, { onState: () => () => {} } as unknown as Dispatcher, announceServices(a, store));
+    region.querySelector<HTMLElement>('[data-pkc-action="toggle-announce"]')!.click();
+    expect(region.querySelector<HTMLElement>('[data-pkc-field="announce-body"]')!.hidden, '押しても開かない').toBe(false);
+    region.querySelector<HTMLElement>('[data-pkc-action="toggle-announce"]')!.click();
+    expect(region.querySelector<HTMLElement>('[data-pkc-field="announce-body"]')!.hidden, 'もう一度押しても畳めない').toBe(true);
+    expect(store.seenIds()).toEqual([]);
+    stop();
+  });
+
+  /**
    * 🔴 **送るのは「その 1 件だけ」を既読にする。**
    * ⚠ ここを `shown` 全部にすると、1 回押しただけで残り全部が消える ──
    *   user は 1 件しか読んでいないのに、9 件が黙って既読になる。
@@ -909,6 +976,8 @@ describe('お知らせの文面は固定(#220-7)', () => {
    *   user の明示の指示で、知らせの置き場所の言い方を実物にそろえた。元の字は git の履歴)。digest は `cd62a006` → `4dddd201`。
    */
   const KNOWN: readonly [id: string, digest: string][] = [
+    /** ⚠ **#2159 で足した**(2026-12-03)。枠が満杯だったので、いちばん古い 1 件(`2026-11-24-toolbar-fold`)を落とした ── 原本は `CHANGELOG.md`(2026-11-24 の節)。 */
+    ['2026-12-03-announce-bar-and-hints', '07d1ede0'],
     /** ⚠ **#2159 で足した**(2026-12-03)。枠が満杯だったので、いちばん古い 1 件(`2026-11-24-wide-window-layout`)を落とした ── 原本は `CHANGELOG.md`(2026-11-24 の節)。 */
     ['2026-12-03-chart-popout-edit-fixes', 'a3e46cdb'],
     /** ⚠ **#2152 で足した**(2026-12-03)。枠が満杯だったので、いちばん古い 1 件(`2026-11-24-ui-audit-fixes`)を落とした ── 原本は `CHANGELOG.md`(2026-11-24 の節)。 */
@@ -1007,8 +1076,6 @@ describe('お知らせの文面は固定(#220-7)', () => {
     ['2026-11-25-code-badge-gap', '5ab24424'],
     /** ⚠ **#1982 で足した**(2026-11-25)。枠が満杯だったので、いちばん古い 1 件(`2026-11-20-capture-mic-mix`)を落とした ── 原本は `CHANGELOG.md`(2026-11-20 の節)。 */
     ['2026-11-25-accent-neon', '863d7272'],
-    /** ⚠ **#1442 で足した**(2026-11-24)。枠が満杯だったので、いちばん古い 1 件(`2026-11-20-capture-journal`)を落とした ── 原本は `CHANGELOG.md`(2026-11-20 の節)。 */
-    ['2026-11-24-toolbar-fold', '5852d989'],
     /**
      * ⚠ **#1006(中身を残して作り直す)で足した**(2026-09-18。user 裁定
      *   「全部消さずに建て直す」「『捨てる』の上に置く」)。

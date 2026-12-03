@@ -66,6 +66,13 @@ function deliverOnce(n: Notice): void {
   }
 }
 
+/** 帯を詳しく見ているかの印(`true` / `false`。CSS が畳んだバーの余白を詰める)。 */
+export const EXPANDED_ATTR = 'data-pkc-announce-expanded';
+export const ANNOUNCE_EXPAND_LABEL = '詳しく見る';
+export const ANNOUNCE_COLLAPSE_LABEL = 'たたむ';
+/** 本文の箱の id の通し番号(`aria-controls` の相手)。 */
+let bodySeq = 0;
+
 export interface Announce {
   /** 未読が在れば出す。⚠ **無ければ行の高さを 0 に保つ**(空の枠を残さない)。 */
   present(): void;
@@ -74,6 +81,11 @@ export interface Announce {
    * ⚠ `dismiss` と分ける ── **帯は畳まない**。畳むのは残り 0 件になったときだけ。
    */
   next(): void;
+  /**
+   * 🔴 **「詳しく見る」の開閉**(#2159 §7)── 既定は 1〜2 行のバー(件数と題名だけ)。押したときだけ箇条書きと
+   *   一覧への導線・「今後は出さない」を開く。⚠ 片道にしない ── もう一度押せば畳む。既読にはしない。
+   */
+  toggle(): void;
   /** 残っている未読をまとめて読んだことにして、帯を畳む。 */
   dismiss(): void;
   /** 今後出さない(設定から戻せる)。⚠ **戻せない導線は作らない**。 */
@@ -94,11 +106,19 @@ export function createAnnounce(
   /** ⚠ **出した時点の未読を覚える**。閉じるまでに登記表が動いても、
    *  user が実際に見たものだけを既読にする。 */
   let shown: readonly Notice[] = [];
+  /**
+   * 🔴 **詳しく見ているか**(#2159 §7。既定は畳む)。
+   * > 実機の報告:「起動直後、お知らせが本文上に大きく表示され本文確認を遮る」
+   * ⚠ 「次へ」で送っても開いたまま(読み進めている user の手を止めない)。帯を閉じたら次の起動はまた畳んで出る。
+   */
+  let expanded = false;
 
   const clear = (): void => {
     region.textContent = '';
     region.hidden = true;
+    region.removeAttribute(EXPANDED_ATTR);
     shown = [];
+    expanded = false;
   };
 
   /**
@@ -130,6 +150,7 @@ export function createAnnounce(
     deliverOnce(current);
     region.textContent = '';
     region.hidden = false;
+    region.setAttribute(EXPANDED_ATTR, expanded ? 'true' : 'false');
 
     /**
      * 🔴 **閉じるは見出しの行に置く**(#151、2026-08-14 の実機報告)。
@@ -146,8 +167,25 @@ export function createAnnounce(
     const head = document.createElement('div');
     head.setAttribute('data-pkc-field', 'announce-title');
     const label = document.createElement('span');
+    label.setAttribute('data-pkc-field', 'announce-label');
     /** ⚠ **残りの件数を出す**(1 件ずつ出す以上、これが唯一の手掛かりである)。 */
     label.textContent = unread.length === 1 ? 'お知らせ' : `お知らせ(残り ${unread.length} 件)`;
+    /**
+     * 🔴 **題名はバーに出す**(#2159 §7)── 畳んだままでも「何のお知らせか」が分かる。⚠ 長ければ 1 行で切る(全文は `title`)。
+     *   ⚠ 日付は id から引く(field を二重に持たない)。
+     */
+    const headline = document.createElement('span');
+    headline.setAttribute('data-pkc-field', 'announce-headline');
+    headline.textContent = `${noticeDate(current.id)} ${current.title}`;
+    headline.title = headline.textContent;
+    const bodyId = `pkc-announce-body-${String(++bodySeq)}`;
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.setAttribute('data-pkc-action', 'toggle-announce');
+    toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    toggle.setAttribute('aria-controls', bodyId);
+    toggle.textContent = expanded ? ANNOUNCE_COLLAPSE_LABEL : ANNOUNCE_EXPAND_LABEL;
+    toggle.title = expanded ? 'お知らせの中身をたたみます' : 'お知らせの中身と、過去のお知らせの一覧への入口を開きます';
 
     /**
      * 🔴 **「次へ」は 2 件以上のときだけ**。⚠ 1 件しか無いのに出すと、
@@ -161,9 +199,9 @@ export function createAnnounce(
       next.setAttribute('data-pkc-action', 'next-announce');
       next.textContent = '次のお知らせを出す';
       next.title = 'この 1 件を読んだことにして、次のお知らせを出します';
-      head.append(label, next);
+      head.append(label, headline, toggle, next);
     } else {
-      head.append(label);
+      head.append(label, headline, toggle);
     }
 
     const close = document.createElement('button');
@@ -180,11 +218,11 @@ export function createAnnounce(
 
     const body = document.createElement('div');
     body.setAttribute('data-pkc-field', 'announce-body');
+    body.id = bodyId;
+    // 🔴 畳んでいる間は中身を出さない(#2159 §7)── 題名はバーにある
+    body.hidden = !expanded;
     const sec = document.createElement('section');
     sec.setAttribute('data-pkc-announce', current.id);
-    const t = document.createElement('h3');
-    // ⚠ 日付は id から引く(field を二重に持たない)
-    t.textContent = `${noticeDate(current.id)} ${current.title}`;
     const ul = document.createElement('ul');
     for (const line of current.items) {
       const li = document.createElement('li');
@@ -192,7 +230,7 @@ export function createAnnounce(
       li.textContent = line;
       ul.append(li);
     }
-    sec.append(t, ul);
+    sec.append(ul);
     body.append(sec);
     region.append(body);
 
@@ -209,6 +247,8 @@ export function createAnnounce(
      */
     const foot = document.createElement('div');
     foot.setAttribute('data-pkc-field', 'announce-foot');
+    // ⚠ 在り処の案内・一覧・「今後は出さない」も「詳しく見る」の中(読む物と同じ扱い)
+    foot.hidden = !expanded;
 
     const where = document.createElement('p');
     where.setAttribute('data-pkc-field', 'announce-where');
@@ -284,6 +324,17 @@ export function createAnnounce(
       if (back instanceof HTMLElement) back.focus();
     },
 
+    toggle() {
+      if (shown.length === 0) return;
+      const had = region.contains(document.activeElement);
+      expanded = !expanded;
+      paint();
+      // ⚠ 描き直すと押したボタンごと作り直される ── 焦点を同じボタンへ返す(鍵で開閉できるように)
+      if (!had) return;
+      const back = region.querySelector('[data-pkc-action="toggle-announce"]');
+      if (back instanceof HTMLElement) back.focus();
+    },
+
     dismiss() {
       store.markSeen(
         shown.map((x) => x.id),
@@ -329,6 +380,8 @@ export interface AnnounceServices {
   setNoticesEnabled(on: boolean): void;
   /** 🔴 帯をしまうだけ(読んだことにしない)。一覧を開いたとき用(依頼 80-2)。 */
   hideAnnounce(): void;
+  /** 🔴 「詳しく見る」の開閉(#2159 §7)。⚠ 既読にしない。 */
+  toggleAnnounce(): void;
 }
 
 export function announceServices(
@@ -347,6 +400,7 @@ export function announceServices(
       onChanged();
     },
     hideAnnounce: () => announce.hide(),
+    toggleAnnounce: () => announce.toggle(),
     setNoticesEnabled: (on) => {
       store.setEnabled(on);
       /**

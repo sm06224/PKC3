@@ -6,7 +6,16 @@
 import type { SyncEnabledStore } from '../sync-enabled';
 import { SYNC_FORGET_LABEL, SYNC_SETTING_LABEL } from '@features/sync/sync-setting';
 import { buildCheckboxRow, syncCheckbox } from './checkbox';
+import { buildSettingsNote } from './note';
 import type { SettingsSection } from './section';
+
+/**
+ * 🔴 **同期がオフのときの予告 1 行**(#2159 §5)── 同期の相手(AI ピア)・保管先の内訳・直近の同期はオンのときだけ出るので、
+ *   オフの環境では存在自体が見えなかった。オフの間だけ「オンにすると何が使えるか」を 1 行添える。
+ * ⚠ 字は描画の外でも `textContent` に残る(`hidden` で隠すだけ)── 設定の検索で「AI ピア」「保管先」「直近の同期」と打つと、
+ *   オフの環境でもこの欄に当たる。
+ */
+export const SYNC_ENABLED_PREVIEW = 'オンにすると、同期の相手(AI ピア含む)・保管先の内訳・直近の同期が使えます';
 
 export function createSyncEnabledSection(region: HTMLElement, store: SyncEnabledStore): SettingsSection {
   return {
@@ -35,10 +44,19 @@ export function createSyncEnabledSection(region: HTMLElement, store: SyncEnabled
       forget.textContent = SYNC_FORGET_LABEL;
       forget.title = '端末の ID・相手との対応・前回の同期の記録・削除の記録を、すべてのワークスペースぶん消します(ノートは消えません)。次の同期は初回の同期からになります。';
       row.dd.append(forget);
+      // ⚠ 説明の見た目(`settings-note`)はそのまま使い、出し入れは外側の箱で行う
+      const preview = document.createElement('div');
+      preview.setAttribute('data-pkc-field', 'sync-enabled-preview');
+      preview.hidden = store.enabled();
+      preview.append(buildSettingsNote(SYNC_ENABLED_PREVIEW));
+      row.dd.append(preview);
       return [row.dt, row.dd];
     },
     sync(): void {
       syncCheckbox(region, 'sync-enabled', () => store.enabled());
+      const preview = region.querySelector<HTMLElement>('[data-pkc-field="sync-enabled-preview"]');
+      const on = store.enabled();
+      if (preview !== null && preview.hidden !== on) preview.hidden = on;
     },
   };
 }

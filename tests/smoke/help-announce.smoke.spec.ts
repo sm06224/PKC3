@@ -296,6 +296,50 @@ test('🔴 お知らせの帯が出て、閉じると次から出ない', async 
 
   const band = page.locator('[data-pkc-region="announce"]');
   await expect(band, '起動時にお知らせが出ていない').toBeVisible({ timeout: 10_000 });
+
+  /**
+   * 🔴 **既定は 1〜2 行のバー**(#2159 §7。実機の報告「起動直後、お知らせが本文上に大きく表示され本文確認を遮る」)。
+   * 5 幅で、縦の占有が小さく(2 行まで)、ボタンが帯の外へはみ出さず、題名と「詳しく見る」・閉じるが見えている。
+   * ⚠ 中身(箇条書き)は畳んで隠れている。(同じ道中 ── 起動を増やさない)
+   */
+  const body = band.locator('[data-pkc-field="announce-body"]');
+  await expect(body, '起動直後から中身が開いている(大きく出ている)').toBeHidden();
+  for (const width of [390, 720, 950, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(band).toBeVisible();
+    const m = await band.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const btns = [...el.querySelectorAll<HTMLElement>('[data-pkc-field="announce-title"] > button')].map((b) => b.getBoundingClientRect());
+      const head = el.querySelector<HTMLElement>('[data-pkc-field="announce-headline"]')!.getBoundingClientRect();
+      return {
+        h: r.height,
+        overflowX: el.scrollWidth - el.clientWidth,
+        docOverflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        btnOut: btns.filter((b) => b.left < r.left - 0.5 || b.right > r.right + 0.5 || b.width === 0).length,
+        btns: btns.length,
+        headlineW: head.width,
+      };
+    });
+    expect(m.btns, `${width}px: バーのボタンが足りない`).toBeGreaterThanOrEqual(2);
+    expect(m.h, `${width}px: 畳んだバーが大きい(${m.h}px)`).toBeLessThanOrEqual(width < 600 ? 120 : 72);
+    expect(m.overflowX, `${width}px: バーの中で横にはみ出している`).toBeLessThanOrEqual(0);
+    expect(m.docOverflowX, `${width}px: 画面が横にスクロールする`).toBeLessThanOrEqual(0);
+    expect(m.btnOut, `${width}px: ボタンがバーの外へはみ出している`).toBe(0);
+    expect(m.headlineW, `${width}px: 題名が潰れて見えない`).toBeGreaterThan(40);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  // 「詳しく見る」で開き、もう一度押すと畳む(片道にしない)
+  const toggle = band.locator('[data-pkc-action="toggle-announce"]');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await clickReal(page, '[data-pkc-region="announce"] [data-pkc-action="toggle-announce"]');
+  await expect(body, '「詳しく見る」を押しても開かない').toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle, '押した後に焦点が落ちた').toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(body, 'もう一度押しても畳めない(片道)').toBeHidden();
+  await page.keyboard.press('Enter');
+  await expect(body).toBeVisible();
+
   // ⚠ 閉じたら二度と読めない、と思わせない
   // 🔴 #1017 段③-2:一覧の入口はシステムへ移した(ヘルプではない)
   await expect(band.locator('[data-pkc-field="announce-where"]')).toContainText('システム');
@@ -352,6 +396,8 @@ test('🔴 お知らせは 1 件ずつ出て、「次へ」で送れる', async 
 
   const band = page.locator('[data-pkc-region="announce"]');
   await expect(band, '起動時にお知らせが出ていない').toBeVisible({ timeout: 10_000 });
+  // 🔴 #2159 §7: 既定は畳んだバー ── 中身を測るので「詳しく見る」で開く
+  await expandAnnounce(page);
 
   const shown = (): Promise<string[]> =>
     page.$$eval('[data-pkc-announce]', (els) =>
@@ -452,6 +498,8 @@ test('🔴 お知らせは 1 件ずつ出て、「次へ」で送れる', async 
   await page.reload();
   await expect(page.locator('[data-pkc-boot="ready"]')).toBeAttached({ timeout: 15_000 });
   await expect(band, '読み込み直したら未読が消えた').toBeVisible({ timeout: 10_000 });
+  // 🔴 #2159 §7: 既定は畳んだバー ── 中身を測るので「詳しく見る」で開く
+  await expandAnnounce(page);
   const after = await shown();
   expect(after[0], '送ったお知らせが出直している').not.toBe(first[0]);
 
@@ -477,6 +525,13 @@ test('🔴 お知らせは 1 件ずつ出て、「次へ」で送れる', async 
  * ⚠ 空振り防止 ── 本文が実際に溢れていることを先に確かめる。溢れていない画面では
  * 「見えている」は自明で、この test は何も守らない。
  */
+
+/** 🔴 お知らせの「詳しく見る」を押して中身を開く(#2159 §7 ── 既定は畳んだバー)。 */
+async function expandAnnounce(page: Page): Promise<void> {
+  await clickReal(page, '[data-pkc-region="announce"] [data-pkc-action="toggle-announce"]');
+  await expect(page.locator('[data-pkc-field="announce-body"]'), '「詳しく見る」を押しても開かない').toBeVisible();
+}
+
 /**
  * 🔴 **本文を台の側で長くする**(2026-09-05、CI で 3 件が落ちた)。
  *
@@ -559,6 +614,8 @@ test('🔴 お知らせが溢れていても、閉じるはスクロールせず
 
   const band = page.locator('[data-pkc-region="announce"]');
   await expect(band, '起動時にお知らせが出ていない').toBeVisible({ timeout: 10_000 });
+  // 🔴 #2159 §7: 既定は畳んだバー ── 中身を測るので「詳しく見る」で開く
+  await expandAnnounce(page);
 
   // ⚠ **溢れているか**を先に見る(この次元がゼロなら、以下は測っていないのと同じ)
   await padAnnounceBody(page);
@@ -644,6 +701,8 @@ test('🔴 お知らせの中を送っても、閉じるはそこから動かな
 
   const band = page.locator('[data-pkc-region="announce"]');
   await expect(band, '起動時にお知らせが出ていない').toBeVisible({ timeout: 10_000 });
+  // 🔴 #2159 §7: 既定は畳んだバー ── 中身を測るので「詳しく見る」で開く
+  await expandAnnounce(page);
   const body = page.locator('[data-pkc-field="announce-body"]');
   /**
    * ⚠ **空振り防止**(レビュー 2026-08-14)。本文が溢れていない画面では
@@ -718,6 +777,8 @@ test('🔴 低い画面でも、お知らせの帯が画面ごとスクロール
     '高さ 180px なのにスマホ用画面になっていない(前提が崩れた ── 別の版面を測っている)',
   ).toHaveAttribute('data-pkc-layout', 'phone');
   await expect(page.locator('[data-pkc-region="announce"]')).toBeVisible({ timeout: 10_000 });
+  // 🔴 #2159 §7: 既定は畳んだバー ── 中身を測るので「詳しく見る」で開く
+  await expandAnnounce(page);
   await padAnnounceBody(page);
 
   const m = await page.evaluate(() => {
