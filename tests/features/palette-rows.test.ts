@@ -343,6 +343,8 @@ describe('🔴 押せない理由の文(#1087 の見直し 2026-10-14)', () => {
         'export-note-pdf',
         'export-note-png',
         'embed-transcript-srt',
+        // #2153 段 3: タスクセットを展開 ── ノートかログを開いていて、編集中でないときだけ効く
+        'expand-task-set',
         'export-transcript-srt',
         // #1640 ②: 日付のノートを開いていて、その向きに日付のノートがあるときだけ効く
         'open-next-day-note',

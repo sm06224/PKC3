@@ -602,6 +602,50 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
   await clickReal(page, 'dialog[open] [data-pkc-field="dialog-cancel"]');
   await expect(dlg).toBeHidden();
 
+  /**
+   * 🔴 **タスクセットを展開する**(#2153 段 3)── 日付ノートの上の「タスクセット」→ 開始時刻 09:00 → サンプル「朝の立ち上げ」。
+   * 末尾に太字のセットと、この日の日付・開始時刻から数えた時刻つきの項目が入り、太字の横に進捗が出る。
+   * 1 件チェックすると進捗が数え直される。⚠ 既存の道中の続き(新しく起動しない)。
+   */
+  await clickReal(page, '[data-pkc-split-main] [data-pkc-field="detail-day-nav"] [data-pkc-action="expand-task-set"]');
+  await expect(dlg, 'タスクセットを選ぶ画面が開かない').toBeVisible();
+  await expect(dlg.locator('[data-pkc-field="dialog-title"]')).toHaveText('タスクセットを展開');
+  await dlg.locator('[data-pkc-field="task-set-start"]').fill('09:00');
+  await clickReal(page, dlg.locator('[data-pkc-field="pick-task-set"]', { hasText: '朝の立ち上げ' }));
+  await expect(dlg).toBeHidden();
+  const setLabel = mainPane.locator('[data-pkc-field="detail-body"] p', { hasText: 'タスクセット: 朝の立ち上げ' });
+  await expect(setLabel, 'セットの太字が本文に入らない').toHaveCount(1);
+  const setLi = mainPane.locator('[data-pkc-field="detail-body"] li.pkc-task-item', { hasText: 'メールとメッセージを確認する' });
+  await expect(setLi, '開始時刻から数えた時間枠が入らない').toContainText('09:00..09:15');
+  await expect(setLi.locator('.pkc-date-link[data-pkc-date="2026-11-09"]'), 'この日の日付が付かない').toHaveCount(1);
+  const chip = setLabel.locator('[data-pkc-task-set-progress]');
+  await expect(chip, '進捗が出ない').toHaveText('0 / 3');
+  await clickReal(page, setLi.locator('input.pkc-task-checkbox'));
+  await expect(chip, 'チェックしても進捗が数え直されない').toHaveText('1 / 3');
+  for (const width of [1920, 1280, 950, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width < 600) {
+      const back = page.locator('[data-pkc-field="phone-return"]');
+      if (await back.isVisible()) await clickReal(page, '[data-pkc-field="phone-return"]');
+    }
+    await expect(page.locator('[data-pkc-task-set-progress]:visible'), `${String(width)}px: 進捗が見えない`).toHaveCount(1);
+    const fit = await page.evaluate(() => {
+      const nav = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-pkc-split-main] [data-pkc-field="detail-day-nav"] button'),
+      ).map((e) => e.getBoundingClientRect());
+      const overlap = nav.some((a, i) =>
+        nav.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom),
+      );
+      const c = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-task-set-progress]')!.getBoundingClientRect();
+      return { navR: Math.max(...nav.map((r) => r.right)), overlap, chipR: c.right, vw: innerWidth, sw: document.documentElement.scrollWidth };
+    });
+    expect(fit.navR, `${String(width)}px: 日付の並びのボタンが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+    expect(fit.overlap, `${String(width)}px: 日付の並びのボタンが重なる`).toBe(false);
+    expect(fit.chipR, `${String(width)}px: 進捗が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+    expect(fit.sw, `${String(width)}px: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   // 「起点ノートを開く」で起点へ移り、ポップオーバーは閉じる
   await clickReal(page, '[data-pkc-split-main] [data-pkc-carry-badge]');
   await clickReal(page, '[data-pkc-region="carry-context"] [data-pkc-field="carry-context-open-origin"]');

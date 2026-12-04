@@ -59,4 +59,14 @@ export function paintDayNav(
     carry.title = `${prev.title} の未完了のチェック項目をこのノートの末尾に加え、${prev.title} の行は取り消し線とこのノートへのリンクに変えます`;
   }
   host.append(carry);
+  /**
+   * 🔴 **タスクセット**(#2153 段 3)── 定型のチェックリストをこの日のノートの末尾へ展開する(当日の日付・時刻つき)。
+   * 🔑 「操作を探す」の「タスクセットを展開」と同じ受け手(`expand-task-set`)。
+   */
+  const set = document.createElement('button');
+  set.type = 'button';
+  set.setAttribute('data-pkc-action', 'expand-task-set');
+  set.textContent = 'タスクセット';
+  set.title = `定型のチェックリスト(タスクセット)を選んで、${title} のノートの末尾に加えます`;
+  host.append(set);
 }

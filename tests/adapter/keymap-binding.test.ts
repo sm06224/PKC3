@@ -1170,6 +1170,11 @@ describe('近道の受け手と、打鍵中の免除(等値で pin する)', () 
        */
       'carry-over-tasks',
       /**
+       * ⚠ 2026-12-04 に足した(#2153 段 3)── タスクセットを展開。押しボタンは日付ノートの上にしか無いので、
+       *   判定(`taskSetPlan`)を直に呼んでから同じ受け手(`ACTIONS['expand-task-set']`)を呼ぶ特例(引き継ぎと同じ事情)。
+       */
+      'expand-task-set',
+      /**
        * ⚠ 2026-11-30 に足した(#2132)── このノートを画像でコピー / PNG で書き出す。押しボタンは「書き出す ▾」の一覧の中にしか無いので、
        *   PDF・Markdown と同じ特例の枝(`services.copyEntryImage` / `exportEntryPng` を直に呼ぶ)。
        */
