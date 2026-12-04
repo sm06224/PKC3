@@ -253,7 +253,7 @@ test('🔴 撮影台帳: 設定の「端末間の同期」の E2E 暗号化の�
     await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
     const s3 = page.locator('[data-pkc-region="settings-sync-s3"]');
     await expect(s3).toBeAttached();
-    const f = (k: string) => page.locator(`[data-pkc-field="sync-s3-${k}"]`);
+    const f = (k: string) => page.locator(`[data-pkc-region="settings-sync-s3"] [data-pkc-field="sync-s3-${k}"]`);
     await f('endpoint').fill(mock.url);
     await f('bucket').fill('my notes');
     await f('region').fill('auto');

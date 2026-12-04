@@ -100,14 +100,24 @@ export function peerNeedsReview(pref: PeerPref | undefined, announced?: PeerKind
   return effectivePeerKind(pref, announced) === 'ai';
 }
 
-/** 相手の呼び名(画面・確認・メッセージで同じ字)。 */
+/**
+ * 相手の呼び名(画面・確認・メッセージで同じ字)。
+ * 🔴 **名乗り(`peerLabel`)は相手の自己申告**(#2160 統合論点)── user が付けた表示名(`pref.name`)が無く、名乗りの名前を出すときは
+ *   「自己申告」と端末 ID の先頭 8 字を添える(例: `AI ピア「Claude CLI」(自己申告・端末 abcd1234)`)。表示名を付けた相手には添えない。
+ */
 export function peerDisplayName(device: string, pref: PeerPref | undefined, announced?: { kind?: PeerKind; label?: string }): string {
   const short = device.slice(0, 8);
   const kind = effectivePeerKind(pref, announced?.kind);
-  const name = pref?.name ?? announced?.label ?? pref?.label;
-  if (kind === 'ai') return name === undefined ? `AI ピア(${short})` : `AI ピア「${name}」(${short})`;
-  return name === undefined ? `相手の端末(${short})` : `「${name}」(${short})`;
+  const own = pref?.name;
+  const declared = announced?.label ?? pref?.label;
+  const head = kind === 'ai' ? 'AI ピア' : '';
+  if (own !== undefined) return `${head}「${own}」(${short})`;
+  if (declared !== undefined) return `${head}「${declared}」(${PEER_SELF_DECLARED}・端末 ${short})`;
+  return kind === 'ai' ? `AI ピア(${short})` : `相手の端末(${short})`;
 }
+
+/** 名乗りの名前に添える字(相手が自分で名乗った名前で、この端末が確かめた物ではない)。 */
+export const PEER_SELF_DECLARED = '自己申告';
 
 /** 差分を読んだことを記録する(名乗りを写す。`ai` は戻さない)。戻り = 新しい設定(元は変えない)。 */
 export function notePeerSeen(prefs: PeerPrefs, device: string, seen: { kind?: PeerKind; label?: string; at?: string }): PeerPrefs {

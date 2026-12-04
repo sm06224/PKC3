@@ -15,6 +15,7 @@ import type { SettingsSection } from './section';
 import { buildSettingsNote } from './note';
 import { buildSyncVisibilityPanel, syncVisibilityPanel, SYNC_VISIBILITY_REGION } from './sync-visibility';
 import { applyNoAutoFix, buildE2EPanel, syncE2EPanel } from './sync-e2e';
+import { SYNC_CHANNEL_ATTR, SYNC_NORMAL_OFF_TEXT, syncRegionName, type SyncChannelUi } from './sync-channel';
 
 export const SYNC_S3_LABEL = 'S3 互換の保管先';
 export const SYNC_S3_DISCONNECT_LABEL = '接続を外す(認証情報を消す)';
@@ -54,18 +55,30 @@ const windowEnv: SyncS3Env = {
   hostname: () => globalThis.location?.hostname ?? '',
 };
 
-export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewSource, enabled: SyncEnabledStore, env: SyncS3Env = windowEnv): SettingsSection {
+export function createSyncS3Section(
+  region: HTMLElement,
+  source: SyncFolderViewSource,
+  enabled: SyncEnabledStore,
+  env: SyncS3Env = windowEnv,
+  /** 🔴 系統(#2160 段 2)── AI ピア連携の節は欄の名前を分け、引き継ぎを出さず、暗号化を既定でオフにする。 */
+  ui: SyncChannelUi = {},
+): SettingsSection {
+  const ch = ui.channel ?? 'normal';
+  const ddRegion = syncRegionName('settings-sync-s3', ch);
+  const e2eRegion = syncRegionName('sync-e2e', ch);
+  const visRegion = syncRegionName(SYNC_VISIBILITY_REGION, ch);
   return {
-    id: 'sync-s3',
+    id: ch === 'ai' ? 'sync-ai-s3' : 'sync-s3',
     group: 'persist',
     build(): Node[] {
       const dt = document.createElement('dt');
       dt.textContent = SYNC_S3_LABEL;
       const dd = document.createElement('dd');
-      dd.setAttribute('data-pkc-region', 'settings-sync-s3');
+      dd.setAttribute('data-pkc-region', ddRegion);
+      if (ch === 'ai') dd.setAttribute(SYNC_CHANNEL_ATTR, 'ai');
       const status = document.createElement('p');
       status.setAttribute('data-pkc-field', 'sync-s3-status');
-      dd.append(status, buildSyncVisibilityPanel());
+      dd.append(status, buildSyncVisibilityPanel(visRegion));
       // 🔴 github.io の注意(user 裁定)── 該当するときだけ、注意の色で出す
       if (sharedOriginHost(env.hostname())) {
         const warn = document.createElement('p');
@@ -88,7 +101,8 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
         // 🔴 iPhone で先頭大文字化・自動修正・候補が入らないように(#2146 段 1)── どの欄も綴りどおりに読む値である
         applyNoAutoFix(input, f.key === 'endpoint' ? 'url' : f.secret === true ? 'off' : 'on');
         if (f.key === 'endpoint') input.inputMode = 'url';
-        if (f.key === 'prefix') input.value = 'pkc3/';
+        // 🔴 AI ピア連携は別の置き場を既定にする(通常の同期の `pkc3/` と重ならない)
+        if (f.key === 'prefix') input.value = ch === 'ai' ? 'pkc3-ai/' : 'pkc3/';
         label.append(span, input);
         grid.append(label);
       }
@@ -118,18 +132,21 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
       cors.textContent = s3CorsTemplate(env.origin());
       const copy = button('copy-sync-s3-cors', 'CORS の設定をコピー', '上の CORS の設定をコピーします。保管先の画面(R2 なら「設定 → CORS ポリシー」)に貼ってください');
       const notes: Node[] = [];
-      for (const t of [
+      for (const t of ui.notes ?? [
         '端末ごとのファイルを保管先に置き、ほかの端末のファイルを取り込みます(同期フォルダと同じ仕組み)。',
         '認証情報は、この端末にだけ暗号化して保存します。バックアップや設定ファイルには入りません。',
         '中身は、この端末で暗号化してから置きます(初期でオン)。同じ保管先を使う全部の端末でオンにしてください。',
         '条件付き書き込みに対応した保管先(AWS S3・Cloudflare R2・MinIO など)で使えます。',
       ]) notes.push(buildSettingsNote(t));
-      // 🔴 中身の暗号化(#2000 段 4b-B。S3 は既定オン)── 接続の前に選べる(欄は接続のボタンが読む)
-      dd.append(transfer, grid, buildE2EPanel('s3'), bar, result, corsHead, cors, copy, ...notes);
+      // 🔴 中身の暗号化(#2000 段 4b-B。S3 は既定オン / AI ピア連携は既定オフ)── 接続の前に選べる(欄は接続のボタンが読む)
+      const e2ePanel = buildE2EPanel('s3', { region: e2eRegion, ...(ch === 'ai' ? { defaultOn: false } : {}) });
+      // ⚠ 別の端末への引き継ぎは通常の同期だけ(AI ピア連携の置き場は、AI の側で設定する)
+      if (ch === 'ai') dd.append(grid, e2ePanel, bar, result, corsHead, cors, copy, ...notes);
+      else dd.append(transfer, grid, e2ePanel, bar, result, corsHead, cors, copy, ...notes);
       return [dt, dd];
     },
     sync(): void {
-      const dd = region.querySelector<HTMLElement>('[data-pkc-region="settings-sync-s3"]');
+      const dd = region.querySelector<HTMLElement>(`[data-pkc-region="${ddRegion}"]`);
       if (dd === null) return;
       const v = source.view();
       const on = enabled.enabled();
@@ -138,7 +155,7 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
       const usable = on && unavailable === null && v !== null;
       let text: string;
       if (unavailable !== null) text = unavailable;
-      else if (!on) text = '設定の「端末間の同期」をオンにすると使えます';
+      else if (!on) text = ui.offText ?? SYNC_NORMAL_OFF_TEXT;
       else if (!connected)
         text = v?.kind === 'folder' ? '使っていません(いまは同期フォルダと同期しています)' : v?.kind === 'webdav' ? '使っていません(いまは WebDAV の保管先と同期しています)' : '使っていません';
       else {
@@ -185,9 +202,9 @@ export function createSyncS3Section(region: HTMLElement, source: SyncFolderViewS
       if (take !== null) take.disabled = unavailable !== null || v === null;
       const copy = q('copy-sync-s3-cors');
       if (copy !== null) copy.disabled = unavailable !== null;
-      const e2e = dd.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]');
+      const e2e = dd.querySelector<HTMLElement>(`[data-pkc-region="${e2eRegion}"]`);
       if (e2e !== null) syncE2EPanel(e2e, v, { connected, enabled: usable });
-      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${SYNC_VISIBILITY_REGION}"]`);
+      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${visRegion}"]`);
       if (vis !== null) syncVisibilityPanel(vis, v, on && connected);
     },
   };

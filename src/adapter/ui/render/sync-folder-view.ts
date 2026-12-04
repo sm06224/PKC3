@@ -21,3 +21,5 @@ export class SyncFolderViewSource {
 
 /** アプリ共有の 1 個。 */
 export const appSyncFolderView = new SyncFolderViewSource();
+/** 🔴 AI ピア連携(#2160 段 2)の実体の姿。⚠ 通常の同期の実体とは別の 1 個。 */
+export const appSyncAiView = new SyncFolderViewSource();

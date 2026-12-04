@@ -12,6 +12,8 @@ import { installMessagePopover } from '../../src/adapter/ui/render/message-entry
 import {
   buildSyncIndicatorModel,
   installSyncPopover,
+  SYNC_AI_NONE_NOTE,
+  SYNC_AI_OFF_NOTE,
   SYNC_NONE_NOTE,
   SYNC_OFF_NOTE,
   syncPopoverController,
@@ -71,10 +73,19 @@ function setup(opts: { phone?: boolean } = {}) {
   const regions = buildShell(root);
   const d = new Dispatcher();
   const syncNow = vi.fn();
+  const syncAiNow = vi.fn();
   bindActions(root, d, {
     syncFolder: {
       pick: vi.fn(),
       syncNow,
+      reconnect: vi.fn(),
+      stop: vi.fn(),
+      allowPersist: vi.fn(),
+    } as never,
+    // 🔴 AI ピア連携(#2160 段 2)── 押した LED の系統で振り分けられるかを見る
+    syncAi: {
+      pick: vi.fn(),
+      syncNow: syncAiNow,
       reconnect: vi.fn(),
       stop: vi.fn(),
       allowPersist: vi.fn(),
@@ -90,7 +101,9 @@ function setup(opts: { phone?: boolean } = {}) {
   const phoneLed = shell.querySelector<HTMLElement>('[data-pkc-region="phone-bar"] [data-pkc-field="sync-indicator"]')!;
   const pop = regions.syncPopover;
   const q = (f: string) => pop.querySelector<HTMLElement>(`[data-pkc-field="${f}"]`)!;
-  return { root, regions, d, syncNow, msg, ctrl, shell, leds, railLed, phoneLed, pop, q };
+  const aiLeds = () => Array.from(root.querySelectorAll<HTMLElement>('[data-pkc-field="sync-indicator-ai"]'));
+  const aiRailLed = shell.querySelector<HTMLElement>('[data-pkc-region="rail"] [data-pkc-field="sync-indicator-ai"]')!;
+  return { root, regions, d, syncNow, syncAiNow, msg, ctrl, shell, leds, railLed, phoneLed, aiLeds, aiRailLed, pop, q };
 }
 
 describe('同期の LED の置き場(#2160 段 1)', () => {
@@ -98,13 +111,18 @@ describe('同期の LED の置き場(#2160 段 1)', () => {
     const items = collectionBarItems();
     const i = items.findIndex((x) => x.action === 'toggle-sync-popover');
     expect(i).toBeGreaterThan(-1);
-    expect(items[i + 1]!.action).toBe('toggle-message-popover');
-    expect(items.filter((x) => x.action === 'toggle-sync-popover')).toHaveLength(1);
+    // 🔴 並びは 通常の LED → AI ピア連携の LED(#2160 段 2。使っている間だけ見える)→ メッセージ
+    expect(items[i]!.syncIndicator).toBe(true);
+    expect(items[i + 1]!.syncIndicator).toBe('ai');
+    expect(items[i + 2]!.action).toBe('toggle-message-popover');
+    expect(items.filter((x) => x.action === 'toggle-sync-popover')).toHaveLength(2);
     const s = setup();
     expect(s.railLed, '縦のバーに LED が無い').not.toBeNull();
-    expect(s.railLed.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
+    expect(s.railLed.nextElementSibling?.getAttribute('data-pkc-field')).toBe('sync-indicator-ai');
+    expect(s.railLed.nextElementSibling?.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
     expect(s.phoneLed, 'スマホの上のバーに LED が無い').not.toBeNull();
-    expect(s.phoneLed.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
+    expect(s.phoneLed.nextElementSibling?.getAttribute('data-pkc-field')).toBe('sync-indicator-ai');
+    expect(s.phoneLed.nextElementSibling?.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
     for (const led of s.leds()) {
       expect(led.getAttribute('data-pkc-action')).toBe('toggle-sync-popover');
       expect(led.getAttribute('data-pkc-sync-tone'), '初めはオフ(消灯)').toBe('off');
@@ -117,11 +135,14 @@ describe('同期の LED の置き場(#2160 段 1)', () => {
     const create = s.shell.querySelector<HTMLElement>('[data-pkc-region="create-bar"]')!;
     const led = create.querySelector<HTMLElement>('[data-pkc-field="sync-indicator"]');
     expect(led).not.toBeNull();
-    expect(led!.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
+    expect(led!.nextElementSibling?.getAttribute('data-pkc-field')).toBe('sync-indicator-ai');
+    expect(led!.nextElementSibling?.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
     paintRail(s.shell, false);
     expect(create.querySelector('[data-pkc-field="sync-indicator"]'), 'PC の幅で戻らない').toBeNull();
+    expect(create.querySelector('[data-pkc-field="sync-indicator-ai"]'), 'AI の LED が PC の幅で戻らない').toBeNull();
     const group = s.shell.querySelector<HTMLElement>('[data-pkc-field="collection-app-group"]')!;
-    expect(group.querySelector('[data-pkc-field="sync-indicator"]')!.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
+    expect(group.querySelector('[data-pkc-field="sync-indicator"]')!.nextElementSibling?.getAttribute('data-pkc-field')).toBe('sync-indicator-ai');
+    expect(group.querySelector('[data-pkc-field="sync-indicator-ai"]')!.nextElementSibling?.getAttribute('data-pkc-field')).toBe('message-entry');
   });
 });
 
@@ -293,5 +314,125 @@ describe('詳細のポップオーバー', () => {
     s.railLed.click();
     expect(s.q('sync-popover-message').textContent).toBe('<img src=x onerror=alert(1)>');
     expect(s.pop.querySelector('img')).toBeNull();
+  });
+});
+
+/**
+ * 🔴 **2 系統の LED(#2160 段 2)** ── AI ピア連携を使っていない間は通常の LED だけ。使い始めると 2 つ目(菱形・「AI 連携: …」)が
+ *   隣に出て、押すと AI ピア連携の詳細が開く(中のボタンは AI の実体へ届く)。
+ */
+describe('AI ピア連携の LED(#2160 段 2)', () => {
+  const ai = (v: Partial<SyncFolderView> | null, i: Partial<SyncStatusInput> | null, opts: { enabled?: boolean; scope?: string } = {}) =>
+    buildSyncIndicatorModel(v === null ? null : view(v), i === null ? null : input(i), true, {
+      channel: 'ai',
+      enabled: opts.enabled ?? true,
+      scopeSummary: opts.scope ?? '共有範囲: 選んだノート・フォルダ 2 件(フォルダは中のノートも含みます)',
+    });
+
+  it('使っていない(オフ・未接続)間は出ない ── 通常の LED だけ', () => {
+    const s = setup();
+    expect(s.aiLeds().length, 'AI の LED の器(縦のバー・スマホの上のバー)').toBe(2);
+    for (const led of s.aiLeds()) expect(led.hidden, '初めは隠れている').toBe(true);
+    s.ctrl.setModel(buildSyncIndicatorModel(null, null, false, { channel: 'ai', enabled: false }));
+    for (const led of s.aiLeds()) expect(led.hidden).toBe(true);
+    for (const led of s.leds()) expect(led.hidden, '通常の LED は出たまま').toBe(false);
+  });
+
+  it('オンにすると出る(未接続でも)── 菱形の系統の印と「AI 連携: …」の説明', () => {
+    const s = setup();
+    s.ctrl.setModel(ai({ phase: 'none', kind: null, folderName: null }, { phase: 'none', connected: false }));
+    for (const led of s.aiLeds()) {
+      expect(led.hidden).toBe(false);
+      expect(led.getAttribute('data-pkc-sync-channel')).toBe('ai');
+      expect(led.getAttribute('data-pkc-sync-tone')).toBe('off');
+      expect(led.getAttribute('aria-label')).toBe('AI 連携: オフ');
+    }
+    // 通常の LED の説明は変わらない(系統を取り違えない)
+    expect(s.railLed.getAttribute('aria-label')).toBe('端末間の同期: オフ');
+  });
+
+  it('確認待ちは黄 + 件数のバッジ → 確認して取り込むと緑(通常の LED は触らない)', () => {
+    const s = setup();
+    s.ctrl.setModel(buildSyncIndicatorModel(view(), input(), true));
+    s.ctrl.setModel(ai({ pending: 1 }, { pending: 1 }));
+    expect(s.aiRailLed.getAttribute('data-pkc-sync-tone')).toBe('pending');
+    expect(s.aiRailLed.getAttribute('aria-label')).toBe('AI 連携: 確認待ち 1 件');
+    const badge = s.aiRailLed.querySelector<HTMLElement>('[data-pkc-field="sync-badge"]')!;
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('1');
+    expect(s.railLed.getAttribute('data-pkc-sync-tone'), '通常の LED は正常のまま').toBe('ok');
+    s.ctrl.setModel(ai({}, {}));
+    expect(s.aiRailLed.getAttribute('data-pkc-sync-tone')).toBe('ok');
+    expect(s.aiRailLed.getAttribute('aria-label')).toBe('AI 連携: 正常(最終同期 14:20)');
+    expect(badge.hidden).toBe(true);
+  });
+
+  it('押すと AI ピア連携の詳細が開く ── 題名・共有範囲・「AI と今すぐ同期」は AI の実体へ届く', () => {
+    const s = setup();
+    s.ctrl.setModel(buildSyncIndicatorModel(view(), input(), true));
+    s.ctrl.setModel(ai({ kind: 'webdav', folderName: 'dav.example.com/ai' }, {}));
+    s.aiRailLed.click();
+    expect(s.pop.hidden).toBe(false);
+    expect(s.pop.getAttribute('data-pkc-sync-channel')).toBe('ai');
+    expect(s.pop.getAttribute('aria-label')).toBe('AI ピア連携');
+    expect(s.q('sync-popover-title').textContent).toBe('AI ピア連携');
+    expect(s.q('sync-popover-scope').textContent).toBe('共有範囲: 選んだノート・フォルダ 2 件(フォルダは中のノートも含みます)');
+    expect(s.q('sync-popover-target').textContent).toBe('接続先: WebDAV');
+    expect(s.pop.textContent, 'WebDAV の URL を出さない').not.toContain('example.com');
+    expect(s.q('sync-popover-settings').textContent).toBe('AI 連携の設定を開く');
+    expect(s.q('sync-popover-now').textContent).toBe('AI と今すぐ同期');
+    s.q('sync-popover-now').click();
+    expect(s.syncAiNow).toHaveBeenCalledTimes(1);
+    expect(s.syncNow, '通常の同期へ届いていない').not.toHaveBeenCalled();
+  });
+
+  it('通常の LED に切り替えると、中身も通常の同期へ戻る(系統の印・題名・共有範囲)', () => {
+    const s = setup();
+    s.ctrl.setModel(buildSyncIndicatorModel(view(), input(), true));
+    s.ctrl.setModel(ai({}, {}));
+    s.aiRailLed.click();
+    expect(s.pop.getAttribute('data-pkc-sync-channel')).toBe('ai');
+    s.railLed.click();
+    expect(s.pop.hidden).toBe(false);
+    expect(s.pop.hasAttribute('data-pkc-sync-channel')).toBe(false);
+    expect(s.q('sync-popover-title').textContent).toBe('端末間の同期');
+    expect(s.q('sync-popover-scope').hidden).toBe(true);
+    expect(s.q('sync-popover-settings').textContent).toBe('同期の設定を開く');
+    s.q('sync-popover-now').click();
+    expect(s.syncNow).toHaveBeenCalledTimes(1);
+    expect(s.syncAiNow).not.toHaveBeenCalled();
+  });
+
+  it('やめて LED が消えたら、開いていた詳細も閉じる', () => {
+    const s = setup();
+    s.ctrl.setModel(ai({}, {}));
+    s.aiRailLed.click();
+    expect(s.pop.hidden).toBe(false);
+    s.ctrl.setModel(buildSyncIndicatorModel(view({ phase: 'off', kind: null, folderName: null }), input({ phase: 'off', connected: false }), false, { channel: 'ai', enabled: false }));
+    for (const led of s.aiLeds()) expect(led.hidden).toBe(true);
+    expect(s.pop.hidden).toBe(true);
+  });
+
+  it('メッセージの簡易履歴とは同時に開かない(AI の LED からも)', () => {
+    const s = setup();
+    s.ctrl.setModel(ai({}, {}));
+    const entry = s.shell.querySelector<HTMLElement>('[data-pkc-region="rail"] [data-pkc-field="message-entry"]')!;
+    s.aiRailLed.click();
+    entry.click();
+    expect(s.msg.isOpen()).toBe(true);
+    expect(s.pop.hidden).toBe(true);
+    s.aiRailLed.click();
+    expect(s.pop.hidden).toBe(false);
+    expect(s.msg.isOpen()).toBe(false);
+  });
+
+  it('オフ・未接続の案内は AI ピア連携の字(通常の同期の案内と取り違えない)', () => {
+    expect(buildSyncIndicatorModel(view({ phase: 'off', kind: null }), input({ phase: 'off', connected: false }), false, { channel: 'ai' }).offNote).toBe(SYNC_AI_OFF_NOTE);
+    expect(buildSyncIndicatorModel(view({ phase: 'none', kind: null }), input({ phase: 'none', connected: false }), false, { channel: 'ai', enabled: true }).offNote).toBe(
+      SYNC_AI_NONE_NOTE,
+    );
+    // 繋いだままオフにした(「やめる」を押していない)間は出したまま ── 置き場が残っていることを見せる
+    expect(buildSyncIndicatorModel(view({ phase: 'off' }), input({ phase: 'off' }), false, { channel: 'ai', enabled: false }).visible).toBe(true);
+    expect(buildSyncIndicatorModel(null, null, false, { channel: 'ai', enabled: false }).visible).toBe(false);
   });
 });

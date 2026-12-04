@@ -27,6 +27,7 @@ const RAIL = 'rail';
 const CREATE_BAR = 'create-bar';
 const MESSAGE_ENTRY = '[data-pkc-field="message-entry"]';
 const SYNC_INDICATOR = '[data-pkc-field="sync-indicator"]';
+const SYNC_AI_INDICATOR = '[data-pkc-field="sync-indicator-ai"]';
 const TABS = 'browse-tabs';
 const BAR = 'collection-bar';
 /** バーの中のタブ群の読み上げ名。 */
@@ -70,13 +71,17 @@ function placeMessageEntry(shell: HTMLElement, phone: boolean): void {
   const entry = shell.querySelector<HTMLElement>(`[data-pkc-region="collection-bar"] ${MESSAGE_ENTRY}, [data-pkc-region="${CREATE_BAR}"] ${MESSAGE_ENTRY}`);
   // 🔴 同期の LED(#2160 段 1)も同じ理由で一緒に移す(9 個目・10 個目で「システム」が奥へ行かない)。並びは常に LED → メッセージ
   const led = shell.querySelector<HTMLElement>(`[data-pkc-region="collection-bar"] ${SYNC_INDICATOR}, [data-pkc-region="${CREATE_BAR}"] ${SYNC_INDICATOR}`);
+  // 🔴 AI ピア連携の LED(#2160 段 2)も一緒に。並びは常に 通常の LED → AI の LED → メッセージ
+  const aiLed = shell.querySelector<HTMLElement>(`[data-pkc-region="collection-bar"] ${SYNC_AI_INDICATOR}, [data-pkc-region="${CREATE_BAR}"] ${SYNC_AI_INDICATOR}`);
   const bar = find(shell, BAR);
   const create = find(shell, CREATE_BAR);
   if (entry === null || bar === null || create === null) return;
   const host = phone ? create : bar.querySelector<HTMLElement>('[data-pkc-field="collection-app-group"]');
   if (host === null) return;
   if (entry.parentElement !== host) host.append(entry);
-  if (led !== null && (led.parentElement !== host || led.nextElementSibling !== entry)) entry.before(led);
+  if (aiLed !== null && (aiLed.parentElement !== host || aiLed.nextElementSibling !== entry)) entry.before(aiLed);
+  const next = aiLed ?? entry;
+  if (led !== null && (led.parentElement !== host || led.nextElementSibling !== next)) next.before(led);
 }
 
 /**

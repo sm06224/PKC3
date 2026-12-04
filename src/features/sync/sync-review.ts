@@ -32,6 +32,8 @@ export interface SyncReview {
   more: number;
   /** 反映する物が 1 つでもあるか(無ければ確認を出さない)。 */
   hasChanges: boolean;
+  /** 🔴 初めて接続する相手か(これまでにこの相手から取り込んだことが無い)。確認に 1 行添える。 */
+  firstContact: boolean;
 }
 
 export interface ReviewInput {
@@ -42,6 +44,8 @@ export interface ReviewInput {
   peer: { device: string; kind?: PeerKind; label?: string; pref?: PeerPref };
   /** 新しく入る添付の数(呼び手が数える)。 */
   newAssets?: number;
+  /** 初めて接続する相手か(この相手との前回の同期の記録が無い)。省略 = 偽。 */
+  firstContact?: boolean;
 }
 
 const cleanTitle = (t: string): string => {
@@ -84,6 +88,7 @@ export function buildSyncReview(input: ReviewInput): SyncReview {
     titles,
     more: all.length - titles.length,
     hasChanges: added + updated + deleted + conflicts + others > 0 || plan.upserts.length > 0 || plan.trash.length > 0,
+    firstContact: input.firstContact === true,
   };
 }
 
@@ -100,10 +105,14 @@ export function reviewTitlesLine(r: SyncReview): string | null {
   return `対象: ${r.titles.map((t) => `「${t}」`).join('')}${r.more > 0 ? ` 他 ${r.more} 件` : ''}`;
 }
 
+/** 初対面の相手の 1 行(確認の文・確認待ちの知らせ)。 */
+export const REVIEW_FIRST_CONTACT_LINE = '初めて接続する相手です(これまでにこの相手から取り込んだことはありません。名前が自己申告のときは、本当にその相手かを確かめてください)';
+
 /** 取り込む前の確認の文。 */
 export function reviewConfirmText(r: SyncReview, from: string): string {
   return [
     `${r.peer}から届いた変更を取り込みますか?`,
+    r.firstContact ? REVIEW_FIRST_CONTACT_LINE : null,
     reviewCountsLine(r),
     reviewTitlesLine(r),
     '相手だけが変えたノートは相手の版に置き換えます(前の本文は履歴に残ります)。両方で変えたノートは競合として両方残し、こちらのノートは上書きしません。',
@@ -116,5 +125,5 @@ export function reviewConfirmText(r: SyncReview, from: string): string {
 
 /** 自動の同期で確認待ちにしたときの知らせ。 */
 export function reviewPendingText(r: SyncReview): string {
-  return `${r.peer}から変更が届いています(追加 ${r.added}・更新 ${r.updated}・競合 ${r.conflicts})。「今すぐ同期」を押すと、内容を確認してから取り込みます`;
+  return `${r.peer}から変更が届いています(追加 ${r.added}・更新 ${r.updated}・競合 ${r.conflicts}${r.firstContact ? '・初めて接続する相手' : ''})。「今すぐ同期」を押すと、内容を確認してから取り込みます`;
 }

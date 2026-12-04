@@ -54,6 +54,18 @@ export const SYNC_OFF_REFUSAL =
 export const SYNC_OFF_CONFIRM =
   `「${SYNC_SETTING_LABEL}」をオフにします。オフの間に消したノートは、削除の記録が残らず相手の端末へ伝わらないため、あとで同期するとそのノートが相手から戻ってくることがあります。オフにしますか?`;
 
+/**
+ * 🔴 AI ピア連携(#2160 段 2)がオンのときの、切にする確認。⚠ この間も同期の記録は入のまま(AI ピア連携が使う)なので、
+ *   オフの間の削除の記録は残り、あとで端末間の同期をオンにすると相手へも伝わる ── 「伝わらない」と言うと嘘になる(着地前レビュー should-fix 3)。
+ */
+export const SYNC_OFF_CONFIRM_AI_ON =
+  `「${SYNC_SETTING_LABEL}」をオフにします。AI ピア連携がオンのため、オフの間に消したノートの削除の記録はこの端末に残り、あとで「${SYNC_SETTING_LABEL}」をオンにしたときに相手の端末へも伝わります(AI ピア連携はそのまま使えます)。オフにしますか?`;
+
+/** 切にするときの確認の字(AI ピア連携の入 / 切で事実が変わる)。 */
+export function syncOffConfirm(aiOn: boolean): string {
+  return aiOn ? SYNC_OFF_CONFIRM_AI_ON : SYNC_OFF_CONFIRM;
+}
+
 /** 設定画面の「同期の記録を消す」の確認。 */
 export const SYNC_FORGET_CONFIRM =
   '同期の記録(この端末の ID・相手との対応・前回の同期の記録・削除の記録)を、すべてのワークスペースぶん消します。ノートは消えません。' +

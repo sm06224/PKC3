@@ -119,8 +119,8 @@ export interface CollectionBarItem {
   readonly group: 'main' | 'app';
   /** メッセージの入口(バッジ・状態の説明・簡易履歴のポップオーバー。`message-entry.ts`)。 */
   readonly messageEntry?: true;
-  /** 常時見える同期の LED(#2160 段 1。`sync-indicator.ts`)。 */
-  readonly syncIndicator?: true;
+  /** 常時見える同期の LED(#2160 段 1。`sync-indicator.ts`)。`'ai'` = AI ピア連携の LED(段 2。使っている間だけ出る)。 */
+  readonly syncIndicator?: true | 'ai';
 }
 
 /**
@@ -207,6 +207,17 @@ export function collectionBarItems(): readonly CollectionBarItem[] {
     group: 'app',
     syncIndicator: true,
   });
+  /**
+   * 🔴 **AI ピア連携の LED**(#2160 段 2)── 通常の LED のすぐ下。AI ピア連携を使っている(オン・接続中)間だけ出る(菱形・「AI 連携: …」)。
+   *   押すと AI ピア連携の詳細(状態・置き場・共有範囲・内訳・直近・「AI と今すぐ同期」・「AI 連携の設定を開く」)。
+   */
+  out.push({
+    action: 'toggle-sync-popover',
+    label: 'AI ピア連携',
+    iconKey: null,
+    group: 'app',
+    syncIndicator: 'ai',
+  });
   out.push({
     action: 'toggle-message-popover',
     label: 'メッセージ',
@@ -254,6 +265,6 @@ export function collectionBarButton(item: CollectionBarItem): HTMLButtonElement 
   }
   if (item.title !== undefined) btn.title = item.title;
   if (item.messageEntry === true) decorateMessageEntry(btn);
-  if (item.syncIndicator === true) decorateSyncIndicator(btn);
+  if (item.syncIndicator !== undefined) decorateSyncIndicator(btn, item.syncIndicator === 'ai' ? 'ai' : 'normal');
   return btn;
 }

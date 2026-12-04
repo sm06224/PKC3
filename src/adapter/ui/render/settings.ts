@@ -77,6 +77,8 @@ import { createInlineCompleteSection } from './settings/inline-complete';
 import { createPasteSourceSection } from './settings/paste-source';
 import { createAlarmEnabledSection } from './settings/alarm-enabled';
 import { createSyncEnabledSection } from './settings/sync-enabled';
+import { createSyncAiSection } from './settings/sync-ai';
+import { appSyncAiScope, type SyncAiScopeStore } from './sync-ai-scope-store';
 import { createSyncFolderSection } from './settings/sync-folder';
 import { createSyncS3Section } from './settings/sync-s3';
 import { createSyncWebDavSection } from './settings/sync-webdav';
@@ -85,8 +87,8 @@ import { createSyncAssetLimitSection } from './settings/sync-asset-limit';
 import { appSyncAssetLimit, type SyncAssetLimitStore } from './sync-asset-limit';
 import { createSyncPeersSection } from './settings/sync-peers';
 import { appSyncPeers, type SyncPeerStore } from './sync-peers-store';
-import { appSyncFolderView, type SyncFolderViewSource } from './sync-folder-view';
-import { appSyncEnabled, type SyncEnabledStore } from './sync-enabled';
+import { appSyncAiView, appSyncFolderView, type SyncFolderViewSource } from './sync-folder-view';
+import { appSyncAiEnabled, appSyncEnabled, type SyncEnabledStore } from './sync-enabled';
 import { createVoiceBoostSection } from './settings/voice-boost';
 import { createOpenPlaceSection } from './settings/open-place';
 import { createAppOpenTargetSection } from './settings/app-open-target';
@@ -280,6 +282,12 @@ export class SettingsRenderer {
      * 🔴 **同期に含める添付の上限**(#2152)。⚠ **末尾に足す**(すぐ上の戒めのとおり)。
      */
     private readonly syncAssetLimit: SyncAssetLimitStore = appSyncAssetLimit,
+    /**
+     * 🔴 **AI ピア連携**(#2160 段 2)── 使うか・置き場の姿・共有範囲。⚠ **末尾に足す**(すぐ上の戒めのとおり)。
+     */
+    private readonly syncAiEnabled: SyncEnabledStore = appSyncAiEnabled,
+    private readonly syncAiView: SyncFolderViewSource = appSyncAiView,
+    private readonly syncAiScope: SyncAiScopeStore = appSyncAiScope,
   ) {
     /**
      * 🔴 **節の登録表(#1382)── 並びが画面の並びである。** 節を足す = `settings/` に 1 file 足し、
@@ -353,6 +361,8 @@ export class SettingsRenderer {
       createSyncWebDavSection(region, syncFolderView, syncEnabled),
       // 🔴 S3 互換の保管先(#2000 段 4a-4)── 同期フォルダのすぐ下(同時にはどちらか一方)
       createSyncS3Section(region, syncFolderView, syncEnabled),
+      // 🔴 AI ピア連携(#2160 段 2)── 端末間の同期とは別の置き場・暗号化・共有範囲(通常の同期がオフでも出す)
+      createSyncAiSection(region, syncAiView, syncAiEnabled, syncAiScope),
       createNoticesSection(region, notices),
       createNoticeListSection(noticeList),
     ];

@@ -87,12 +87,16 @@ const ASK_TITLE =
   'オンにすると、暗号化キーをこの端末に置きません。画面を開くたびにパスフレーズを入れるまで、同期は待ちます(共用のパソコン向け)。オフなら、この端末に取り出せない形で置いて、自動で同期します';
 
 /** 欄を組む(1 度だけ。中の見え方は `syncE2EPanel` が合わせる)。 */
-export function buildE2EPanel(kind: E2EPanelKind): HTMLElement {
+/**
+ * `opts.region` = 欄の名前(AI ピア連携は `sync-ai-e2e`)/ `opts.defaultOn` = 接続前の「中身を暗号化する」の初期値
+ * (省略 = S3・WebDAV はオン・フォルダはオフ。🔴 AI ピア連携は既定でオフ ── AI が読めるように平文。#2160 段 2)。
+ */
+export function buildE2EPanel(kind: E2EPanelKind, opts: { region?: string; defaultOn?: boolean } = {}): HTMLElement {
   const panel = document.createElement('div');
-  panel.setAttribute('data-pkc-region', SYNC_E2E_REGION);
+  panel.setAttribute('data-pkc-region', opts.region ?? SYNC_E2E_REGION);
   panel.setAttribute('data-pkc-e2e-kind', kind);
   const on = checkRow('sync-e2e-on', 'set-sync-e2e', SYNC_E2E_ON_LABEL, SYNC_E2E_ON_TITLE);
-  on.box.checked = kind !== 'folder';
+  on.box.checked = opts.defaultOn ?? kind !== 'folder';
   const status = field(document.createElement('p'), 'sync-e2e-status');
 
   // ── 設定(置き場に暗号化キーが無いとき)

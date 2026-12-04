@@ -177,7 +177,9 @@ test('🔴 選択同期: フォルダを同期対象にすると配下だけが�
   const dlgBody = page.locator('[data-pkc-region="app-dialog"] [data-pkc-field="dialog-body"]');
   await expect(dlgBody).toContainText('同じ物として取り込みますか');
   await clickReal(page, '[data-pkc-field="dialog-ok"]');
-  await expect(dlgBody).toContainText('AI ピア「Claude CLI」(a1a1a1a1)から届いた変更を取り込みますか');
+  // 🔴 #2160 段 2: 名乗りは自己申告と明示し、初めての相手にはその旨を添える
+  await expect(dlgBody).toContainText('AI ピア「Claude CLI」(自己申告・端末 a1a1a1a1)から届いた変更を取り込みますか');
+  await expect(dlgBody).toContainText('初めて接続する相手です');
   await expect(dlgBody).toContainText('追加 1・更新 0・削除 0・競合 0・添付 0');
   await expect(dlgBody).toContainText('「AI の要約」');
   expect(await row(page, 'AI の要約').count(), '確認の前に反映した').toBe(0);
@@ -191,8 +193,9 @@ test('🔴 選択同期: フォルダを同期対象にすると配下だけが�
   await expect(row(page, 'AI の要約'), '取り込むを押したのに入らない').toBeVisible();
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
   const peerRow = page.locator(`[data-pkc-region="settings-sync-peers"] [data-pkc-sync-peer="${AI_DEVICE}"]`);
-  await expect(peerRow.locator('[data-pkc-field="sync-peer-name"]')).toHaveText('AI ピア「Claude CLI」(a1a1a1a1)');
+  await expect(peerRow.locator('[data-pkc-field="sync-peer-name"]')).toHaveText('AI ピア「Claude CLI」(自己申告・端末 a1a1a1a1)');
   await expect(peerRow.locator('[data-pkc-field="sync-peer-review"]'), 'AI ピアは既定で確認する').toBeChecked();
+  // 表示名を付けた相手には「自己申告」を添えない(この端末の user が付けた名前)
   await peerRow.locator('[data-pkc-field="sync-peer-name-input"]').fill('Claude 作業用');
   await clickReal(page, `[data-pkc-sync-peer="${AI_DEVICE}"] [data-pkc-field="sync-peer-rename"]`);
   await expect(peerRow.locator('[data-pkc-field="sync-peer-name"]')).toHaveText('AI ピア「Claude 作業用」(a1a1a1a1)');

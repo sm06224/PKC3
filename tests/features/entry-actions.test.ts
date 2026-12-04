@@ -493,6 +493,9 @@ describe('右クリックの説明(#587 C-1)', () => {
       // 🔴 選択同期(#2066 段 5-B)── 同期対象にする / 外すは対。選択同期のときの右クリックだけ
       ['sync-select-entry', '1e64c19b'],
       ['sync-unselect-entry', '13d58ac5'],
+      // 🔴 AI ピア連携の範囲(#2160 段 2)── 含める / 外すは対。AI ピア連携が入で「選んだ物だけ」のときの右クリックだけ
+      ['sync-ai-share-entry', '2b27fca1'],
+      ['sync-ai-unshare-entry', '980c7b77'],
     ];
     const digest = (h: string): string =>
       createHash('sha256').update(h).digest('hex').slice(0, 8);
@@ -537,6 +540,9 @@ describe('右クリックの説明(#587 C-1)', () => {
       // 🔴 同期対象にする / 外すは `syncDirect` を渡した文脈でだけ出る(#2066 段 5-B)
       ...entryMenuActions({ ...ALL, syncDirect: false }),
       ...entryMenuActions({ ...ALL, syncDirect: true }),
+      // 🔴 AI ピア連携に含める / 外すは `aiShare` を渡した文脈でだけ出る(#2160 段 2)
+      ...entryMenuActions({ ...ALL, aiShare: false }),
+      ...entryMenuActions({ ...ALL, aiShare: true }),
       // 🔴 添付のリンクは添付のノートでだけ出る(2026-10-11)
       ...entryMenuActions({ archetype: 'attachment', linkedFile: null }),
       // 🔴 種類を変える口はノートとログでだけ出る(台帳 #1852 I2 / 依頼 157)

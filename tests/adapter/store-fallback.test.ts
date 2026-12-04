@@ -37,6 +37,8 @@ import { SyncEnabledStore } from '@adapter/ui/render/sync-enabled';
 import { SyncPeerStore } from '@adapter/ui/render/sync-peers-store';
 import { SyncHistoryStore } from '@adapter/ui/render/sync-history-store';
 import { SyncAssetLimitStore } from '@adapter/ui/render/sync-asset-limit';
+import { SyncAiScopeStore } from '@adapter/ui/render/sync-ai-scope-store';
+import { SYNC_AI_ENABLED_KEY, SYNC_AI_HISTORY_KEY } from '@features/sync/ai-channel';
 import { VoiceBoostStore } from '@adapter/ui/render/voice-boost';
 import { MissingLinksStore } from '@adapter/ui/render/missing-links';
 import { ExportWatchTagsStore } from '@adapter/ui/render/export-watch-tags';
@@ -154,6 +156,37 @@ const CASES: readonly {
     },
     a: 3,
     b: 7,
+  },
+  {
+    // 🔴 #2160 段 2: AI ピア連携を使うか(`pkc3.sync-ai`)。通常の同期とは別の鍵で、保存が使えなくても session では効く
+    name: 'SyncEnabledStore(AI ピア連携)',
+    make: (st: StorageLike | null = null) => {
+      const s = new SyncEnabledStore(st, SYNC_AI_ENABLED_KEY);
+      return { write: (v) => s.setEnabled(v as boolean), read: () => s.enabled() };
+    },
+    a: true,
+    b: false,
+  },
+  {
+    // 🔴 #2160 段 2: AI ピア連携の直近の同期の記録(`pkc3.sync-ai-history`)
+    name: 'SyncHistoryStore(AI ピア連携)',
+    make: (st: StorageLike | null = null) => {
+      const s = new SyncHistoryStore(st, SYNC_AI_HISTORY_KEY);
+      const entry = (n: number) => ({ at: '2026-12-04T00:00:00.000Z', kind: 'webdav' as const, manual: false, ok: true, imported: n, conflicts: 0, pending: 0, wroteBytes: null });
+      return { write: (v) => s.replace([entry(v as number)]), read: () => s.all()[0]?.imported };
+    },
+    a: 2,
+    b: 5,
+  },
+  {
+    // 🔴 #2160 段 2: AI ピア連携の共有範囲(`pkc3.sync-ai-scope`)。保存が使えなくても、この session では選んだノートが効く
+    name: 'SyncAiScopeStore',
+    make: (st: StorageLike | null = null) => {
+      const s = new SyncAiScopeStore(st);
+      return { write: (v) => s.setShared(v as string, true), read: () => s.scope().lids.at(-1) };
+    },
+    a: 'note-a',
+    b: 'note-b',
   },
   {
     // 🔴 #2152: 同期に含める添付の上限。保存が使えなくても、この session では選んだ上限が効く

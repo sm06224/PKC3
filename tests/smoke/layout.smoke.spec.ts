@@ -245,9 +245,10 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
     const btn = document.querySelector('[data-pkc-region="rail"] [data-pkc-view="settings"]');
     const r = btn?.getBoundingClientRect();
     // ⚠ 「⋯」(畳んだ物の出口。#1621)はタイルではない ── 広い幅では出ない(幅 0)
+    // ⚠ AI ピア連携の LED(#2160 段 2)は使い始めるまで隠れている(`hidden`)── 出ていない物は数えない
     const tiles = [
       ...document.querySelectorAll(
-        '[data-pkc-region="collection-bar"] button:not([data-pkc-field="bar-more"])',
+        '[data-pkc-region="collection-bar"] button:not([data-pkc-field="bar-more"]):not([hidden])',
       ),
     ];
     const others = tiles.map((b) => Math.round(b.getBoundingClientRect().height));
@@ -287,9 +288,9 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
    *   250px 前後の列に 32px の正方形タイル 7 個(+ gap 6px = 230px)は
    *   1 行に入る幅がある。
    */
-  expect(m.tileCount, '前提が崩れている(9 個そろっていない ── #1982 ③-d でゴミ箱、2026-11-23 でメッセージが加わった)').toBe(9);
+  expect(m.tileCount, '前提が崩れている(10 個そろっていない ── #1982 ③-d でゴミ箱、2026-11-23 でメッセージ、#2160 段 1 で同期の LED が加わった)').toBe(10);
   expect(m.tops, `縦のバーの 1 列に揃っていない(左端): ${JSON.stringify(m.tops)}`).toEqual(
-    new Array(9).fill(m.tops[0]),
+    new Array(10).fill(m.tops[0]),
   );
 
   /**
@@ -306,7 +307,7 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
       // ⚠ 「⋯」(畳んだ物の出口。#1621)はタイルではない
       [
         ...document.querySelectorAll(
-          '[data-pkc-region="collection-bar"] button:not([data-pkc-field="bar-more"])',
+          '[data-pkc-region="collection-bar"] button:not([data-pkc-field="bar-more"]):not([hidden])',
         ),
       ].map((b) => {
         const r = b.getBoundingClientRect();
@@ -314,7 +315,7 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
         return { top: Math.round(r.left), w: Math.round(r.width), folded: b.hasAttribute('data-pkc-overflow') };
       }),
     );
-    expect(rects, `${width}px: 前提が崩れている(9 個そろっていない)`).toHaveLength(9);
+    expect(rects, `${width}px: 前提が崩れている(10 個そろっていない ── #2160 段 1 で同期の LED が加わった。隠れている AI ピア連携の LED は数えない)`).toHaveLength(10);
     /**
      * 🔴 **#1621 で「塊ごと次の行へ」から「入りきらない分は畳む」へ変わった**。
      *   見えているタイルは**全部同じ段**(1 個だけずれない)で、残りは畳んだ印を持つ
@@ -324,7 +325,7 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
     expect(
       rects.filter((r) => r.folded).length + shown.length,
       `${width}px: 畳んだ物でも見えている物でもないタイルがある: ${JSON.stringify(rects)}`,
-    ).toBe(9);
+    ).toBe(10);
     // ⚠ 空振り防止 ── 列が畳まれて全部 0 だと「同じ段」が必ず成り立つ
     expect(
       shown.length > 0 && shown.every((r) => r.w > 0),
@@ -335,7 +336,7 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
       `${width}px: 見えているタイルが列をまたいでいる: ${JSON.stringify(rects)}`,
     ).toBe(1);
     // 🔴 縦のバーでは畳まない(高さが足りなければ上の群が送る ── 下の群は全部見えて押せる)
-    expect(shown.length, `${width}px: 縦のバーで畳まれたタイルがある`).toBe(9);
+    expect(shown.length, `${width}px: 縦のバーで畳まれたタイルがある`).toBe(10);
   }
 
   /**
@@ -349,7 +350,8 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
     page.evaluate(() => {
       const rail = document.querySelector('[data-pkc-region="rail"]')!;
       const tabs = rail.querySelector<HTMLElement>('[data-pkc-region="browse-tabs"]')!;
-      const tiles = [...rail.querySelectorAll<HTMLElement>('[data-pkc-region="collection-bar"] button')];
+      // ⚠ 隠れている AI ピア連携の LED(#2160 段 2。使い始めるまで出ない)は数えない
+      const tiles = [...rail.querySelectorAll<HTMLElement>('[data-pkc-region="collection-bar"] button:not([hidden])')];
       const hit = tiles.filter((b) => {
         const r = b.getBoundingClientRect();
         const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -363,7 +365,7 @@ test('🔴 上の帯は無く、設定は左端の縦のバーから押せる', 
   await page.setViewportSize({ width: 1366, height: 500 });
   const low = await railAt();
   expect(low.scrolls, '低い窓で上の群が送っていない(はみ出しを切っている / 下の群を押し出している)').toBe(true);
-  expect(low.tiles, '下の群のタイルが 9 つでない(#1982 ③-d でゴミ箱、2026-11-23 でメッセージが加わった)').toBe(9);
+  expect(low.tiles, '下の群のタイルが 10 個でない(#1982 ③-d でゴミ箱、2026-11-23 でメッセージ、#2160 段 1 で同期の LED が加わった)').toBe(10);
   expect(low.hit, `低い窓で下の群のうち ${low.tiles - low.hit} 個が押せない`).toBe(low.tiles);
 
   /**
@@ -792,7 +794,8 @@ test('🔴 まとめ操作は縦のバーの 1 列に収まり、ボタンは 1 
 }) => {
   /** 帯に在るはずの 7 つ。⚠ **等値で pin する** ── 「7 個ある」だけだと、
    *  1 つ消して 1 つ足す変更が素通りする。 */
-  const WANT = ['取り込む', 'バックアップ', 'ゴミ箱', '操作を探す', '集計', 'システム', 'フラグ', 'ヘルプ', 'メッセージ'];
+  // 🔴 #2160 段 1 で同期の LED(字は状態の説明)が加わった。AI ピア連携の LED(段 2)は使い始めるまで出ない(幅 0 = 数えない)
+  const WANT = ['取り込む', 'バックアップ', 'ゴミ箱', '操作を探す', '集計', 'システム', 'フラグ', 'ヘルプ', '端末間の同期', 'メッセージ'];
   const seen: { w: number; rows: number }[] = [];
   for (const w of [1440, 1280, 1024, 950]) {
     await page.setViewportSize({ width: w, height: 800 });
@@ -1314,10 +1317,12 @@ test('🔴 図案つきボタンの高さが揃っている', async ({ page }) =
   const sizes = await page.evaluate(() =>
     [
       ...document.querySelectorAll(
-        '[data-pkc-region="collection-bar"] button:not([data-pkc-field="bar-more"])',
+        '[data-pkc-region="collection-bar"] button:not([data-pkc-field="bar-more"]):not([hidden])',
       ),
     ].map((b) => ({
       h: Math.round(b.getBoundingClientRect().height),
+      // ⚠ 同期の LED(#2160)は図案でなく状態の点(`sync-led`)を出す ── 図案の規則の検査からは外し、高さは揃えて見る
+      led: (b.getAttribute('data-pkc-field') ?? '').startsWith('sync-indicator'),
       /**
        * ⚠ 図案は **書体の 1 文字**になった(#770 段①)── 器の `textContent` は**空**で、
        *   絵を出しているのは CSS の `::before` である。だから**規則が焼かれているか**を
@@ -1340,7 +1345,8 @@ test('🔴 図案つきボタンの高さが揃っている', async ({ page }) =
   );
   expect(sizes.length).toBeGreaterThanOrEqual(5);
   // ① 図案の**規則が焼かれている**(空振り防止 ── 器ごと無ければ高さは当然揃う)
-  expect(sizes.every((s) => s.icon), '図案の規則が当たっていないボタンがある').toBe(true);
+  expect(sizes.filter((s) => !s.led).every((s) => s.icon), '図案の規則が当たっていないボタンがある').toBe(true);
+  expect(sizes.filter((s) => s.led).length, '前提: 同期の LED が帯に無い').toBe(1);
   // ② 高さが**全部同じ**
   expect(new Set(sizes.map((s) => s.h)).size, `高さがばらついている: ${JSON.stringify(sizes.map((s) => s.h))}`).toBe(1);
 });

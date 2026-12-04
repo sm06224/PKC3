@@ -14,6 +14,7 @@ import { buildSettingsNote } from './note';
 import { buildE2EPanel, syncE2EPanel } from './sync-e2e';
 import { SYNC_FOLDER_UNSUPPORTED_NOTE } from '@adapter/platform/sync-folder';
 import { buildSyncVisibilityPanel, syncVisibilityPanel, SYNC_VISIBILITY_REGION } from './sync-visibility';
+import { SYNC_CHANNEL_ATTR, SYNC_NORMAL_OFF_TEXT, syncRegionName, type SyncChannelUi } from './sync-channel';
 
 export const SYNC_FOLDER_LABEL = '同期フォルダ';
 
@@ -26,15 +27,26 @@ function button(action: string, label: string, title: string): HTMLButtonElement
   return b;
 }
 
-export function createSyncFolderSection(region: HTMLElement, source: SyncFolderViewSource, enabled: SyncEnabledStore): SettingsSection {
+export function createSyncFolderSection(
+  region: HTMLElement,
+  source: SyncFolderViewSource,
+  enabled: SyncEnabledStore,
+  /** 🔴 系統(#2160 段 2)── AI ピア連携の節は欄の名前を分ける。 */
+  ui: SyncChannelUi = {},
+): SettingsSection {
+  const ch = ui.channel ?? 'normal';
+  const ddRegion = syncRegionName('settings-sync-folder', ch);
+  const e2eRegion = syncRegionName('sync-e2e', ch);
+  const visRegion = syncRegionName(SYNC_VISIBILITY_REGION, ch);
   return {
-    id: 'sync-folder',
+    id: ch === 'ai' ? 'sync-ai-folder' : 'sync-folder',
     group: 'persist',
     build(): Node[] {
       const dt = document.createElement('dt');
       dt.textContent = SYNC_FOLDER_LABEL;
       const dd = document.createElement('dd');
-      dd.setAttribute('data-pkc-region', 'settings-sync-folder');
+      dd.setAttribute('data-pkc-region', ddRegion);
+      if (ch === 'ai') dd.setAttribute(SYNC_CHANNEL_ATTR, 'ai');
       const status = document.createElement('p');
       status.setAttribute('data-pkc-field', 'sync-folder-status');
       const bar = document.createElement('div');
@@ -67,18 +79,18 @@ export function createSyncFolderSection(region: HTMLElement, source: SyncFolderV
       label.append(select);
       bar.append(pick, now, reconnect, stop, persist, label);
       const notes: Node[] = [];
-      for (const t of [
+      for (const t of ui.notes ?? [
         'クラウドドライブのフォルダを選ぶと、端末ごとに 1 つのファイル(pkc3-<端末の ID>.pkc3-diff.zip)を置き、ほかの端末のファイルを取り込みます。ファイルを自分で運ぶ必要はありません。',
         'ノートの本文・題名・フォルダの置き場所・つながり・添付・色ラベル・ピン留め・削除を運びます。両方で変えたノートは、両方残します(差分ファイルと同じ)。',
         'この画面を開いている間だけ同期します。初めての端末は、選んだ直後か「今すぐ同期」を押したときに 1 度だけ確認します。',
         '「中身を暗号化する」をオンにすると、ファイルを暗号化して置きます(同期フォルダでは任意・既定はオフ)。同じフォルダを使う全部の端末でオンにしてください。',
         'パソコンの Chrome・Edge で使えます。スマホや Safari・Firefox では、差分ファイルの書き出しと取り込みを使ってください。',
       ]) notes.push(buildSettingsNote(t));
-      dd.append(status, buildSyncVisibilityPanel(), bar, buildE2EPanel('folder'), ...notes);
+      dd.append(status, buildSyncVisibilityPanel(visRegion), bar, buildE2EPanel('folder', { region: e2eRegion }), ...notes);
       return [dt, dd];
     },
     sync(): void {
-      const dd = region.querySelector<HTMLElement>('[data-pkc-region="settings-sync-folder"]');
+      const dd = region.querySelector<HTMLElement>(`[data-pkc-region="${ddRegion}"]`);
       if (dd === null) return;
       const v = source.view();
       const on = enabled.enabled();
@@ -98,7 +110,7 @@ export function createSyncFolderSection(region: HTMLElement, source: SyncFolderV
       let text: string;
       if (folderUnsupported) text = SYNC_FOLDER_UNSUPPORTED_NOTE;
       else if (onS3) text = `使っていません(いまは${v?.kind === 'webdav' ? ' WebDAV ' : ' S3 互換'}の保管先と同期しています)`;
-      else if (!on) text = '設定の「端末間の同期」をオンにすると使えます';
+      else if (!on) text = ui.offText ?? SYNC_NORMAL_OFF_TEXT;
       // ⚠ 選んでいない状態にも理由がありうる(読み込みの見張りが handle を捨てた等)── 言わずに「まだ」とだけ出さない
       else if (!hasFolder) text = v?.message != null ? `まだ選んでいません。${v.message}` : 'まだ選んでいません';
       else {
@@ -134,9 +146,9 @@ export function createSyncFolderSection(region: HTMLElement, source: SyncFolderV
         const want = String(v?.minutes ?? 5);
         if (select.value !== want) select.value = want;
       }
-      const e2e = dd.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]');
+      const e2e = dd.querySelector<HTMLElement>(`[data-pkc-region="${e2eRegion}"]`);
       if (e2e !== null) syncE2EPanel(e2e, v, { connected: hasFolder, enabled: usable });
-      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${SYNC_VISIBILITY_REGION}"]`);
+      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${visRegion}"]`);
       if (vis !== null) syncVisibilityPanel(vis, v, on && hasFolder);
     },
   };

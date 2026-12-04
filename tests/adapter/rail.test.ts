@@ -79,9 +79,13 @@ describe('PC の版面: バーに載る(ボタンは 1 組だけ)', () => {
     const items = collectionBarItems();
     expect(items.length, '一覧が空(台の空振り)').toBeGreaterThan(5);
     for (const item of items) {
+      // ⚠ 同期の LED は通常 / AI ピア連携(#2160 段 2)の 2 つが同じ操作を持つ ── 印(`data-pkc-field`)で分けて数える
+      const ledField = item.syncIndicator === 'ai' ? 'sync-indicator-ai' : item.syncIndicator === true ? 'sync-indicator' : null;
       const sel = item.view
         ? `[data-pkc-action="${item.action}"][data-pkc-view="${item.view}"]`
-        : `[data-pkc-action="${item.action}"]`;
+        : ledField !== null
+          ? `[data-pkc-action="${item.action}"][data-pkc-field="${ledField}"]`
+          : `[data-pkc-action="${item.action}"]`;
       // ⚠ 同じ action の別の押し所(情報ペインの「バックアップ(このノート)」など)は別物 ── 帯のタイルだけを数える
       const n = root.querySelectorAll(`${sel}[data-pkc-bar-tile]`).length;
       expect(n, `${sel} のタイルが ${n} 個ある`).toBe(1);

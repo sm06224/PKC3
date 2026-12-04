@@ -4,6 +4,8 @@ import { crc32 as zlibCrc32, deflateSync } from 'node:zlib';
 import { gotoApp, clickReal, collectPageErrors, createEntry, dismissAnnounce, openMessagePopover } from './helpers';
 import { SECRET, PASS, startMockS3 } from './mock-s3';
 import { DAV_ORIGIN, DAV_PATH, fakeWebDav } from '../helpers/fake-webdav';
+import { ZipWriter } from '../../src/features/export/zip-writer';
+import { readZipDirectory, readZipText } from '../../src/features/import/zip-reader';
 
 /**
  * 🔴 **S3 互換の保管先(#2000 段 4a-4。user 必須ガード)── COOP/COEP で分離した実ブラウザの 2 台から、作り物の S3 サーバを読み書きする**。
@@ -63,7 +65,7 @@ async function openS3(page: Page): Promise<void> {
 }
 
 async function fill(page: Page, endpoint: string): Promise<void> {
-  const f = (k: string) => page.locator(`[data-pkc-field="sync-s3-${k}"]`);
+  const f = (k: string) => page.locator(`[data-pkc-region="settings-sync-s3"] [data-pkc-field="sync-s3-${k}"]`);
   await f('endpoint').fill(endpoint);
   await f('bucket').fill('my notes');
   await f('region').fill('auto');
@@ -72,8 +74,8 @@ async function fill(page: Page, endpoint: string): Promise<void> {
   await f('secret').fill(SECRET.secretAccessKey);
 }
 
-const status = (page: Page) => page.locator('[data-pkc-field="sync-s3-status"]');
-const result = (page: Page) => page.locator('[data-pkc-field="sync-s3-result"]');
+const status = (page: Page) => page.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-field="sync-s3-status"]');
+const result = (page: Page) => page.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-field="sync-s3-result"]');
 
 /** この端末の保存領域(localStorage・同期の記録・鍵の保管)を字にする(バイト列は latin1)。 */
 async function storageText(page: Page): Promise<{ local: string; folder: string; keys: string; keyCount: number; keyNames: string[] }> {
@@ -242,7 +244,7 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
     await expect(status(A)).toHaveText('使っていません');
     // 🔴 CORS の設定の例に、本当の画面の場所が入っている(unit は場所を差し替えるので、本番の読み口はここで見る)
     const origin = await A.evaluate(() => location.origin);
-    const tpl = JSON.parse((await A.locator('[data-pkc-field="sync-s3-cors"]').textContent()) ?? '') as { AllowedOrigins: string[] }[];
+    const tpl = JSON.parse((await A.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-field="sync-s3-cors"]').textContent()) ?? '') as { AllowedOrigins: string[] }[];
     expect(tpl[0]!.AllowedOrigins).toEqual([origin]);
     await fill(A, mock.url);
     await clickReal(A, '[data-pkc-action="test-sync-s3"]');
@@ -253,8 +255,8 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
     // 🔴 暗号化の設定が済むまで(平文を書かずに)止まる
     await expect(status(A)).toContainText('止まっています', { timeout: 20_000 });
     await expect(e2eField(A, 'sync-e2e-status')).toContainText('パスフレーズを決めてください');
-    expect(await A.locator('[data-pkc-field="sync-s3-secret"]').inputValue(), '認証情報の欄は空にする').toBe('');
-    expect(await A.locator('[data-pkc-field="sync-s3-access-key-id"]').inputValue()).toBe('');
+    expect(await A.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-field="sync-s3-secret"]').inputValue(), '認証情報の欄は空にする').toBe('');
+    expect(await A.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-field="sync-s3-access-key-id"]').inputValue()).toBe('');
     expect([...mock.s3.objects.keys()], '🔴 設定の前: 置き場には何も無い(平文も)').toEqual([]);
     const recovery = await setupEncryption(A);
     await expect(status(A), 'A が同期しない').toContainText('最終同期', { timeout: 20_000 });
@@ -559,6 +561,137 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
     expect((await storageText(A)).keyNames.some((n) => n.startsWith('data:')), '暗号化キーも消えている').toBe(false);
     expect(mock.s3.objects.size, '保管先のファイルは消さない').toBe(before);
 
+    // ── 🔴 #2160 段 2: AI ピア連携 ── 端末間の同期(暗号化)とは別の置き場で、平文で AI と差分をやり取りする(起動は増やさない ── B をそのまま使う)。
+    //   ①LED は使い始めるまで出ない ②同じ置き場(pkc3/)は保存の前に断る ③別の置き場(pkc3-ai/)は暗号化なしで繋がり、範囲 0 件の間は何も書かない
+    //   ④「すべてのノート」にすると平文の zip を置く(通常の置き場の暗号化したファイル・keyring.json は 1 バイトも変わらない)
+    //   ⑤名乗りの無い AI の差分も確認する(自己申告・初めての相手)→ 黄色と件数 → AI の LED の「AI と今すぐ同期」で確認 → 取り込む → 緑
+    //   ⑥5 幅で AI の LED と詳細が画面の内 ⑦「AI 連携をやめる」で AI の LED が消え、通常の同期はそのまま
+    await B.setViewportSize({ width: 1440, height: 900 });
+    const aiLed = B.locator('[data-pkc-region="rail"] [data-pkc-field="sync-indicator-ai"]');
+    await expect(aiLed, '①使っていないのに AI の LED が出た').toBeHidden();
+    const normalBefore = new Map([...mock.s3.objects].filter(([k]) => k.startsWith('pkc3/')).map(([k, o]) => [k, Buffer.from(o.body).toString('base64')]));
+    expect(normalBefore.has('pkc3/keyring.json'), '前提: 通常の置き場が暗号化されている').toBe(true);
+    await openS3(B);
+    const aiSec = B.locator('[data-pkc-region="settings-sync-ai"]');
+    await aiSec.locator('[data-pkc-field="sync-ai-enabled"]').scrollIntoViewIfNeeded();
+    await clickReal(B, aiSec.locator('[data-pkc-field="sync-ai-enabled"]'));
+    await expect(aiLed, '①AI ピア連携をオンにしても AI の LED が出ない').toBeVisible();
+    await expect(aiLed).toHaveAttribute('aria-label', /^AI 連携: /);
+    const aiS3 = B.locator('[data-pkc-region="settings-sync-ai-s3"]');
+    const aiF = (k: string) => aiS3.locator(`[data-pkc-field="sync-s3-${k}"]`);
+    const aiFill = async (prefix: string): Promise<void> => {
+      await aiF('endpoint').fill(mock.url);
+      await aiF('bucket').fill('my notes');
+      await aiF('region').fill('auto');
+      await aiF('prefix').fill(prefix);
+      await aiF('access-key-id').fill(SECRET.accessKeyId);
+      await aiF('secret').fill(SECRET.secretAccessKey);
+    };
+    await expect(aiS3.locator('[data-pkc-region="sync-ai-e2e"] [data-pkc-field="sync-e2e-on"]'), 'AI の暗号化は既定でオフ').not.toBeChecked();
+    // ② 同じ置き場は断る(何も書かない)
+    await aiFill('pkc3/');
+    await clickReal(B, aiS3.locator('[data-pkc-action="connect-sync-s3"]'));
+    await expect(aiF('result'), '②同じ置き場を断らない').toContainText('端末間の同期と同じ場所にはできません', { timeout: 20_000 });
+    await expect(aiF('result'), '断りの字に接続先・秘密を出した').not.toContainText(SECRET.secretAccessKey);
+    expect([...mock.s3.objects.keys()].filter((k) => !k.startsWith('pkc3/')), '②断ったのに書いた').toEqual([]);
+    // ③ 別の置き場は繋がる ── 範囲が 0 件の間は何も書かない
+    await aiFill('pkc3-ai/');
+    await clickReal(B, aiS3.locator('[data-pkc-action="connect-sync-s3"]'));
+    await expect(aiF('status'), '③AI の置き場に繋がらない').toContainText(/最終同期|同期を待っています/, { timeout: 20_000 });
+    const aiKeys = (): string[] => [...mock.s3.objects.keys()].filter((k) => k.startsWith('pkc3-ai/'));
+    expect(aiKeys(), '③範囲 0 件なのに AI の置き場へ書いた').toEqual([]);
+    await expect(aiSec.locator('[data-pkc-field="sync-ai-scope-summary"]')).toContainText('まだ選んでいません');
+    // ④ 「すべてのノート」→ 平文の zip を置く。通常の置き場は 1 バイトも変わらない
+    await aiSec.locator('[data-pkc-field="sync-ai-scope-mode"]').selectOption('all');
+    await clickReal(B, aiS3.locator('[data-pkc-action="sync-folder-now"]'));
+    const aiDiffKeys = (): string[] => aiKeys().filter((k) => k.endsWith('.pkc3-diff.zip'));
+    await expect.poll(() => aiDiffKeys().length, { timeout: 20_000, message: '④「すべて」にしても AI の置き場に書かない' }).toBe(1);
+    const bAiKey = aiDiffKeys()[0]!;
+    // ⚠ その回が終わるまで待つ(ファイルは先に置かれ、共有添付を置く間はまだ「同期しています…」── 次の「今すぐ同期」が押せない)
+    await expect(aiF('status'), '④AI の同期の回が終わらない').toContainText('最終同期', { timeout: 20_000 });
+    await expect(aiF('status')).not.toContainText('同期しています', { timeout: 20_000 });
+    // 共有添付(この端末は添付つきのノートを持つ)も AI の置き場へ平文で置く(暗号化の印 `.enc` を付けない・通常の置き場の物を使い回さない)
+    for (const k of aiKeys().filter((x) => x !== bAiKey)) expect(k, 'AI の置き場に知らない物').toMatch(/^pkc3-ai\/pkc3-blob-[0-9a-f]{64}$/);
+    expect(bAiKey, 'AI の置き場のファイル名').toMatch(/^pkc3-ai\/pkc3-[0-9a-f]{16}\.pkc3-diff\.zip$/);
+    expect(Buffer.from(mock.s3.objects.get(bAiKey)!.body).subarray(0, 4).toString('latin1'), '④AI の置き場が平文の zip でない').toBe('PK\x03\x04');
+    const normalAfter = new Map([...mock.s3.objects].filter(([k]) => k.startsWith('pkc3/')).map(([k, o]) => [k, Buffer.from(o.body).toString('base64')]));
+    expect(normalAfter, '④AI 連携が通常の置き場(暗号化)を書き換えた').toEqual(normalBefore);
+    // ⑤ 名乗り(peerKind)の無い AI の差分を置く ── それでも確認する
+    const bAiZip = new Blob([Buffer.from(mock.s3.objects.get(bAiKey)!.body)]);
+    const dirZ = await readZipDirectory(bAiZip);
+    const bm = JSON.parse(await readZipText(bAiZip, dirZ.find((e) => e.name === 'manifest.json')!)) as { device: string; cid: string; title: string };
+    const AI_DEV = 'a2a2a2a2a2a2a2a2';
+    const zw = new ZipWriter();
+    await zw.add('manifest.json', [
+      JSON.stringify({
+        format: 'pkc3-diff', version: 3, scope: 'selective', exported_at: '2026-12-04T10:00:00.000Z', device: AI_DEV, seq: 1,
+        cid: bm.cid, title: bm.title, complete: false, pairs: { [bm.device]: bm.cid }, peerLabel: 'Claude CLI',
+        counts: { notes: 1, relations: 0, deletions: 0, assets: 0, total: 0 },
+      }),
+    ]);
+    await zw.add('container.json', [
+      JSON.stringify({ notes: [{ lid: 'ai-smoke-1', title: 'AI の要約メモ', archetype: 'text', parentLid: null, body: '# 要約\n\nAI が書いた本文' }], relations: [], tombstones: [], fingerprints: [], peerBase: [], assets: [], labels: [], pins: [] }),
+    ]);
+    mock.s3.objects.set(`pkc3-ai/pkc3-${AI_DEV}.pkc3-diff.zip`, { body: new Uint8Array(await zw.finish().arrayBuffer()), etag: '"ai-1"', mtime: new Date().toISOString() });
+    await clickReal(B, aiS3.locator('[data-pkc-action="sync-folder-now"]'));
+    const dlg = B.locator('[data-pkc-region="app-dialog"]');
+    await expect(dlg, '⑤名乗りの無い AI の差分を確認なしで取り込もうとした').toBeVisible({ timeout: 20_000 });
+    await expect(dlg, '⑤名乗りに「自己申告」と端末 ID を添えない').toContainText(`「Claude CLI」(自己申告・端末 ${AI_DEV.slice(0, 8)})`);
+    await expect(dlg, '⑤初めての相手と言わない').toContainText('初めて接続する相手です');
+    await clickReal(B, '[data-pkc-field="dialog-cancel"]');
+    await expect(B.locator('[data-pkc-region="sidebar"]'), '⑤やめたのに取り込んだ').not.toContainText('AI の要約メモ');
+    await expect(aiLed, '⑤確認待ちで AI の LED が黄色にならない').toHaveAttribute('data-pkc-sync-tone', 'pending', { timeout: 20_000 });
+    await expect(aiLed).toHaveAttribute('aria-label', 'AI 連携: 確認待ち 1 件');
+    await expect(aiLed.locator('[data-pkc-field="sync-badge"]')).toHaveText('1');
+    await expect(led, '⑤通常の LED まで確認待ちになった').toHaveAttribute('data-pkc-sync-tone', 'ok');
+    // 通常の画面から AI の LED を押す → AI の詳細 → 「AI と今すぐ同期」で確認 → 取り込む
+    await clickReal(B, '[data-pkc-action="close-pane"]');
+    await clickReal(B, aiLed);
+    const aiPop = B.locator('[data-pkc-region="sync-popover"]');
+    await expect(aiPop, 'AI の LED を押しても詳細が開かない').toBeVisible();
+    await expect(aiPop).toHaveAttribute('data-pkc-sync-channel', 'ai');
+    await expect(aiPop.locator('[data-pkc-field="sync-popover-scope"]')).toContainText('すべてのノート');
+    await expect(aiPop.locator('[data-pkc-field="sync-popover-now"]')).toHaveText('AI と今すぐ同期(確認待ち 1 件)');
+    await clickReal(B, aiPop.locator('[data-pkc-field="sync-popover-now"]'));
+    await expect(dlg, 'AI の詳細の「今すぐ同期」で確認へ進まない').toBeVisible({ timeout: 20_000 });
+    await clickReal(B, '[data-pkc-field="dialog-ok"]');
+    await expect(B.locator('[data-pkc-region="sidebar"]'), '⑤取り込んでも AI のノートが出ない').toContainText('AI の要約メモ', { timeout: 20_000 });
+    await expect(aiLed, '⑤取り込んだあとも AI の LED が緑に戻らない').toHaveAttribute('data-pkc-sync-tone', 'ok', { timeout: 20_000 });
+    expect(new Map([...mock.s3.objects].filter(([k]) => k.startsWith('pkc3/')).map(([k, o]) => [k, Buffer.from(o.body).toString('base64')])).has('pkc3/keyring.json')).toBe(true);
+    // ⑥ 5 幅: 見えている AI の LED が 1 つ・押すと AI の詳細が画面の内に開く / メッセージの窓とは同時に開かない
+    for (const width of WIDTHS_2151) {
+      await B.setViewportSize({ width, height: 900 });
+      const visAi = B.locator('[data-pkc-field="sync-indicator-ai"]:visible');
+      await expect(visAi, `${width}px: 見えている AI の LED が 1 つでない`).toHaveCount(1);
+      // ⚠ 幅を変えた直後は並びが落ち着くまで待つ(1 回だけ測ると、移る途中の箱を拾うことがある)
+      await expect.poll(async () => { const ab = await visAi.boundingBox(); return ab !== null && ab.x >= 0 && ab.x + ab.width <= width + 0.5 && ab.width >= 24 ? 'ok' : JSON.stringify(ab); }, { message: `${width}px: AI の LED が画面の外・押せない大きさ` }).toBe('ok');
+      if (width === 1280) await openMessagePopover(B);
+      await clickReal(B, visAi);
+      await expect(aiPop, `${width}px: AI の LED を押しても詳細が開かない`).toBeVisible();
+      await expect(aiPop).toHaveAttribute('data-pkc-sync-channel', 'ai');
+      if (width === 1280) await expect(B.locator('[data-pkc-region="message-popover"]'), 'メッセージの窓と AI の詳細が同時に開いている').toBeHidden();
+      await expect(aiPop.locator('[data-pkc-field="sync-popover-target"]')).toContainText('S3 互換');
+      const pb = await aiPop.boundingBox();
+      expect(pb !== null && pb.x >= 0 && pb.y >= 0 && pb.x + pb.width <= width + 0.5 && pb.y + pb.height <= 900.5, `${width}px: AI の詳細が画面の外へはみ出す`).toBe(true);
+      expect(await overflow2151(), `${width}px: 横にはみ出す`).toBeLessThanOrEqual(0);
+      await B.keyboard.press('Escape');
+      await expect(aiPop, `${width}px: Esc で AI の詳細が閉じない`).toBeHidden();
+    }
+    await B.setViewportSize({ width: 1440, height: 900 });
+    // ⑦ AI の詳細の「AI 連携の設定を開く」→ 「AI 連携をやめる」
+    await clickReal(B, aiLed);
+    await clickReal(B, aiPop.locator('[data-pkc-field="sync-popover-settings"]'));
+    await expect(aiSec, '「AI 連携の設定を開く」で AI ピア連携の節へ届かない').toBeVisible();
+    await aiSec.locator('[data-pkc-action="stop-sync-ai"]').scrollIntoViewIfNeeded();
+    await clickReal(B, aiSec.locator('[data-pkc-action="stop-sync-ai"]'));
+    await expect(aiLed, '⑦やめても AI の LED が消えない').toBeHidden({ timeout: 20_000 });
+    await expect(aiSec.locator('[data-pkc-field="sync-ai-enabled"]')).not.toBeChecked();
+    await expect(led, '⑦通常の同期の LED まで変わった').toHaveAttribute('data-pkc-sync-tone', 'ok');
+    await expect(status(B), '⑦通常の同期の接続が外れた').toContainText(/最終同期|同期を待っています/);
+    expect((await storageText(B)).keyNames.some((n) => n.startsWith('data:')), '⑦通常の同期の暗号化キーが消えた').toBe(true);
+    expect(aiDiffKeys().length, '⑦やめても置き場のファイルは消さない').toBe(2);
+    await shot(B, 'sync-ai-stopped');
+
     // ⚠ わざと起こした 412・CORS の拒否は、ブラウザが console に出す(作り物の S3 の URL への物だけ除く ── ほかの失敗は拾う)
     const mine = (e: string): boolean =>
       e.includes('/my%20notes') && /412 \(Precondition Failed\)|blocked by CORS policy|net::ERR_FAILED/.test(e);
@@ -654,7 +787,7 @@ test('🔴 暗号化キーの置き方: 端末に置けば開き直しても自�
     await clickReal(A, setupField('dialog-ok'));
     await expect(dlg).toBeHidden();
     expect(await A.evaluate((c) => document.body.textContent?.includes(c) === true || document.querySelector('[data-pkc-field="sync-setup-passcode"]') !== null, code), '閉じたら合言葉を DOM に残さない').toBe(false);
-    await A.locator('[data-pkc-action="disconnect-sync-s3"]').evaluate((b) => b.scrollIntoView({ block: 'center' }));
+    await A.locator('[data-pkc-region="settings-sync-s3"] [data-pkc-action="disconnect-sync-s3"]').evaluate((b) => b.scrollIntoView({ block: 'center' }));
     await clickReal(A, '[data-pkc-action="disconnect-sync-s3"]');
     await expect(status(A)).toHaveText('使っていません');
     expect((await storageText(A)).keyCount, '対照群: 外したので認証情報は無い').toBe(0);
@@ -721,19 +854,19 @@ test('🔴 暗号化キーの置き方: 端末に置けば開き直しても自�
       const res = await dav.fetch(req.url(), { method: req.method(), headers: req.headers(), ...(body === null ? {} : { body: new Uint8Array(body) }) });
       await route.fulfill({ status: res.status, headers: { ...cors, ...Object.fromEntries(res.headers.entries()) }, body: Buffer.from(await res.arrayBuffer()) });
     });
-    const davStatus = A.locator('[data-pkc-field="sync-webdav-status"]');
+    const davStatus = A.locator('[data-pkc-region="settings-sync-webdav"] [data-pkc-field="sync-webdav-status"]');
     const davBtn = (a: string): string => `[data-pkc-region="settings-sync-webdav"] [data-pkc-action="${a}"]`;
-    const davField = (k: string) => A.locator(`[data-pkc-field="sync-webdav-${k}"]`);
+    const davField = (k: string) => A.locator(`[data-pkc-region="settings-sync-webdav"] [data-pkc-field="sync-webdav-${k}"]`);
     await A.setViewportSize({ width: 1440, height: 900 });
     await A.locator(davBtn('connect-sync-webdav')).evaluate((b) => b.scrollIntoView({ block: 'center' }));
     await davField('url').fill(davUrl);
     await davField('username').fill(davSecret.username);
     await davField('password').fill('wrong-password');
     await clickReal(A, davBtn('test-sync-webdav'));
-    await expect(A.locator('[data-pkc-field="sync-webdav-result"]'), '違うパスワードの理由を言わない').toContainText('ユーザー名かパスワードが違います', { timeout: 20_000 });
+    await expect(A.locator('[data-pkc-region="settings-sync-webdav"] [data-pkc-field="sync-webdav-result"]'), '違うパスワードの理由を言わない').toContainText('ユーザー名かパスワードが違います', { timeout: 20_000 });
     await davField('password').fill(davSecret.password);
     await clickReal(A, davBtn('test-sync-webdav'));
-    await expect(A.locator('[data-pkc-field="sync-webdav-result"]')).toContainText('接続できました', { timeout: 20_000 });
+    await expect(A.locator('[data-pkc-region="settings-sync-webdav"] [data-pkc-field="sync-webdav-result"]')).toContainText('接続できました', { timeout: 20_000 });
     expect(dav.files.size, '確認だけでは何も書かない').toBe(0);
     await clickReal(A, davBtn('connect-sync-webdav'));
     await expect(davField('password'), '接続したらパスワードの欄を空にする').toHaveValue('', { timeout: 20_000 });

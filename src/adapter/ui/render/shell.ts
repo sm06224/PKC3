@@ -1186,7 +1186,13 @@ export function buildShell(root: HTMLElement): ShellRegions {
   phoneSync.setAttribute('data-pkc-action', 'toggle-sync-popover');
   decorateSyncIndicator(phoneSync);
   phoneSync.setAttribute('data-pkc-phone', 'sync');
-  phoneBar.append(phoneBack, phoneTitle, phoneTabs, phoneInfo, phoneSync, phoneMessages, phoneMenu);
+  // 🔴 AI ピア連携の LED(#2160 段 2)── 使っている間だけ、通常の LED の隣に出る
+  const phoneSyncAi = document.createElement('button');
+  phoneSyncAi.type = 'button';
+  phoneSyncAi.setAttribute('data-pkc-action', 'toggle-sync-popover');
+  decorateSyncIndicator(phoneSyncAi, 'ai');
+  phoneSyncAi.setAttribute('data-pkc-phone', 'sync-ai');
+  phoneBar.append(phoneBack, phoneTitle, phoneTabs, phoneInfo, phoneSync, phoneSyncAi, phoneMessages, phoneMenu);
   // 🔴 ノートのタブ列(#1982 段 5-3)。本文のすぐ上。2 枚以上のときだけ `note-tabs.ts` が中身を出す
   const noteTabs = document.createElement('div');
   noteTabs.setAttribute('data-pkc-region', 'note-tabs');
