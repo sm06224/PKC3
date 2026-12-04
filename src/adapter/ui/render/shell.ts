@@ -37,6 +37,7 @@ import {
 import { SYSTEM_MESSAGE_LID } from '@features/message/message-log';
 import { createStatusLive } from './status-line';
 import { buildMessagePopover, decorateMessageEntry, messageEntryIcon } from './message-entry';
+import { buildSyncPopover, decorateSyncIndicator } from './sync-indicator';
 import { setTipTitle } from './tooltip';
 
 export interface ShellRegions {
@@ -112,6 +113,8 @@ export interface ShellRegions {
    * 途中で終わった録音・録画への入口はここ(状態の欄)に在る。
    */
   messagePopover: HTMLElement;
+  /** 🔴 同期の LED の詳細のポップオーバー(#2160 段 1。出し入れは `sync-indicator.ts`)。 */
+  syncPopover: HTMLElement;
   /** 途中で終わった録音・録画への入口(#1985。残っている間だけ出る。ポップオーバーの状態の欄)。 */
   statusCaptureRecovery: HTMLElement;
   /** 🔴 端末間の同期が「パスフレーズを入れる」で止まっているときの入口(#2000 段 4b-B。ポップオーバーの状態の欄。押すと設定の暗号化の欄へ)。 */
@@ -1175,7 +1178,15 @@ export function buildShell(root: HTMLElement): ShellRegions {
   phoneMessages.setAttribute('aria-label', 'メッセージ');
   phoneMessages.append(messageEntryIcon());
   decorateMessageEntry(phoneMessages);
-  phoneBar.append(phoneBack, phoneTitle, phoneTabs, phoneInfo, phoneMessages, phoneMenu);
+  /**
+   * 🔴 **同期の LED(スマホ幅)**(#2160 段 1)。「メッセージ」の隣。状態・件数・説明は `paintSyncIndicators` が書く。
+   */
+  const phoneSync = document.createElement('button');
+  phoneSync.type = 'button';
+  phoneSync.setAttribute('data-pkc-action', 'toggle-sync-popover');
+  decorateSyncIndicator(phoneSync);
+  phoneSync.setAttribute('data-pkc-phone', 'sync');
+  phoneBar.append(phoneBack, phoneTitle, phoneTabs, phoneInfo, phoneSync, phoneMessages, phoneMenu);
   // 🔴 ノートのタブ列(#1982 段 5-3)。本文のすぐ上。2 枚以上のときだけ `note-tabs.ts` が中身を出す
   const noteTabs = document.createElement('div');
   noteTabs.setAttribute('data-pkc-region', 'note-tabs');
@@ -1397,6 +1408,8 @@ export function buildShell(root: HTMLElement): ShellRegions {
     { backup: statusBackup, captureRecovery: statusCaptureRecovery, syncUnlock: statusSyncUnlock, syncNow: statusSyncNow, syncDetail: statusSyncDetail },
     SYSTEM_MESSAGE_LID,
   );
+  // 🔴 同期の LED の詳細(#2160 段 1)── 器は 1 度だけ組む(中身は `paintSyncPopover`)
+  const syncPopover = buildSyncPopover(document);
   const statusBackupToast = document.createElement('button');
   statusBackupToast.type = 'button';
   statusBackupToast.setAttribute('data-pkc-field', 'status-backup-toast');
@@ -1557,6 +1570,7 @@ export function buildShell(root: HTMLElement): ShellRegions {
     notices,
     statusStack,
     messagePopover,
+    syncPopover,
   );
   /**
    * 🔴 **鍵だけで使う人が、列を飛ばして本題へ行ける近道**(#720)。
@@ -1619,6 +1633,7 @@ export function buildShell(root: HTMLElement): ShellRegions {
     statusClose,
     statusLive,
     messagePopover,
+    syncPopover,
     statusCaptureRecovery,
     statusSyncUnlock,
     statusSyncNow,

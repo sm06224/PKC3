@@ -27,6 +27,7 @@ import {
 import { COLLECTION_COMMANDS } from './commands';
 import { iconButton, markBarTile } from './icons';
 import { decorateMessageEntry } from './message-entry';
+import { decorateSyncIndicator } from './sync-indicator';
 
 /**
  * 🔴 **上下の帯を撤去した**(P10、user 指示 2026-08-05
@@ -101,8 +102,8 @@ const PALETTE_HINT = 'できる操作を名前で絞り込んで、その場で�
 export interface CollectionBarItem {
   readonly action: string;
   readonly label: string;
-  /** `iconButton` の第 3 引数(図案の鍵)。 */
-  readonly iconKey: string;
+  /** `iconButton` の第 3 引数(図案の鍵)。`null` = 図案を引かない(同期の LED は点そのものが図案)。 */
+  readonly iconKey: string | null;
   /** `title` をそのまま持つ物(取り込む / バックアップ)。 */
   readonly title?: string;
   /** 鍵の綴りを足す物(`applyShortcutHints` が読む)。 */
@@ -118,6 +119,8 @@ export interface CollectionBarItem {
   readonly group: 'main' | 'app';
   /** メッセージの入口(バッジ・状態の説明・簡易履歴のポップオーバー。`message-entry.ts`)。 */
   readonly messageEntry?: true;
+  /** 常時見える同期の LED(#2160 段 1。`sync-indicator.ts`)。 */
+  readonly syncIndicator?: true;
 }
 
 /**
@@ -192,6 +195,18 @@ export function collectionBarItems(): readonly CollectionBarItem[] {
    *   ホバー / クリックで簡易履歴(ポップオーバー)が開く。詳細は既存の「メッセージ」のノート(`open-messages`)。
    * ⚠ スマホ幅(縦のバーが無い)の入口は上の帯(`shell.ts` の `phone-messages`)── 登記はこの 1 件と、その帯のボタンの 2 つだけ。
    */
+  /**
+   * 🔴 **同期の LED**(#2160 段 1)── 「メッセージ」のすぐ上。設定やメッセージを開かなくても、端末間の同期が
+   *   正常 / 同期中 / 確認待ち / 止まっている / オフ のどれかが一目で分かる。押すと詳細のポップオーバー(今すぐ同期・設定へ)。
+   * ⚠ スマホ幅の入口は上のバー(`shell.ts` の `phone-sync`)と、一覧のページの「作る」の行(`rail.ts` が移す)── 登記はこの 1 件と上のバーの 2 つ。
+   */
+  out.push({
+    action: 'toggle-sync-popover',
+    label: '端末間の同期',
+    iconKey: null,
+    group: 'app',
+    syncIndicator: true,
+  });
   out.push({
     action: 'toggle-message-popover',
     label: 'メッセージ',
@@ -239,5 +254,6 @@ export function collectionBarButton(item: CollectionBarItem): HTMLButtonElement 
   }
   if (item.title !== undefined) btn.title = item.title;
   if (item.messageEntry === true) decorateMessageEntry(btn);
+  if (item.syncIndicator === true) decorateSyncIndicator(btn);
   return btn;
 }

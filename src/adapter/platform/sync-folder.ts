@@ -77,6 +77,7 @@ import {
   type SyncOwnStats,
   type SyncRemoteFileStat,
   type SyncSharedBlobStats,
+  type SyncStatusInput,
 } from '@features/sync/sync-visibility';
 
 /** 許可を確かめ・頼める handle。 */
@@ -563,14 +564,19 @@ export class SyncFolder {
    * 判断は `formatSyncStatusLine`(features)。
    */
   statusLine(): string {
-    return formatSyncStatusLine({
+    return formatSyncStatusLine(this.statusInput());
+  }
+
+  /** 🔴 「いまの状態」の 1 行と、常時見える LED(#2160 段 1。`syncIndicatorState`)が読む同じ入力 ── 判定の材料を 2 か所で組まない。 */
+  statusInput(): SyncStatusInput {
+    return {
       phase: this.phase,
       connected: this.hasTarget(),
       needsPassphrase: this.needsPassphrase(),
       keyringMissing: this.keyringState === 'none',
       pending: this.pending.size,
       lastAt: this.lastAt,
-    });
+    };
   }
 
   /** 通常画面の「今すぐ同期」「同期の詳細」を出すか(接続先があり、設定がオンのとき)。 */
