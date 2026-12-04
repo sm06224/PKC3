@@ -1508,6 +1508,29 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
   await expect(chartHost, '編集中に入れたグラフが描かれない').toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 30_000 });
   await expect(chartHost).not.toHaveAttribute('data-pkc-gpu-chart-error', /.*/);
   expect(await wholeBody()).toBe('<!-- dataset: 表1 -->\n| 項目 | 値 |\n|---|---|\n| 1月 | 100 |\n\n```chart\n{"source": "dataset:表1"}\n```');
+  /**
+   * 🔴 #2159 §6「行編集で値を変えた直後、プレビューのグラフに旧値が残って見える」── 行を開いて数値を書き換えると、
+   *   **確定する前(行を開いたまま)**にグラフが新しい値で引き直される(観測点: 描いている入力の指紋)。
+   *   ⚠ 直す前は行を確定するまで打った字が本文に無く、グラフは旧い値のまま描かれていた。
+   */
+  const hashOf = (): Promise<string | null> => chartHost.getAttribute('data-pkc-gpu-chart-data-hash');
+  const h100 = await hashOf();
+  expect(h100, '前提: グラフに入力の指紋が付いていない').toMatch(/./);
+  await live.locator('tbody tr', { hasText: '1月' }).first().locator('td').first().click({ modifiers: ['ControlOrMeta'] });
+  await expect(box).toHaveValue('| 1月 | 100 |');
+  // 対照群: 開いただけ(値は同じ)ではグラフは変わらない
+  await page.waitForTimeout(400);
+  expect(await hashOf(), '値を変えていないのにグラフが引き直された').toBe(h100);
+  await box.fill('| 1月 | 900 |');
+  await expect.poll(hashOf, { message: '行を開いたまま数値を変えても、グラフが旧い値のまま', timeout: 5000 }).not.toBe(h100);
+  await expect(box, '前提: 行は開いたまま(確定していない)').toHaveValue('| 1月 | 900 |');
+  const h900 = await hashOf();
+  // 確定しても同じ値の絵のまま(確定で旧い値へ戻らない)/ 引き直しの印は消えている
+  await page.keyboard.press('Tab');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  await page.waitForTimeout(400);
+  expect(await hashOf(), '確定したらグラフが別の値になった').toBe(h900);
+  await expect(chartHost).not.toHaveAttribute('data-pkc-gpu-chart-updating', /.*/);
   // ② リッチ編集: 行頭に | を打つと原文の欄へ切り替わり、Enter で行を足しても表が壊れない /
   //    段落の末尾の Shift+Enter で、続きが前の行にくっつかない(`| 2月 | 150 || 3月 | 180 |` / `一行目二行目` の形にしない)
   await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'rich'));

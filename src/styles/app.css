@@ -5098,6 +5098,16 @@ dd[data-pkc-field='inspector-toc'] {
   font-size: var(--fs-sm);
   margin-bottom: 4px;
 }
+/* 🔴 表の数値を変えた直後、引き直している間は絵を薄くし、情報の行に「更新中」と出す(#2159 §6)── 旧い値の絵が印なく残らない。
+   ⚠ 縦の位置は動かさない(印は情報の行の末尾に足すだけ) */
+.pkc-md-rendered [data-pkc-gpu-chart-updating] [data-pkc-gpu-chart-stage] {
+  opacity: 0.5;
+  transition: opacity var(--dur) ease;
+}
+.pkc-md-rendered [data-pkc-gpu-chart-updating] [data-pkc-gpu-chart-info='backend']::after {
+  content: '・更新中';
+  color: var(--muted);
+}
 /* 1 単位の情報 = カード(紙の地・角丸・ヘアライン)── 3D ビューアと同じ形 */
 .pkc-gpu-chart {
   display: flex;
@@ -11569,6 +11579,31 @@ mark[data-pkc-diff-char='del'] {
 [data-pkc-field='notices-title'] > button {
   margin-inline-start: auto;
 }
+/* 🔴 **既定は 1〜2 行のバー**(#2159 §7。実機の報告「起動直後、お知らせが本文上に大きく表示され本文確認を遮る」)。
+ * 件数・題名・「詳しく見る」・次へ・閉じるだけを出し、中身は「詳しく見る」を押したときだけ開く。
+ * ⚠ 幅で切り替えない(`@media` を足さない)── 狭い版面ではボタンが 2 行目へ折り返す(はみ出させない)。 */
+[data-pkc-region='announce'][data-pkc-announce-expanded='false'] {
+  padding-block: var(--s1);
+}
+[data-pkc-region='announce'] [data-pkc-field='announce-title'] {
+  flex-wrap: wrap;
+  row-gap: var(--s1);
+}
+[data-pkc-region='announce'][data-pkc-announce-expanded='false'] [data-pkc-field='announce-title'] {
+  margin-bottom: 0;
+}
+[data-pkc-field='announce-label'] {
+  white-space: nowrap;
+}
+/* 題名は 1 行で切る(全文は `title`)。⚠ 縮められるのはここだけ ── ボタンを押せない幅へ潰さない */
+[data-pkc-field='announce-headline'] {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
 [data-pkc-region='announce'] h3 {
   margin: var(--s3) 0 var(--s1);
   font-size: var(--fs-md);
@@ -13776,6 +13811,10 @@ h3[data-pkc-section] {
   z-index: 2;
   max-height: none;
   background: var(--surface);
+}
+/* 🔴 **畳んだバーは本文の上端だけを覆う**(#2159 §7)── 「詳しく見る」を開いたときだけ、上の裁定どおり画面いっぱいに出す。 */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='announce'][data-pkc-announce-expanded='false'] {
+  align-self: start;
 }
 /**
  * ⚠ **左右の掴む帯は出さない**(境目が無いので押しても何も起きない)。

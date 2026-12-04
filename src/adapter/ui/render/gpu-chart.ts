@@ -1441,6 +1441,10 @@ export async function resolveGpuChartDataflow(
 
 /** データフローのグラフの器の印(引き直しの対象)。 */
 const DATAFLOW_ATTR = 'data-pkc-gpu-chart-dataflow';
+/** データフローのグラフを引き直している間の印(CSS が絵を薄くする。#2159 §6)。 */
+export const DATAFLOW_UPDATING_ATTR = 'data-pkc-gpu-chart-updating';
+/** いま描いているデータフローの入力の指紋。 */
+export const DATAFLOW_HASH_ATTR = 'data-pkc-gpu-chart-data-hash';
 
 /** ノート内データフローのグラフの器 → 本文が変わったときに引き直す口(`refreshDataflowCharts`)。 */
 const dataflowRefreshers = new WeakMap<HTMLElement, () => void>();
@@ -1548,8 +1552,14 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
       const gen = (st?.gen ?? 0) + 1;
       dataflowState.set(host, { body, hash: st?.hash ?? null, gen });
       const alive = (): boolean => !disposed && host.isConnected && dataflowState.get(host)?.gen === gen;
+      /**
+       * 🔴 **引き直している間は「更新中」と分かるようにする**(#2159 §6)── 行の編集で表の数値を変えた直後、評価が返るまで
+       *   旧い値の絵が何の印も無く残り、「グラフが変わらない」ように見えた。描けている器だけに印を付ける(初回は「準備中」がある)。
+       */
+      if (views.has(host)) host.setAttribute(DATAFLOW_UPDATING_ATTR, '');
       void resolveGpuChartDataflow(spec, body, engineOf(), alive).then((r) => {
         if (r === null || !alive()) return;
+        host.removeAttribute(DATAFLOW_UPDATING_ATTR);
         const cur = dataflowState.get(host)!;
         if (typeof r === 'string') {
           dataflowState.set(host, { ...cur, hash: null });
@@ -1565,6 +1575,8 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
         }
         if (cur.hash === r.hash && views.has(host)) return;
         dataflowState.set(host, { ...cur, hash: r.hash });
+        // 🔑 いま描いている入力の指紋(引き直したかを外から確かめる観測点。#2159 §6)
+        host.setAttribute(DATAFLOW_HASH_ATTR, r.hash);
         const v = views.get(host);
         if (v !== undefined) {
           // ⚠ 保存で上流が変わった差し替え ── 切り替えの補間はしない(連動グラフの時点送りとは別物)

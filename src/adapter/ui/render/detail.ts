@@ -127,6 +127,7 @@ import {
   ROW_WHOLE_ATTR,
   replaceChanged,
   rowCaretLineCol,
+  rowDraftBody,
   type LiveBodyTransformDetail,
 } from './row-swap';
 import { takeBodyFocus } from './focus-request';
@@ -437,6 +438,8 @@ interface HeldView {
  *   (常駐メモリの主張が変わる)。古いものから忘れる。
  */
 const READ_POSITION_CAP = 200;
+/** 1 画面の編集で、行に打った数値をグラフへ映すまでの静けさ(#2159 §6)。⚠ 打つたびには評価しない。 */
+const LIVE_CHART_REFRESH_MS = 250;
 
 /** 読んでいた場所。`anchor` は縦送りで目印が取れたときだけ(#1490)。 */
 interface ReadPosition {
@@ -3489,6 +3492,36 @@ export class DetailRenderer {
       follow.flush(); // 🔑 確定は**待たせない**(打鍵では 1 回も描かない代わり)
     };
 
+    /**
+     * 🔴 **グラフが読む本文 = 開いている行の打ちかけを継ぎ足した本文**(#2159 §6)。
+     * > 実機の報告:「行編集で値を変えた直後、プレビューのグラフに旧値が残って見える(保存後は正しく連動)」
+     * ⚠ 1 画面の編集は行を確定するまで打った字が `body` に無い ── グラフは開いている行の旧い値のまま描かれていた。
+     *   継ぎ足しの規則は確定と同じ 1 本(`rowDraftBody`)。着弾待ち・変換中は写しが古いので `body` を使う。
+     */
+    const chartBody = (): string => {
+      if (fellBack || !swap.draftSettled) return body;
+      const field = pane.querySelector<HTMLElement>(`[data-pkc-field="row-source"], [data-pkc-rich-wrap]`);
+      const draft = field === null ? null : rowDraftBody(field);
+      if (draft === null) return body;
+      return fmLines === 0 ? draft : `${body.split('\n').slice(0, fmLines).join('\n')}\n${draft}`;
+    };
+    /** 打鍵が落ち着いたらグラフを引き直す(打つたびには評価しない)。 */
+    let chartTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleChartRefresh = (): void => {
+      if (chartTimer !== null) clearTimeout(chartTimer);
+      chartTimer = setTimeout(() => {
+        chartTimer = null;
+        if (pane.isConnected) refreshDataflowCharts(pane);
+      }, LIVE_CHART_REFRESH_MS);
+    };
+    const onPaneInput = (e: Event): void => {
+      if ((e as InputEvent).isComposing === true) return;
+      if (pane.querySelector('[data-pkc-gpu-chart-dataflow]') === null) return;
+      scheduleChartRefresh();
+    };
+    pane.addEventListener('input', onPaneInput);
+    pane.addEventListener('compositionend', onPaneInput);
+
     const swap = new RowSwap(pane, {
       commit: (startLine, endLine, text) => {
         /**
@@ -3517,7 +3550,7 @@ export class DetailRenderer {
       //    画像の塊を押して閉じたときに `<img>` が空の枠になる(実測)
       onInserted: (els) => {
         void this.hydrateAssetRefs(els, this.hydrateToken, previewOpts);
-        scopes.push(...hydrateFigures(els, undefined, this.editFigureOpts(() => body)));
+        scopes.push(...hydrateFigures(els, undefined, this.editFigureOpts(chartBody)));
         this.pruneLends();
         // 🔴 1 画面編集の塊にも SQL の答えを出す(#1223 の残り)。⚠ 鍵は編集に入った時点の本文(2 列の下見と同じ)
         this.sqlEmbeds.sync(pane, initialBody, true);
@@ -3834,7 +3867,7 @@ export class DetailRenderer {
           // 🔴 添付の画像もここで差す(#250 ── 2 面側と同じ穴が在った)
           void this.hydrateAssetRefs(r.inserted, this.hydrateToken, previewOpts);
           // 🔴 編集プレビューは途中の原文を焼く ── 最古扱いで置く(他のノートの図を押し出さない)
-          scopes.push(...hydrateFigures(r.inserted, { volatile: true }, this.editFigureOpts(() => body)));
+          scopes.push(...hydrateFigures(r.inserted, { volatile: true }, this.editFigureOpts(chartBody)));
         }
         pruneScopes(scopes);
         // 🔴 **画面から消えた `<img>` のぶんを返す**(読む面と同じ規律)──
@@ -3896,6 +3929,9 @@ export class DetailRenderer {
     this.cancelPreview = () => {
       endPeek();
       document.removeEventListener('keydown', onKey);
+      if (chartTimer !== null) clearTimeout(chartTimer);
+      pane.removeEventListener('input', onPaneInput);
+      pane.removeEventListener('compositionend', onPaneInput);
       follow.dispose();
       swap.dispose();
       for (const sc of scopes.splice(0)) sc.dispose();

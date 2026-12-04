@@ -21,7 +21,7 @@
  * - 表の直下(空行をはさんで)に同じデータセットを指すグラフが既に在れば、2 つ目は入れない(押し間違いの連打で増やさない)
  *
  * 断る形(本文は 1 バイトも変えない・理由を画面の言葉で返す):
- * - カーソルが表の中に無い / データの行が無い / 引用・リストの中の表 / 既に付いている名前が使えない・重なっている
+ * - カーソルが表の中に無い / 表の形式が崩れている(1 行に潰れた・区切りの行が無い。#2159 §4 で理由と直し方を言う)/ データの行が無い / 引用・リストの中の表 / 既に付いている名前が使えない・重なっている
  *
  * ⚠ pure module ── DOM / `window` / Worker / adapter 層を import しない(`tests/features/dataflow/purity.test.ts`)。
  */
@@ -48,7 +48,7 @@ export interface TableToChartDone {
 /** 断ったとき(本文は変えない)。 */
 export interface TableToChartRefused {
   readonly ok: false;
-  readonly reason: 'no-table' | 'no-rows' | 'nested' | 'bad-name' | 'already';
+  readonly reason: 'no-table' | 'broken-table' | 'no-rows' | 'nested' | 'bad-name' | 'already';
   /** 画面に出す 1 文。 */
   readonly message: string;
 }
@@ -58,6 +58,97 @@ export type TableToChartResult = TableToChartDone | TableToChartRefused;
 /** カーソルが表の外のときの案内。⚠ 「図を挿入」の「グラフ」(サンプル)へ導く。 */
 export const TABLE_TO_CHART_NO_TABLE =
   'カーソルを表の中に置いてから押してください(表が無いときは「図を挿入」の「グラフ」でサンプルを入れられます)';
+
+/**
+ * 🔴 **表の形式が崩れているときの案内**(#2159 §4)── 1 行に潰れた表・区切りの行の無い表の上で押されたとき、
+ *   「カーソルを表の中に」では原因が分からない。理由と直し方を 1 文で言う。
+ */
+export const TABLE_TO_CHART_BROKEN =
+  '表の形式が崩れているためグラフにできません。見出しの行・区切りの行(| --- | --- |)・データの行を、それぞれ改行して並べてください';
+
+/** 区切りの行(`| --- | :---: |`)だけでできた行か。 */
+const SEPARATOR_ROW_RE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+/** 行の途中に区切りのセル(`| --- |`)が埋まっているか(改行が潰れて 1 行になった表)。 */
+const INLINE_SEPARATOR_RE = /\|\s*:?-{3,}:?\s*\|/;
+
+/** `|` を区切りに 2 つ以上持つ行(表の行らしい行)か。 */
+function pipeRow(line: string): boolean {
+  return (line.match(/\|/g)?.length ?? 0) >= 2;
+}
+
+/**
+ * 字の塊(空行で区切った連続行)が**崩れた表**か。
+ * - 1 行の中に区切りのセルと、その前後にほかのセルがある(`| 月 | 売上 | | --- | --- | | 1月 | 100 |`)
+ * - `|` の行が並ぶのに区切りの行が無い
+ */
+function brokenTableBlock(block: readonly string[]): boolean {
+  const rows = block.filter(pipeRow);
+  if (rows.length === 0) return false;
+  for (const r of rows) {
+    if (SEPARATOR_ROW_RE.test(r)) continue;
+    // 区切りのセルが行の途中に埋まり、前後に字のセルがある = 潰れた表
+    if (INLINE_SEPARATOR_RE.test(r) && /[^\s|:-]/.test(r)) return true;
+  }
+  const hasSep = block.some((l) => SEPARATOR_ROW_RE.test(l) && l.includes('-'));
+  // 区切りの行が無いまま `|` の行が 2 行以上 / 先頭が `|` の行がある
+  return !hasSep && (rows.length >= 2 || rows.some((r) => /^\s*\|/.test(r)));
+}
+
+/** 囲み(```)の中の行を `true` にした表(崩れた表の候補から外す)。 */
+function fencedMask(lines: readonly string[]): boolean[] {
+  const mask: boolean[] = [];
+  let fence: string | null = null;
+  for (const l of lines) {
+    const m = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+    if (fence === null) {
+      if (m !== null) {
+        fence = m[1] ?? '```';
+        mask.push(true);
+        continue;
+      }
+      mask.push(false);
+    } else {
+      mask.push(true);
+      if (m !== null && (m[1] ?? '').startsWith(fence[0] ?? '`') && (m[1] ?? '').length >= fence.length && l.trim() === m[1]) fence = null;
+    }
+  }
+  return mask;
+}
+
+/**
+ * 🔴 **崩れた表を見つける**(#2159 §4)── 正しい表が読めなかったとき、`line` を含む字の塊(`line` が `null` なら本文の全部)に
+ *   崩れた表らしい行があるか。⚠ 囲みの中(コード・csv)は見ない。
+ * @param body 本文の全部
+ * @param line 本文の行番号(0 始まり)。`null` = 本文の全部を見る
+ */
+export function brokenTableNear(body: string, line: number | null): boolean {
+  const lines = splitLines(body);
+  const fenced = fencedMask(lines);
+  const blank = (i: number): boolean => fenced[i] === true || (lines[i] ?? '').trim() === '';
+  if (line !== null) {
+    if (line < 0 || line >= lines.length || blank(line)) return false;
+    let a = line;
+    let b = line;
+    while (a > 0 && !blank(a - 1)) a -= 1;
+    while (b < lines.length - 1 && !blank(b + 1)) b += 1;
+    return brokenTableBlock(lines.slice(a, b + 1));
+  }
+  let block: string[] = [];
+  for (let i = 0; i <= lines.length; i += 1) {
+    if (i === lines.length || blank(i)) {
+      if (block.length > 0 && brokenTableBlock(block)) return true;
+      block = [];
+    } else block.push(lines[i] ?? '');
+  }
+  return false;
+}
+
+/** 表が読めなかったときの断り(崩れた表なら理由と直し方、無ければ今までの案内)。 */
+function noTable(body: string, line: number | null): TableToChartRefused {
+  return brokenTableNear(body, line)
+    ? { ok: false, reason: 'broken-table', message: TABLE_TO_CHART_BROKEN }
+    : { ok: false, reason: 'no-table', message: TABLE_TO_CHART_NO_TABLE };
+}
 
 /**
  * 🔴 **「図を挿入」の一覧に出す「グラフ」**(#2119 A-3)── 書式バーから迷わずグラフへ届く入口。
@@ -141,7 +232,7 @@ export function tableToChart(body: string, caret: number): TableToChartResult {
   const lines = splitLines(body);
   const caretLine = body.slice(0, Math.max(0, Math.min(caret, body.length))).split('\n').length - 1;
   const t = tableAt(body, caretLine);
-  if (t === null) return { ok: false, reason: 'no-table', message: TABLE_TO_CHART_NO_TABLE };
+  if (t === null) return noTable(body, caretLine);
   // ⚠ 引用・リストの中の表は、名前とグラフを同じ深さに書けないので断る(本文を壊さない)
   if (t.quoteLead !== '' || /^[ \t]/.test(lines[t.start] ?? '')) {
     return { ok: false, reason: 'nested', message: '引用やリストの中の表はグラフにできません。表を外へ出してから押してください' };
@@ -238,6 +329,17 @@ export function soleTableLine(body: string): number | null {
   return found;
 }
 
+/** 本文の中の最初の正しい表の先頭の行。無ければ `null`。 */
+function firstTableLine(body: string): number | null {
+  const lines = splitLines(body);
+  for (let i = 0; i < lines.length; i += 1) {
+    const l = lines[i] ?? '';
+    if (!/^[ \t>]*\|/.test(l) && !/^[ \t>]*(`{3,}|~{3,})/.test(l)) continue;
+    if (tableAt(body, i) !== null) return i;
+  }
+  return null;
+}
+
 /**
  * 🔴 **カーソルの無い所から押された「表をグラフにする」**(#2138 ①)。
  *
@@ -257,7 +359,12 @@ export function tableToChartNear(body: string, hintLine: number | null): TableTo
   };
   if (hintLine !== null && hintLine >= 0 && tableAt(body, hintLine) !== null) return tableToChart(body, offsetOf(hintLine));
   const only = soleTableLine(body);
-  if (only === null) return { ok: false, reason: 'no-table', message: TABLE_TO_CHART_NO_TABLE };
+  if (only === null) {
+    // 🔑 正しい表が 1 つも無いときだけ崩れた表を探す(2 つ以上あって決まらないときは今までの案内)
+    const hint = hintLine !== null && hintLine >= 0 ? hintLine : null;
+    if (hint !== null && brokenTableNear(body, hint)) return noTable(body, hint);
+    return firstTableLine(body) === null ? noTable(body, null) : noTable(body, -1);
+  }
   return tableToChart(body, offsetOf(only));
 }
 

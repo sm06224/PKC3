@@ -15,6 +15,8 @@ import {
   tableToChart,
   tableToChartNear,
   TABLE_TO_CHART_NO_TABLE,
+  TABLE_TO_CHART_BROKEN,
+  brokenTableNear,
 } from '../../../src/features/dataflow/table-to-chart';
 import { parseGpuChartSpec } from '../../../src/features/chart/gpu-chart-spec';
 
@@ -230,3 +232,43 @@ describe('🔴 欄が閉じた後の「表をグラフにする」(#2138 ①)', 
   });
 });
 
+
+describe('🔴 崩れた表の上で押したとき: 理由と直し方を言う(#2159 §4)', () => {
+  const collapsed = '# 売上\n\n| 月 | 売上 | | --- | --- | | 1月 | 100 | | 2月 | 120 |\n\n後ろ';
+  it('1 行に潰れた表: 「崩れている」と直し方を返し、本文は変えない', () => {
+    const r = tableToChart(collapsed, caretIn(collapsed, '1月'));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.reason).toBe('broken-table');
+    expect(r.message).toBe(TABLE_TO_CHART_BROKEN);
+    expect(r.message).toContain('| --- | --- |');
+    expect(r.message).toContain('改行');
+  });
+  it('区切りの行が無い表も崩れた表として案内する', () => {
+    const body = '| 月 | 売上 |\n| 1月 | 100 |\n| 2月 | 120 |';
+    const r = tableToChart(body, caretIn(body, '1月'));
+    expect(r.ok ? 'ok' : r.reason).toBe('broken-table');
+  });
+  it('対照群: 表の無い段落・ふつうの文の中の | は今までの案内のまま', () => {
+    const body = 'ただの段落です\n\nA と B | C の話';
+    expect(tableToChart(body, 2)).toMatchObject({ ok: false, reason: 'no-table', message: TABLE_TO_CHART_NO_TABLE });
+    expect(tableToChart(body, caretIn(body, 'B |'))).toMatchObject({ ok: false, reason: 'no-table' });
+  });
+  it('対照群: 正しい表は今までどおりグラフになる', () => {
+    const body = '| 月 | 売上 |\n| --- | --- |\n| 1月 | 100 |';
+    expect(tableToChart(body, caretIn(body, '1月')).ok).toBe(true);
+  });
+  it('囲み(コード)の中の | の行は崩れた表と見なさない', () => {
+    const body = '```text\n| a | b |\n| c | d |\n```';
+    expect(brokenTableNear(body, null)).toBe(false);
+    expect(brokenTableNear(body, 1)).toBe(false);
+  });
+  it('欄の閉じた 1 画面の編集(手がかり無し): 正しい表が無く崩れた表があれば崩れた表の案内', () => {
+    expect(tableToChartNear(collapsed, null)).toMatchObject({ ok: false, reason: 'broken-table' });
+    expect(tableToChartNear('段落だけ', null)).toMatchObject({ ok: false, reason: 'no-table' });
+  });
+  it('表が 2 つあって決まらないときは今までの案内(崩れた表の案内にしない)', () => {
+    const t = '| a | b |\n|---|---|\n| 1 | 2 |';
+    expect(tableToChartNear(`${t}\n\n${t}\n\n${collapsed}`, null)).toMatchObject({ ok: false, reason: 'no-table' });
+  });
+});

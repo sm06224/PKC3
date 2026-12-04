@@ -564,6 +564,14 @@ export class RowSwap {
     return this.active?.composing === true;
   }
 
+  /**
+   * 🔴 **打ちかけを継ぎ足した本文(`rowDraftBody`)を信じてよいか**(#2159 §6)── 確定の着弾待ち(`awaitingUpdate`)や、
+   *   行数の変わる確定の後(`staleAfter`)は自前の写し(`this.body`)が古いので、継ぎ足すと古い本文になる。
+   */
+  get draftSettled(): boolean {
+    return !this.awaitingUpdate && this.staleAfter === null && this.active?.composing !== true;
+  }
+
   /** いま編集している原文の範囲(test / 計測の観測点)。 */
   get activeRange(): { start: number; end: number } | null {
     return this.active ? { start: this.active.startLine, end: this.active.endLine } : null;

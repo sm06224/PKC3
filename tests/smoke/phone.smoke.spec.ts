@@ -510,6 +510,22 @@ test('🔴 お知らせは画面いっぱいに出て、「今後は出さない
   });
 
   /**
+   * 🔴 **既定は畳んだバー**(#2159 §7。実機の報告「起動直後、お知らせが本文上に大きく表示され本文確認を遮る」)。
+   *   畳んでいる間は本文の上端だけを覆い、真ん中は本文のまま。「詳しく見る」を押したときだけ、
+   *   下の裁定(2026-09-02「全画面でだせばいいじゃん」)どおり画面いっぱいに出す。
+   */
+  const small = (await band.boundingBox())!;
+  expect(small.height / page.viewportSize()!.height, `畳んだバーが大きい(${Math.round(small.height)}px)`).toBeLessThan(0.3);
+  const underSmall = await page.evaluate(() => {
+    const c = document.querySelector('[data-pkc-region="center"]')!.getBoundingClientRect();
+    const at = document.elementFromPoint(c.x + c.width / 2, c.y + c.height / 2);
+    return at?.closest('[data-pkc-region="announce"]') === null;
+  });
+  expect(underSmall, '畳んだバーなのに本文の真ん中まで覆っている').toBe(true);
+  await clickReal(page, `${REGION('announce')} [data-pkc-action="toggle-announce"]`);
+  await expect(band.locator('[data-pkc-field="announce-body"]'), '「詳しく見る」で開かない').toBeVisible();
+
+  /**
    * ⚠ **切られた姿と確実に分ける値にする**(情報ページの丈と同じ考え方)。
    *   直す前は `max-height: 30vh` = **3 割**、裁定後は主面いっぱい。
    *   5 割はその真ん中で、帯を 1 本足しても揺れない。
