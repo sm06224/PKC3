@@ -13609,6 +13609,152 @@ h3[data-pkc-section] {
   box-shadow: inset 2px 0 0 var(--warn);
   padding-inline-start: var(--s2);
 }
+/* 🔴 引き継いだ項目の滞留バッジ(#2153 段 1)── 本文の字の高さに収まる小さなボタン。色は段の意味にだけ使う
+ *   (3〜6 日 = 注意 / 7 日以上 = 強い注意)。完了した項目(done)は地の色のまま。字と title でも伝える */
+[data-pkc-carry-badge] {
+  display: inline-block;
+  margin-left: var(--s1);
+  padding: 0 6px;
+  min-height: 0;
+  max-width: 100%;
+  vertical-align: baseline;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+[data-pkc-carry-badge]:hover {
+  --muted: var(--pkc-muted-on-mark);
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 12%, transparent);
+}
+[data-pkc-carry-badge][data-pkc-carry-level='warn'] {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+[data-pkc-carry-badge][data-pkc-carry-level='stale'] {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border-color: var(--danger);
+}
+[data-pkc-carry-badge][data-pkc-carry-level='done'] {
+  font-weight: 400;
+}
+/* 🔴 関連するタスクのポップオーバー(#2153 段 1)── 同期の詳細と同じ作法(fixed・画面内へ収める) */
+[data-pkc-region='carry-context'] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  width: min(380px, calc(100vw - 16px));
+  max-height: min(72vh, 520px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--s2) var(--s3) var(--s3);
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  font-size: var(--fs-sm);
+  animation: pkc-pop-in var(--dur) var(--ease);
+}
+[data-pkc-region='carry-context'][hidden] {
+  display: none;
+}
+[data-pkc-region='carry-context']:focus {
+  outline: none;
+}
+[data-pkc-field='carry-context-head'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+[data-pkc-field='carry-context-title'] {
+  font-weight: 700;
+  font-size: var(--fs-md);
+}
+[data-pkc-field='carry-context-close'] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+[data-pkc-field='carry-context-close']:hover {
+  --muted: var(--pkc-muted-on-mark);
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+[data-pkc-region='carry-context'] p {
+  margin: var(--s1) 0;
+  overflow-wrap: anywhere;
+}
+[data-pkc-field='carry-context-task'] {
+  font-weight: 600;
+}
+[data-pkc-field='carry-context-age'][data-pkc-carry-level='warn'] {
+  color: var(--warn);
+}
+[data-pkc-field='carry-context-age'][data-pkc-carry-level='stale'] {
+  color: var(--danger);
+  font-weight: 600;
+}
+[data-pkc-region='carry-context'] h3 {
+  margin: var(--s2) 0 var(--s1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+[data-pkc-field='carry-context-where'],
+[data-pkc-field='carry-context-progress'] {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+[data-pkc-field='carry-context-here-list'],
+[data-pkc-field='carry-context-origin-list'] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-pkc-field='carry-context-item'] {
+  display: flex;
+  gap: var(--s1);
+  padding: 2px 0 2px calc(var(--carry-depth, 0) * 1em);
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+[data-pkc-field='carry-context-item'][data-pkc-carry-self] {
+  font-weight: 700;
+  box-shadow: inset 2px 0 0 var(--accent);
+  padding-left: calc(var(--carry-depth, 0) * 1em + 6px);
+}
+[data-pkc-field='carry-context-item'][data-pkc-carry-state='done'] [data-pkc-field='carry-context-text'] {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+[data-pkc-field='carry-context-text'] {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+[data-pkc-field='carry-context-state'] {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+[data-pkc-field='carry-context-open-origin'] {
+  margin-top: var(--s2);
+}
 [data-pkc-region='sync-popover'] h3 {
   margin: var(--s2) 0 var(--s1);
   font-size: var(--fs-xs);
@@ -14923,6 +15069,8 @@ h3[data-pkc-section] {
   [data-pkc-region='status-stack'],
   [data-pkc-region='message-popover'],
   [data-pkc-region='sync-popover'],
+  [data-pkc-region='carry-context'],
+  [data-pkc-carry-badge],
   [data-pkc-region='notices'],
   [data-pkc-region='update'],
   [data-pkc-region='draft-offer'],
