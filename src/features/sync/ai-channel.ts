@@ -107,6 +107,9 @@ export function sameRemotePlace(a: RemotePlace, b: RemotePlace): boolean {
 /** AI 連携の置き場を、通常の同期と同じ所にしようとしたときの断り。 */
 export const SYNC_AI_SAME_PLACE_REFUSAL =
   'AI ピア連携の置き場は、端末間の同期と同じ場所にはできません(暗号化した同期の置き場に、平文の AI の差分が混ざるのを防ぎます)。別の置き場(S3 互換なら別の置き場の名前、WebDAV や同期フォルダなら別のフォルダ)を選んでください';
+/** 同じ置き場かを確かめられなかったときの断り(🔴 fail-closed ── 確かめられないまま保存しない)。 */
+export const SYNC_PLACE_CHECK_FAILED =
+  '置き場が、端末間の同期と AI ピア連携で同じ場所でないかを確かめられませんでした(何も保存していません)。もう一度試してください';
 /** 通常の同期の置き場を、AI 連携と同じ所にしようとしたときの断り。 */
 export const SYNC_NORMAL_SAME_PLACE_REFUSAL =
   '端末間の同期の置き場は、AI ピア連携と同じ場所にはできません(AI ピア連携の平文の差分が、端末間の同期の置き場に混ざるのを防ぎます)。別の置き場を選ぶか、先に「AI 連携をやめる」を押してください';

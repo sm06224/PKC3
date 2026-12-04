@@ -250,7 +250,7 @@ import { appCopyHistory } from '@adapter/platform/copy-history-store';
 // 🔑 メッセージの口は 1 個(設計 doc §7、段②a。CLAUDE.md §7)
 import { appMessagePost, postStorageCautionOnce, READ_AT_KEY } from '@adapter/platform/message-post';
 import { appSyncAiEnabled, appSyncEnabled } from '@adapter/ui/render/sync-enabled';
-import { SYNC_FORGET_CONFIRM, SYNC_FORGET_CONFIRM_ON_OFF, SYNC_FORGET_LABEL, SYNC_MESSAGE_LABELS, SYNC_OFF_CONFIRM } from '@features/sync/sync-setting';
+import { SYNC_FORGET_CONFIRM, SYNC_FORGET_CONFIRM_ON_OFF, SYNC_FORGET_LABEL, SYNC_MESSAGE_LABELS, syncOffConfirm } from '@features/sync/sync-setting';
 import { SHOW_SYNC_CONFLICTS_ACTION } from '@adapter/ui/actions/sync-diff';
 import { applySyncDiff, backupSyncSeed, buildSyncDiff, exportSyncDiff, importSyncDiff, seedSyncFromBackup, type SyncDeps } from '@adapter/ui/actions/sync-diff';
 import { idbSyncFolderStore, samePlace, SyncFolder, watchSyncResume, type SyncFolderPicker } from '@adapter/platform/sync-folder';
@@ -5480,7 +5480,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     setSyncEnabled: async (on) => {
       if (!on) {
         // 🔴 切の間の削除は相手へ伝わらない(削除の記録を残さない)── 先に言って確認する。やめたら入のまま(チェックを戻す)
-        const ok = await ask(SYNC_OFF_CONFIRM, { okLabel: 'オフにする', cancelLabel: 'やめる' });
+        const ok = await ask(syncOffConfirm(appSyncAiEnabled.enabled()), { okLabel: 'オフにする', cancelLabel: 'やめる' });
         if (!ok) return true;
       }
       appSyncEnabled.setEnabled(on);

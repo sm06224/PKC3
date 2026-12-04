@@ -779,4 +779,43 @@ describe('横に留めた並びの憶え方(#505 段②)', () => {
     expect(code).toContain('appSyncFolderView.attach(() => syncFolder.view())');
     expect(code).toContain('await syncFolder.forgetRecords()');
   });
+
+  /**
+   * 🔴 **AI ピア連携(#2160 段 2)の配線** ── 統合 test(`sync-ai-channel.test.ts`)は配線を写した rig を通すので、
+   *   `main.ts` の配線を壊しても緑のまま(着地前レビュー should-fix 1)。保存の名前・確認の系統・同じ置き場の門(両向き)・範囲を原文で pin する。
+   */
+  it('🔴 AI ピア連携の実体は、保存の名前・確認の系統・範囲・同じ置き場の門(両向き)で通常の同期と分かれている', () => {
+    const code = codeOnly(MAIN);
+    const block = (head: string): string => {
+      const at = code.indexOf(head);
+      expect(at, `${head} が無い`).toBeGreaterThan(-1);
+      return code.slice(at, code.indexOf('\n  });', at));
+    };
+    const normal = block('const syncFolder: SyncFolder = new SyncFolder({');
+    const ai = block('const syncAi: SyncFolder = new SyncFolder({');
+    const aiDeps = code.slice(code.indexOf('const syncAiDeps = async'), code.indexOf('const syncAi: SyncFolder'));
+    // 保存の名前(認証情報・暗号化キー・記録・排他)── 通常の cid を使わない
+    expect(ai).toContain('cid: () => aiChannelStorageKey(cid),');
+    expect(normal).toContain('cid: () => cid,');
+    // 確認の系統(名乗りに依らず毎回確認する)── 通常の同期には付けない
+    expect(ai).toContain("channel: 'ai',");
+    expect(normal).not.toContain("channel: 'ai'");
+    // 設定・履歴・記録の名前の分離
+    expect(ai).toContain('enabled: () => appSyncAiEnabled.enabled(),');
+    expect(ai).toContain('history: appSyncAiHistory,');
+    expect(ai).toContain("markScope: 'ai:',");
+    expect(ai).toContain('build: async (target) => buildSyncDiff(await syncAiDeps(true), target),');
+    expect(ai).toContain('applySyncDiff(await syncAiDeps(auto), diff, name');
+    // 範囲は AI の範囲(通常の選択同期を読まない)
+    expect(aiDeps).toContain('scope: () => aiScopeOverride(appSyncAiScope.scope()),');
+    expect(aiDeps).toContain('appSyncAiScope.add(lids);');
+    expect(aiDeps).toContain('enabled: () => appSyncAiEnabled.enabled(),');
+    // 同じ置き場の門(両向き)
+    expect(ai).toContain('const other = syncFolder.currentPlace();');
+    expect(ai).toContain('SYNC_AI_SAME_PLACE_REFUSAL');
+    expect(normal).toContain('const other = syncAi.currentPlace();');
+    expect(normal).toContain('SYNC_NORMAL_SAME_PLACE_REFUSAL');
+    // 端末間の同期をオフにする確認は、AI ピア連携の入 / 切で字を選ぶ(AI がオンの間は削除の記録が残る)
+    expect(code).toContain("const ok = await ask(syncOffConfirm(appSyncAiEnabled.enabled()), { okLabel: 'オフにする', cancelLabel: 'やめる' });");
+  });
 });

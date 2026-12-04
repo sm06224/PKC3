@@ -67,7 +67,7 @@ import { normalizeS3Config, s3ConfigProblem, type RemoteBoxConfig, type RemoteBo
 import type { ApplyOutcome, BuiltDiff, DiffTarget, FetchExternalBlob } from '@adapter/ui/actions/sync-diff';
 import { blobFileName, parseBlobFileName, SYNC_BLOB_MIN_BYTES } from '@features/sync/sync-blob';
 import { reviewPendingText } from '@features/sync/sync-review';
-import { sameRemotePlace, type RemotePlace } from '@features/sync/ai-channel';
+import { sameRemotePlace, type RemotePlace, SYNC_PLACE_CHECK_FAILED } from '@features/sync/ai-channel';
 import {
   formatSyncStatusLine,
   pushSyncHistory,
@@ -481,14 +481,18 @@ export class SyncFolder {
     return null;
   }
 
-  /** もう片方の系統と同じ置き場なら断りの字(`null` = 通す)。⚠ 門が壊れていても通す(門は見比べるだけ ── 失敗で同期を止めない)。 */
+  /**
+   * もう片方の系統と同じ置き場なら断りの字(`null` = 通す)。
+   * 🔴 **fail-closed**(着地前レビュー should-fix 2)── 見比べに失敗したら通さない(確かめられないまま、平文の AI の置き場と
+   *   暗号化した通常の置き場を重ねる保存をしない)。断るのは保存・接続の前だけで、繋いだ後の定期の回は止めない。
+   */
   private async refusePlace(probe: SyncPlaceProbe): Promise<string | null> {
     if (this.deps.guard === undefined) return null;
     let why: string | null;
     try {
       why = await this.deps.guard(probe);
     } catch {
-      why = null;
+      why = SYNC_PLACE_CHECK_FAILED;
     }
     this.lastPlaceRefusal = why;
     return why;

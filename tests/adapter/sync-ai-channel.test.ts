@@ -18,7 +18,7 @@
 import { webcrypto } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EncryptedBox } from '../../src/adapter/platform/encrypted-box';
-import { samePlace, SyncFolder, type SyncFolderSaved, type SyncFolderStore, type SyncRemoteDeps, type SyncRemoteForm, type SyncWebDavForm } from '../../src/adapter/platform/sync-folder';
+import { samePlace, SyncFolder, type SyncPlaceProbe, type SyncFolderSaved, type SyncFolderStore, type SyncRemoteDeps, type SyncRemoteForm, type SyncWebDavForm } from '../../src/adapter/platform/sync-folder';
 import { S3Box, webSigCrypto } from '../../src/adapter/platform/s3-box';
 import { WebDavBox } from '../../src/adapter/platform/webdav-box';
 import { SyncKeystore, type S3BoxConfig, type S3BoxSecret, type WebDavBoxSecret } from '../../src/adapter/platform/sync-keystore';
@@ -31,6 +31,7 @@ import {
   aiChannelStorageKey,
   aiScopeOverride,
   SYNC_AI_SAME_PLACE_REFUSAL,
+  SYNC_PLACE_CHECK_FAILED,
   SYNC_NORMAL_SAME_PLACE_REFUSAL,
 } from '../../src/features/sync/ai-channel';
 import { REVIEW_FIRST_CONTACT_LINE } from '../../src/features/sync/sync-review';
@@ -379,6 +380,17 @@ describe('AI ピア連携のチャネル(#2160 段 2)', () => {
     // 置き場の名前が違えば通る
     expect(await H.ai.connectRemote(AI_FORM)).toBe(true);
     expect(H.ai.takePlaceRefusal(), '通った接続に断りの理由が残る').toBeNull();
+    // 🔴 fail-closed: 見比べに失敗したら通さない(何も保存しない)── 着地前レビュー should-fix 2
+    await H.ai.stop();
+    (H.ai as unknown as { deps: { guard: () => Promise<string | null> } }).deps.guard = () => Promise.reject(new Error('見比べに失敗'));
+    expect(await H.ai.connectRemote(AI_FORM)).toBe(false);
+    expect(H.ai.takePlaceRefusal()).toBe(SYNC_PLACE_CHECK_FAILED);
+    expect(await H.ks.config(aiChannelStorageKey(H.d.cid)), '確かめられないまま AI の接続を保存した').toBeNull();
+    (H.ai as unknown as { deps: { guard: (p: SyncPlaceProbe) => Promise<string | null> } }).deps.guard = async (probe) => {
+      const other = H.normal.currentPlace();
+      return other !== null && (await samePlace(probe, other)) ? SYNC_AI_SAME_PLACE_REFUSAL : null;
+    };
+    expect(await H.ai.connectRemote(AI_FORM), '門を戻せば繋がる').toBe(true);
     // 逆向き: 通常の同期を AI の置き場へ替えようとしたら断る(いまの通常の接続はそのまま)
     expect(await H.normal.connectRemote({ ...NORMAL, prefix: 'pkc3-ai' })).toBe(false);
     expect(H.fails.at(-1)).toBe(SYNC_NORMAL_SAME_PLACE_REFUSAL);

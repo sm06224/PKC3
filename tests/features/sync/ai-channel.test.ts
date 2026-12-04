@@ -107,3 +107,14 @@ describe('共有範囲(AiShareScope)', () => {
     expect(aiShareMenuCtx(true, s, 'b')).toEqual({ aiShare: false });
   });
 });
+
+describe('AI ピア連携がオンのときの「端末間の同期」をオフにする確認(着地前レビュー should-fix 3)', () => {
+  it('🔴 AI がオンなら「削除の記録が残り、あとで伝わる」と言う(「伝わらない」と嘘を言わない)/ 対照群: オフなら今までの字', async () => {
+    const { syncOffConfirm, SYNC_OFF_CONFIRM, SYNC_OFF_CONFIRM_AI_ON } = await import('../../../src/features/sync/sync-setting');
+    expect(syncOffConfirm(false)).toBe(SYNC_OFF_CONFIRM);
+    expect(syncOffConfirm(false)).toContain('伝わらない');
+    expect(syncOffConfirm(true)).toBe(SYNC_OFF_CONFIRM_AI_ON);
+    expect(syncOffConfirm(true)).not.toContain('伝わらない');
+    expect(syncOffConfirm(true)).toContain('相手の端末へも伝わります');
+  });
+});
