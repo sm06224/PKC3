@@ -74,6 +74,7 @@ export const COMMAND_SCENE: Readonly<Record<string, Scene>> = {
   'diff-with-history': APP,
   'open-in-sql': APP,
   'carry-over-tasks': NOTE,
+  'expand-task-set': NOTE,
   'open-recent': NOTE,
   'open-copy-history': NOTE,
   'open-note-window': NOTE,

@@ -40,6 +40,7 @@ import { contextMenuReturnTarget } from './context-menu';
 import { RECENT_COMMANDS_HEADING, splitRecentRows } from '@features/palette/recent-commands';
 import { DURATION_SHORTCUTS, endTimeAfter, shortcutTime, TIME_SHORTCUTS } from '@features/schedule/date-shortcuts';
 import { isScheduleTimeSpan } from '@features/schedule/schedule-date';
+import { taskSetStartNow, TASK_SET_TAG, type TaskSetDef } from '@features/schedule/task-set';
 import type { EntryPickRow } from '@features/entry-ref/entry-pick';
 import { SNIPPET_GROUP_LABELS, snippetGroupOf, type SnippetChoice } from '@features/snippet/snippet-menu';
 import { moveMark, toggleMark } from '@features/clipboard/scrap';
@@ -2792,6 +2793,147 @@ export function pickArchiveInApp(
     setTipTitle(f.ok, null); // 器は使い回す ── 次の確認に「取り出す」の説明を残さない
     f.ok.disabled = false;
     return answer === 'ok' && countFiles(marks) > 0 ? [...marks] : null;
+  });
+}
+
+/** 🔴 タスクセットの選び方の答え(#2153 段 3)。 */
+export type TaskSetPick =
+  | { readonly kind: 'expand'; readonly def: TaskSetDef; readonly startTime: string | null }
+  | { readonly kind: 'create' };
+
+/**
+ * 🔴 **タスクセットを選んで展開する**(#2153 段 3)── 上に開始時刻、下に自分のタスクセットとサンプルの一覧。
+ *
+ * ⚠ **押した行がそのまま答え**(`pickRowInApp` と同じ ── 確定のボタンは隠す)。開始時刻は行を押す前に決めておく
+ *   (既定は「いま」を 5 分単位で切り上げた時刻。空欄 = 相対の時刻を付けない)。
+ * ⚠ 「新しいタスクセットを作る」は `create` で閉じる(作るのは呼ぶ側)。
+ * ⚠ 閉じ方は器の 1 本(`f.ok.click()` / `f.cancel.click()`)── 焦点を返す後始末を 1 か所に保つ。外(暗い地)を押せば「やめる」。
+ * @returns 選んだ物。`Escape` / 「やめる」/ 外なら `null`(何も書かない)
+ */
+export function pickTaskSetInApp(
+  host: HTMLElement,
+  own: readonly TaskSetDef[],
+  samples: readonly TaskSetDef[],
+  now: Date,
+  /** 一覧の上に出す 1 行(探しきれなかったときの断り等)。空なら出さない。 */
+  note = '',
+): Promise<TaskSetPick | null> {
+  return enqueue(async () => {
+    const f = ensureFrame(host);
+    f.title.textContent = 'タスクセットを展開';
+    f.body.textContent = '';
+
+    const start = document.createElement('input');
+    start.type = 'time';
+    start.setAttribute('data-pkc-field', 'task-set-start');
+    start.value = taskSetStartNow(now);
+    const startRow = document.createElement('span');
+    startRow.setAttribute('data-pkc-field', 'task-set-start-row');
+    const label = document.createElement('label');
+    label.append(document.createTextNode('開始時刻(任意) '), start);
+    const nowBtn = document.createElement('button');
+    nowBtn.type = 'button';
+    nowBtn.setAttribute('data-pkc-field', 'task-set-start-now');
+    nowBtn.textContent = 'いま';
+    nowBtn.title = '開始時刻をいまの時刻(5 分単位で切り上げ)にします';
+    nowBtn.addEventListener('click', () => {
+      start.value = taskSetStartNow(new Date());
+    });
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.setAttribute('data-pkc-field', 'task-set-start-clear');
+    clearBtn.textContent = '時刻なし';
+    clearBtn.title = '相対の時刻(@+30m など)を付けずに展開します';
+    clearBtn.addEventListener('click', () => {
+      start.value = '';
+    });
+    startRow.append(label, nowBtn, clearBtn);
+    const help = document.createElement('span');
+    help.setAttribute('data-pkc-field', 'task-set-start-help');
+    help.textContent = '@+30m などの相対の時刻はこの時刻から数えます。@09:00 などの決まった時刻にはノートの日付が付きます';
+    f.body.append(startRow, help);
+    if (note !== '') {
+      const line = document.createElement('span');
+      line.setAttribute('data-pkc-field', 'task-set-note');
+      line.textContent = note;
+      f.body.append(line);
+    }
+
+    let chosen: TaskSetPick | null = null;
+    const rows: HTMLButtonElement[] = [];
+    const group = (text: string): void => {
+      const head = document.createElement('span');
+      head.setAttribute('data-pkc-field', 'pick-row-group');
+      head.textContent = text;
+      f.body.append(head);
+    };
+    const addRow = (def: TaskSetDef): void => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.setAttribute('data-pkc-field', 'pick-task-set');
+      btn.setAttribute('data-pkc-task-set-index', String(rows.length));
+      btn.setAttribute('data-pkc-task-set-sample', def.sample ? 'true' : 'false');
+      btn.textContent = def.name;
+      const sub = document.createElement('span');
+      sub.setAttribute('data-pkc-field', 'pick-row-hint');
+      sub.textContent = `${String(def.items.length)} 項目`;
+      btn.append(sub);
+      btn.title = `${def.name}: ${String(def.items.length)} 項目をこのノートの末尾に加えます`;
+      btn.addEventListener('click', () => {
+        chosen = { kind: 'expand', def, startTime: start.value === '' ? null : start.value };
+        f.ok.click();
+      });
+      rows.push(btn);
+      f.body.append(btn);
+    };
+    group('自分のタスクセット');
+    if (own.length === 0) {
+      const empty = document.createElement('span');
+      empty.setAttribute('data-pkc-field', 'task-set-empty');
+      empty.textContent = `まだありません。タグ #${TASK_SET_TAG} を付けてチェックリストを書いたノートがタスクセットになります`;
+      f.body.append(empty);
+    }
+    for (const d of own) addRow(d);
+    group(`サンプル(${String(samples.length)} 件)`);
+    for (const d of samples) addRow(d);
+    const create = document.createElement('button');
+    create.type = 'button';
+    create.setAttribute('data-pkc-field', 'task-set-create');
+    create.textContent = '新しいタスクセットを作る';
+    create.title = `タグ #${TASK_SET_TAG} と書き方の例が入ったノートを作って、編集を始めます`;
+    create.addEventListener('click', () => {
+      chosen = { kind: 'create' };
+      f.ok.click();
+    });
+    f.body.append(create);
+
+    const onArrow = (ev: KeyboardEvent): void => {
+      if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
+      const at = rows.findIndex((b) => b === f.dialog.ownerDocument.activeElement);
+      if (at < 0) return;
+      const next = rows[ev.key === 'ArrowDown' ? at + 1 : at - 1];
+      if (next === undefined) return;
+      ev.preventDefault();
+      next.focus();
+    };
+    const onOutside = (ev: MouseEvent): void => {
+      if (clickedOutsideDialog(ev, f.dialog)) f.cancel.click();
+    };
+    f.dialog.addEventListener('keydown', onArrow);
+    f.dialog.addEventListener('click', onOutside);
+    f.ok.textContent = '展開する';
+    f.ok.removeAttribute('data-pkc-danger');
+    f.ok.hidden = true;
+    f.cancel.textContent = 'やめる';
+    f.cancel.hidden = false;
+
+    const answered = open(f, 'cancel');
+    rows[0]?.focus();
+    const answer = await answered;
+    f.dialog.removeEventListener('keydown', onArrow);
+    f.dialog.removeEventListener('click', onOutside);
+    f.ok.hidden = false;
+    return answer === 'ok' ? chosen : null;
   });
 }
 

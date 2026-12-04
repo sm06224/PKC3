@@ -68,7 +68,17 @@ import { logDayOfHeading } from '@features/textlog/log-days';
 import { lineStart } from '@features/markdown/line-start';
 import { blockSpanAt, sliceLines } from '@features/markdown/source-blocks';
 import { assetRefsOf, carryAssets, hasAssetRefs } from '@features/asset/carry-assets';
-import { parseCarryOverOrigin } from '@features/schedule/carry-over';
+import { carryOverBaseDate, parseCarryOverOrigin } from '@features/schedule/carry-over';
+import {
+  expandTaskSet,
+  isTaskSetNote,
+  NEW_TASK_SET_TITLE,
+  newTaskSetBody,
+  sampleTaskSets,
+  taskSetFromNote,
+  TASK_SET_TAG,
+  type TaskSetDef,
+} from '@features/schedule/task-set';
 import { buildCarryContext } from '@features/schedule/carry-context';
 import { CARRY_LID_ATTR, carryContextController, TASK_SCHEDULE_LID_ATTR } from '@adapter/ui/render/carry-context';
 import { taskLineSchedule, taskScheduleFields } from '@features/schedule/task-schedule';
@@ -398,7 +408,7 @@ import { assetChoices, assetInsertEdit, atChoices, slashChoices, slashToolChoice
 import { createAssetIndex } from './asset-complete-index';
 import { snippetMenu, snippetMenuNote, type SnippetChoice } from '@features/snippet/snippet-menu';
 import { appendHeadingFor, isAppendable } from '@features/flavor/append-spec';
-import { appendAndSettle } from '@adapter/state/append-settle';
+import { appendAndSettle, dispatchAppend } from '@adapter/state/append-settle';
 import { formatTranscriptQuote, resolveTranscriptQuoteTarget } from '@features/transcript-quote';
 import { appTranscriptFollow } from '../render/transcript-follow';
 import {
@@ -1128,6 +1138,7 @@ import {
   pickEntryInApp,
   pickSnippetInApp,
   pickTemplateNoteInApp,
+  pickTaskSetInApp,
   pickDiagramInApp,
   pickWidgetTemplateInApp,
   pickCalloutInApp,
@@ -3696,6 +3707,8 @@ const BODY_WRITE_ACTIONS: ReadonlySet<string> = new Set([
   'start-edit',
   // 🔑 タスク行の日時を決める(#2153 段 2)── 行の書き換え(`SET_TASK_DATE`)
   'schedule-task-line',
+  // 🔑 タスクセットを展開する(#2153 段 3)── 本文の末尾への追記(`APPEND_TO_ENTRY`)
+  'expand-task-set',
   // 🔑 計った時間の行を直す・消すのも**本文を書く**(#683 ①)── 取込・書出しの最中に走らせない
   'timer-run-rename',
   'timer-run-delete',
@@ -8244,6 +8257,25 @@ export function runGlobalCommand(
    * 🔴 **前の日の未完了を引き継ぐ**(#1966 4-4)── 日付ノートの上のボタンと同じ `carryOverPlan` の 1 本で決める。
    * ⚠ 断りは `dry` では偽(= 一覧は理由を言って押せるふりをしない)。
    */
+  /**
+   * 🔴 **タスクセットを展開**(#2153 段 3)── 日付ノートの上のボタンと同じ `taskSetPlan` の 1 本で決め、同じ受け手を呼ぶ。
+   * ⚠ 断りは `dry` では偽(一覧は理由を言って押せるふりをしない)。
+   */
+  if (cmd === 'expand-task-set') {
+    const plan = taskSetPlan(dispatcher.getState());
+    if ('why' in plan) {
+      if (dry) return false;
+      prevent();
+      notify(plan.why, CAUTION);
+      return true;
+    }
+    if (dry) return true;
+    prevent();
+    const btn = document.createElement('button');
+    btn.setAttribute('data-pkc-entry', plan.lid);
+    ACTIONS['expand-task-set']!(dispatcher, btn, ROOT_SERVICES.get(root) ?? {}, root);
+    return true;
+  }
   if (cmd === 'carry-over-tasks') {
     const plan = carryOverPlan(dispatcher.getState());
     if ('why' in plan) {
@@ -8709,7 +8741,7 @@ export function commandRowsFor(
     // ⚠ 「メッセージを開く」は押しボタンを持たない(左の列の同名は別の口)── 理由は
     //   `runGlobalCommand` の断りと同じ `blockedActionNote` から引く(出口まで言う。UX レビュー 2026-10-03)
     //   「字幕ファイル(.srt)で書き出す」(#1447)も同じ(押しボタンを持たない)── 時刻つきの行が無い理由は `note` が言う
-    if (id === 'open-messages' || id === 'export-transcript-srt' || id === 'embed-transcript-srt' || id === 'export-note-markdown' || id === 'export-note-pdf' || id === 'copy-note-image' || id === 'export-note-png' || id === 'open-prev-day-note' || id === 'open-next-day-note' || id === 'diff-with-history' || id === 'open-in-sql' || id === 'carry-over-tasks') return blockedActionNote(dispatcher.getState().phase);
+    if (id === 'open-messages' || id === 'export-transcript-srt' || id === 'embed-transcript-srt' || id === 'export-note-markdown' || id === 'export-note-pdf' || id === 'copy-note-image' || id === 'export-note-png' || id === 'open-prev-day-note' || id === 'open-next-day-note' || id === 'diff-with-history' || id === 'open-in-sql' || id === 'carry-over-tasks' || id === 'expand-task-set') return blockedActionNote(dispatcher.getState().phase);
     // 「選択範囲をコピー」── 控えが無いときの理由(押しボタンを持たない)。左の `>` の一覧では選択が残らないので、呼べる道を言う
     if (id === 'copy-selection-md')
       return inPalette ? SELECTION_FIRST : `${SELECTION_FIRST}(選択してから「操作を探す」を開いてください)`;
@@ -10547,6 +10579,61 @@ export function carryOverPlan(st: AppState): { lid: string; sourceLid: string } 
   return { lid: cur.lid, sourceLid: prev.lid };
 }
 
+/**
+ * 🔴 **タスクセットを展開する先を決める**(#2153 段 3)── 日付ノートの上のボタンと「操作を探す」の 2 つの口が呼ぶ 1 本(§7)。
+ * 展開先は開いているノート(追記できる種類 = 追記欄と同じ `isAppendable`)。本文を書く門は追記と同じ `bodyWriteBlockReason`。
+ */
+export function taskSetPlan(st: AppState): { lid: string } | { why: string } {
+  const blocked = blockedActionNote(st.phase);
+  if (blocked !== null) return { why: `いまはタスクセットを展開できません: ${blocked}` };
+  const cur = st.selectedLid === null ? undefined : st.entryMetas.get(st.selectedLid);
+  if (cur === undefined || !isAppendable(cur.archetype))
+    return { why: 'タスクセットを加えるノートかログを開いてから呼んでください' };
+  const busy = bodyWriteBlockReason(st, cur.lid);
+  if (busy !== null) return { why: blockedWithSuffix(busy, 'タスクセットを展開してください') };
+  return { lid: cur.lid };
+}
+
+/** 自分のタスクセットを探す上限(本文を読む件数)。 */
+const TASK_SET_SCAN_LIMIT = 50;
+
+/**
+ * 🔴 **自分のタスクセットを集める**(#2153 段 3)── 全文検索で `taskset` の字を含むノートを候補にし、本文のタグで確かめる
+ *   (判定は `isTaskSetNote` = タグの集約の 1 本)。⚠ ゴミ箱・アーカイブ・システムのノート・展開先そのものは並べない。
+ * ⚠ 検索の口が無い版・落ちたときは空で返す(サンプルは並ぶ)── 理由は `note` で言う。
+ */
+async function loadOwnTaskSets(
+  st: AppState,
+  services: BinderServices,
+  exclude: string,
+): Promise<{ own: TaskSetDef[]; note: string }> {
+  if (services.searchDetail === undefined || services.readBodies === undefined) return { own: [], note: '' };
+  try {
+    const hit = await services.searchDetail(TASK_SET_TAG);
+    const lids = hit.rows
+      .map((r) => r.lid)
+      .filter((l, i, a) => a.indexOf(l) === i && l !== exclude && !isSystemMessageLid(l))
+      .filter((l) => {
+        const m = st.entryMetas.get(l);
+        return m !== undefined && !m.archived && isAppendable(m.archetype);
+      })
+      .slice(0, TASK_SET_SCAN_LIMIT);
+    const bodies = await services.readBodies(lids);
+    const own: TaskSetDef[] = [];
+    for (const l of lids) {
+      const body = bodies.get(l);
+      const meta = st.entryMetas.get(l);
+      if (body === undefined || meta === undefined || !isTaskSetNote(body)) continue;
+      const def = taskSetFromNote(l, meta.title, body);
+      if (def !== null) own.push(def);
+    }
+    own.sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+    return { own, note: hit.truncated ? `候補が多いため、先頭の ${String(TASK_SET_SCAN_LIMIT)} 件まで探しました` : '' };
+  } catch {
+    return { own: [], note: '自分のタスクセットを探せませんでした。サンプルは使えます' };
+  }
+}
+
 function openToday(
   dispatcher: Dispatcher,
   services: BinderServices,
@@ -12169,6 +12256,65 @@ const ACTIONS: Record<string, ActionHandler> = {
       return;
     }
     dispatcher.dispatch({ type: 'CARRY_OVER_TASKS', lid: plan.lid, sourceLid: plan.sourceLid });
+  },
+  /**
+   * 🔴 **タスクセットを展開**(#2153 段 3)── 日付ノートの上の「タスクセット」と「操作を探す」から。
+   *
+   * 1. 判定は `taskSetPlan` の 1 本(編集中・別の書込中・追記できない種類は理由を出して断る)
+   * 2. 自分のタスクセット(`#taskset` のノート)とサンプルを並べ、開始時刻つきで選ばせる(`pickTaskSetInApp`)
+   * 3. 選んだら当日の日付(題名が日付ならその日)と開始時刻で時刻を埋め、末尾へ追記する ──
+   *    書くのは既存の追記の 1 本(`APPEND_TO_ENTRY`)。保存・履歴・「追記を元に戻す」がそのまま効く。やめたら 0 バイト
+   * 4. 「新しいタスクセットを作る」は `#taskset` と書き方の例が入ったノートを作って編集に入る(`createAndEdit`)
+   * ⚠ 選んでいる間に状態が変わったら(編集に入った・ノートが消えた)、書く直前に同じ判定でもう一度断る。
+   * ⚠ 別のタブで編集中のノートへは書かない(`actUnlessEditedElsewhere`)。
+   */
+  'expand-task-set': (dispatcher, _target, services, root) => {
+    const plan = taskSetPlan(dispatcher.getState());
+    if ('why' in plan) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: plan.why });
+      return;
+    }
+    const lid = plan.lid;
+    void (async () => {
+      const { own, note } = await loadOwnTaskSets(dispatcher.getState(), services, lid);
+      const picked = await pickTaskSetInApp(root, own, sampleTaskSets(), new Date(), note);
+      if (picked === null) return;
+      if (picked.kind === 'create') {
+        const st = dispatcher.getState();
+        if (st.phase !== 'ready') {
+          dispatcher.dispatch({ type: 'OP_FAILED', error: `${phaseBlockReason(st.phase)}ノートを作ってください` });
+          return;
+        }
+        const parent = st.scopeLid === null ? null : (st.entryMetas.get(st.scopeLid) ?? null);
+        createAndEdit(dispatcher, services, 'text', parent?.lid ?? null, newTaskSetBody(), NEW_TASK_SET_TITLE);
+        return;
+      }
+      const again = taskSetPlan(dispatcher.getState());
+      if ('why' in again) {
+        dispatcher.dispatch({ type: 'OP_FAILED', error: again.why });
+        return;
+      }
+      if (again.lid !== lid) {
+        dispatcher.dispatch({ type: 'OP_FAILED', error: 'タスクセットを加えるノートが変わりました。もう一度押してください' });
+        return;
+      }
+      const meta = dispatcher.getState().entryMetas.get(lid)!;
+      const block = expandTaskSet({
+        name: picked.def.name,
+        items: picked.def.items,
+        baseDate: carryOverBaseDate(meta.title, new Date()),
+        startTime: picked.startTime,
+      });
+      actUnlessEditedElsewhere(
+        dispatcher,
+        services,
+        [lid],
+        'タスクセットを加えられませんでした(別のタブの編集を確かめられませんでした)。もう一度押してください',
+        () => {
+          dispatchAppend(dispatcher, { type: 'APPEND_TO_ENTRY', lid, text: block, heading: null, target: null });
+        },
+      );
+    })();
   },
   /**
    * 🔴 **「今日」で作る種類を選んで開く**(#1640 項 1。推薦 B =「▼ に『今日をログで開く』+ 選んだ種類を覚える」)。

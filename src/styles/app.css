@@ -13646,6 +13646,29 @@ h3[data-pkc-section] {
 [data-pkc-carry-badge][data-pkc-carry-level='done'] {
   font-weight: 400;
 }
+/* 🔴 タスクセットの進捗(#2153 段 3)── 太字の段落の右に置く小さな字。押せない(状態を示すだけ)。
+ *   地は無彩色、全部済んだら成功の色(字でも「完了」と言う) */
+[data-pkc-task-set-progress] {
+  display: inline-block;
+  margin-left: var(--s2);
+  padding: 0 6px;
+  vertical-align: baseline;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  font-weight: 400;
+  white-space: nowrap;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  border-radius: var(--radius-lg);
+}
+[data-pkc-task-set-progress][data-pkc-task-set-done] {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+/* 🔴 日付ノートの上の「タスクセット」(#2153 段 3)── 引き継ぐボタンの隣。狭い画面では並び全体が折り返す */
+[data-pkc-field='detail-day-nav'] [data-pkc-action='expand-task-set'] {
+  white-space: nowrap;
+}
 /* 🔴 未完了のタスク行の「日時」ボタン(#2153 段 2)── 普段は薄く、行に触れる・フォーカスで濃くなる。
  *   マウスの無い端末(hover: none)では常に見える濃さにする(押せる物を隠さない)。字の高さに収まる大きさ */
 [data-pkc-task-schedule] {
@@ -13869,6 +13892,39 @@ li:focus-within > [data-pkc-task-schedule],
 }
 [data-pkc-field='dialog-body'] [data-pkc-field='pick-end-note']:empty {
   display: none;
+}
+/* 🔴 タスクセットを展開(#2153 段 3)── 本文の <p> の中なので、行・見出し・注記を span / button のまま縦に並べる。
+ *   行は左寄せの 1 行(名前 + 控えめな項目数)。狭い幅では開始時刻の行が折り返す */
+[data-pkc-field='dialog-body'] [data-pkc-field='task-set-start-row'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='task-set-start-help'],
+[data-pkc-field='dialog-body'] [data-pkc-field='task-set-note'],
+[data-pkc-field='dialog-body'] [data-pkc-field='task-set-empty'] {
+  display: block;
+  margin-top: var(--s1);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+[data-pkc-field='dialog-body'] span[data-pkc-field='pick-row-group'] {
+  display: block;
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-task-set'],
+[data-pkc-field='dialog-body'] [data-pkc-field='task-set-create'] {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  margin-bottom: var(--s1);
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='task-set-create'] {
+  margin-top: var(--s3);
 }
 [data-pkc-field='dialog-body'] label {
   display: inline-block;
@@ -15148,6 +15204,8 @@ li:focus-within > [data-pkc-task-schedule],
   [data-pkc-region='carry-context'],
   [data-pkc-carry-badge],
   [data-pkc-task-schedule],
+  /* ⚠ タスクセットの進捗(#2153 段 3)も紙には要らない ── チェックの印が紙に残る */
+  [data-pkc-task-set-progress],
   [data-pkc-region='notices'],
   [data-pkc-region='update'],
   [data-pkc-region='draft-offer'],
