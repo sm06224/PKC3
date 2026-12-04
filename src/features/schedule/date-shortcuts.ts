@@ -116,7 +116,8 @@ export function isTimeShortcut(v: string): v is TimeShortcut {
 /** `+1時間` の丸めの刻み(分)。 */
 export const PLUS_HOUR_STEP_MINUTES = 5;
 
-const hhmm = (h: number, m: number): string => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+/** 時計の字 `HH:MM`(経過の字ではない ── 経過は `elapsed-text.ts`)。 */
+const hhmm = (h: number, m: number): string => [h, m].map((n) => String(n).padStart(2, '0')).join(':');
 
 /**
  * 時刻の近道を値にする。`time` は `HH:MM`(時刻なしは `null`)。
