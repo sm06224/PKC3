@@ -11,7 +11,9 @@
  *   開き方はクリック(タップ)だけ。もう一度押す / × / Esc / 外を押すと閉じる。メッセージの簡易履歴とは同時に開かない(`pkc-popover-open`)。
  *
  * ⚠ 状態の判断は `syncIndicatorState`(features)1 本。ここは描くだけ。字は `textContent` だけで入れる。
- * ⚠ 段 2(AI ピアの連携を通常の同期から分ける)では、この LED を系統ごとに 2 つ並べる ── モデル(`SyncIndicatorModel`)を系統ごとに組めばよい形にしてある。
+ * 🔴 **段 2(#2160)── 系統ごとに 2 つ**: AI ピア連携(通常の同期とは別の置き場)を使っている間だけ、通常の LED の隣に
+ *   2 つ目の LED(`data-pkc-field="sync-indicator-ai"`・`data-pkc-sync-channel="ai"`)を出す。形は菱形(通常は丸)、説明は「AI 連携: …」。
+ *   ポップオーバーは 1 つを共有し、開いた LED の系統の中身を描く(`data-pkc-sync-channel` を写す ── 中のボタンがその系統へ届く)。
  */
 import { computePopoverPlacement } from '@features/status/popover-placement';
 import {
@@ -24,8 +26,15 @@ import {
 } from '@features/sync/sync-visibility';
 import type { SyncFolderView } from '@adapter/platform/sync-folder';
 import { getTipTitle, setTipTitle } from './tooltip';
+import { SYNC_AI_LABEL, SYNC_AI_SUBJECT } from '@features/sync/ai-channel';
+import { SYNC_CHANNEL_ATTR, type SyncChannel } from './settings/sync-channel';
 
 export const SYNC_INDICATOR_FIELD = 'sync-indicator';
+/** 🔴 AI ピア連携の LED(#2160 段 2)。 */
+export const SYNC_AI_INDICATOR_FIELD = 'sync-indicator-ai';
+/** どちらの系統の LED にも当たる選び方。 */
+export const ANY_SYNC_INDICATOR = `[data-pkc-field="${SYNC_INDICATOR_FIELD}"], [data-pkc-field="${SYNC_AI_INDICATOR_FIELD}"]`;
+const fieldOf = (channel: SyncChannel): string => (channel === 'ai' ? SYNC_AI_INDICATOR_FIELD : SYNC_INDICATOR_FIELD);
 export const SYNC_POPOVER_REGION = 'sync-popover';
 /** ポップオーバーに出す直近の同期の件数。 */
 export const SYNC_POPOVER_HISTORY_LIMIT = 3;
@@ -34,6 +43,8 @@ export const POPOVER_OPEN_EVENT = 'pkc-popover-open';
 
 export const SYNC_OFF_NOTE = '端末間の同期はオフです(設定でオンにすると、同期の相手・AI ピア・保管先の内訳が使えます)';
 export const SYNC_NONE_NOTE = '端末間の同期の接続先がまだありません(設定で同期フォルダ・S3 互換・WebDAV のどれかを選ぶと始まります)';
+export const SYNC_AI_OFF_NOTE = 'AI ピア連携はオフです(設定の「AI ピア連携」でオンにすると、AI と差分をやり取りできます)';
+export const SYNC_AI_NONE_NOTE = 'AI ピア連携の置き場がまだありません(設定の「AI ピア連携」で同期フォルダ・WebDAV・S3 互換のどれかを選ぶと始まります)';
 
 /** LED とポップオーバーが読む、いまの同期の姿。 */
 export interface SyncIndicatorModel {
@@ -53,6 +64,20 @@ export interface SyncIndicatorModel {
   readonly canSyncNow: boolean;
   readonly running: boolean;
   readonly pending: number;
+  /** 🔴 系統(#2160 段 2)。 */
+  readonly channel: SyncChannel;
+  /** LED を出すか(通常は常に。AI ピア連携は、使っている(オン)か、まだ繋いでいる間だけ)。 */
+  readonly visible: boolean;
+  /** AI ピア連携の共有範囲の要約(通常の同期は `null`)。 */
+  readonly scope: string | null;
+}
+
+export interface SyncIndicatorModelOptions {
+  readonly channel?: SyncChannel;
+  /** AI ピア連携の設定がオンか(LED を出すかを決める)。 */
+  readonly enabled?: boolean;
+  /** AI ピア連携の共有範囲の要約。 */
+  readonly scopeSummary?: string | null;
 }
 
 const OFF_INPUT: SyncStatusInput = { phase: 'off', connected: false, needsPassphrase: false, keyringMissing: false, pending: 0, lastAt: null };
@@ -69,20 +94,35 @@ function targetLabel(v: SyncFolderView): string | null {
  * 🔴 同期の姿から LED とポップオーバーのモデルを組む(判断は `syncIndicatorState` / `formatSyncStatusLine`)。
  * @param view `null` = 同期の実体がまだ無い(起動の途中)── オフとして描く
  */
-export function buildSyncIndicatorModel(view: SyncFolderView | null, input: SyncStatusInput | null, quickAvailable: boolean): SyncIndicatorModel {
+export function buildSyncIndicatorModel(
+  view: SyncFolderView | null,
+  input: SyncStatusInput | null,
+  quickAvailable: boolean,
+  opts: SyncIndicatorModelOptions = {},
+): SyncIndicatorModel {
+  const channel = opts.channel ?? 'normal';
+  const ai = channel === 'ai';
   const inp = input ?? OFF_INPUT;
-  const indicator = syncIndicatorState(inp);
+  const indicator = ai ? syncIndicatorState(inp, SYNC_AI_SUBJECT) : syncIndicatorState(inp);
   const off = indicator.tone === 'off';
   // オフ(設定が切 / 未接続 / 非対応)のときだけ、何をすれば使えるかの案内を出す
   const offNote = !off
     ? null
     : view?.phase === 'unsupported'
-      ? (view.message ?? SYNC_OFF_NOTE)
+      ? (view.message ?? (ai ? SYNC_AI_OFF_NOTE : SYNC_OFF_NOTE))
       : view !== null && view.phase !== 'off'
-        ? SYNC_NONE_NOTE
-        : SYNC_OFF_NOTE;
+        ? ai
+          ? SYNC_AI_NONE_NOTE
+          : SYNC_NONE_NOTE
+        : ai
+          ? SYNC_AI_OFF_NOTE
+          : SYNC_OFF_NOTE;
   const connected = !off && view !== null;
   return {
+    channel,
+    // 🔴 AI ピア連携を使っていない(オフ・未接続)間は、通常の LED だけ
+    visible: !ai || opts.enabled === true || (view !== null && view.kind !== null),
+    scope: ai ? (opts.scopeSummary ?? null) : null,
     indicator,
     statusLine: connected ? formatSyncStatusLine(inp) : '',
     target: connected ? targetLabel(view) : null,
@@ -99,8 +139,13 @@ export function buildSyncIndicatorModel(view: SyncFolderView | null, input: Sync
 }
 
 /** LED のボタンを飾る(点・件数のバッジの器)。`collection-bar.ts` / `shell.ts`(スマホの上のバー)が使う。 */
-export function decorateSyncIndicator(btn: HTMLElement): void {
-  btn.setAttribute('data-pkc-field', SYNC_INDICATOR_FIELD);
+export function decorateSyncIndicator(btn: HTMLElement, channel: SyncChannel = 'normal'): void {
+  btn.setAttribute('data-pkc-field', fieldOf(channel));
+  if (channel === 'ai') {
+    btn.setAttribute(SYNC_CHANNEL_ATTR, 'ai');
+    // 🔴 使い始めるまでは出さない(`paintSyncIndicators` が出し入れする)
+    btn.hidden = true;
+  }
   btn.setAttribute('aria-haspopup', 'dialog');
   btn.setAttribute('aria-expanded', 'false');
   if (!btn.hasAttribute('data-pkc-sync-tone')) btn.setAttribute('data-pkc-sync-tone', 'off');
@@ -118,14 +163,15 @@ export function decorateSyncIndicator(btn: HTMLElement): void {
     badge.hidden = true;
     btn.append(badge);
   }
-  const first = syncIndicatorState(OFF_INPUT);
+  const first = channel === 'ai' ? syncIndicatorState(OFF_INPUT, SYNC_AI_SUBJECT) : syncIndicatorState(OFF_INPUT);
   if (!btn.hasAttribute('aria-label')) btn.setAttribute('aria-label', first.srText);
   if (btn.title === '') btn.title = first.srText;
 }
 
 /** LED のすべて(縦のバー・畳んだ縁・スマホの上のバー)へ、状態・件数・説明を当てる。 */
-export function paintSyncIndicators(root: ParentNode, ind: SyncIndicatorView): void {
-  for (const btn of Array.from(root.querySelectorAll<HTMLElement>(`[data-pkc-field="${SYNC_INDICATOR_FIELD}"]`))) {
+export function paintSyncIndicators(root: ParentNode, ind: SyncIndicatorView, channel: SyncChannel = 'normal', visible = true): void {
+  for (const btn of Array.from(root.querySelectorAll<HTMLElement>(`[data-pkc-field="${fieldOf(channel)}"]`))) {
+    if (btn.hidden !== !visible) btn.hidden = !visible;
     if (btn.getAttribute('data-pkc-sync-tone') !== ind.tone) btn.setAttribute('data-pkc-sync-tone', ind.tone);
     if (btn.getAttribute('aria-label') !== ind.srText) btn.setAttribute('aria-label', ind.srText);
     if (getTipTitle(btn) !== ind.srText) setTipTitle(btn, ind.srText);
@@ -187,6 +233,10 @@ export function buildSyncPopover(doc: Document): HTMLElement {
   message.setAttribute('data-pkc-field', 'sync-popover-message');
   const breakdown = doc.createElement('p');
   breakdown.setAttribute('data-pkc-field', 'sync-popover-breakdown');
+  // 🔴 AI ピア連携の共有範囲(#2160 段 2。通常の同期では出さない)
+  const scope = doc.createElement('p');
+  scope.setAttribute('data-pkc-field', 'sync-popover-scope');
+  scope.hidden = true;
 
   const histSec = doc.createElement('section');
   histSec.setAttribute('data-pkc-field', 'sync-popover-history');
@@ -202,7 +252,7 @@ export function buildSyncPopover(doc: Document): HTMLElement {
   const settings = button(doc, 'open-sync-settings', 'sync-popover-settings', '同期の設定を開く', 'システムの「端末間の同期」の節を開きます');
   acts.append(now, settings);
 
-  pop.append(head, state, target, message, breakdown, histSec, acts);
+  pop.append(head, state, target, message, scope, breakdown, histSec, acts);
   return pop;
 }
 
@@ -219,6 +269,14 @@ export function paintSyncPopover(pop: HTMLElement, model: SyncIndicatorModel): v
   const doc = pop.ownerDocument;
   const q = (f: string): HTMLElement | null => pop.querySelector<HTMLElement>(`[data-pkc-field="${f}"]`);
   pop.setAttribute('data-pkc-sync-tone', model.indicator.tone);
+  // 🔴 系統(#2160 段 2)── 中のボタン(今すぐ同期・設定を開く)が、開いた LED の系統へ届く
+  const ai = model.channel === 'ai';
+  if (ai) pop.setAttribute(SYNC_CHANNEL_ATTR, 'ai');
+  else pop.removeAttribute(SYNC_CHANNEL_ATTR);
+  const name = ai ? SYNC_AI_LABEL : '端末間の同期';
+  if (pop.getAttribute('aria-label') !== name) pop.setAttribute('aria-label', name);
+  setText(q('sync-popover-title'), name);
+  setText(q('sync-popover-scope'), model.scope);
   setText(q('sync-popover-state-text'), model.offNote ?? (model.statusLine !== '' ? model.statusLine : model.indicator.srText));
   setText(q('sync-popover-target'), model.target === null ? null : `接続先: ${model.target}`);
   setText(q('sync-popover-message'), model.offNote === null ? model.message : null);
@@ -246,12 +304,23 @@ export function paintSyncPopover(pop: HTMLElement, model: SyncIndicatorModel): v
     if (now.hidden !== hide) now.hidden = hide;
     const disabled = hide || model.running;
     if (now.disabled !== disabled) now.disabled = disabled;
-    const text = model.running ? '同期しています…' : model.pending > 0 ? `今すぐ同期(確認待ち ${String(model.pending)} 件)` : '今すぐ同期';
+    const head = ai ? 'AI と今すぐ同期' : '今すぐ同期';
+    const text = model.running ? '同期しています…' : model.pending > 0 ? `${head}(確認待ち ${String(model.pending)} 件)` : head;
     if (now.textContent !== text) now.textContent = text;
+    const tip = ai ? 'AI ピア連携の置き場と、いますぐ同期します(確認待ちがあれば確認を出します)' : '端末間の同期を、いますぐ行います(確認待ちがあれば確認を出します)';
+    if (now.title !== tip) now.title = tip;
+  }
+  const settings = q('sync-popover-settings') as HTMLButtonElement | null;
+  if (settings !== null) {
+    const text = ai ? 'AI 連携の設定を開く' : '同期の設定を開く';
+    if (settings.textContent !== text) settings.textContent = text;
+    const tip = ai ? 'システムの「AI ピア連携」の節を開きます' : 'システムの「端末間の同期」の節を開きます';
+    if (settings.title !== tip) settings.title = tip;
   }
 }
 
 export interface SyncPopoverController {
+  /** 系統ごとのモデル(`model.channel` で振り分ける)。 */
   setModel(model: SyncIndicatorModel): void;
   toggle(anchor: HTMLElement): void;
   close(returnFocus: boolean): void;
@@ -278,10 +347,16 @@ export function installSyncPopover(root: HTMLElement): SyncPopoverController {
   const win = doc.defaultView as Window & typeof globalThis;
   const canPopover = typeof win.HTMLElement.prototype.showPopover === 'function';
   const popOf = (): HTMLElement | null => root.querySelector<HTMLElement>(`[data-pkc-region="${SYNC_POPOVER_REGION}"]`);
-  const entries = (): HTMLElement[] => Array.from(root.querySelectorAll<HTMLElement>(`[data-pkc-field="${SYNC_INDICATOR_FIELD}"]`));
+  const entries = (): HTMLElement[] => Array.from(root.querySelectorAll<HTMLElement>(ANY_SYNC_INDICATOR));
 
-  let model = buildSyncIndicatorModel(null, null, false);
-  let modelKey = '';
+  // 🔴 系統ごとのモデル(#2160 段 2)。開いている間は、開いた LED の系統の物を描く
+  const models: Record<SyncChannel, SyncIndicatorModel> = {
+    normal: buildSyncIndicatorModel(null, null, false),
+    ai: buildSyncIndicatorModel(null, null, false, { channel: 'ai' }),
+  };
+  const keys: Record<SyncChannel, string> = { normal: '', ai: '' };
+  let openChannel: SyncChannel = 'normal';
+  let model = models.normal;
   let anchor: HTMLElement | null = null;
   const isOpen = (): boolean => anchor !== null;
 
@@ -322,6 +397,8 @@ export function installSyncPopover(root: HTMLElement): SyncPopoverController {
     // 🔴 メッセージの簡易履歴を閉じる(同時に 2 つ開かない)
     announcePopoverOpen(root, 'sync');
     anchor = target;
+    openChannel = target.getAttribute(SYNC_CHANNEL_ATTR) === 'ai' ? 'ai' : 'normal';
+    model = models[openChannel];
     pop.hidden = false;
     if (canPopover) {
       try {
@@ -358,7 +435,7 @@ export function installSyncPopover(root: HTMLElement): SyncPopoverController {
     return pop !== null && t instanceof win.Node && pop.contains(t);
   };
   const isEntry = (t: EventTarget | null): boolean =>
-    t instanceof win.Element && t.closest(`[data-pkc-field="${SYNC_INDICATOR_FIELD}"]`) !== null;
+    t instanceof win.Element && t.closest(ANY_SYNC_INDICATOR) !== null;
 
   const onDown = (ev: Event): void => {
     if (!isOpen() || insidePop(ev.target) || isEntry(ev.target)) return;
@@ -394,12 +471,20 @@ export function installSyncPopover(root: HTMLElement): SyncPopoverController {
   const ctrl: SyncPopoverController = {
     setModel(next) {
       // 🔴 同じ姿なら何もしない(state の変化のたびに描き直さない)
+      const ch = next.channel;
       const key = JSON.stringify(next);
-      if (key === modelKey) return;
-      modelKey = key;
+      if (key === keys[ch]) return;
+      keys[ch] = key;
+      models[ch] = next;
+      paintSyncIndicators(root, next.indicator, ch, next.visible);
+      if (!isOpen() || openChannel !== ch) return;
       model = next;
-      paintSyncIndicators(root, model.indicator);
-      if (isOpen()) paintPop();
+      // 🔴 AI ピア連携をやめて LED が消えたら、詳細も閉じる(消えた LED を指したまま残さない)
+      if (!next.visible) {
+        close(false);
+        return;
+      }
+      paintPop();
     },
     toggle(target) {
       if (isOpen() && anchor === target) {

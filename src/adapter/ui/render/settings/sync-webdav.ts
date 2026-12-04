@@ -17,6 +17,7 @@ import { buildSettingsNote } from './note';
 import { buildSyncVisibilityPanel, syncVisibilityPanel, SYNC_VISIBILITY_REGION } from './sync-visibility';
 import { applyNoAutoFix, buildE2EPanel, syncE2EPanel } from './sync-e2e';
 import { SYNC_S3_SHARED_ORIGIN_NOTE, SYNC_SETUP_GIVE_LABEL, SYNC_SETUP_TAKE_LABEL, type SyncS3Env } from './sync-s3';
+import { SYNC_CHANNEL_ATTR, SYNC_NORMAL_OFF_TEXT, syncRegionName, type SyncChannelUi } from './sync-channel';
 
 export const SYNC_WEBDAV_LABEL = 'WebDAV の保管先(Nextcloud・NAS など)';
 export const SYNC_WEBDAV_DISCONNECT_LABEL = '切断する';
@@ -52,18 +53,30 @@ function row(key: string, label: string, opts: { type: string; autocomplete: str
   return el;
 }
 
-export function createSyncWebDavSection(region: HTMLElement, source: SyncFolderViewSource, enabled: SyncEnabledStore, env: SyncS3Env = windowEnv): SettingsSection {
+export function createSyncWebDavSection(
+  region: HTMLElement,
+  source: SyncFolderViewSource,
+  enabled: SyncEnabledStore,
+  env: SyncS3Env = windowEnv,
+  /** 🔴 系統(#2160 段 2)── AI ピア連携の節は欄の名前を分け、引き継ぎを出さず、暗号化を既定でオフにする。 */
+  ui: SyncChannelUi = {},
+): SettingsSection {
+  const ch = ui.channel ?? 'normal';
+  const ddRegion = syncRegionName('settings-sync-webdav', ch);
+  const e2eRegion = syncRegionName('sync-e2e', ch);
+  const visRegion = syncRegionName(SYNC_VISIBILITY_REGION, ch);
   return {
-    id: 'sync-webdav',
+    id: ch === 'ai' ? 'sync-ai-webdav' : 'sync-webdav',
     group: 'persist',
     build(): Node[] {
       const dt = document.createElement('dt');
       dt.textContent = SYNC_WEBDAV_LABEL;
       const dd = document.createElement('dd');
-      dd.setAttribute('data-pkc-region', 'settings-sync-webdav');
+      dd.setAttribute('data-pkc-region', ddRegion);
+      if (ch === 'ai') dd.setAttribute(SYNC_CHANNEL_ATTR, 'ai');
       const status = document.createElement('p');
       status.setAttribute('data-pkc-field', 'sync-webdav-status');
-      dd.append(status, buildSyncVisibilityPanel());
+      dd.append(status, buildSyncVisibilityPanel(visRegion));
       if (sharedOriginHost(env.hostname())) {
         const warn = document.createElement('p');
         warn.setAttribute('data-pkc-field', 'sync-webdav-shared-origin');
@@ -113,17 +126,20 @@ export function createSyncWebDavSection(region: HTMLElement, source: SyncFolderV
       cors.textContent = webdavCorsGuide(env.origin());
       const copy = button('copy-sync-webdav-cors', 'CORS の設定をコピー', '上の CORS の設定をコピーします。WebDAV のサーバー(Apache・nginx・NAS の設定)に入れてください');
       const notes: Node[] = [];
-      for (const t of [
+      for (const t of ui.notes ?? [
         'S3 や R2 の契約なしで、Nextcloud や自宅の NAS の WebDAV フォルダを通して、iPhone とパソコンを直接同期します(同期フォルダと同じ仕組み)。',
         '認証情報は、この端末にだけ暗号化して保存します。バックアップや設定ファイルには入りません。',
         '中身は、この端末で暗号化してから置きます(初期でオン)。同じフォルダを使う全部の端末でオンにしてください。',
         'サーバーが条件付きの書き込み(If-Match)と ETag に対応している必要があります(Nextcloud・Apache・nginx の WebDAV など)。',
       ]) notes.push(buildSettingsNote(t));
-      dd.append(transfer, grid, buildE2EPanel('webdav'), bar, result, corsHead, cors, copy, ...notes);
+      const e2ePanel = buildE2EPanel('webdav', { region: e2eRegion, ...(ch === 'ai' ? { defaultOn: false } : {}) });
+      // ⚠ 別の端末への引き継ぎは通常の同期だけ(AI ピア連携の置き場は、AI の側で設定する)
+      if (ch === 'ai') dd.append(grid, e2ePanel, bar, result, corsHead, cors, copy, ...notes);
+      else dd.append(transfer, grid, e2ePanel, bar, result, corsHead, cors, copy, ...notes);
       return [dt, dd];
     },
     sync(): void {
-      const dd = region.querySelector<HTMLElement>('[data-pkc-region="settings-sync-webdav"]');
+      const dd = region.querySelector<HTMLElement>(`[data-pkc-region="${ddRegion}"]`);
       if (dd === null) return;
       const v = source.view();
       const on = enabled.enabled();
@@ -132,7 +148,7 @@ export function createSyncWebDavSection(region: HTMLElement, source: SyncFolderV
       const usable = on && unavailable === null && v !== null;
       let text: string;
       if (unavailable !== null) text = unavailable;
-      else if (!on) text = '設定の「端末間の同期」をオンにすると使えます';
+      else if (!on) text = ui.offText ?? SYNC_NORMAL_OFF_TEXT;
       else if (!connected)
         text = v?.kind === 'folder' ? '使っていません(いまは同期フォルダと同期しています)' : v?.kind === 's3' ? '使っていません(いまは S3 互換の保管先と同期しています)' : '使っていません';
       else {
@@ -175,9 +191,9 @@ export function createSyncWebDavSection(region: HTMLElement, source: SyncFolderV
       if (take !== null) take.disabled = unavailable !== null || v === null;
       const copy = q('copy-sync-webdav-cors');
       if (copy !== null) copy.disabled = unavailable !== null;
-      const e2e = dd.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]');
+      const e2e = dd.querySelector<HTMLElement>(`[data-pkc-region="${e2eRegion}"]`);
       if (e2e !== null) syncE2EPanel(e2e, v, { connected, enabled: usable });
-      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${SYNC_VISIBILITY_REGION}"]`);
+      const vis = dd.querySelector<HTMLElement>(`[data-pkc-region="${visRegion}"]`);
       if (vis !== null) syncVisibilityPanel(vis, v, on && connected);
     },
   };

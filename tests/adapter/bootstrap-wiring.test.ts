@@ -772,7 +772,8 @@ describe('横に留めた並びの憶え方(#505 段②)', () => {
     expect(code).toContain('void syncFolder.onEnabledChanged();');
     expect(code).toContain('syncFolder.onVisible()');
     // 🔴 復帰の合図は visibilitychange と pageshow の両方を張る 1 本の口から(#2146 段 1)
-    expect(code).toContain('watchSyncResume(window, document, () => syncFolder.onVisible());');
+    // 🔴 AI ピア連携(#2160 段 2)の実体も同じ口で見る
+    expect(code).toContain('watchSyncResume(window, document, () => {\n    syncFolder.onVisible();\n    syncAi.onVisible();\n  });');
     // 🔴 差分ファイルは共有シート(対応端末)→ ダウンロードの順で渡す(#2146 段 1)
     expect(code).toContain("deliver: (name, blob) => shareOrDownload(name, blob, { title: '差分ファイル' }),");
     expect(code).toContain('appSyncFolderView.attach(() => syncFolder.view())');

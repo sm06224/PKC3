@@ -67,6 +67,7 @@ import { normalizeS3Config, s3ConfigProblem, type RemoteBoxConfig, type RemoteBo
 import type { ApplyOutcome, BuiltDiff, DiffTarget, FetchExternalBlob } from '@adapter/ui/actions/sync-diff';
 import { blobFileName, parseBlobFileName, SYNC_BLOB_MIN_BYTES } from '@features/sync/sync-blob';
 import { reviewPendingText } from '@features/sync/sync-review';
+import { sameRemotePlace, type RemotePlace } from '@features/sync/ai-channel';
 import {
   formatSyncStatusLine,
   pushSyncHistory,
@@ -266,6 +267,34 @@ export interface SyncFolderView {
   sharedBlobs?: SyncSharedBlobStats | null;
 }
 
+/**
+ * 🔴 **いま繋いでいる置き場**(#2160 段 2)── 通常の同期と AI ピア連携が同じ置き場を使わないかの見比べに使う(秘密を含めない)。
+ * フォルダは handle(`isSameEntry` で比べる)、保管先は接続先の設定(秘密でない物)。
+ */
+export type SyncPlaceProbe = { kind: 'folder'; dir: SyncFolderDirLike } | { kind: 'remote'; config: RemoteBoxConfig };
+
+/**
+ * 🔴 **2 つの置き場が同じか**(#2160 段 2)。フォルダは `isSameEntry`(使えなければ名前が同じでも別とみなさず「同じ」に倒す ──
+ * 平文を暗号化した置き場へ混ぜないことを優先する)、保管先は `sameRemotePlace`。
+ */
+export async function samePlace(a: SyncPlaceProbe, b: SyncPlaceProbe): Promise<boolean> {
+  if (a.kind === 'folder' && b.kind === 'folder') {
+    const fn = (a.dir as { isSameEntry?: unknown }).isSameEntry;
+    if (typeof fn !== 'function') return a.dir === b.dir || a.dir.name === b.dir.name;
+    try {
+      return await (fn as (o: unknown) => Promise<boolean>).call(a.dir, b.dir);
+    } catch {
+      return a.dir === b.dir;
+    }
+  }
+  if (a.kind === 'remote' && b.kind === 'remote') return sameRemotePlace(remotePlaceOf(a.config), remotePlaceOf(b.config));
+  return false;
+}
+
+function remotePlaceOf(c: RemoteBoxConfig): RemotePlace {
+  return c.kind === 'webdav' ? { kind: 'webdav', url: c.url } : { kind: 's3', endpoint: c.endpoint, bucket: c.bucket, prefix: c.prefix };
+}
+
 /** 🔴 直近の同期の記録の置き場(#2151。localStorage の `pkc3.sync-history`)。⚠ 書けなくても同期は止めない。 */
 export interface SyncHistoryStoreLike {
   all(): SyncHistoryEntry[];
@@ -309,6 +338,19 @@ export interface SyncFolderDeps {
   storedAssetKeys?(): Promise<ReadonlySet<string>>;
   /** 🔴 共有添付(#2152 段 2)にする大きさの下限(バイト)。省略 = `SYNC_BLOB_MIN_BYTES`(64 KiB)。⚠ テストで差し替える口。 */
   blobMinBytes?: number;
+  /**
+   * 🔴 **読み込みの見張りの印の頭**(#2160 段 2)── 2 系統目(AI ピア連携)は印を分ける(通常の同期の見張りと取り違えない)。省略 = `''`。
+   */
+  markScope?: string;
+  /**
+   * 🔴 **置き場を選ぶ前の門**(#2160 段 2)── もう片方の系統と同じ置き場なら、断りの字を返す(`null` = 通す)。
+   * 選ぶ・接続する・接続の確認の前に呼ぶ。断ったら何も保存しない(いまの接続はそのまま)。
+   */
+  guard?(probe: SyncPlaceProbe): Promise<string | null>;
+  /** 「〜をオンにしてから」の断りで名指す設定の名前。省略 = 「端末間の同期」。 */
+  settingLabel?: string;
+  /** フォルダを選ぶ窓が憶える場所の名前(系統ごとに分ける)。省略 = `pkc3-sync-folder`。 */
+  pickerId?: string;
 }
 
 /** 見張りの印。`loading` = いま handle を読んでいる / `no-persist` = この端末では handle を憶えない。 */
@@ -355,6 +397,8 @@ export class SyncFolder {
   private remote: { box: RemoteBox; config: RemoteBoxConfig } | null = null;
   /** 保管先へ接続している途中(回を始めない・二重に接続しない)。 */
   private connecting = false;
+  /** 直前に同じ置き場の門が断った理由(`takePlaceRefusal` が読む)。 */
+  private lastPlaceRefusal: string | null = null;
   private minutes: SyncFolderMinutes = SYNC_FOLDER_DEFAULT_MINUTES;
   private record: FolderSyncRecord = emptyFolderRecord();
   private own: { size: number; mtime: number; version?: string; name?: string } | null = null;
@@ -430,9 +474,45 @@ export class SyncFolder {
     return this.noPersistFlag;
   }
 
+  /** いま繋いでいる置き場(繋いでいなければ `null`)。⚠ 秘密を含めない。 */
+  currentPlace(): SyncPlaceProbe | null {
+    if (this.dir !== null) return { kind: 'folder', dir: this.dir };
+    if (this.remote !== null) return { kind: 'remote', config: this.remote.config };
+    return null;
+  }
+
+  /** もう片方の系統と同じ置き場なら断りの字(`null` = 通す)。⚠ 門が壊れていても通す(門は見比べるだけ ── 失敗で同期を止めない)。 */
+  private async refusePlace(probe: SyncPlaceProbe): Promise<string | null> {
+    if (this.deps.guard === undefined) return null;
+    let why: string | null;
+    try {
+      why = await this.deps.guard(probe);
+    } catch {
+      why = null;
+    }
+    this.lastPlaceRefusal = why;
+    return why;
+  }
+
+  /** 直前の「接続する」を、同じ置き場の門が断った理由(読んだら消す)。設定の結果の欄にそのまま出す(固定の字 ── 接続先・秘密を含まない)。 */
+  takePlaceRefusal(): string | null {
+    const why = this.lastPlaceRefusal;
+    this.lastPlaceRefusal = null;
+    return why;
+  }
+
+  private settingName(): string {
+    return this.deps.settingLabel ?? '端末間の同期';
+  }
+
+  /** 見張りの印の名前(系統ごと)。 */
+  private markKey(k: string): string {
+    return `${this.deps.markScope ?? ''}${k}`;
+  }
+
   private async mark(k: string, v: string | null): Promise<void> {
     try {
-      await this.deps.store.setMark(k, v);
+      await this.deps.store.setMark(this.markKey(k), v);
     } catch {
       /* 印を書けなくても同期は続ける */
     }
@@ -653,8 +733,8 @@ export class SyncFolder {
      * 落ちると次に開いたときにも同じ所で落ち、**アプリが開けなくなる**。だから読む前に印を(書き終えるまで待って)書き、
      * 残っていたら読まずに捨て、以後この端末では handle を保存しない(開くたびに選び直す)。
      */
-    const loadingLeft = await this.deps.store.getMark(SYNC_FOLDER_LOADING_MARK).catch(() => null);
-    this.noPersistFlag = (await this.deps.store.getMark(SYNC_FOLDER_NO_PERSIST_MARK).catch(() => null)) === '1';
+    const loadingLeft = await this.deps.store.getMark(this.markKey(SYNC_FOLDER_LOADING_MARK)).catch(() => null);
+    this.noPersistFlag = (await this.deps.store.getMark(this.markKey(SYNC_FOLDER_NO_PERSIST_MARK)).catch(() => null)) === '1';
     /**
      * ⚠ 印は読み始めた時刻。**ついさっきの印**は、別のタブがいま読んでいる途中のもの(落ちた跡ではない)── 捨てずにそのまま読む。
      *   落ちた後に開き直すには数秒かかる(人が開き直す)ので、`SYNC_FOLDER_MARK_FRESH_MS` より古い印だけを「落ちた跡」とみなす。
@@ -794,6 +874,9 @@ export class SyncFolder {
     if (why !== null || r === undefined || r === null) return done(false, `${remoteKindName(form.kind ?? 's3')}は ${why ?? ''}`);
     const got = this.remoteFrom(form);
     if ('problem' in got) return done(false, `接続を確認できません: ${got.problem}`);
+    // 🔴 もう片方の系統(通常の同期 / AI ピア連携)と同じ置き場なら、読みにも行かずに断る(#2160 段 2)
+    const same = await this.refusePlace({ kind: 'remote', config: got.config });
+    if (same !== null) return done(false, same);
     try {
       const files = await r.box(got.config, got.secret).list((name) => deviceOfFileName(name) !== null);
       return done(
@@ -810,8 +893,9 @@ export class SyncFolder {
    * フォルダを選んでいたら、フォルダをやめる(同時には使わない)。
    */
   async connectRemote(form: SyncRemoteInput, opts: { firstSync?: boolean } = {}): Promise<boolean> {
+    this.lastPlaceRefusal = null;
     if (!this.deps.enabled()) {
-      this.deps.fail('設定の「端末間の同期」をオンにしてから、保管先に接続してください');
+      this.deps.fail(`設定の「${this.settingName()}」をオンにしてから、保管先に接続してください`);
       return false;
     }
     const why = this.remoteUnavailable();
@@ -832,9 +916,16 @@ export class SyncFolder {
     /**
      * 🔴 **接続の間は回を始めない**(着地前レビュー ⚠3・⚠4)── 確かめる・保存する間に定期の回が始まると、差し替えの前後で
      *   古い接続先の記録を新しい接続先の物として残しうる。保存に失敗したら何も変えない(いまの接続と定期の回はそのまま)。
+     * ⚠ 印は最初の `await` より前に立てる(同じ置き場の門を待つ間に、2 つ目の接続が入り込まない)。
      */
     this.connecting = true;
     try {
+      // 🔴 もう片方の系統(通常の同期 / AI ピア連携)と同じ置き場なら、保存の前に断る(#2160 段 2)── 何も保存しない
+      const same = await this.refusePlace({ kind: 'remote', config: got.config });
+      if (same !== null) {
+        this.deps.fail(same);
+        return false;
+      }
       const box = r.box(got.config, got.secret);
       try {
         await box.list((name) => deviceOfFileName(name) !== null);
@@ -984,15 +1075,21 @@ export class SyncFolder {
       return;
     }
     if (!this.deps.enabled()) {
-      this.deps.fail('設定の「端末間の同期」をオンにしてから、同期フォルダを選んでください');
+      this.deps.fail(`設定の「${this.settingName()}」をオンにしてから、同期フォルダを選んでください`);
       return;
     }
     let dir: SyncFolderDirLike;
     try {
-      dir = await picker({ mode: 'readwrite', id: 'pkc3-sync-folder' });
+      dir = await picker({ mode: 'readwrite', id: this.deps.pickerId ?? 'pkc3-sync-folder' });
     } catch (e) {
       if (errName(e) === 'AbortError') return; // 選ぶのをやめた
       this.deps.fail(`同期フォルダを選べませんでした: ${errorText(e)}`);
+      return;
+    }
+    // 🔴 もう片方の系統(通常の同期 / AI ピア連携)と同じフォルダなら、選び直してもらう(#2160 段 2)── 何も保存しない
+    const same = await this.refusePlace({ kind: 'folder', dir });
+    if (same !== null) {
+      this.deps.fail(same);
       return;
     }
     this.generation += 1;

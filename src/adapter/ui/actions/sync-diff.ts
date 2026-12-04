@@ -31,6 +31,7 @@ import { dayStamp } from '@features/datetime/date-math';
 import { assetSourceSize, readAssetSource, type ReadableAssetSource } from '@features/import/zip-reader';
 import type { NoticeAction } from './import-undo';
 import { peerNeedsReview, type PeerKind, type PeerPref } from '@features/sync/sync-peers';
+import { aiChannelNeedsReview } from '@features/sync/ai-channel';
 import { buildSyncReview, reviewConfirmText, type SyncReview } from '@features/sync/sync-review';
 import type { ResultMap, StorageRequest, SyncUndoToken } from '@adapter/platform/storage/protocol';
 
@@ -90,7 +91,20 @@ export interface SyncDeps {
     get(device: string): PeerPref | undefined;
     noteSeen(device: string, seen: { kind?: PeerKind; label?: string; at?: string }): void;
   };
+  /**
+   * 🔴 **範囲の差し替え**(#2160 段 2 の AI ピア連携)── 在れば、worker の選択同期の設定(= 通常の同期の範囲)の代わりに、
+   * この範囲で書き出し・取り込みをする。省略 = 通常の同期(worker の設定)。
+   * ⚠ 差し替えている間、取り込みで新しく入ったノートは worker の設定へ書かず、`addScopeLids` へ渡す(通常の同期の範囲を動かさない)。
+   */
+  scope?(): SyncScopeOverride;
+  /** 範囲を差し替えている取り込みで、新しく入ったノートを範囲へ足す口。 */
+  addScopeLids?(lids: readonly string[]): void;
 }
+
+/** 範囲の差し替え(`SyncDeps.scope`)。`all` = コレクション全体 / `selective` = 直接選んだ物(と関連の範囲)。 */
+export type SyncScopeOverride =
+  | { readonly mode: 'all' }
+  | { readonly mode: 'selective'; readonly directLids: readonly string[]; readonly related: 'off' | '1hop' | 'recursive' };
 
 /** 取り込み結果の面に出す「競合のノートを一覧する」ボタン(受け口は binder の `show-sync-conflicts`)。 */
 export const SHOW_SYNC_CONFLICTS_ACTION: NoticeAction = {
@@ -105,14 +119,16 @@ const toBaseline = (list: Record<string, { content: string; place?: string }>): 
  * 🔴 **選択同期(#2066 段 5-A)の閉包**。設定が `'selective'` のときだけ返す(`'all'` = `null` = 今までと同じ動き)。
  * 書き出し・取り込みの両方がここを通る(同じ問いに 2 か所で答えない)。
  */
-export function selectiveClosureOf(snap: ResultMap['syncSnapshot']): SelectiveClosure | null {
-  if (snap.selective.mode !== 'selective') return null;
+export function selectiveClosureOf(snap: ResultMap['syncSnapshot'], override: SyncScopeOverride | null = null): SelectiveClosure | null {
+  // 🔴 差し替え(AI ピア連携の範囲。#2160 段 2)が在れば、worker の設定(通常の同期の範囲)を読まない
+  const sel = override ?? snap.selective;
+  if (sel.mode !== 'selective') return null;
   return resolveSelectiveClosure({
     notes: snap.notes,
     relations: snap.relations,
     bodyRefs: snap.bodyRefs,
-    directLids: snap.selective.directLids,
-    relatedMode: snap.selective.related,
+    directLids: [...sel.directLids],
+    relatedMode: sel.related,
   });
 }
 
@@ -209,11 +225,16 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   const nowMs = (deps.now?.() ?? new Date()).getTime();
   const limit: SyncAssetLimit = deps.assetLimit?.() ?? null;
   // 🔴 選択同期: 運ぶ集合 S と、こちらで生きている全部のキー(選択から外れただけの物を削除と取り違えない)
-  const closure = selectiveClosureOf(snap);
+  // 🔴 範囲の差し替え(AI ピア連携。#2160 段 2)が在れば、そちらの範囲で書く(通常の同期の範囲を読まない)
+  const override = deps.scope?.() ?? null;
+  const closure = selectiveClosureOf(snap, override);
   const selected = closure === null ? null : new Set(closure.lids);
+  const sel = override ?? snap.selective;
   // 削除の記録を運んでよい物: 直接指定・どの相手との記録にも在った物・選択のフォルダの中で消した物(`scopeParents`)
-  const shared = new Set(snap.selective.directLids);
-  for (const b of Object.values(snap.bases)) for (const k of Object.keys(b.baseline)) shared.add(k);
+  // ⚠ 差し替えている(AI ピア連携の置き場)ときは、その置き場に居る相手との記録だけを見る(通常の同期の相手と共有した物の削除を AI へ運ばない)
+  const shared = new Set(sel.mode === 'selective' ? sel.directLids : []);
+  const channelPeers = override !== null && target.kind === 'folder' ? new Set(target.others) : null;
+  for (const [d, b] of Object.entries(snap.bases)) if (channelPeers === null || channelPeers.has(d)) for (const k of Object.keys(b.baseline)) shared.add(k);
   const selective: SelectiveExport | undefined =
     closure === null || selected === null
       ? undefined
@@ -223,7 +244,12 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   if (target.kind === 'folder') {
     // 🔴 フォルダに自分しか居ない間は、置いたファイル(最初の回の全件)をそのままにする ── 読む相手が居ないのに書き直さない。
     //   新しい端末が加わると `others` に入り、記録の無い相手が居るので次の回に全件を書き直す(古いままにはならない)
-    if (target.others.length === 0 && target.ownFilePresent) return { skipped: true, key: target.lastKey ?? '' };
+    // ⚠ AI ピア連携(範囲の差し替え。#2160 段 2)では書き直す ── AI は人のファイルを読んでから自分の差分を書くので、共有範囲を広げた・
+    //   ノートを直したのに古いファイルのままだと、AI がいつまでも新しいノートを読めない(書くかどうかは下の `lastKey` で決める)
+    if (override === null && target.others.length === 0 && target.ownFilePresent) return { skipped: true, key: target.lastKey ?? '' };
+    // 🔴 AI ピア連携の範囲が 0 件(選んだ物だけ・まだ選んでいない)の間は、自分のファイルを置かない(勝手に何も書き出さない)。
+    //   ⚠ 前に置いたファイルが在るときは、0 件のファイルで書き直す(外した物を置き場に残し続けない)
+    if (override !== null && selected !== null && selected.size === 0 && !target.ownFilePresent) return { skipped: true, key: target.lastKey ?? '' };
     const fp = planFolderExport({
       device: snap.device,
       seq: snap.seq + 1,
@@ -232,7 +258,9 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
       bases: Object.fromEntries(Object.entries(snap.bases).map(([d, b]) => [d, { baseline: toBaseline(b.baseline), at: b.at }])),
       others: target.others,
       wantedBy: target.wantedBy,
-      ownFilePresent: target.ownFilePresent,
+      // ⚠ AI ピア連携で置き場に自分しか居ない間は、毎回全件(いまの範囲のすべて)で書く ── 差分の基準になる相手が居ないので、
+      //   「前のファイルからの差分」では範囲を広げた物が載らない
+      ownFilePresent: target.ownFilePresent && !(override !== null && target.others.length === 0),
       nowMs,
       ...(selective === undefined ? {} : { selective }),
     });
@@ -321,7 +349,9 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   }
   const want = target.kind === 'folder' && target.want.length > 0 ? { want: [...target.want].sort() } : {};
   // 同期フォルダでは、確認済みの対応も添える(相手が自分の id を見つけたら、初回の確認を省ける)
-  const pairs = target.kind === 'folder' && Object.keys(snap.pairs).length > 0 ? { pairs: { ...snap.pairs } } : {};
+  // 🔴 範囲を差し替えている(AI ピア連携)ときは、その置き場に居る相手の分だけ(通常の同期の相手の端末 ID を AI の置き場へ出さない)
+  const pairEntries = Object.entries(snap.pairs).filter(([d]) => channelPeers === null || channelPeers.has(d));
+  const pairs = target.kind === 'folder' && pairEntries.length > 0 ? { pairs: Object.fromEntries(pairEntries) } : {};
   // 🔴 選択同期: つながり(両端が S)・色ラベル・ピン留めも S の中だけ(S の外のノートの存在を 1 つも出さない)。範囲を書くとバージョン 3
   const relations = selected === null ? snap.relations : snap.relations.filter((r) => selected.has(r.from) && selected.has(r.to));
   const labels = selected === null ? snap.labels : snap.labels.filter((l) => selected.has(l.lid));
@@ -603,7 +633,16 @@ export async function applySyncDiff(
    * `auto` = 無人の回。`folder` = 同期フォルダから読んだ(user が選んだフォルダの中のファイル)──
    * このときだけ、相手のファイルが言う「確認済みの対応」(`manifest.pairs`)で初回の確認を省く。手で選んだファイルでは省かない。
    */
-  opts: { auto?: boolean; folder?: boolean; fetchExternalBlob?: FetchExternalBlob } = {},
+  opts: {
+    auto?: boolean;
+    folder?: boolean;
+    fetchExternalBlob?: FetchExternalBlob;
+    /**
+     * 🔴 `ai` = AI ピア連携の置き場から読んだ(#2160 段 2)。名乗り(`peerKind`)に依らず、取り込む前に毎回確認する
+     * (user がその相手に「確認を省く」を明示したときだけ省く)。
+     */
+    channel?: 'ai';
+  } = {},
 ): Promise<ApplyOutcome> {
   const auto = opts.auto === true;
   const fail = (m: string): ApplyOutcome => {
@@ -694,7 +733,9 @@ export async function applySyncDiff(
     const mineBase = diff.container.peerBases?.[snap.device];
     const remote = mineBase === undefined ? diff : { ...diff, container: { ...diff.container, peerBase: mineBase } };
     // 🔴 こちらが選択同期: 対象の外のノートへの相手の変更・削除を反映しない / 新しく入るノートを直接指定へ足す
-    const localClosure = selectiveClosureOf(snap);
+    // 🔴 範囲の差し替え(AI ピア連携。#2160 段 2)── その範囲の外への変更は反映しない(通常の同期の範囲は読まない)
+    const scopeOverride = deps.scope?.() ?? null;
+    const localClosure = selectiveClosureOf(snap, scopeOverride);
     const plan = planSyncImport({
       remote,
       remoteNoteFps,
@@ -711,7 +752,8 @@ export async function applySyncDiff(
     // ── 🔴 取り込む前の人の確認(#2119 C)。手で選んだファイルは毎回、同期フォルダ・保管先は「毎回確認する」相手(AI は既定)だけ。
     //   自動の回は確認を出さずに確認待ち(`pending: 'review'`)で返す ── 黙って反映しない。やめたら 1 バイトも書かない
     const peerPref = deps.peers?.get(peerDevice);
-    if (opts.folder !== true || peerNeedsReview(peerPref, diff.manifest.peerKind)) {
+    const needsReview = opts.channel === 'ai' ? aiChannelNeedsReview(peerPref) : peerNeedsReview(peerPref, diff.manifest.peerKind);
+    if (opts.folder !== true || needsReview) {
       const stored = await deps.listStoredBlobKeys();
       const newAssets = new Set<string>();
       for (const u of plan.upserts) if (u.content !== undefined) for (const k of referencedAssets(u.content.body)) if (!stored.has(k)) newAssets.add(k);
@@ -720,11 +762,19 @@ export async function applySyncDiff(
         localTitles: new Map(snap.notes.map((n) => [n.lid, n.title] as const)),
         peer: {
           device: peerDevice,
-          ...(diff.manifest.peerKind === undefined ? {} : { kind: diff.manifest.peerKind }),
+          // 🔴 AI ピア連携の置き場から読んだ相手は、名乗りが無くても AI ピアとして見せる(#2160 段 2)。⚠ 表示だけ ── 相手の記録
+          //   (`noteSeen`)には写さない(同じ人の別の端末が AI の置き場に居ても、通常の同期で AI 扱いにしない)
+          ...(diff.manifest.peerKind !== undefined
+            ? { kind: diff.manifest.peerKind }
+            : opts.channel === 'ai'
+              ? { kind: 'ai' as const }
+              : {}),
           ...(diff.manifest.peerLabel === undefined ? {} : { label: diff.manifest.peerLabel }),
           ...(peerPref === undefined ? {} : { pref: peerPref }),
         },
         newAssets: newAssets.size,
+        // 🔴 初めて接続する相手(この相手との前回の同期の記録が無い)は、確認にそう添える
+        firstContact: snap.bases[peerDevice] === undefined,
       });
       if (review.hasChanges) {
         if (auto) return quiet({ pending: 'review', review });
@@ -757,12 +807,14 @@ export async function applySyncDiff(
         relationRemoves: plan.relationRemoves,
         labelSets: plan.labelSets,
         pinSets: plan.pinSets,
-        ...(plan.selectiveSelectAdds.length === 0 ? {} : { selectiveSelectAdds: plan.selectiveSelectAdds }),
+        // ⚠ 範囲を差し替えている(AI ピア連携)ときは worker の設定(通常の同期の範囲)へ書かない ── 下で `addScopeLids` へ渡す
+        ...(plan.selectiveSelectAdds.length === 0 || scopeOverride !== null ? {} : { selectiveSelectAdds: plan.selectiveSelectAdds }),
         baseline: plan.baseline,
         nowIso: now.toISOString(),
       },
     });
     committed = true;
+    if (scopeOverride !== null && plan.selectiveSelectAdds.length > 0) deps.addScopeLids?.(plan.selectiveSelectAdds);
 
     // ── 添付(参照されている物だけ)と、足りない添付・内容が合わない添付の一覧
     const stored = await deps.listStoredBlobKeys();

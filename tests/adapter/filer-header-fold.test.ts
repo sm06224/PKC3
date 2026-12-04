@@ -138,8 +138,8 @@ describe('④ CSS(畳む部分と属性の語が噛み合う / メッセージ�
     expect(body).toMatch(/^\{\s*display:\s*none;\s*\}$/);
     // 入口の居ない作る帯(PC)は丸ごと畳み、居る帯(スマホ)は子だけ畳んで入口を残す
     expect(rule).toContain(":not(:has(> [data-pkc-field='message-entry']))");
-    // 🔴 同期の LED(#2160 段 1)もスマホでは入口の直前に居る ── 一緒に残す
-    expect(rule).toContain("> :not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator'])");
+    // 🔴 同期の LED(#2160 段 1)と AI ピア連携の LED(段 2)もスマホでは入口の直前に居る ── 一緒に残す
+    expect(rule).toContain("> :not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator'], [data-pkc-field='sync-indicator-ai'])");
   });
 
   it('⚠ 印の語は `filerHeaderFold` の語と同じ(綴りが片方だけ変わると畳まれなくなる)', () => {

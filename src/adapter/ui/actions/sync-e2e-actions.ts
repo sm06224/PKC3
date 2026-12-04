@@ -7,7 +7,8 @@ import { passphraseProblem, sameRecoveryKey } from '@features/sync/passphrase';
 import type { E2EResult, E2ESetupStart, E2EVia } from '@adapter/platform/sync-folder';
 import { downloadBlob } from '@adapter/platform/download';
 import { confirmInApp, confirmRecoveryKeyInApp } from '../render/app-dialog';
-import { appSyncFolderView } from '../render/sync-folder-view';
+import { appSyncAiView, appSyncFolderView } from '../render/sync-folder-view';
+import { anyChannelRegion, syncChannelOf } from '../render/settings/sync-channel';
 
 /** 実体の口(`main.ts` が渡す)。 */
 export interface SyncE2EServices {
@@ -24,7 +25,8 @@ export const SYNC_E2E_OFF_CONFIRM =
 export const SYNC_E2E_ACCEPT_CONFIRM =
   '相手の端末のファイルが、取り込み済みのものより古い(または同じ連番で中身が違う)ため、取り込んでいません。相手の端末が古いバックアップから戻した場合は、受け入れ直してください。第三者が古いファイルを差し戻した可能性があるときは、受け入れ直さないでください(古い内容に戻ります)。受け入れ直しますか。';
 
-const panelOf = (target: HTMLElement): HTMLElement | null => target.closest<HTMLElement>('[data-pkc-region="sync-e2e"]');
+/** 🔴 暗号化の欄(通常の同期 `sync-e2e` / AI ピア連携 `sync-ai-e2e`。#2160 段 2)。 */
+const panelOf = (target: HTMLElement): HTMLElement | null => target.closest<HTMLElement>(anyChannelRegion('sync-e2e'));
 const fieldOf = <T extends HTMLElement>(panel: HTMLElement, name: string): T | null => panel.querySelector<T>(`[data-pkc-field="${name}"]`);
 
 function show(panel: HTMLElement, text: string): void {
@@ -64,7 +66,8 @@ export async function runSetEncrypt(target: HTMLElement, sf: SyncE2EServices): P
   const panel = panelOf(target);
   if (panel === null || !(target instanceof HTMLInputElement)) return;
   const kind = panel.getAttribute('data-pkc-e2e-kind');
-  const v = appSyncFolderView.view();
+  // 🔴 どちらの系統の欄か(AI ピア連携の欄は AI の実体の姿を読む)
+  const v = (syncChannelOf(panel) === 'ai' ? appSyncAiView : appSyncFolderView).view();
   const connected = kind !== null && v?.kind === kind;
   // 接続していない S3 = 接続のボタンが読む「選び方」だけ(何も起こさない)
   if (!connected) return;

@@ -173,8 +173,12 @@ import type { LocalFolder } from '@adapter/platform/local-folder';
 import type { FolderSync } from '@adapter/platform/folder-sync';
 import type { SyncRemoteForm, SyncRemoteInput, SyncWebDavForm } from '@adapter/platform/sync-folder';
 import { selectiveMenuCtx } from '@features/sync/selective-view';
+import { aiShareMenuCtx } from '@features/sync/ai-channel';
+import { appSyncAiEnabled } from '../render/sync-enabled';
+import { appSyncAiScope } from '../render/sync-ai-scope-store';
 import { isReservedSyncLid } from '@features/sync/sync-guard';
 import { SYNC_SCOPE_MODE_ATTR, SYNC_SCOPE_RELATED_ATTR } from '../render/settings/sync-selective';
+import { anyChannelRegion, syncChannelOf, syncRegionName } from '../render/settings/sync-channel';
 import {
   runAcceptPeer,
   runChange,
@@ -2428,12 +2432,26 @@ export interface BinderServices {
     testRemote?(form: SyncRemoteInput): Promise<{ ok: boolean; text: string }>;
     /** 🔴 確かめて認証情報を保存し、保管先と同期し始める(接続を外すのは `stop`)。 */
     connectRemote?(form: SyncRemoteInput): Promise<boolean>;
+    /** 🔴 直前の「接続する」を同じ置き場の門が断った理由(#2160 段 2。結果の欄に出す ── 固定の字で、接続先・秘密を含まない)。 */
+    takePlaceRefusal?(): string | null;
     /** 🔴 端末間の同期の暗号化(#2000 段 4b-B)。 */
     e2e?: SyncE2EServices;
     /** 🔴 別の端末へ設定を渡す窓を開く(#2146 段 1。接続している端末だけ)。 */
     giveSetup?(host: HTMLElement): void | Promise<void>;
     /** 🔴 別の端末から設定を引き継ぐ窓を開く(#2146 段 1)。 */
     takeSetup?(host: HTMLElement): void | Promise<unknown>;
+  };
+  /**
+   * 🔴 **AI ピア連携**(#2160 段 2)── 通常の同期とは別の 2 系統目。置き場の操作は `syncFolder` と同じ形(押した物の系統で振り分ける ──
+   * `syncFolderFor`)。足すのは「使う / やめる」と共有範囲。⚠ 通常の同期の実体・記録・暗号化キーには触れない。
+   */
+  syncAi?: NonNullable<BinderServices['syncFolder']> & {
+    setEnabled(on: boolean): void | Promise<unknown>;
+    /** AI 連携をやめる(接続を外し、使うをオフにする。共有範囲は残す)。 */
+    stopAll(): void | Promise<unknown>;
+    setScopeMode(mode: 'selected' | 'all'): void;
+    setShared(lid: string, on: boolean): void;
+    clearScope(): void;
   };
   /**
    * 🔴 **聞くときだけ音を整えるか**(#772 段① B)。⚠ **省略可**。
@@ -20031,102 +20049,115 @@ const ACTIONS: Record<string, ActionHandler> = {
     applyPaneVisibility(root, appPanes.setHidden(hidden.filter((p) => p !== 'sidebar')));
   },
   // 🔴 同期フォルダ(#2000 段 3)── 選ぶ・許可を出し直すは押した操作の中で(`await` の前に呼ぶ)
-  'pick-sync-folder': (_dispatcher, _target, services) => {
-    void services.syncFolder?.pick();
+  'pick-sync-folder': (_dispatcher, target, services) => {
+    void syncFolderFor(target, services)?.pick();
   },
-  'sync-folder-now': (_dispatcher, _target, services) => {
-    void services.syncFolder?.syncNow();
+  'sync-folder-now': (_dispatcher, target, services) => {
+    void syncFolderFor(target, services)?.syncNow();
   },
-  'reconnect-sync-folder': (_dispatcher, _target, services) => {
-    void services.syncFolder?.reconnect();
+  'reconnect-sync-folder': (_dispatcher, target, services) => {
+    void syncFolderFor(target, services)?.reconnect();
   },
-  'stop-sync-folder': (_dispatcher, _target, services) => {
-    void services.syncFolder?.stop();
+  'stop-sync-folder': (_dispatcher, target, services) => {
+    void syncFolderFor(target, services)?.stop();
   },
-  'allow-sync-folder-persist': (_dispatcher, _target, services) => {
-    void services.syncFolder?.allowPersist();
+  'allow-sync-folder-persist': (_dispatcher, target, services) => {
+    void syncFolderFor(target, services)?.allowPersist();
   },
   // 🔴 S3 互換の保管先(#2000 段 4a-4)── 欄の字は押したときに読み、認証情報の欄は接続できたら空にする(画面に残さない)
   'test-sync-s3': (_dispatcher, target, services) => {
     const form = readSyncS3Form(target);
-    if (form === null || services.syncFolder?.testRemote === undefined) return;
+    const sf = syncFolderFor(target, services);
+    if (form === null || sf?.testRemote === undefined) return;
     showSyncS3Result(target, '確かめています…');
-    void services.syncFolder.testRemote(form.form).then((r) => showSyncS3Result(target, r.text));
+    void sf.testRemote(form.form).then((r) => showSyncS3Result(target, r.text));
   },
   'connect-sync-s3': (_dispatcher, target, services) => {
     const form = readSyncS3Form(target);
-    if (form === null || services.syncFolder?.connectRemote === undefined) return;
+    const sf = syncFolderFor(target, services);
+    if (form === null || sf?.connectRemote === undefined) return;
     showSyncS3Result(target, '接続しています…');
-    void services.syncFolder.connectRemote(form.form).then((ok) => {
+    void sf.connectRemote(form.form).then((ok) => {
       if (ok) for (const el of form.secrets) el.value = '';
-      showSyncS3Result(target, ok ? '接続しました' : '接続できませんでした(理由はメッセージに残しました)');
+      showSyncS3Result(target, ok ? '接続しました' : (sf.takePlaceRefusal?.() ?? '接続できませんでした(理由はメッセージに残しました)'));
     });
   },
   // 🔴 WebDAV の保管先(#2146 段 2)── パスワードの欄は押したときに読み、接続できたら空にする(画面に残さない)
   'test-sync-webdav': (_dispatcher, target, services) => {
     const form = readSyncWebDavForm(target);
-    if (form === null || services.syncFolder?.testRemote === undefined) return;
+    const sf = syncFolderFor(target, services);
+    if (form === null || sf?.testRemote === undefined) return;
     showSyncRemoteResult(target, 'webdav', '確かめています…');
-    void services.syncFolder.testRemote(form.form).then((r) => showSyncRemoteResult(target, 'webdav', r.text));
+    void sf.testRemote(form.form).then((r) => showSyncRemoteResult(target, 'webdav', r.text));
   },
   'connect-sync-webdav': (_dispatcher, target, services) => {
     const form = readSyncWebDavForm(target);
-    if (form === null || services.syncFolder?.connectRemote === undefined) return;
+    const sf = syncFolderFor(target, services);
+    if (form === null || sf?.connectRemote === undefined) return;
     showSyncRemoteResult(target, 'webdav', '接続しています…');
-    void services.syncFolder.connectRemote(form.form).then((ok) => {
+    void sf.connectRemote(form.form).then((ok) => {
       if (ok) for (const el of form.secrets) el.value = '';
-      showSyncRemoteResult(target, 'webdav', ok ? '接続しました' : '接続できませんでした(理由はメッセージに残しました)');
+      showSyncRemoteResult(target, 'webdav', ok ? '接続しました' : (sf.takePlaceRefusal?.() ?? '接続できませんでした(理由はメッセージに残しました)'));
     });
   },
-  'disconnect-sync-webdav': (_dispatcher, _target, services) => {
-    void services.syncFolder?.stop();
+  'disconnect-sync-webdav': (_dispatcher, target, services) => {
+    void syncFolderFor(target, services)?.stop();
   },
   'copy-sync-webdav-cors': (_dispatcher, target, services) => {
-    const text = target.closest('[data-pkc-region="settings-sync-webdav"]')?.querySelector('[data-pkc-field="sync-webdav-cors"]')?.textContent ?? '';
+    const text = target.closest(anyChannelRegion('settings-sync-webdav'))?.querySelector('[data-pkc-field="sync-webdav-cors"]')?.textContent ?? '';
     if (text !== '') services.copyText?.(text, 'CORS の設定をコピーしました');
   },
   // 🔴 同期の設定の引き継ぎ(#2146 段 1)── 窓・暗号化・接続は配線側(`sync-transfer.ts`)
   'give-sync-setup': (_dispatcher, target, services) => {
-    void services.syncFolder?.giveSetup?.(target);
+    void syncFolderFor(target, services)?.giveSetup?.(target);
   },
   'take-sync-setup': (_dispatcher, target, services) => {
-    void services.syncFolder?.takeSetup?.(target);
+    void syncFolderFor(target, services)?.takeSetup?.(target);
   },
-  'disconnect-sync-s3': (_dispatcher, _target, services) => {
-    void services.syncFolder?.stop();
+  'disconnect-sync-s3': (_dispatcher, target, services) => {
+    void syncFolderFor(target, services)?.stop();
   },
   // 🔴 端末間の同期の暗号化(#2000 段 4b-B)── 欄の読み・字の出し方は `sync-e2e-actions.ts`(パスフレーズ・回復キーの欄は読んだらすぐ空にする)
   'set-sync-e2e': (_dispatcher, target, services) => {
-    if (services.syncFolder?.e2e !== undefined) void runSetEncrypt(target, services.syncFolder.e2e);
+    const e2e = syncFolderFor(target, services)?.e2e;
+    if (e2e !== undefined) void runSetEncrypt(target, e2e);
   },
   'start-sync-e2e-setup': (_dispatcher, target, services) => {
-    if (services.syncFolder?.e2e !== undefined) void runSetup(target, services.syncFolder.e2e);
+    const e2e = syncFolderFor(target, services)?.e2e;
+    if (e2e !== undefined) void runSetup(target, e2e);
   },
   'unlock-sync-e2e': (_dispatcher, target, services) => {
-    if (services.syncFolder?.e2e !== undefined) void runUnlock(target, services.syncFolder.e2e);
+    const e2e = syncFolderFor(target, services)?.e2e;
+    if (e2e !== undefined) void runUnlock(target, e2e);
   },
   'set-sync-e2e-remember': (_dispatcher, target, services) => {
-    if (services.syncFolder?.e2e !== undefined) void runSetRemember(target, services.syncFolder.e2e);
+    const e2e = syncFolderFor(target, services)?.e2e;
+    if (e2e !== undefined) void runSetRemember(target, e2e);
   },
   'set-sync-e2e-via': (_dispatcher, target) => runSetVia(target),
   'change-sync-e2e-passphrase': (_dispatcher, target, services) => {
-    if (services.syncFolder?.e2e !== undefined) void runChange(target, services.syncFolder.e2e);
+    const e2e = syncFolderFor(target, services)?.e2e;
+    if (e2e !== undefined) void runChange(target, e2e);
   },
   'accept-sync-e2e-peer': (_dispatcher, target, services) => {
-    if (services.syncFolder?.e2e !== undefined) void runAcceptPeer(target, services.syncFolder.e2e);
+    const e2e = syncFolderFor(target, services)?.e2e;
+    if (e2e !== undefined) void runAcceptPeer(target, e2e);
   },
   /** 🔴 メッセージの「いまの状態」の「パスフレーズを入れる」から、設定の暗号化の欄へ(新しい仕組みを作らない ── `open-storage-check` と同じ形)。 */
-  'open-sync-e2e-settings': (dispatcher, _target, _services, root) => {
+  'open-sync-e2e-settings': (dispatcher, target, _services, root) => {
     openView(dispatcher, 'settings');
-    root.querySelector<HTMLElement>('[data-pkc-region="sync-e2e"]:not([data-pkc-state="off"]):not([data-pkc-state="hidden"])')?.scrollIntoView({ block: 'center' });
+    const region = syncRegionName('sync-e2e', syncChannelOf(target));
+    root.querySelector<HTMLElement>(`[data-pkc-region="${region}"]:not([data-pkc-state="off"]):not([data-pkc-state="hidden"])`)?.scrollIntoView({ block: 'center' });
   },
   /**
    * 🔴 メッセージの「いまの状態」の「同期の詳細」から、設定の接続している同期の節へ(#2151)── 保管先のサイズ・内訳・直近の同期・
    * 「今すぐ同期」がそこに在る。記録(`<details>`)は開いて見せる。
    */
-  'open-sync-settings': (dispatcher, _target, _services, root) => {
+  'open-sync-settings': (dispatcher, target, _services, root) => {
     openView(dispatcher, 'settings');
-    const panel = root.querySelector<HTMLElement>('[data-pkc-region="sync-visibility"]:not([hidden])');
+    // 🔴 AI ピア連携の LED・ポップオーバーから来たら、AI ピア連携の節へ(#2160 段 2)
+    const channel = syncChannelOf(target);
+    const panel = root.querySelector<HTMLElement>(`[data-pkc-region="${syncRegionName('sync-visibility', channel)}"]:not([hidden])`);
     const history = panel?.querySelector<HTMLDetailsElement>('[data-pkc-field="sync-history"]');
     if (history !== null && history !== undefined) history.open = true;
     if (panel !== null) {
@@ -20135,16 +20166,43 @@ const ACTIONS: Record<string, ActionHandler> = {
       return;
     }
     // 🔴 同期がオフ・未接続(#2160 段 1 の LED から来た)── 内訳の節は畳まれているので、「端末間の同期」の欄そのものへ
-    const toggle = root.querySelector<HTMLElement>('[data-pkc-field="sync-enabled"]');
+    const toggle = root.querySelector<HTMLElement>(`[data-pkc-field="${channel === 'ai' ? 'sync-ai-enabled' : 'sync-enabled'}"]`);
     toggle?.scrollIntoView({ block: 'center' });
     toggle?.focus({ preventScroll: true });
   },
   'copy-sync-s3-cors': (_dispatcher, target, services) => {
-    const text = target.closest('[data-pkc-region="settings-sync-s3"]')?.querySelector('[data-pkc-field="sync-s3-cors"]')?.textContent ?? '';
+    const text = target.closest(anyChannelRegion('settings-sync-s3'))?.querySelector('[data-pkc-field="sync-s3-cors"]')?.textContent ?? '';
     if (text !== '') services.copyText?.(text, 'CORS の設定をコピーしました');
   },
   'set-sync-folder-minutes': (_dispatcher, target, services) => {
-    if (target instanceof HTMLSelectElement) void services.syncFolder?.setMinutes(Number(target.value));
+    if (target instanceof HTMLSelectElement) void syncFolderFor(target, services)?.setMinutes(Number(target.value));
+  },
+  // 🔴 AI ピア連携(#2160 段 2)── 使う / やめる / 共有範囲。⚠ 通常の同期の設定・記録・暗号化キーには触れない
+  'set-sync-ai-enabled': (_dispatcher, target, services) => {
+    if (target instanceof HTMLInputElement) void services.syncAi?.setEnabled(target.checked);
+  },
+  'stop-sync-ai': (_dispatcher, _target, services) => {
+    void services.syncAi?.stopAll();
+  },
+  'set-sync-ai-scope-mode': (_dispatcher, target, services) => {
+    if (target instanceof HTMLSelectElement) services.syncAi?.setScopeMode(target.value === 'all' ? 'all' : 'selected');
+  },
+  // ⚠ 相手は、設定の一覧のボタンなら自分の `data-pkc-lid`、右クリックなら**メニューを開いた瞬間のノート**(`rowLidOrSelected`)
+  'sync-ai-share-entry': (dispatcher, target, services) => {
+    const st = dispatcher.getState();
+    const lid = target.getAttribute('data-pkc-lid') || rowLidOrSelected(st, target);
+    if (lid === null || !st.entryMetas.has(lid) || isReservedSyncLid(lid)) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: 'ノートが見つかりません' });
+      return;
+    }
+    services.syncAi?.setShared(lid, true);
+  },
+  'sync-ai-unshare-entry': (dispatcher, target, services) => {
+    const lid = target.getAttribute('data-pkc-lid') || rowLidOrSelected(dispatcher.getState(), target);
+    if (lid !== null && lid !== '') services.syncAi?.setShared(lid, false);
+  },
+  'clear-sync-ai-scope': (_dispatcher, _target, services) => {
+    services.syncAi?.clearScope();
   },
   'export-sync-diff': (_dispatcher, _target, services) => {
     services.exportSyncDiff?.(false);
@@ -25954,6 +26012,8 @@ export function bindActions(
           : {}),
         // 🔴 選択同期(#2066 段 5-B)── 左の列の行と同じ(同期が入 かつ 選んだエントリだけ同期・user 領域だけ)
         ...selectiveMenuCtx(st.syncScope, lid),
+        // 🔴 AI ピア連携の範囲(#2160 段 2)── 入 かつ「選んだ物だけ」・user 領域だけ
+        ...aiShareMenuCtx(appSyncAiEnabled.enabled(), appSyncAiScope.scope(), lid),
       };
       /**
        * 🔴 **3 つだけ、この行からは出さない**の中身(下の長い注記を参照)。⚠ 編集中の枝も同じ並びにする。
@@ -26164,6 +26224,8 @@ export function bindActions(
         labelled: appNoteLabels.get(lid) !== null,
         // 🔴 選択同期(#2066 段 5-B)── 同期が入 かつ 選んだエントリだけ同期のとき、user 領域のノートだけ
         ...selectiveMenuCtx(st.syncScope, lid),
+        // 🔴 AI ピア連携の範囲(#2160 段 2)── 入 かつ「選んだ物だけ」・user 領域だけ
+        ...aiShareMenuCtx(appSyncAiEnabled.enabled(), appSyncAiScope.scope(), lid),
       }).map(withRowShortcut),
       st.openBody?.lid === lid,
     );
@@ -28118,7 +28180,7 @@ function refuseLogOrderCross(dispatcher: Dispatcher, from: Element, start: numbe
 
 /** S3 互換の保管先の欄を読む(#2000 段 4a-4)。`secrets` = 接続できたら空にする欄。 */
 function readSyncS3Form(target: HTMLElement): { form: SyncRemoteForm; secrets: HTMLInputElement[] } | null {
-  const region = target.closest<HTMLElement>('[data-pkc-region="settings-sync-s3"]');
+  const region = target.closest<HTMLElement>(anyChannelRegion('settings-sync-s3'));
   if (region === null) return null;
   const input = (f: string): HTMLInputElement | null => region.querySelector<HTMLInputElement>(`[data-pkc-field="sync-s3-${f}"]`);
   const v = (f: string): string => input(f)?.value ?? '';
@@ -28137,19 +28199,27 @@ function readSyncS3Form(target: HTMLElement): { form: SyncRemoteForm; secrets: H
   };
 }
 
+/**
+ * 🔴 **押した物の系統の同期の実体**(#2160 段 2)── AI ピア連携の節・LED・ポップオーバーの中で押したら AI の実体、ほかは通常の同期。
+ * ⚠ AI の実体が無い(test・未配線)のに AI の節で押されたら何もしない(通常の同期へ落とさない ── 置き場を取り違えない)。
+ */
+function syncFolderFor(target: Element, services: BinderServices): BinderServices['syncFolder'] {
+  return syncChannelOf(target) === 'ai' ? services.syncAi : services.syncFolder;
+}
+
 function showSyncS3Result(target: HTMLElement, text: string): void {
   showSyncRemoteResult(target, 's3', text);
 }
 
 /** 保管先の欄の結果の字(S3 互換 / WebDAV)。 */
 function showSyncRemoteResult(target: HTMLElement, kind: 's3' | 'webdav', text: string): void {
-  const p = target.closest(`[data-pkc-region="settings-sync-${kind}"]`)?.querySelector<HTMLElement>(`[data-pkc-field="sync-${kind}-result"]`);
+  const p = target.closest(anyChannelRegion(`settings-sync-${kind}`))?.querySelector<HTMLElement>(`[data-pkc-field="sync-${kind}-result"]`);
   if (p !== null && p !== undefined) p.textContent = text;
 }
 
 /** WebDAV の保管先の欄を読む(#2146 段 2)。`secrets` = 接続できたら空にする欄(パスワード)。 */
 function readSyncWebDavForm(target: HTMLElement): { form: SyncWebDavForm; secrets: HTMLInputElement[] } | null {
-  const region = target.closest<HTMLElement>('[data-pkc-region="settings-sync-webdav"]');
+  const region = target.closest<HTMLElement>(anyChannelRegion('settings-sync-webdav'));
   if (region === null) return null;
   const input = (f: string): HTMLInputElement | null => region.querySelector<HTMLInputElement>(`[data-pkc-field="sync-webdav-${f}"]`);
   return {

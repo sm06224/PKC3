@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSyncReview, reviewConfirmText, reviewCountsLine, reviewPendingText, reviewTitlesLine, REVIEW_TITLE_LIMIT } from '../../../src/features/sync/sync-review';
+import { buildSyncReview, reviewConfirmText, reviewCountsLine, reviewPendingText, reviewTitlesLine, REVIEW_FIRST_CONTACT_LINE, REVIEW_TITLE_LIMIT } from '../../../src/features/sync/sync-review';
 import type { SyncPlan, SyncSummary } from '../../../src/features/sync/sync-plan';
 
 const D = '0123456789abcdef';
@@ -64,14 +64,33 @@ describe('変更サマリ(#2119 C)', () => {
     const p = { ...empty, summary: summary({ created: 1 }), upserts: [{ lid: 'a', existed: false, content: content('a'), reason: 'take' as const }] };
     const ai = buildSyncReview({ plan: p, localTitles: new Map(), peer: { device: D, kind: 'ai', label: 'Claude CLI' } });
     expect(ai.isAi).toBe(true);
-    expect(ai.peer).toBe('AI ピア「Claude CLI」(01234567)');
+    // 🔴 user の表示名が無いときは、名前が相手の自己申告であることと端末の短い ID を添える(#2160 段 2)
+    expect(ai.peer).toBe('AI ピア「Claude CLI」(自己申告・端末 01234567)');
     const named = buildSyncReview({ plan: p, localTitles: new Map(), peer: { device: D, kind: 'ai', label: 'Claude CLI', pref: { name: '作業用' } } });
+    // user が付けた名前には「自己申告」を付けない
     expect(named.peer).toBe('AI ピア「作業用」(01234567)');
+    expect(named.peer).not.toContain('自己申告');
     const human = buildSyncReview({ plan: p, localTitles: new Map(), peer: { device: D } });
     expect(human.isAi).toBe(false);
     expect(human.peer).toBe('相手の端末(01234567)');
-    expect(reviewConfirmText(ai, '書き出し 12/02')).toContain('AI ピア「Claude CLI」(01234567)から届いた変更を取り込みますか?');
+    expect(reviewConfirmText(ai, '書き出し 12/02')).toContain('AI ピア「Claude CLI」(自己申告・端末 01234567)から届いた変更を取り込みますか?');
     expect(reviewConfirmText(ai, 'x')).toContain('両方残し');
-    expect(reviewPendingText(ai)).toBe('AI ピア「Claude CLI」(01234567)から変更が届いています(追加 1・更新 0・競合 0)。「今すぐ同期」を押すと、内容を確認してから取り込みます');
+    expect(reviewPendingText(ai)).toBe('AI ピア「Claude CLI」(自己申告・端末 01234567)から変更が届いています(追加 1・更新 0・競合 0)。「今すぐ同期」を押すと、内容を確認してから取り込みます');
+  });
+
+  it('🔴 初めて接続する相手(#2160 段 2)── 確認の文の 2 行目と、確認待ちの 1 行に出る / 既知の相手には出ない', () => {
+    const p = { ...empty, summary: summary({ created: 1 }), upserts: [{ lid: 'a', existed: false, content: content('a'), reason: 'take' as const }] };
+    const first = buildSyncReview({ plan: p, localTitles: new Map(), peer: { device: D, kind: 'ai', label: 'Claude CLI' }, firstContact: true });
+    expect(first.firstContact).toBe(true);
+    const lines = reviewConfirmText(first, 'x').split('\n');
+    expect(lines[0]).toContain('AI ピア「Claude CLI」(自己申告・端末 01234567)から届いた変更を取り込みますか?');
+    expect(lines[1]).toBe(REVIEW_FIRST_CONTACT_LINE);
+    expect(reviewPendingText(first)).toContain('・初めて接続する相手');
+    const known = buildSyncReview({ plan: p, localTitles: new Map(), peer: { device: D, kind: 'ai', label: 'Claude CLI' }, firstContact: false });
+    expect(known.firstContact).toBe(false);
+    expect(reviewConfirmText(known, 'x')).not.toContain('初めて接続する相手');
+    expect(reviewPendingText(known)).not.toContain('初めて接続する相手');
+    // 省略 = 既知として扱う(従来の呼び手は変わらない)
+    expect(buildSyncReview({ plan: p, localTitles: new Map(), peer: { device: D } }).firstContact).toBe(false);
   });
 });

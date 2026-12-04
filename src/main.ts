@@ -249,16 +249,29 @@ import type { StartupIntegrityOutcome } from '@features/storage/integrity-schedu
 import { appCopyHistory } from '@adapter/platform/copy-history-store';
 // 🔑 メッセージの口は 1 個(設計 doc §7、段②a。CLAUDE.md §7)
 import { appMessagePost, postStorageCautionOnce, READ_AT_KEY } from '@adapter/platform/message-post';
-import { appSyncEnabled } from '@adapter/ui/render/sync-enabled';
+import { appSyncAiEnabled, appSyncEnabled } from '@adapter/ui/render/sync-enabled';
 import { SYNC_FORGET_CONFIRM, SYNC_FORGET_CONFIRM_ON_OFF, SYNC_FORGET_LABEL, SYNC_MESSAGE_LABELS, SYNC_OFF_CONFIRM } from '@features/sync/sync-setting';
 import { SHOW_SYNC_CONFLICTS_ACTION } from '@adapter/ui/actions/sync-diff';
 import { applySyncDiff, backupSyncSeed, buildSyncDiff, exportSyncDiff, importSyncDiff, seedSyncFromBackup, type SyncDeps } from '@adapter/ui/actions/sync-diff';
-import { idbSyncFolderStore, SyncFolder, watchSyncResume, type SyncFolderPicker } from '@adapter/platform/sync-folder';
+import { idbSyncFolderStore, samePlace, SyncFolder, watchSyncResume, type SyncFolderPicker } from '@adapter/platform/sync-folder';
+import {
+  aiChannelStorageKey,
+  aiScopeOverride,
+  aiShareSummary,
+  SYNC_AI_ENABLED_LABEL,
+  SYNC_AI_LABEL,
+  SYNC_AI_MESSAGE_HEAD,
+  SYNC_AI_ON_NOTICE,
+  SYNC_AI_SAME_PLACE_REFUSAL,
+  SYNC_AI_SUBJECT,
+  SYNC_NORMAL_SAME_PLACE_REFUSAL,
+} from '@features/sync/ai-channel';
+import { appSyncAiScope } from '@adapter/ui/render/sync-ai-scope-store';
 import { windowSyncRemoteAndE2E } from '@adapter/platform/sync-remote';
-import { appSyncFolderView } from '@adapter/ui/render/sync-folder-view';
+import { appSyncAiView, appSyncFolderView } from '@adapter/ui/render/sync-folder-view';
 import { SyncScopeKeeper, wireSyncScope } from '@adapter/ui/actions/sync-scope';
 import { appSyncPeers } from '@adapter/ui/render/sync-peers-store';
-import { appSyncHistory } from '@adapter/ui/render/sync-history-store';
+import { appSyncAiHistory, appSyncHistory } from '@adapter/ui/render/sync-history-store';
 import { appSyncAssetLimit } from '@adapter/ui/render/sync-asset-limit';
 import { exportAssetPack, importAssetPack, type SyncAssetsDeps } from '@adapter/ui/actions/sync-assets';
 import { parseSyncAssetLimit } from '@features/sync/asset-limit';
@@ -1450,8 +1463,10 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
    */
   /** worker に伝え終えた入 / 切(未達 = `null`)。⚠ 失敗を握りつぶさない: メッセージへ積み、次の同期の操作の前にやり直す。 */
   let syncConfiguredAs: boolean | null = null;
+  /** 🔴 worker の同期の記録を入にするか ── 端末間の同期か AI ピア連携(#2160 段 2)のどちらかが入なら入。 */
+  const syncWanted = (): boolean => appSyncEnabled.enabled() || appSyncAiEnabled.enabled();
   const configureSync = async (): Promise<void> => {
-    const want = appSyncEnabled.enabled();
+    const want = syncWanted();
     try {
       await client.request({ op: 'syncConfigure', enabled: want });
       syncConfiguredAs = want;
@@ -1468,7 +1483,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   };
   /** 同期の操作の前に呼ぶ。伝え済みならすぐ戻り、未達・食い違いならやり直す(失敗は throw)。 */
   const ensureSyncConfigured = async (): Promise<void> => {
-    if (syncConfiguredAs === appSyncEnabled.enabled()) return;
+    if (syncConfiguredAs === syncWanted()) return;
     await configureSync();
   };
   void configureSync().catch(() => undefined);
@@ -2022,6 +2037,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   let syncQuick: () => { available: boolean; running: boolean } = () => ({ available: false, running: false });
   /** 🔴 常時見える同期の LED(#2160 段 1)の姿。同期の実体ができるまではオフとして描く。 */
   let syncIndicatorModel: () => SyncIndicatorModel = () => buildSyncIndicatorModel(null, null, false);
+  /** 🔴 AI ピア連携の LED(#2160 段 2)の姿と、「いまの状態」の 1 行。実体ができるまではオフ(LED は出さない)。 */
+  let syncAiIndicatorModel: () => SyncIndicatorModel = () => buildSyncIndicatorModel(null, null, false, { channel: 'ai' });
+  let syncAiStatus: () => string = () => '';
   const folderSync = new FolderSync({
     picker: windowSyncPicker(),
     // 🔴 別のタブ・ウィンドウが同じフォルダを同期していたら重ならない(`navigator.locks`。無い環境は排他なし)
@@ -2532,7 +2550,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       statusBase,
       statusBaseSevere,
       sync,
-      folderSyncLine: [folderSync.statusLine(), syncFolderStatus()].filter((t) => t !== '').join(' / '),
+      folderSyncLine: [folderSync.statusLine(), syncFolderStatus(), syncAiStatus()].filter((t) => t !== '').join(' / '),
       portableAssetNote,
       persistState,
       savingLine: saving.line(),
@@ -2546,6 +2564,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     // 🔴 端末間の同期の即応の入口(#2151)── 同期の状態が変わるたびに描く(`paint` は同期の `onChange` から呼ばれる。知らせの口の描画には載せない)
     paintStatusSyncQuick(regions.statusSyncNow, regions.statusSyncDetail, syncQuick());
     syncIndicator.setModel(syncIndicatorModel());
+    syncIndicator.setModel(syncAiIndicatorModel());
     errorAutoHide.track(rawParts.errorLine);
     // 新しい知らせが出たら、前の「直前の操作」は役目を終える
     if (rawParts.noticeLine !== '') messageEntry.setKeptActions([]);
@@ -4032,6 +4051,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       const r = await client.request({ op: 'syncForget' });
       // 🔴 端末 id が変わるので、同期フォルダに前の id で置いた自分のファイルも片付ける(段 3)
       await syncFolder.forgetRecords().catch(() => undefined);
+      // 🔴 AI ピア連携(#2160 段 2)も同じ端末 id で置いている
+      await syncAi.forgetRecords().catch(() => undefined);
       showStatus(`同期の記録を消しました(${r.removed} 件。ノートは消えていません)`);
       // 🔴 選択同期の設定も消える(#2066 段 5-B)── 写しを読み直す
       void syncScope.refresh();
@@ -4139,7 +4160,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     };
   };
   const syncRemote = windowSyncRemoteAndE2E();
-  const syncFolder = new SyncFolder({
+  const syncFolder: SyncFolder = new SyncFolder({
     cid: () => cid,
     enabled: () => appSyncEnabled.enabled(),
     picker: windowSyncPicker() as SyncFolderPicker | null,
@@ -4176,6 +4197,84 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     history: appSyncHistory,
     // 🔴 「未取得の大型添付」から届いた物を外す(#2152)
     storedAssetKeys: async () => new Set(await blobs.listKeys(cid)),
+    // 🔴 AI ピア連携(#2160 段 2)と同じ置き場には繋がない(保存の前に断る ── AI の平文の差分が混ざらない)
+    guard: async (probe): Promise<string | null> => {
+      const other = syncAi.currentPlace();
+      return other !== null && (await samePlace(probe, other)) ? SYNC_NORMAL_SAME_PLACE_REFUSAL : null;
+    },
+  });
+  /**
+   * 🔴 **AI ピア連携(#2160 段 2)** ── 端末間の同期とは別の 2 つ目の同期の実体。
+   * - 保存の名前(同期フォルダの記録・認証情報・暗号化キー・排他)は `aiChannelStorageKey(cid)` ── 通常の同期の記録・keyring・認証情報・
+   *   暗号化キーに一切触れない。設定は「AI ピア連携を使う」(端末間の同期がオフでも使える)。
+   * - 暗号化は既定でオフ(欄で選べる)。届いた差分は、名乗りに依らず毎回確認する(`channel: 'ai'`)。
+   * - 書き出すのは共有範囲(既定は 0 件 = 何も書き出さない)だけ。取り込みで入った新しいノートは AI の範囲へ足す(通常の同期の範囲は動かさない)。
+   * - 🔴 同じ置き場の門: 通常の同期の置き場と同じなら保存の前に断る(両向き)。
+   */
+  const syncAiDeps = async (auto: boolean): Promise<SyncDeps> => {
+    const base = await syncFolderDeps(auto);
+    const head = (t: string): string => `${SYNC_AI_MESSAGE_HEAD}${t}`;
+    return {
+      ...base,
+      enabled: () => appSyncAiEnabled.enabled(),
+      scope: () => aiScopeOverride(appSyncAiScope.scope()),
+      addScopeLids: (lids) => {
+        appSyncAiScope.add(lids);
+      },
+      ...(auto
+        ? {
+            report: (notes, opts) => {
+              appMessagePost.post({ kind: opts?.conflicts === true ? 'caution' : 'result', source: 'sync', text: head(notes.join('\n')) });
+            },
+            reportProblem: (message) => appMessagePost.post({ kind: 'problem', source: 'sync', text: head(message) }),
+          }
+        : { reportProblem: (message: string) => showNotices(regions.notices, `${SYNC_AI_LABEL}の注意`, [message]) }),
+    };
+  };
+  const syncAi: SyncFolder = new SyncFolder({
+    cid: () => aiChannelStorageKey(cid),
+    enabled: () => appSyncAiEnabled.enabled(),
+    picker: windowSyncPicker() as SyncFolderPicker | null,
+    remote: syncRemote.remote,
+    e2e: syncRemote.e2e,
+    store: idbSyncFolderStore(),
+    lock: windowSyncLock(),
+    device: async () => {
+      await ensureSyncConfigured();
+      const snap = await client.request({ op: 'syncSnapshot', cid, ensureDevice: true });
+      if (snap.device === null) throw new Error('端末の記録を作れませんでした');
+      return snap.device;
+    },
+    build: async (target) => buildSyncDiff(await syncAiDeps(true), target),
+    apply: async (file, name, auto, ext) => {
+      const diff = await readDiffZip(file);
+      const fetchExternalBlob = ext?.fetchExternalBlob;
+      return {
+        outcome: await applySyncDiff(await syncAiDeps(auto), diff, name, {
+          auto,
+          folder: true,
+          channel: 'ai',
+          ...(fetchExternalBlob === undefined ? {} : { fetchExternalBlob }),
+        }),
+        manifest: diff.manifest,
+      };
+    },
+    say: (text) => appMessagePost.post({ kind: 'result', source: 'sync', text: `${SYNC_AI_MESSAGE_HEAD}${text}` }),
+    fail: (text) => appMessagePost.post({ kind: 'problem', source: 'sync', text: `${SYNC_AI_MESSAGE_HEAD}${text}` }),
+    onChange: () => {
+      repaintPanes();
+      paint();
+    },
+    visible: () => document.visibilityState === 'visible',
+    history: appSyncAiHistory,
+    storedAssetKeys: async () => new Set(await blobs.listKeys(cid)),
+    markScope: 'ai:',
+    pickerId: 'pkc3-sync-ai-folder',
+    settingLabel: SYNC_AI_ENABLED_LABEL,
+    guard: async (probe): Promise<string | null> => {
+      const other = syncFolder.currentPlace();
+      return other !== null && (await samePlace(probe, other)) ? SYNC_AI_SAME_PLACE_REFUSAL : null;
+    },
   });
   /**
    * 🔴 **大型添付の直送パック(#2152 段 3-案 A)**。渡す = 設定の「大型添付をまとめて渡す」/ 受け取る = 「取り込む」。
@@ -4213,9 +4312,35 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   syncUnlockLabel = () => syncFolder.unlockButtonLabel();
   syncQuick = () => ({ available: syncFolder.quickActionsAvailable(), running: syncFolder.view().phase === 'running' });
   syncIndicatorModel = () => buildSyncIndicatorModel(syncFolder.view(), syncFolder.statusInput(), syncFolder.quickActionsAvailable());
+  // 🔴 AI ピア連携(#2160 段 2)── 画面の写し・LED・「いまの状態」の 1 行
+  appSyncAiView.attach(() => syncAi.view());
+  const aiScopeSummary = (): string => {
+    const s = appSyncAiScope.scope();
+    const metas = dispatcher.getState().entryMetas;
+    return aiShareSummary(s, s.lids.filter((l) => metas.has(l)).length);
+  };
+  syncAiIndicatorModel = () =>
+    buildSyncIndicatorModel(syncAi.view(), syncAi.statusInput(), syncAi.quickActionsAvailable(), {
+      channel: 'ai',
+      enabled: appSyncAiEnabled.enabled(),
+      scopeSummary: aiScopeSummary(),
+    });
+  syncAiStatus = () => {
+    if (!appSyncAiEnabled.enabled() && syncAi.view().kind === null) return '';
+    const line = syncAi.statusLine();
+    return line === '' ? '' : `${SYNC_AI_SUBJECT}: ${line}`;
+  };
+  appSyncAiScope.subscribe(() => {
+    repaintPanes();
+    paint();
+  });
   // 🔴 画面に戻ったら見る ── visibilitychange に加え、iPhone の PWA・戻るのキャッシュの復帰(pageshow)も(#2146 段 1)
-  watchSyncResume(window, document, () => syncFolder.onVisible());
+  watchSyncResume(window, document, () => {
+    syncFolder.onVisible();
+    syncAi.onVisible();
+  });
   void syncFolder.boot();
+  void syncAi.boot();
 
   const importDeps: ImportDeps = {
       // 🔴 取り込みの最中にタブを閉じる・読み直すときに「離れますか」を出す(書込は保存の効果層を通らない)
@@ -5399,6 +5524,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       allowPersist: () => syncFolder.allowPersist(),
       testRemote: (form) => syncFolder.testRemote(form),
       connectRemote: (form) => syncFolder.connectRemote(form),
+      takePlaceRefusal: () => syncFolder.takePlaceRefusal(),
       // 🔴 同期の設定の引き継ぎ(#2146 段 1)── 秘密はこの操作の間だけメモリに在る(メッセージには結果の字だけ)
       giveSetup: (host) => runGiveSyncSetup(host, syncTransferDeps()),
       takeSetup: (host) => runTakeSyncSetup(host, syncTransferDeps()),
@@ -5409,6 +5535,51 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         e2eSetRemember: (remember) => syncFolder.e2eSetRemember(remember),
         e2eChangePassphrase: (via, next) => syncFolder.e2eChangePassphrase(via, next),
         acceptPeerAgain: (device) => syncFolder.acceptPeerAgain(device),
+      },
+    },
+    // 🔴 AI ピア連携(#2160 段 2)── 置き場の操作は通常の同期と同じ形(押した物の系統で振り分ける)。⚠ 通常の同期には触れない
+    syncAi: {
+      pick: () => syncAi.pick(),
+      syncNow: () => syncAi.syncNow(true),
+      reconnect: () => syncAi.reconnect(),
+      stop: () => syncAi.stop(),
+      setMinutes: (m) => syncAi.setMinutes(m),
+      allowPersist: () => syncAi.allowPersist(),
+      testRemote: (form) => syncAi.testRemote(form),
+      connectRemote: (form) => syncAi.connectRemote(form),
+      takePlaceRefusal: () => syncAi.takePlaceRefusal(),
+      e2e: {
+        setEncrypt: (on) => syncAi.setEncrypt(on),
+        e2eBeginSetup: (pass, remember) => syncAi.e2eBeginSetup(pass, remember),
+        e2eUnlock: (via, remember) => syncAi.e2eUnlock(via, remember),
+        e2eSetRemember: (remember) => syncAi.e2eSetRemember(remember),
+        e2eChangePassphrase: (via, next) => syncAi.e2eChangePassphrase(via, next),
+        acceptPeerAgain: (device) => syncAi.acceptPeerAgain(device),
+      },
+      setEnabled: async (on) => {
+        appSyncAiEnabled.setEnabled(on);
+        await configureSync().catch(() => undefined);
+        await syncAi.onEnabledChanged();
+        showStatus(on ? SYNC_AI_ON_NOTICE : 'AI ピア連携をオフにしました(置き場の接続は残っています。外すときは「AI 連携をやめる」)');
+        paint();
+      },
+      stopAll: async () => {
+        // 🔴 すぐに外す(確認を挟まない)── 通常の同期・ノートには触れない。共有範囲の選択は残す
+        if (syncAi.view().kind !== null) await syncAi.stop();
+        appSyncAiEnabled.setEnabled(false);
+        await configureSync().catch(() => undefined);
+        await syncAi.onEnabledChanged();
+        showStatus('AI ピア連携をやめました(端末間の同期とノートはそのままです)');
+        paint();
+      },
+      setScopeMode: (mode) => {
+        appSyncAiScope.setMode(mode);
+      },
+      setShared: (lid, on) => {
+        appSyncAiScope.setShared(lid, on);
+      },
+      clearScope: () => {
+        appSyncAiScope.clear();
       },
     },
     setAgentWebMcp: (on) => appAgentWebMcpEnabled.setEnabled(on),

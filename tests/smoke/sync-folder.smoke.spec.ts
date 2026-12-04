@@ -71,7 +71,7 @@ async function openSettings(page: Page): Promise<void> {
   await expect(page.locator('[data-pkc-region="settings-sync-folder"]')).toBeVisible();
 }
 
-const status = (page: Page) => page.locator('[data-pkc-field="sync-folder-status"]');
+const status = (page: Page) => page.locator('[data-pkc-region="settings-sync-folder"] [data-pkc-field="sync-folder-status"]');
 
 test('🔴 同期フォルダを選ぶと、ファイルを運ばずに別の端末へノートが届き、確認は片方で 1 度、やめれば選ぶ前に戻る (#2000 段 3)', async ({ browser }) => {
   test.setTimeout(90_000);

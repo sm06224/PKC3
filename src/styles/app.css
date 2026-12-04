@@ -487,7 +487,7 @@ body {
 [data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] > [data-pkc-region='browse-tabs'] {
   display: none;
 }
-[data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] [data-pkc-region='collection-bar'] button:not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator']) {
+[data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] [data-pkc-region='collection-bar'] button:not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator'], [data-pkc-field='sync-indicator-ai']) {
   display: none;
 }
 [data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] [data-pkc-region='collection-bar'] [data-pkc-field='collection-app-group'] {
@@ -1680,7 +1680,7 @@ img[data-pkc-action='view-big']:focus-visible {
     [data-pkc-region='create-menu'],
     [data-pkc-region='create-bar']:not(:has(> [data-pkc-field='message-entry']))
   ),
-[data-pkc-region='sidebar'][data-pkc-filer-fold~='create'] > [data-pkc-region='create-bar'] > :not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator']) {
+[data-pkc-region='sidebar'][data-pkc-filer-fold~='create'] > [data-pkc-region='create-bar'] > :not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator'], [data-pkc-field='sync-indicator-ai']) {
   display: none;
 }
 [data-pkc-region='find-bar'] input,
@@ -13454,12 +13454,18 @@ h3[data-pkc-section] {
  *
  * 縦のバーの「メッセージ」のすぐ上と、スマホ幅の上のバーに在る(印 `data-pkc-field='sync-indicator'`)。
  * 🔴 色だけで伝えない: 正常 = 緑の塗り / 同期中 = 情報色の塗りが明滅 / 確認待ち = 注意色 + 件数のバッジ /
- *   止まっている = 危険色の塗り + 二重の縁 / オフ = 中抜きの輪(消灯)。言葉は説明(`aria-label` / `title`)に必ず在る。 */
-[data-pkc-field='sync-indicator'] {
+ *   止まっている = 危険色の塗り + 二重の縁 / オフ = 中抜きの輪(消灯)。言葉は説明(`aria-label` / `title`)に必ず在る。
+ * 🔴 AI ピア連携の LED(#2160 段 2。印 `data-pkc-field='sync-indicator-ai'`)は、使っている間だけ通常の LED の隣に出る。
+ *   形は菱形(通常は丸)── 色が同じでも、どちらの系統かが形で分かる。 */
+[data-pkc-field='sync-indicator'],
+[data-pkc-field='sync-indicator-ai'] {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+[data-pkc-field='sync-indicator-ai'][hidden] {
+  display: none;
 }
 [data-pkc-field='sync-led'] {
   display: inline-block;
@@ -13518,12 +13524,20 @@ h3[data-pkc-section] {
 [data-pkc-field='sync-badge'][hidden] {
   display: none;
 }
-[data-pkc-field='sync-indicator'][aria-expanded='true'] {
+/* 🔴 AI ピア連携の LED は菱形(バーの LED と、AI ピア連携の詳細の状態の点) */
+[data-pkc-sync-channel='ai'] > [data-pkc-field='sync-led'],
+[data-pkc-region='sync-popover'][data-pkc-sync-channel='ai'] [data-pkc-field='sync-popover-state'] > [data-pkc-field='sync-led'] {
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.85);
+}
+[data-pkc-field='sync-indicator'][aria-expanded='true'],
+[data-pkc-field='sync-indicator-ai'][aria-expanded='true'] {
   --muted: var(--pkc-muted-on-mark);
   background: var(--surface-hover);
 }
 /* スマホ幅の上のバーの LED(「メッセージ」の隣) */
-[data-pkc-field='sync-indicator'][data-pkc-phone='sync'] {
+[data-pkc-field='sync-indicator'][data-pkc-phone='sync'],
+[data-pkc-field='sync-indicator-ai'][data-pkc-phone='sync-ai'] {
   min-width: 32px;
 }
 [data-pkc-region='sync-popover'] {
@@ -13587,6 +13601,7 @@ h3[data-pkc-section] {
   font-weight: 600;
 }
 [data-pkc-field='sync-popover-target'],
+[data-pkc-field='sync-popover-scope'],
 [data-pkc-field='sync-popover-breakdown'] {
   color: var(--muted);
 }
@@ -16580,16 +16595,39 @@ h6:hover > .pkc-heading-anchor,
 }
 
 /* #2000 段 4b-B 端末間の同期の暗号化の欄(S3 互換の保管先・同期フォルダ共通)。状態の注意だけ注意の色(色は意味にだけ)。 */
-[data-pkc-region='sync-e2e'] {
+[data-pkc-region='sync-e2e'],
+[data-pkc-region='sync-ai-e2e'] {
   margin: var(--s2) 0;
 }
-[data-pkc-region='sync-e2e'] [hidden] {
+[data-pkc-region='sync-e2e'] [hidden],
+[data-pkc-region='sync-ai-e2e'] [hidden] {
   display: none;
 }
 [data-pkc-region='sync-e2e'][data-pkc-state='none'] [data-pkc-field='sync-e2e-status'],
 [data-pkc-region='sync-e2e'][data-pkc-state='locked'] [data-pkc-field='sync-e2e-status'],
-[data-pkc-region='sync-e2e'][data-pkc-state='broken'] [data-pkc-field='sync-e2e-status'] {
+[data-pkc-region='sync-e2e'][data-pkc-state='broken'] [data-pkc-field='sync-e2e-status'],
+[data-pkc-region='sync-ai-e2e'][data-pkc-state='none'] [data-pkc-field='sync-e2e-status'],
+[data-pkc-region='sync-ai-e2e'][data-pkc-state='locked'] [data-pkc-field='sync-e2e-status'],
+[data-pkc-region='sync-ai-e2e'][data-pkc-state='broken'] [data-pkc-field='sync-e2e-status'] {
   color: var(--warn);
+}
+/* 🔴 AI ピア連携の節(#2160 段 2)── 置き場の 3 つは小見出しつきの箱(背景の段差で区切る)。共有範囲の一覧は折り返す */
+[data-pkc-field='sync-ai-place'] {
+  margin-block-start: var(--s3);
+  padding: var(--s2) var(--s3);
+  background: var(--surface-2);
+  border-radius: var(--radius);
+}
+[data-pkc-field='sync-ai-place-head'] {
+  font-weight: 600;
+}
+[data-pkc-field='sync-ai-scope-list'] {
+  margin: var(--s1) 0;
+  padding-inline-start: var(--s4);
+  overflow-wrap: anywhere;
+}
+[data-pkc-field='sync-ai-scope-list'][hidden] {
+  display: none;
 }
 [data-pkc-field='sync-e2e-setup'],
 [data-pkc-field='sync-e2e-unlock'],

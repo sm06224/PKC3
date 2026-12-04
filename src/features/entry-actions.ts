@@ -70,6 +70,8 @@ export interface EntryAction {
     | 'labelled'
     | 'sync-selectable'
     | 'sync-selected'
+    | 'ai-shareable'
+    | 'ai-shared'
     | 'attachment'
     | 'kind-changeable'
     | 'transcript';
@@ -178,6 +180,11 @@ export interface EntryMenuContext {
    */
   readonly syncDirect?: boolean;
   /**
+   * 🔴 **AI ピア連携に含めているか**(#2160 段 2)。⚠ **省く = 出さない**(`undefined`)── AI ピア連携が入 かつ
+   *   「選んだフォルダ・ノートだけ」のとき、user 領域のノートの行のメニューだけが渡す(判定は `aiShareMenuCtx`)。
+   */
+  readonly aiShare?: boolean;
+  /**
    * 🔴 **時刻つきの行(文字起こし)が在るか**(#1447)。⚠ 本文を読むのは呼び側で、**開いているノートのときだけ**渡す
    *   (別の行の本文は右クリックのためだけに読まない)。省く = 出さない。
    */
@@ -207,6 +214,9 @@ const WHEN: Readonly<
   // 🔴 選択同期も**対**(#2066 段 5-B)── どちらか一方だけが出る。`undefined` はどちらも出さない
   'sync-selectable': (ctx) => ctx.syncDirect === false,
   'sync-selected': (ctx) => ctx.syncDirect === true,
+  // 🔴 AI ピア連携の共有範囲も**対**(#2160 段 2)── どちらか一方だけが出る。`undefined` はどちらも出さない
+  'ai-shareable': (ctx) => ctx.aiShare === false,
+  'ai-shared': (ctx) => ctx.aiShare === true,
   // 🔴 種類を変えられるのはノートとログだけ(台帳 #1852 I2 / 依頼 157)── 判定は `canChangeKind` 1 本
   'kind-changeable': (ctx) => canChangeKind(ctx.archetype),
   // 🔴 字幕ファイル(#1447)── 時刻つきの行があるノートだけ。`undefined`(本文を知らない)は出さない
@@ -565,6 +575,13 @@ export const ENTRY_MENU_ACTIONS: readonly EntryAction[] = [
    */
   { action: 'sync-select-entry', label: '同期対象にする', group: 'this-one', when: 'sync-selectable', menuOnly: true },
   { action: 'sync-unselect-entry', label: '同期対象から外す', group: 'this-one', when: 'sync-selected', menuOnly: true },
+  /**
+   * 🔴 **AI ピア連携に含める / 外す**(#2160 段 2)── AI へ渡す範囲(端末間の同期の範囲とは別)。⚠ **対で置く**(置けるなら外せる)。
+   * ⚠ 右クリックだけ(`menuOnly`)。AI ピア連携が入 かつ「選んだフォルダ・ノートだけ」の間だけ、行のメニューが ctx の `aiShare` を渡す。
+   *   設定の「AI ピア連携」の一覧からも外せる。
+   */
+  { action: 'sync-ai-share-entry', label: 'AI ピア連携に含める', group: 'this-one', when: 'ai-shareable', menuOnly: true },
+  { action: 'sync-ai-unshare-entry', label: 'AI ピア連携から外す', group: 'this-one', when: 'ai-shared', menuOnly: true },
   /**
    * 🔴 **ゴミ箱を開く**(#1646 の 1 = B。Gemini 裁定 = #1163 の依頼 40 の推薦どおり C = A + B)。
    *
@@ -1707,6 +1724,8 @@ export const ENTRY_ACTION_HINTS: Readonly<Record<string, string>> = {
   'pin-note': 'このノートを左のペインの一覧の上に固定します(いつでも 1 押しで開けます)',
   'sync-select-entry': 'このエントリを、他の端末との同期対象にします(選んだエントリだけ同期しているとき)',
   'sync-unselect-entry': '同期対象から外します。ノートは消えず、他の端末のノートも削除されません',
+  'sync-ai-share-entry': 'このノートを AI ピア連携の置き場へ書き出す範囲に含めます(端末間の同期の範囲とは別)',
+  'sync-ai-unshare-entry': 'AI ピア連携の範囲から外します。ノートは消えず、AI の側のノートも削除しません',
   'unpin-note': '一覧の上の固定から、このノートを外します(ノートは消えません)',
   'note-label-set': '8 色からこのノートの色ラベルを選びます(左のペインの行の左端に線が出ます)',
   'note-label-clear': 'このノートの色ラベルを外します(ノートは消えません)',
@@ -1889,6 +1908,7 @@ export function entryActionHint(action: string, ctx: EntryMenuContext): string {
   if (ctx.archetype === 'folder' && FOLDER_EXPORT_BLOCKED_ACTIONS.has(action)) return FOLDER_EXPORT_NOTE;
   // 🔴 選択同期(#2066 段 5-B)── フォルダは「配下も」と言う(押すと何が運ばれるかを先に読ませる)
   if (action === 'sync-select-entry' && ctx.archetype === 'folder') return 'このフォルダ配下のエントリを、まとめて他の端末との同期対象にします';
+  if (action === 'sync-ai-share-entry' && ctx.archetype === 'folder') return 'このフォルダの中のノートを、まとめて AI ピア連携の範囲に含めます';
   if (action === 'write-back-file') {
     /**
      * 🔴 **この 1 件だけ上限の門の外に在った**(#587 C-3 の着地後レビュー)。

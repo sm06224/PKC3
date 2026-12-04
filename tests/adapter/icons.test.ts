@@ -415,8 +415,11 @@ describe('🔴 `iconButton` の第 3 引数の鍵は、登記に在る', () => {
   it('帯の一覧の図案の鍵は、すべて ACTION_ICONS に在る', () => {
     const items = collectionBarItems();
     expect(items.length, '帯の一覧が空(空振り)').toBeGreaterThan(5);
-    // ⚠ 図案を引かない(`iconKey: null`)のは同期の LED(#2160 段 1。点そのものが図案)だけ
-    expect(items.filter((i) => i.iconKey === null).map((i) => i.action)).toEqual(['toggle-sync-popover']);
+    // ⚠ 図案を引かない(`iconKey: null`)のは同期の LED 2 つ(#2160 段 1 の通常 / 段 2 の AI ピア連携。点そのものが図案)だけ
+    expect(items.filter((i) => i.iconKey === null).map((i) => `${i.action}:${String(i.syncIndicator)}`)).toEqual([
+      'toggle-sync-popover:true',
+      'toggle-sync-popover:ai',
+    ]);
     const missing = items.filter((i) => i.iconKey !== null && ACTION_ICONS[i.iconKey] === undefined).map((i) => i.iconKey);
     expect(missing, '帯の図案の鍵が登記に無い ── 器ごと出ず、無地のタイルになる').toEqual([]);
   });

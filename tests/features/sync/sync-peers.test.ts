@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cleanPeerName, isValidPeerLabel, notePeerSeen, parsePeerPrefs, peerDisplayName, peerNeedsReview, serializePeerPrefs, updatePeerPref } from '../../../src/features/sync/sync-peers';
+import { cleanPeerName, isValidPeerLabel, notePeerSeen, parsePeerPrefs, peerDisplayName, peerNeedsReview, PEER_SELF_DECLARED, serializePeerPrefs, updatePeerPref } from '../../../src/features/sync/sync-peers';
 
 const D = 'fedcba9876543210';
 
@@ -47,5 +47,19 @@ describe('同期の相手の設定(#2119 C)', () => {
     expect(cleanPeerName('a\u2066b\tc')).toBe('ab c');
     expect([...cleanPeerName('い'.repeat(50))].length).toBe(40);
     expect(peerDisplayName(D, { name: '自分の iPhone' })).toBe('「自分の iPhone」(fedcba98)');
+  });
+
+  it('🔴 自己申告の明示(#2160 段 2)── user の名前が無い AI ピアは「自己申告・端末 <短い ID>」、名前を付けたら外れる', () => {
+    // 名乗り(今回の差分)
+    expect(peerDisplayName(D, undefined, { kind: 'ai', label: 'Claude CLI' })).toBe(`AI ピア「Claude CLI」(${PEER_SELF_DECLARED}・端末 fedcba98)`);
+    // 前に記録した名乗り(pref.label)
+    expect(peerDisplayName(D, { kind: 'ai', label: 'Claude CLI' })).toBe('AI ピア「Claude CLI」(自己申告・端末 fedcba98)');
+    // user が付けた名前が先(自己申告ではない)
+    const named = peerDisplayName(D, { kind: 'ai', label: 'Claude CLI', name: '作業用' }, { kind: 'ai', label: 'Claude CLI' });
+    expect(named).toBe('AI ピア「作業用」(fedcba98)');
+    expect(named).not.toContain(PEER_SELF_DECLARED);
+    // 名乗りの無い相手
+    expect(peerDisplayName(D, undefined, { kind: 'ai' })).toBe('AI ピア(fedcba98)');
+    expect(peerDisplayName(D, undefined)).toBe('相手の端末(fedcba98)');
   });
 });

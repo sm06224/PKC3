@@ -13,9 +13,10 @@ export const SYNC_VISIBILITY_REGION = 'sync-visibility';
 export const SYNC_HISTORY_SUMMARY = '直近の同期';
 export const SYNC_HISTORY_EMPTY = 'まだ記録はありません(同期すると、ここに並びます)';
 
-export function buildSyncVisibilityPanel(): HTMLElement {
+/** `region` = 欄の名前(AI ピア連携は `sync-ai-visibility`。#2160 段 2)。 */
+export function buildSyncVisibilityPanel(region: string = SYNC_VISIBILITY_REGION): HTMLElement {
   const box = document.createElement('div');
-  box.setAttribute('data-pkc-region', SYNC_VISIBILITY_REGION);
+  box.setAttribute('data-pkc-region', region);
   box.hidden = true;
   const breakdown = document.createElement('p');
   breakdown.setAttribute('data-pkc-field', 'sync-breakdown');

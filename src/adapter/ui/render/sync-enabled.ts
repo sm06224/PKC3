@@ -9,6 +9,7 @@
  *   配線は `main.ts` の `setSyncEnabled`。
  */
 import { SYNC_ENABLED_KEY } from '@features/sync/sync-setting';
+import { SYNC_AI_ENABLED_KEY } from '@features/sync/ai-channel';
 
 function readStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   try {
@@ -25,14 +26,18 @@ export class SyncEnabledStore {
   /** 🔴 直近の書き込みが失敗したか(容量不足など)。真の間は読みも控えを返す。 */
   private saveFailed = false;
 
-  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null = readStorage()) {}
+  /** `key` = 保存の鍵(通常の同期 = `pkc3.sync` / AI ピア連携 = `pkc3.sync-ai`。#2160 段 2)。 */
+  constructor(
+    private readonly storage: Pick<Storage, 'getItem' | 'setItem'> | null = readStorage(),
+    private readonly key: string = SYNC_ENABLED_KEY,
+  ) {}
 
   /** ⚠ **読むたびに保存を見る**(書き手が複数のタブ・窓)。 */
   enabled(): boolean {
     // 🔴 **保存が無い環境では控えを読む**(`?.` は null で例外を出さず catch の控えに入らない)
     if (this.storage === null || this.saveFailed) return this.fallback;
     try {
-      return this.storage.getItem(SYNC_ENABLED_KEY) === '1';
+      return this.storage.getItem(this.key) === '1';
     } catch {
       return this.fallback;
     }
@@ -42,7 +47,7 @@ export class SyncEnabledStore {
     this.fallback = on;
     this.saveFailed = false;
     try {
-      this.storage?.setItem(SYNC_ENABLED_KEY, on ? '1' : '0');
+      this.storage?.setItem(this.key, on ? '1' : '0');
     } catch {
       // 🔴 書けなかった ── 次に書けるまで、読みは控え(書いた値)を返す(戻らない)
       this.saveFailed = true;
@@ -52,3 +57,9 @@ export class SyncEnabledStore {
 
 /** アプリ共有の 1 個。⚠ 読む側は必ずこれを引く。 */
 export const appSyncEnabled = new SyncEnabledStore();
+
+/**
+ * 🔴 **AI ピア連携を使うか**(#2160 段 2。既定は切・端末ごと)。通常の同期がオフでも、これだけオンにできる
+ * (worker の同期の記録は、どちらかがオンなら残す ── `main.ts` の `configureSync`)。
+ */
+export const appSyncAiEnabled = new SyncEnabledStore(readStorage(), SYNC_AI_ENABLED_KEY);
