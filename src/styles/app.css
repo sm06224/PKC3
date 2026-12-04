@@ -13519,6 +13519,7 @@ h3[data-pkc-section] {
   display: none;
 }
 [data-pkc-field='sync-indicator'][aria-expanded='true'] {
+  --muted: var(--pkc-muted-on-mark);
   background: var(--surface-hover);
 }
 /* スマホ幅の上のバーの LED(「メッセージ」の隣) */
@@ -13571,6 +13572,7 @@ h3[data-pkc-section] {
   line-height: 1;
 }
 [data-pkc-field='sync-popover-close']:hover {
+  --muted: var(--pkc-muted-on-mark);
   color: var(--fg);
   background: var(--surface-hover);
 }
