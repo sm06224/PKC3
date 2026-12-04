@@ -70,6 +70,17 @@ export function splitCarryOverMarker(text: string): { core: string; marker: stri
   return { core: t.slice(0, m.index).trimEnd(), marker: m[0].trim() };
 }
 
+/**
+ * 🔴 **行に日時を書き足す位置**(#2153 段 2)── 起点の添えがあれば**その手前**(添えの前の空白も含めて手前)、
+ * 無ければ行末(行末の `\r` の手前)。⚠ 添えは行末に在る形でしか読まれない(`MARKER` は `$` で終わる)ので、
+ * 添えの後ろへ `@…` を足すと起点・滞留が読めなくなる。
+ */
+export function scheduleInsertAt(line: string): number {
+  const t = line.endsWith('\r') ? line.slice(0, -1) : line;
+  const m = MARKER.exec(t);
+  return m === null ? t.length : m.index;
+}
+
 /** 起点の添えを除いた中身。 */
 export function stripCarryOverMarker(text: string): string {
   return splitCarryOverMarker(text).core;

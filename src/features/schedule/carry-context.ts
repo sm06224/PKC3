@@ -11,6 +11,7 @@
  */
 import { carryOverBadge, carryOverBaseDate, parseCarryOverOrigin, stripCarryOverMarker, type CarryOverBadge } from './carry-over';
 import { outlineTasks, type OutlineTask } from './task-outline';
+import { taskLineSchedule } from './task-schedule';
 
 export interface RelatedTask {
   readonly line: number;
@@ -110,6 +111,12 @@ export interface CarryContextModel {
   readonly badge: CarryOverBadge | null;
   readonly here: RelatedGroup;
   readonly origin: OriginContext;
+  /** 開いているノート(「日時を決める」が書くノート。#2153 段 2)。 */
+  readonly lid: string;
+  /** 押した項目の原文の行番号(「日時を決める」が書く行。#2153 段 2)。 */
+  readonly line: number;
+  /** 押した項目に書かれている日時(無ければ `null`)。「日時を決める」/「日時を変更」と初期値に使う。 */
+  readonly schedule: { readonly date: string; readonly time: string | null; readonly endTime: string | null } | null;
 }
 
 /** 起点のノートが見つからないときの字(画面と test が同じ字を引く)。 */
@@ -141,5 +148,5 @@ export function buildCarryContext(input: {
         ? { status: 'missing', lid: parsed.originLid, date: parsed.originDate }
         : { status: 'ok', lid: parsed.originLid, title: input.origin.title, group: relatedTasksInOrigin(input.origin.body, self.text) };
   }
-  return { task: self.text, badge, here, origin };
+  return { task: self.text, badge, here, origin, lid: input.lid, line: input.line, schedule: taskLineSchedule(rawLine) };
 }

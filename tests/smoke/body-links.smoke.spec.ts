@@ -544,8 +544,22 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
     const fit = await page.evaluate(() => {
       const p = document.querySelector<HTMLElement>('[data-pkc-region="carry-context"]')!.getBoundingClientRect();
       const bd = document.querySelector<HTMLElement>('[data-pkc-carry-badge]')!.getBoundingClientRect();
-      return { pl: p.left, pr: p.right, br: bd.right, vw: innerWidth, sw: document.documentElement.scrollWidth };
+      // 🔴 #2153 段 2: タスク行の「日時」ボタンも画面の中に収まる(見えている本文の中のもの)
+      const sb = Array.from(document.querySelectorAll<HTMLElement>('[data-pkc-split-main] [data-pkc-task-schedule]'))
+        .map((e) => e.getBoundingClientRect())
+        .filter((r) => r.width > 0);
+      return {
+        pl: p.left,
+        pr: p.right,
+        br: bd.right,
+        sbr: Math.max(0, ...sb.map((r) => r.right)),
+        sbn: sb.length,
+        vw: innerWidth,
+        sw: document.documentElement.scrollWidth,
+      };
     });
+    expect(fit.sbn, `${String(width)}px: タスク行の日時ボタンが無い`).toBeGreaterThan(0);
+    expect(fit.sbr, `${String(width)}px: 日時ボタンが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
     expect(fit.pl, `${String(width)}px: ポップオーバーが左へはみ出す`).toBeGreaterThanOrEqual(0);
     expect(fit.pr, `${String(width)}px: ポップオーバーが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
     expect(fit.br, `${String(width)}px: バッジが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
@@ -554,6 +568,39 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
     await expect(pop).toBeHidden();
   }
   await page.setViewportSize({ width: 1280, height: 800 });
+
+  /**
+   * 🔴 **関連するタスクから日時を決める**(#2153 段 2)── 時刻のショートカット + 所要時間で確定すると、
+   * 本文へ `@2026-11-10 13:00..14:00` が起点の添えの手前に入り、起点・滞留バッジが壊れず、予定の読み手(日付の字)が拾う。
+   */
+  await clickReal(page, '[data-pkc-split-main] [data-pkc-carry-badge]');
+  await expect(pop.locator('[data-pkc-field="carry-context-schedule-text"]'), '日時の行が出ない').toHaveText('日時: なし');
+  await clickReal(page, '[data-pkc-region="carry-context"] [data-pkc-field="carry-context-set-schedule"]');
+  const dlg = page.locator('dialog[open]');
+  await expect(dlg, '日時を決める画面が開かない').toBeVisible();
+  await expect(pop, '画面を開いてもポップオーバーが残った').toBeHidden();
+  await expect(dlg.locator('[data-pkc-field="dialog-title"]')).toHaveText('日時を決める');
+  await dlg.locator('[data-pkc-field="pick-date"]').fill('2026-11-10');
+  await clickReal(page, 'dialog[open] [data-pkc-field="pick-time-shortcut"][data-pkc-shortcut="noon"]');
+  await expect(dlg.locator('[data-pkc-field="pick-time"]')).toHaveValue('13:00');
+  await clickReal(page, 'dialog[open] [data-pkc-field="pick-duration"][data-pkc-shortcut="plus-1h"]');
+  await expect(dlg.locator('[data-pkc-field="pick-end-time"]')).toHaveValue('14:00');
+  await clickReal(page, 'dialog[open] [data-pkc-field="dialog-ok"]');
+  await expect(dlg).toBeHidden();
+  await expect(carriedLi, '時間枠が本文に入らない').toContainText('13:00..14:00');
+  await expect(carriedLi, '起点の添えが壊れた').toContainText('(起点: 2026-11-01・2回目)');
+  await expect(carriedLi.locator('[data-pkc-carry-badge]'), '日時を入れたら滞留バッジが消えた').toHaveText('8日滞留 (2回目)');
+  await expect(
+    carriedLi.locator('.pkc-date-link[data-pkc-date="2026-11-10"]'),
+    '書いた日時を予定の読み手が拾わない',
+  ).toHaveCount(1);
+  // 閲覧画面の行のボタンからも、同じ値で開いて変更できる(日時を変更 = 現在値で開く)
+  await clickReal(page, carriedLi.locator('[data-pkc-task-schedule]').first());
+  await expect(dlg.locator('[data-pkc-field="dialog-title"]')).toHaveText('日時を変更');
+  await expect(dlg.locator('[data-pkc-field="pick-time"]')).toHaveValue('13:00');
+  await expect(dlg.locator('[data-pkc-field="pick-end-time"]')).toHaveValue('14:00');
+  await clickReal(page, 'dialog[open] [data-pkc-field="dialog-cancel"]');
+  await expect(dlg).toBeHidden();
 
   // 「起点ノートを開く」で起点へ移り、ポップオーバーは閉じる
   await clickReal(page, '[data-pkc-split-main] [data-pkc-carry-badge]');

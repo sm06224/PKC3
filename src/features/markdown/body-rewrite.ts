@@ -22,6 +22,7 @@ import {
 } from './frontmatter';
 import { formatLineDate, insertionForLineDate, readLineDate } from '../schedule/line-date';
 import { isScheduleDate } from '../schedule/schedule-date';
+import { scheduleInsertAt } from '../schedule/carry-over';
 import { withScheduleDate } from '../schedule/schedule-when';
 import type { RepeatUnit } from '../schedule/repeat';
 import { removeInsertedLines } from './append-target';
@@ -1445,11 +1446,16 @@ function rewriteLineDate(
         ? before.slice(0, -1) + after
         : before + after;
   } else if (found === null) {
-    // 日付を付ける。⚠ 区切りの空白は `insertionForLineDate` 1 か所が決める(§7)
+    /**
+     * 日付を付ける。⚠ 区切りの空白は `insertionForLineDate` 1 か所が決める(§7)。
+     * 🔴 **起点の添え(`(起点: …・N回目)`)の手前へ挿す**(#2153 段 2)── 添えは行末でしか読まれないので、
+     *   後ろへ足すと引き継ぎの起点・滞留バッジが消える。添えが無ければ行末(従来どおり)。
+     */
+    const at = scheduleInsertAt(line);
     next =
-      line +
+      line.slice(0, at) +
       insertionForLineDate(
-        line,
+        line.slice(0, at),
         rewrite.date,
         rewrite.time,
         rewrite.until,
@@ -1458,7 +1464,8 @@ function rewriteLineDate(
         rewrite.timeEnd,
         // 🔴 終日の語も(外した予定を戻したら `終日` ごと戻る ── 台帳 #344 の残り)
         rewrite.allDay,
-      );
+      ) +
+      line.slice(at);
   } else {
     // 日付を差し替える。⚠ **記法の範囲だけ**を入れ替える(前後の字は 1 バイトも動かさない)
     next =

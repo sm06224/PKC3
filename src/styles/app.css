@@ -13646,6 +13646,49 @@ h3[data-pkc-section] {
 [data-pkc-carry-badge][data-pkc-carry-level='done'] {
   font-weight: 400;
 }
+/* 🔴 未完了のタスク行の「日時」ボタン(#2153 段 2)── 普段は薄く、行に触れる・フォーカスで濃くなる。
+ *   マウスの無い端末(hover: none)では常に見える濃さにする(押せる物を隠さない)。字の高さに収まる大きさ */
+[data-pkc-task-schedule] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: var(--s1);
+  padding: 0 4px;
+  min-height: 0;
+  min-width: 0;
+  vertical-align: baseline;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+  opacity: 0.35;
+}
+li:hover > [data-pkc-task-schedule],
+li:focus-within > [data-pkc-task-schedule],
+[data-pkc-task-schedule]:focus-visible {
+  opacity: 1;
+}
+[data-pkc-task-schedule]:hover {
+  --muted: var(--pkc-muted-on-mark);
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+/* ⚠ 指の端末では常に見える濃さ ── 末尾の `@media (hover: none)` の塊に置く */
+[data-pkc-field='carry-context-schedule'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+[data-pkc-field='carry-context-schedule-text'] {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 /* 🔴 関連するタスクのポップオーバー(#2153 段 1)── 同期の詳細と同じ作法(fixed・画面内へ収める) */
 [data-pkc-region='carry-context'] {
   position: fixed;
@@ -13779,7 +13822,9 @@ h3[data-pkc-section] {
 }
 /* 🔴 **日付を挿入する道具**(2026-08-23)。⚠ 本文の `<p>` の中に置くので、
  * 中身は phrasing content(`<button>` / `<label>` / `<input>`)だけである。 */
-[data-pkc-field='dialog-body'] [data-pkc-field='pick-shortcut'] {
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-shortcut'],
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-time-shortcut'],
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-duration'] {
   margin: 0 var(--s2) var(--s3) 0;
   padding: var(--s1) var(--s3);
   font: inherit;
@@ -13790,13 +13835,40 @@ h3[data-pkc-section] {
   border-radius: var(--radius);
   cursor: pointer;
 }
-[data-pkc-field='dialog-body'] [data-pkc-field='pick-shortcut']:hover {
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-shortcut']:hover,
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-time-shortcut']:hover,
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-duration']:hover:not(:disabled) {
   background: var(--surface);
 }
 /* 🔑 選んだ印は**線**で出す(地は無彩色、色は情報にだけ) */
-[data-pkc-field='dialog-body'] [data-pkc-field='pick-shortcut'][data-pkc-selected] {
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-shortcut'][data-pkc-selected],
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-time-shortcut'][data-pkc-selected],
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-duration'][data-pkc-selected] {
   border-color: var(--fg);
   font-weight: 600;
+}
+/* 🔴 時刻の近道・所要時間の近道(#2153 段 2)── 本文の <p> の中なので span を行として並べる。狭い幅では折り返す */
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-time-shortcuts'],
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-durations'] {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: var(--s2);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-time-shortcuts'] > button,
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-durations'] > button {
+  margin: 0 var(--s2) var(--s2) 0;
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-duration']:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-end-note'] {
+  display: block;
+  color: var(--warn);
+  font-size: var(--fs-sm);
+}
+[data-pkc-field='dialog-body'] [data-pkc-field='pick-end-note']:empty {
+  display: none;
 }
 [data-pkc-field='dialog-body'] label {
   display: inline-block;
@@ -14390,6 +14462,10 @@ h3[data-pkc-section] {
  *   マウスを繋いだタブレットのように**片方だけ真**の端末で消える。
  */
 @media (hover: none) {
+  /* 🔴 タスク行の「日時」ボタン(#2153 段 2)── 指の端末では押せる物を薄く隠さない */
+  [data-pkc-task-schedule] {
+    opacity: 0.8;
+  }
   /* 🔴 付箋の下端の「追記」(#529 W5-a)── 指で触る端末では最初から出す(出し方の理由は素の規則の注釈)。
    * ⚠ 規則を足す場所はこの既存の `@media` の中 ── ファイルの前のほうに新しい `@media` を足すと、
    *   `announce.test.ts` が「最初の `@media` より前」を素の規則として読むので、それより後ろが全部切れる。 */
@@ -15071,6 +15147,7 @@ h3[data-pkc-section] {
   [data-pkc-region='sync-popover'],
   [data-pkc-region='carry-context'],
   [data-pkc-carry-badge],
+  [data-pkc-task-schedule],
   [data-pkc-region='notices'],
   [data-pkc-region='update'],
   [data-pkc-region='draft-offer'],

@@ -211,7 +211,7 @@ import { appPhoneLinks } from './phone-links';
 import { appDateLinks } from './date-links';
 import { appColorSwatch } from './color-swatch';
 import { appRelativeDays, syncRelativeDays } from './relative-days';
-import { syncCarryBadges } from './carry-context';
+import { syncCarryBadges, syncTaskScheduleButtons } from './carry-context';
 import { appVoiceBoostRouter } from './voice-boost';
 import {
   appExtensionGrants,
@@ -2144,6 +2144,8 @@ export class DetailRenderer {
         syncRelativeDays(host);
         // 🔴 引き継いだ項目の滞留バッジ(#2153 段 1)。冪等 ── 塊が差し替わるとバッジが消えるため描画のたびに当てる
         syncCarryBadges(host, body, this.metasRef?.get(lid)?.title ?? '', lid, new Date());
+        // 🔴 未完了のタスク行の「日時」ボタン(#2153 段 2)。冪等
+        syncTaskScheduleButtons(host, body, lid);
         host.setAttribute(PAINTED_ATTR, lid);
         this.paintedBody = body;
         this.paintedKey = key;
@@ -2289,6 +2291,8 @@ export class DetailRenderer {
         syncRelativeDays(host);
         // 🔴 引き継いだ項目の滞留バッジ(#2153 段 1)。冪等 ── 塊が差し替わるとバッジが消えるため描画のたびに当てる
         syncCarryBadges(host, body, this.metasRef?.get(lid)?.title ?? '', lid, new Date());
+        // 🔴 未完了のタスク行の「日時」ボタン(#2153 段 2)。冪等
+        syncTaskScheduleButtons(host, body, lid);
         /**
          * 🔴 **リンク先のノートが無い内部リンクの印**(#1174 段①)。
          * ⚠ 描画のたびに呼ぶ(冪等)── 塊が差し替わると印が消えるため。

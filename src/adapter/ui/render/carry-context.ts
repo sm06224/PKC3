@@ -16,6 +16,10 @@ import { computePopoverPlacement } from '@features/status/popover-placement';
 import { carryOverBadge, carryOverBaseDate, parseCarryOverOrigin } from '@features/schedule/carry-over';
 import { ORIGIN_MISSING_NOTE, type CarryContextModel, type RelatedGroup } from '@features/schedule/carry-context';
 import { announcePopoverOpen, POPOVER_OPEN_EVENT } from './sync-indicator';
+import { formatTimeSpan } from '@features/schedule/schedule-date';
+import { taskLineSchedule } from '@features/schedule/task-schedule';
+import { iconSpan } from './icons';
+import { lidOfNode } from '@adapter/ui/actions/lid-of-node';
 
 export const CARRY_BADGE_ATTR = 'data-pkc-carry-badge';
 export const CARRY_LEVEL_ATTR = 'data-pkc-carry-level';
@@ -122,6 +126,21 @@ export function paintCarryContext(pop: HTMLElement, model: CarryContextModel): v
     pop.append(b);
   }
 
+  // 🔴 日時を決める / 変える(#2153 段 2)── 押すと日時の窓が開き、確定でこの行へ `@日付 時刻..終了` を書く
+  const when = el(doc, 'p', 'carry-context-schedule');
+  when.append(
+    el(
+      doc,
+      'span',
+      'carry-context-schedule-text',
+      model.schedule === null
+        ? '日時: なし'
+        : `日時: ${model.schedule.date}${model.schedule.time === null ? '' : ` ${formatTimeSpan(model.schedule.time, model.schedule.endTime)}`}`,
+    ),
+    taskScheduleButton(doc, model.lid, model.line, model.schedule !== null, 'carry-context-set-schedule'),
+  );
+  pop.append(when);
+
   const here = el(doc, 'section', 'carry-context-here');
   here.append(el(doc, 'h3', 'carry-context-here-title', 'このノート'));
   const where = [model.here.section === null ? null : `見出し: ${model.here.section}`, model.here.parent === null ? null : `親: ${model.here.parent}`]
@@ -153,6 +172,64 @@ export function paintCarryContext(pop: HTMLElement, model: CarryContextModel): v
   open.title = `${o.title} のノートを開きます`;
   sec.append(open);
   pop.append(sec);
+}
+
+/** 「日時を決める」ボタンの書く先の属性(#2153 段 2)。 */
+export const TASK_SCHEDULE_LID_ATTR = 'data-pkc-schedule-lid';
+export const TASK_SCHEDULE_BUTTON_ATTR = 'data-pkc-task-schedule';
+
+/** 「日時を決める」/「日時を変更」のボタン(ポップオーバーと閲覧画面のタスク行で同じ 1 本)。 */
+export function taskScheduleButton(doc: Document, lid: string, line: number, has: boolean, field: string): HTMLButtonElement {
+  const b = doc.createElement('button');
+  b.type = 'button';
+  b.setAttribute('data-pkc-field', field);
+  // ⚠ action の名前は字で書く(出口の走査が静的に追えるように)
+  b.setAttribute('data-pkc-action', 'schedule-task-line');
+  b.setAttribute(TASK_SCHEDULE_LID_ATTR, lid);
+  b.setAttribute('data-pkc-task-line', String(line));
+  b.textContent = has ? '日時を変更' : '日時を決める';
+  b.title = has ? 'このタスクの日時を変えます(日付を空にすると外します)' : 'このタスクに日付と時刻を付けます';
+  return b;
+}
+
+/**
+ * 🔴 **閲覧画面の未完了タスク行に「日時」の小さなボタンを添える**(#2153 段 2)── 編集へ入らずに日時を付ける・変える。
+ * ⚠ 字は時計の絵(`aria-hidden`)だけで、名前は `aria-label` / `title`。ホバー・フォーカスで濃くなる(CSS)。
+ * ⚠ 完了した項目・隠れた行(読む側が読まない行)には付けない。描画のたびに呼ぶ(冪等)。
+ */
+export function syncTaskScheduleButtons(host: HTMLElement, body: string, lid: string): void {
+  const doc = host.ownerDocument;
+  const lines = body.split('\n');
+  const keep = new Set<Element>();
+  for (const box of Array.from(host.querySelectorAll<HTMLInputElement>('input.pkc-task-checkbox[data-pkc-task-line]'))) {
+    // ⚠ 付箋・埋め込み(別のノートの行)の中のチェックには付けない ── 書く先のノートが違う
+    if (box.closest('[data-pkc-field="place-body"]') !== null || lidOfNode(box, lid) !== lid) continue;
+    const n = Number(box.getAttribute('data-pkc-task-line'));
+    const raw = Number.isInteger(n) ? lines[n] : undefined;
+    if (raw === undefined || box.checked || /^\s*(?:[-*+]|\d+[.)])\s+\[[xX]\]/.test(raw)) continue;
+    const li = box.parentElement;
+    if (li === null) continue;
+    const has = taskLineSchedule(raw) !== null;
+    const key = `${String(n)}|${lid}|${has ? '1' : '0'}`;
+    let btn = Array.from(li.children).find(
+      (c) => c.hasAttribute(TASK_SCHEDULE_BUTTON_ATTR) && c.getAttribute('data-pkc-task-schedule-key') === key,
+    ) as HTMLButtonElement | undefined;
+    if (btn === undefined) {
+      for (const old of Array.from(li.children)) if (old.hasAttribute(TASK_SCHEDULE_BUTTON_ATTR)) old.remove();
+      btn = taskScheduleButton(doc, lid, n, has, 'task-schedule');
+      btn.setAttribute(TASK_SCHEDULE_BUTTON_ATTR, '');
+      btn.setAttribute('data-pkc-task-schedule-key', key);
+      const label = has ? '日時を変更' : '日時を決める';
+      btn.textContent = '';
+      btn.append(iconSpan('clock'));
+      btn.setAttribute('aria-label', label);
+      const nested = Array.from(li.children).find((c) => c.tagName === 'UL' || c.tagName === 'OL');
+      if (nested === undefined) li.append(btn);
+      else li.insertBefore(btn, nested);
+    }
+    keep.add(btn);
+  }
+  for (const old of Array.from(host.querySelectorAll(`[${TASK_SCHEDULE_BUTTON_ATTR}]`))) if (!keep.has(old)) old.remove();
 }
 
 export interface CarryContextController {
