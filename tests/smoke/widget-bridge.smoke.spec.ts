@@ -28,6 +28,7 @@
  * 14. 外部の script と `fetch` を使う HTML を添付してウィジェットにする → 既定は CSP で止まり、案内帯が出る
  *     (`sandbox="allow-scripts"` のみ)。外部は `page.route` の偽の CDN / API で受ける ── 許可したら**実際に読めた**ことを見る
  * 15. 案内帯の「権限を開く」→ 2 つとも許可 → 即置き直され、案内帯が消え、script が読めて通信が返る(sandbox は不変)
+ * 15b. 権限を許したまま「HTML で保存」→ 3 択(やめる = 0 件 / 含める = 権限つき CSP + 明示バー / なし = 厳格)(#2162 §1)
  * 16. システムの「許可」→「添付 HTML ウィジェットの追加権限」に出る →「許可を取り消す」→ ノートへ戻ると再び止まる
  *
  * #2097(v4.1 Phase 1 / PR-4)── 同じ起動の続き(起動を増やさない):
@@ -1182,6 +1183,53 @@ async function widgetPermissions(page: Page): Promise<void> {
   expect(
     await page.evaluate(() => localStorage.getItem('pkc3.widget-grants.network')),
   ).toBe(JSON.stringify([assetKey]));
+
+  // 15b. 🔴 #2162 §1 ── 権限を許しているウィジェットの「HTML で保存」は 3 択を出し、黙って権限を持ち出さない
+  {
+    const dlBtn = box.locator('[data-pkc-field="widget-download"]');
+    let downloads = 0;
+    const countDl = (): void => {
+      downloads += 1;
+    };
+    page.on('download', countDl);
+    try {
+      const rows = page.locator('[data-pkc-region="app-dialog"][open] [data-pkc-field="pick-widget-export-permissions"]');
+      // 「やめる」→ 何も落ちない
+      await clickReal(page, dlBtn);
+      await expect(rows).toHaveText(['権限なしで保存(推奨)', '付与中の権限を含めて保存', 'やめる']);
+      await expect(page.locator('[data-pkc-field="pick-widget-export-permissions-note"]')).toContainText('外部への通信');
+      await expect(rows.first(), '最初の焦点が「権限なしで保存」ではない').toBeFocused();
+      await clickReal(page, rows.nth(2));
+      await expect(rows).toHaveCount(0);
+      await page.waitForTimeout(300);
+      expect(downloads, '「やめる」でダウンロードされた').toBe(0);
+      // 「付与中の権限を含めて保存」→ 権限つきの CSP と、受け手向けのバー
+      const dir2 = await mkdtemp(join(tmpdir(), 'pkc3-widget-perm-dl-'));
+      try {
+        await clickReal(page, dlBtn);
+        const [dl] = await Promise.all([page.waitForEvent('download'), clickReal(page, rows.nth(1))]);
+        const file = join(dir2, 'perm-tool.html');
+        await dl.saveAs(file);
+        const text = await readFile(file, 'utf8');
+        expect(text).toContain('connect-src https: http: wss: ws:');
+        expect(text).toContain('<meta name="pkc3-widget-permissions" content="external-scripts network">');
+        expect(text).toContain('このファイルには許可された権限が含まれています');
+        // 「権限なしで保存」→ 厳格な CSP・バーなし
+        await clickReal(page, dlBtn);
+        const [dl2] = await Promise.all([page.waitForEvent('download'), clickReal(page, rows.nth(0))]);
+        const file2 = join(dir2, 'perm-tool-strict.html');
+        await dl2.saveAs(file2);
+        const strict = await readFile(file2, 'utf8');
+        expect(strict).toContain("connect-src 'none'");
+        expect(strict).not.toContain('pkc3-widget-permissions');
+        expect(strict).not.toContain('このファイルには許可された権限が含まれています');
+      } finally {
+        await rm(dir2, { recursive: true, force: true });
+      }
+    } finally {
+      page.off('download', countDl);
+    }
+  }
 
   // 16. システムの「許可」から取り消す
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
