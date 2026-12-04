@@ -89,7 +89,7 @@ import {
   type WidgetPermissionSet,
 } from '@features/markdown/widget-permissions';
 import { appWidgetPermissions, type WidgetPermissionGate } from '@adapter/platform/widget-permission-grants';
-import { confirmChecksInApp, confirmInApp } from './app-dialog';
+import { confirmChecksInApp, confirmInApp, pickWidgetExportPermissionsInApp } from './app-dialog';
 import { watchVisible } from './visible-watch';
 import { typingQuietIn } from './typing-gate';
 import { registerLiveScope, type MermaidScope } from './mermaid-hydrate';
@@ -961,6 +961,34 @@ export function downloadStandaloneWidget(
 }
 
 /**
+ * 🔴 **「HTML で保存」で権限を黙って持ち出さない**(#2162 §1)。
+ * - 押した時点で許している権限が 0 件なら、聞かずにそのまま落とす(安全な箱の操作を増やさない)。
+ * - 1 件以上なら「権限なしで保存(推奨)/ 付与中の権限を含めて保存 / やめる」を選ばせる。
+ *   権限なし = 厳格な CSP(`DEFAULT_WIDGET_PERMISSIONS`)、やめる = 何も落とさない。
+ * @returns 渡した権限(やめたら `null`)
+ */
+export async function downloadAssetWidgetHtml(
+  host: HTMLElement,
+  save: (permissions: WidgetPermissionSet) => void,
+): Promise<WidgetPermissionSet | null> {
+  const now = widgetPermissionsForHost(host);
+  const granted = grantedWidgetPermissions(now);
+  if (granted.length === 0) {
+    save(DEFAULT_WIDGET_PERMISSIONS);
+    return DEFAULT_WIDGET_PERMISSIONS;
+  }
+  const pick = await pickWidgetExportPermissionsInApp(
+    host,
+    granted.map((p) => WIDGET_PERMISSION_LABELS[p].label),
+  );
+  if (pick === null) return null;
+  // 🔑 選んだ後に権限が変わっていても、聞いた時点の権限で組む(画面に出した一覧と同じ物を持ち出す)
+  const chosen = pick === 'granted' ? now : DEFAULT_WIDGET_PERMISSIONS;
+  save(chosen);
+  return chosen;
+}
+
+/**
  * 🔴 **箱が読み直されたときに、古い `seed` で起き上がらせない**。
  *
  * `srcdoc` には**置いたときの**保存を焼いてある。器ごと DOM から外れて戻る(編集画面から戻る等)と箱は
@@ -1120,17 +1148,18 @@ export function hydrateWidgets(root: ParentNode | readonly ParentNode[]): Mermai
           place(host);
         },
         download: () => {
-          downloadStandaloneWidget(doc, { lid: lidForBar, widgetId: widForBar, assetKey }, ({ title, seed, theme }) =>
-            buildStandaloneWidgetHtml({
-              content,
-              title,
-              widgetId: widForBar,
-              seed,
-              theme,
-              allowExternalImages: ext,
-              // 🔑 押した時点で許している権限をそのまま引き継ぐ(未許可なら厳格な CSP のまま)
-              permissions: widgetPermissionsForHost(host),
-            }),
+          void downloadAssetWidgetHtml(host, (permissions) =>
+            downloadStandaloneWidget(doc, { lid: lidForBar, widgetId: widForBar, assetKey }, ({ title, seed, theme }) =>
+              buildStandaloneWidgetHtml({
+                content,
+                title,
+                widgetId: widForBar,
+                seed,
+                theme,
+                allowExternalImages: ext,
+                permissions,
+              }),
+            ),
           );
         },
         assetKey,

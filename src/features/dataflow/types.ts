@@ -69,7 +69,9 @@ export type DataflowDiagnosticKind =
   /** 上流のビューが循環しているため評価できない。 */
   | 'blocked'
   /** ビューが、このノートに無い名前を FROM / JOIN で引いている。 */
-  | 'missing-ref';
+  | 'missing-ref'
+  /** csv の升の式がエラー(`#DIV/0!` 等)── ⚠ 断らない診断(データセットは作り、その升は空で渡す。#2162 §2)。 */
+  | 'formula-error';
 
 export interface DataflowDiagnostic {
   readonly kind: DataflowDiagnosticKind;

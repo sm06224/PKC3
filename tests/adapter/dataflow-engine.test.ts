@@ -329,3 +329,22 @@ describe('断る形', () => {
     expect(e).toContain('時間がかかりすぎた');
   });
 });
+
+describe('🔴 csv の式の列(#2162 §2)', () => {
+  it('式で出した小計・計算列を、ビューの SUM / 比較で数として使える', async () => {
+    const b = body(
+      `${F}csv name=明細`,
+      '品目,単価,数量,金額',
+      'りんご,120,3,=B2*C2',
+      'みかん,80,5,=B3*C3',
+      'ぶどう,300,1,=B4*C4',
+      F,
+      '',
+      `${F}sql view=合計`,
+      'SELECT sum(金額) AS 合計, max(金額) AS 最大 FROM 明細 WHERE 金額 > 350',
+      F,
+    );
+    const r = ok(await evaluateNoteDataflowTarget(b, '合計', { run, readAsset }));
+    expect(r.answer.rows).toEqual([[760, 400]]);
+  });
+});

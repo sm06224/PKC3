@@ -1990,6 +1990,33 @@ export function pickSectionLeaveInApp(
 }
 
 /**
+ * 🔴 **権限を許している添付 HTML ウィジェットを「HTML で保存」するとき、権限を持ち出すかを聞く**(#2162 §1)。
+ *
+ * 3 択:「権限なしで保存(推奨)」「付与中の権限を含めて保存」「やめる」。
+ * 🔑 先頭(最初の焦点)は「権限なしで保存」── 押し損ねの `Enter` で権限を持ち出させない。
+ * ⚠ `Escape` / 外を押す / 「やめる」は何も保存しない(`null`)。
+ * @param grantedLabels 許している権限の表示名(`WIDGET_PERMISSION_LABELS[p].label`)
+ * @returns `'strict'` = 権限なし / `'granted'` = 付与中の権限を含める / `null` = やめる
+ */
+export function pickWidgetExportPermissionsInApp(
+  host: HTMLElement,
+  grantedLabels: readonly string[],
+): Promise<'strict' | 'granted' | null> {
+  return pickRowInApp<'strict' | 'granted' | null>(host, {
+    title: 'HTML で保存',
+    field: 'pick-widget-export-permissions',
+    indexAttr: 'data-pkc-widget-export-index',
+    note: `このウィジェットには権限を許可しています: ${grantedLabels.join('・')}`,
+    noteMore: '権限を含めて保存すると、ファイルを開いた人の環境でも外部の読み込み・通信が許可された状態で動きます。',
+    rows: [
+      { label: '権限なしで保存(推奨)', value: 'strict' },
+      { label: '付与中の権限を含めて保存', value: 'granted' },
+      { label: 'やめる', value: null, separatorBefore: true },
+    ],
+  }).then((v) => v ?? null);
+}
+
+/**
  * 🔴 **「Office で開く」を押したとき、保存していない編集の控えがあれば聞く**(#1228 段 2、裁定 Q1 = A)。
  *
  * ⚠ **既定の押し所は「保存していない編集を戻して開く」**(先頭の行に焦点が当たる)── 失う側を既定にしない。

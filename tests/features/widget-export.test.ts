@@ -20,7 +20,10 @@ import {
   widgetExportFileName,
   widgetFenceForAsset,
   widgetIdFromFileName,
+  WIDGET_PERMISSION_BANNER_ATTR,
+  WIDGET_PERMISSIONS_META_NAME,
 } from '../../src/features/markdown/widget-export';
+import { DEFAULT_WIDGET_PERMISSIONS } from '../../src/features/markdown/widget-permissions';
 import { WIDGET_ID_RE, type WidgetTheme } from '../../src/features/markdown/widget-bridge';
 import { safeName } from '../../src/features/export/file-name';
 import { takeFenceAsset } from '../../src/features/markdown/fence-asset';
@@ -191,5 +194,66 @@ describe('ファイル名と記法', () => {
     const info = fence.split('\n')[0]!.slice(3);
     const parsed = takeFenceAsset(info.split(' ').slice(1).join(' '));
     expect(parsed).toEqual({ kind: 'one', key: 'ast-abc', rest: 'id="calc"' });
+  });
+});
+
+describe('🔴 権限を含めた単体の HTML は受け手に明示する(#2162 §1)', () => {
+  const base = {
+    content: '<p id="tool">tool</p>',
+    title: 'tool',
+    widgetId: 'calc',
+    seed: { k: '</script><script>alert(1)</script>' },
+    theme: LIGHT,
+  } as const;
+
+  it('権限なし(既定・明示の全部オフ)には meta も帯も付かず、従来と 1 バイトも違わない', () => {
+    const implicit = buildStandaloneWidgetHtml(base);
+    const explicit = buildStandaloneWidgetHtml({ ...base, permissions: DEFAULT_WIDGET_PERMISSIONS });
+    expect(explicit).toBe(implicit);
+    expect(implicit).not.toContain(WIDGET_PERMISSIONS_META_NAME);
+    expect(implicit).not.toContain(WIDGET_PERMISSION_BANNER_ATTR);
+    expect(parse(implicit).querySelector(`[${WIDGET_PERMISSION_BANNER_ATTR}]`)).toBeNull();
+  });
+
+  it('権限ありは meta(種別)と閉じられる帯(権限名)を、ウィジェットの中身より前に出す', () => {
+    const html = buildStandaloneWidgetHtml({ ...base, permissions: { externalScripts: true, network: false } });
+    const d = parse(html);
+    const meta = d.querySelector(`meta[name="${WIDGET_PERMISSIONS_META_NAME}"]`);
+    expect(meta?.getAttribute('content')).toBe('external-scripts');
+    // ⚠ meta は head の中(CSP の meta より後)
+    expect(meta?.parentElement?.tagName).toBe('HEAD');
+    const banner = d.querySelector(`[${WIDGET_PERMISSION_BANNER_ATTR}]`)!;
+    expect(banner).not.toBeNull();
+    expect(banner.textContent).toContain('このファイルには許可された権限が含まれています: 外部スクリプト・スタイルの読み込み');
+    expect(banner.textContent).not.toContain('外部への通信');
+    expect(banner.parentElement?.tagName).toBe('BODY');
+    expect(d.body.firstElementChild).toBe(banner);
+    expect(banner.nextElementSibling?.id).toBe('tool');
+    // 閉じる口
+    const close = banner.querySelector('button')!;
+    expect(close.getAttribute('aria-label')).toBe('閉じる');
+    expect(close.textContent).toBe('×');
+    expect(d.querySelectorAll(`[${WIDGET_PERMISSION_BANNER_ATTR}]`)).toHaveLength(1);
+  });
+
+  it('🔴 `</script>` で文書を切らせない(seed は逃がしたまま・帯を足しても script の数は権限なしと同じ)', () => {
+    const strict = buildStandaloneWidgetHtml(base);
+    const html = buildStandaloneWidgetHtml({ ...base, permissions: { externalScripts: true, network: true } });
+    expect(html).not.toContain('</script><script>alert(1)');
+    expect(scriptsOf(html)).toHaveLength(scriptsOf(strict).length);
+    expect(parse(html).querySelector(`meta[name="${WIDGET_PERMISSIONS_META_NAME}"]`)?.getAttribute('content')).toBe(
+      'external-scripts network',
+    );
+  });
+
+  it('中身に `</head><body>` の字があっても、帯は組み手の body の先頭に 1 本だけ', () => {
+    const html = buildStandaloneWidgetHtml({
+      ...base,
+      content: '<pre>&lt;/head&gt;</pre></head><body><p id="x">x</p>',
+      permissions: { externalScripts: false, network: true },
+    });
+    expect(html.split(WIDGET_PERMISSION_BANNER_ATTR)).toHaveLength(2);
+    const at = html.indexOf(WIDGET_PERMISSION_BANNER_ATTR);
+    expect(at).toBeLessThan(html.indexOf('<pre>'));
   });
 });
