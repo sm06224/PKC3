@@ -117,6 +117,7 @@ import {
 } from '@adapter/ui/actions/file-drag-hint';
 import { ToastDismissal, composeStatusModel, isToastHeld, paintStatusLive, paintToastText, shouldShowToast } from '@adapter/ui/render/status-line';
 import { installMessagePopover, snapshotKeptActions } from '@adapter/ui/render/message-entry';
+import { buildSyncIndicatorModel, installSyncPopover, type SyncIndicatorModel } from '@adapter/ui/render/sync-indicator';
 import { installToastLift } from '@adapter/ui/render/toast-lift';
 import { createErrorAutoHide, createStatusNotices, type StatusNotices } from '@adapter/ui/render/status-lifetime';
 import {
@@ -2019,6 +2020,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   let syncUnlockLabel: () => string | null = () => null;
   /** 🔴 端末間の同期の即応の入口(#2151)── 接続している間だけ「今すぐ同期」「同期の詳細」。 */
   let syncQuick: () => { available: boolean; running: boolean } = () => ({ available: false, running: false });
+  /** 🔴 常時見える同期の LED(#2160 段 1)の姿。同期の実体ができるまではオフとして描く。 */
+  let syncIndicatorModel: () => SyncIndicatorModel = () => buildSyncIndicatorModel(null, null, false);
   const folderSync = new FolderSync({
     picker: windowSyncPicker(),
     // 🔴 別のタブ・ウィンドウが同じフォルダを同期していたら重ならない(`navigator.locks`。無い環境は排他なし)
@@ -2443,6 +2446,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
    */
   const messageEntry = installMessagePopover(root, { recent: () => appMessagePost.recent() });
   appMessagePost.onRecentChanged(() => messageEntry.refresh());
+  // 🔴 同期の LED と詳細のポップオーバー(#2160 段 1。`sync-indicator.ts`)── 描くのは `paint`(同期の `onChange` から呼ばれる)
+  const syncIndicator = installSyncPopover(root);
   // 🔴 浮き札は本文のマスの右下、追記欄の真上(追記欄の丈を測って上げる)
   installToastLift(root);
   /**
@@ -2540,6 +2545,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     };
     // 🔴 端末間の同期の即応の入口(#2151)── 同期の状態が変わるたびに描く(`paint` は同期の `onChange` から呼ばれる。知らせの口の描画には載せない)
     paintStatusSyncQuick(regions.statusSyncNow, regions.statusSyncDetail, syncQuick());
+    syncIndicator.setModel(syncIndicatorModel());
     errorAutoHide.track(rawParts.errorLine);
     // 新しい知らせが出たら、前の「直前の操作」は役目を終える
     if (rawParts.noticeLine !== '') messageEntry.setKeptActions([]);
@@ -4206,6 +4212,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   syncFolderStatus = () => syncFolder.statusLine();
   syncUnlockLabel = () => syncFolder.unlockButtonLabel();
   syncQuick = () => ({ available: syncFolder.quickActionsAvailable(), running: syncFolder.view().phase === 'running' });
+  syncIndicatorModel = () => buildSyncIndicatorModel(syncFolder.view(), syncFolder.statusInput(), syncFolder.quickActionsAvailable());
   // 🔴 画面に戻ったら見る ── visibilitychange に加え、iPhone の PWA・戻るのキャッシュの復帰(pageshow)も(#2146 段 1)
   watchSyncResume(window, document, () => syncFolder.onVisible());
   void syncFolder.boot();

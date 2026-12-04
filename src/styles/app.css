@@ -487,7 +487,7 @@ body {
 [data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] > [data-pkc-region='browse-tabs'] {
   display: none;
 }
-[data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] [data-pkc-region='collection-bar'] button:not([data-pkc-field='message-entry']) {
+[data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] [data-pkc-region='collection-bar'] button:not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator']) {
   display: none;
 }
 [data-pkc-region='shell'][data-pkc-hidden-panes~='rail'] [data-pkc-region='rail'] [data-pkc-region='collection-bar'] [data-pkc-field='collection-app-group'] {
@@ -1680,7 +1680,7 @@ img[data-pkc-action='view-big']:focus-visible {
     [data-pkc-region='create-menu'],
     [data-pkc-region='create-bar']:not(:has(> [data-pkc-field='message-entry']))
   ),
-[data-pkc-region='sidebar'][data-pkc-filer-fold~='create'] > [data-pkc-region='create-bar'] > :not([data-pkc-field='message-entry']) {
+[data-pkc-region='sidebar'][data-pkc-filer-fold~='create'] > [data-pkc-region='create-bar'] > :not([data-pkc-field='message-entry'], [data-pkc-field='sync-indicator']) {
   display: none;
 }
 [data-pkc-region='find-bar'] input,
@@ -13450,6 +13450,170 @@ h3[data-pkc-section] {
   position: relative;
   min-width: 32px;
 }
+/* ══ 常時見える同期の LED と詳細のポップオーバー(#2160 段 1。`render/sync-indicator.ts`)══════
+ *
+ * 縦のバーの「メッセージ」のすぐ上と、スマホ幅の上のバーに在る(印 `data-pkc-field='sync-indicator'`)。
+ * 🔴 色だけで伝えない: 正常 = 緑の塗り / 同期中 = 情報色の塗りが明滅 / 確認待ち = 注意色 + 件数のバッジ /
+ *   止まっている = 危険色の塗り + 二重の縁 / オフ = 中抜きの輪(消灯)。言葉は説明(`aria-label` / `title`)に必ず在る。 */
+[data-pkc-field='sync-indicator'] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+[data-pkc-field='sync-led'] {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+[data-pkc-sync-tone='ok'] > [data-pkc-field='sync-led'],
+[data-pkc-sync-tone='ok'] [data-pkc-field='sync-popover-state'] > [data-pkc-field='sync-led'] {
+  background: var(--ok);
+  box-shadow: 0 0 4px var(--ok);
+}
+[data-pkc-sync-tone='running'] > [data-pkc-field='sync-led'],
+[data-pkc-sync-tone='running'] [data-pkc-field='sync-popover-state'] > [data-pkc-field='sync-led'] {
+  background: var(--info);
+  animation: pkc-saving-pulse 1s ease-in-out infinite;
+}
+[data-pkc-sync-tone='pending'] > [data-pkc-field='sync-led'],
+[data-pkc-sync-tone='pending'] [data-pkc-field='sync-popover-state'] > [data-pkc-field='sync-led'] {
+  background: var(--warn);
+}
+[data-pkc-sync-tone='error'] > [data-pkc-field='sync-led'],
+[data-pkc-sync-tone='error'] [data-pkc-field='sync-popover-state'] > [data-pkc-field='sync-led'] {
+  background: var(--danger);
+  /* 二重の縁(色が見分けにくくても「止まっている」が形で分かる) */
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 3px var(--danger);
+}
+[data-pkc-sync-tone='off'] > [data-pkc-field='sync-led'],
+[data-pkc-sync-tone='off'] [data-pkc-field='sync-popover-state'] > [data-pkc-field='sync-led'] {
+  /* 消灯: 中抜きの輪 */
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--muted);
+}
+[data-pkc-field='sync-badge'] {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  min-width: 14px;
+  height: 14px;
+  box-sizing: border-box;
+  padding: 0 3px;
+  border-radius: 7px;
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+  background: var(--warn);
+  color: var(--bg);
+}
+[data-pkc-field='sync-badge'][hidden] {
+  display: none;
+}
+[data-pkc-field='sync-indicator'][aria-expanded='true'] {
+  background: var(--surface-hover);
+}
+/* スマホ幅の上のバーの LED(「メッセージ」の隣) */
+[data-pkc-field='sync-indicator'][data-pkc-phone='sync'] {
+  min-width: 32px;
+}
+[data-pkc-region='sync-popover'] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 100;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 16px));
+  max-height: min(72vh, 520px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--s2) var(--s3) var(--s3);
+  background: var(--surface);
+  color: var(--fg);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  font-size: var(--fs-sm);
+  animation: pkc-pop-in var(--dur) var(--ease);
+}
+[data-pkc-region='sync-popover'][hidden],
+[data-pkc-region='sync-popover'] [hidden] {
+  display: none;
+}
+[data-pkc-region='sync-popover']:focus {
+  outline: none;
+}
+[data-pkc-field='sync-popover-head'] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+[data-pkc-field='sync-popover-title'] {
+  font-weight: 700;
+  font-size: var(--fs-md);
+}
+[data-pkc-field='sync-popover-close'] {
+  width: 28px;
+  min-width: 28px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+[data-pkc-field='sync-popover-close']:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+[data-pkc-region='sync-popover'] p {
+  margin: var(--s1) 0;
+  overflow-wrap: anywhere;
+}
+[data-pkc-field='sync-popover-state'] {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-weight: 600;
+}
+[data-pkc-field='sync-popover-target'],
+[data-pkc-field='sync-popover-breakdown'] {
+  color: var(--muted);
+}
+[data-pkc-field='sync-popover-message'] {
+  box-shadow: inset 2px 0 0 var(--warn);
+  padding-inline-start: var(--s2);
+}
+[data-pkc-region='sync-popover'] h3 {
+  margin: var(--s2) 0 var(--s1);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+[data-pkc-field='sync-popover-history-list'] {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-pkc-field='sync-popover-history-list'] > li {
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+[data-pkc-field='sync-popover-actions'] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
 /* 🔴 **日付を挿入する道具**(2026-08-23)。⚠ 本文の `<p>` の中に置くので、
  * 中身は phrasing content(`<button>` / `<label>` / `<input>`)だけである。 */
 [data-pkc-field='dialog-body'] [data-pkc-field='pick-shortcut'] {
@@ -14741,6 +14905,7 @@ h3[data-pkc-section] {
   [data-pkc-region='append'],
   [data-pkc-region='status-stack'],
   [data-pkc-region='message-popover'],
+  [data-pkc-region='sync-popover'],
   [data-pkc-region='notices'],
   [data-pkc-region='update'],
   [data-pkc-region='draft-offer'],
@@ -16568,6 +16733,10 @@ h6:hover > .pkc-heading-anchor,
 
 /* OS の「視差効果を減らす」を出している人には、動きをほぼ即時にする */
 @media (prefers-reduced-motion: reduce) {
+  /* 🔴 同期中の LED(#2160 段 1)は明滅させず、静止した塗りにする */
+  [data-pkc-field='sync-led'] {
+    animation: none;
+  }
   /* 🔴 連動グラフの縮小 ⇄ 実サイズ(v4.2 PR-1)は動かさずに切り替える */
   .pkc-gpu-chart-viewport,
   .pkc-gpu-chart-viewport > .pkc-gpu-chart-stage {

@@ -308,8 +308,25 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
     await e2eField(B, 'sync-e2e-unlock-secret').fill(recovery.toLowerCase().replace(/-/g, ''));
     await clickReal(B, '[data-pkc-region="settings-sync-s3"] [data-pkc-action="unlock-sync-e2e"]');
     await expect(B.locator('[data-pkc-region="app-dialog"]'), '初めての相手の確認が出ない').toBeVisible({ timeout: 20_000 });
+    // ── 🔴 #2160 段 1: 初めての相手の確認に「やめる」と答える → 確認待ち 1 件 → 縦のバーの同期の LED が黄色と件数で言う。
+    //   LED から開いた詳細の「今すぐ同期(確認待ち 1 件)」で確認へ直行できる(起動は増やさない ── B をそのまま使う)
+    await clickReal(B, '[data-pkc-field="dialog-cancel"]');
+    const led = B.locator('[data-pkc-region="rail"] [data-pkc-field="sync-indicator"]');
+    await expect(led, '確認待ちで LED が黄色(pending)にならない').toHaveAttribute('data-pkc-sync-tone', 'pending', { timeout: 20_000 });
+    await expect(led, 'LED の説明に確認待ちの件数が無い(色だけで伝えている)').toHaveAttribute('aria-label', '端末間の同期: 確認待ち 1 件');
+    await expect(led.locator('[data-pkc-field="sync-badge"]'), 'LED に件数のバッジが出ない').toHaveText('1');
+    await clickReal(B, led);
+    const syncPop = B.locator('[data-pkc-region="sync-popover"]');
+    await expect(syncPop, 'LED を押しても詳細が開かない(dead click)').toBeVisible();
+    const popNow = syncPop.locator('[data-pkc-field="sync-popover-now"]');
+    await expect(popNow).toHaveText('今すぐ同期(確認待ち 1 件)');
+    await clickReal(B, popNow);
+    await expect(B.locator('[data-pkc-region="app-dialog"]'), 'LED の「今すぐ同期」で確認へ進まない').toBeVisible({ timeout: 20_000 });
+    await expect(syncPop, '確認のダイアログを詳細が覆う').toBeHidden();
     await clickReal(B, '[data-pkc-field="dialog-ok"]');
     await expect(status(B)).toContainText('最終同期', { timeout: 20_000 });
+    await expect(led, '取り込んだあとも LED が正常(ok)へ戻らない').toHaveAttribute('data-pkc-sync-tone', 'ok', { timeout: 20_000 });
+    await expect(led).toHaveAttribute('aria-label', /^端末間の同期: 正常\(最終同期 \d\d:\d\d\)$/);
     await expect(B.locator('[data-pkc-region="sidebar"]'), 'A のノートが B に届かない').toContainText(NOTE_TITLE, { timeout: 20_000 });
     expect([...mock.s3.objects.keys()].filter((k) => k.endsWith('.enc')).length, '端末ごとに 1 つ(暗号化したファイル)').toBe(2);
     expect(mock.s3.objects.size, '2 台ぶん + keyring.json').toBe(3);
@@ -365,6 +382,36 @@ test('🔴 S3 互換の保管先: 分離した実ブラウザから読み書き�
       expect(await overflow2151(), `${width}px: 横にはみ出す`).toBeLessThanOrEqual(0);
       await B.keyboard.press('Escape');
       await expect(p).toBeHidden();
+    }
+    // ── 🔴 #2160 段 1: 常時見える同期の LED ── 5 幅で、見えている LED を押すと詳細が開き、画面の内に収まる(横はみ出し 0)。
+    //   「今すぐ同期」で同期の記録が増える(dead click でない)
+    const histLen = (): Promise<number> => B.evaluate(() => (JSON.parse(localStorage.getItem('pkc3.sync-history') ?? '[]') as unknown[]).length);
+    for (const width of WIDTHS_2151) {
+      await B.setViewportSize({ width, height: 900 });
+      const visibleLed = B.locator('[data-pkc-field="sync-indicator"]:visible');
+      await expect(visibleLed, `${width}px: 見えている同期の LED が 1 つでない`).toHaveCount(1);
+      await expect(visibleLed, `${width}px: LED が正常(ok)でない`).toHaveAttribute('data-pkc-sync-tone', 'ok');
+      const lb = await visibleLed.boundingBox();
+      expect(lb !== null && lb.x >= 0 && lb.x + lb.width <= width + 0.5 && lb.width >= 24, `${width}px: LED が画面の外・押せない大きさ`).toBe(true);
+      await clickReal(B, visibleLed);
+      const sp = B.locator('[data-pkc-region="sync-popover"]');
+      await expect(sp, `${width}px: LED を押しても詳細が開かない`).toBeVisible();
+      await expect(sp.locator('[data-pkc-field="sync-popover-state-text"]'), `${width}px: 最終同期が出ない`).toHaveText(/^端末間の同期 \d\d:\d\d$/);
+      await expect(sp.locator('[data-pkc-field="sync-popover-target"]')).toContainText('接続先: S3 互換');
+      await expect(sp.locator('[data-pkc-field="sync-popover-breakdown"]'), `${width}px: 内訳が出ない`).toContainText(/保管先の合計/);
+      await expect(sp.locator('[data-pkc-field="sync-popover-history-list"] li').first(), `${width}px: 直近の同期が出ない`).toContainText(/S3 互換/);
+      const box = await sp.boundingBox();
+      expect(box !== null && box.x >= 0 && box.y >= 0 && box.x + box.width <= width + 0.5 && box.y + box.height <= 900.5, `${width}px: 同期の詳細が画面の外へはみ出す`).toBe(true);
+      expect(await overflow2151(), `${width}px: 横にはみ出す`).toBeLessThanOrEqual(0);
+      if (width === 1280) {
+        const h0 = await histLen();
+        await clickReal(B, sp.locator('[data-pkc-field="sync-popover-now"]'));
+        await expect.poll(histLen, { timeout: 20_000, message: 'LED の詳細の「今すぐ同期」で同期の記録が増えない(dead click)' }).toBeGreaterThan(h0);
+        await expect(sp, '確認待ちの無い「今すぐ同期」で詳細が閉じた').toBeVisible();
+        await shot(B, 'sync-indicator');
+      }
+      await B.keyboard.press('Escape');
+      await expect(sp, `${width}px: Esc で詳細が閉じない`).toBeHidden();
     }
     // スマホ幅でも「同期の詳細」から設定の記録へ届く(実クリック)
     await B.setViewportSize({ width: 390, height: 900 });

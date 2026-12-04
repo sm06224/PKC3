@@ -201,6 +201,29 @@ test('🔴 3 ページのどこからでも戻れる(行き止まりが無い)',
   expect(await pressable('[data-pkc-field="phone-back"]'), '本文ページの戻る口が押せない').toBe(
     'phone-page',
   );
+  /**
+   * 🔴 **同期の LED(#2160 段 1)**── 本文ページの上のバーの「メッセージ」の隣に在り、指に当たり、画面の内に収まる。
+   *   同期がオフ(既定)なので消灯(中抜きの輪)で、押すと「オンにすると何が使えるか」と「同期の設定を開く」が出る。
+   */
+  const vw = page.viewportSize()!.width;
+  const phoneLed = page.locator(`${REGION('phone-bar')} [data-pkc-field="sync-indicator"]`);
+  await expect(phoneLed, '上のバーに同期の LED が無い').toBeVisible();
+  await expect(phoneLed, '既定(オフ)で LED が消灯でない').toHaveAttribute('data-pkc-sync-tone', 'off');
+  await expect(phoneLed).toHaveAttribute('aria-label', '端末間の同期: オフ');
+  expect(await pressable(`${REGION('phone-bar')} [data-pkc-field="sync-indicator"]`), '上のバーの LED が指に当たらない').toBe('toggle-sync-popover');
+  const ledBox = (await phoneLed.boundingBox())!;
+  expect(ledBox.x >= 0 && ledBox.x + ledBox.width <= vw + 0.5, 'LED が画面の外へはみ出す').toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'LED を足して横にはみ出す').toBeLessThanOrEqual(0);
+  await clickReal(page, phoneLed);
+  const syncPop = page.locator(REGION('sync-popover'));
+  await expect(syncPop, 'LED を押しても詳細が開かない').toBeVisible();
+  await expect(syncPop.locator('[data-pkc-field="sync-popover-state-text"]')).toContainText('端末間の同期はオフです');
+  await expect(syncPop.locator('[data-pkc-field="sync-popover-settings"]')).toBeVisible();
+  await expect(syncPop.locator('[data-pkc-field="sync-popover-now"]'), 'オフなのに「今すぐ同期」が出る').toBeHidden();
+  const spBox = (await syncPop.boundingBox())!;
+  expect(spBox.x >= 0 && spBox.x + spBox.width <= vw + 0.5, '同期の詳細が画面の外へはみ出す').toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(syncPop).toBeHidden();
   // 情報ページ: 帯ごと消えていない(1 稿目はここで消していた)
   await clickReal(page, '[data-pkc-field="phone-info"]');
   await expect(page.locator(REGION('inspector'))).toBeVisible();
@@ -229,6 +252,11 @@ test('🔴 3 ページのどこからでも戻れる(行き止まりが無い)',
   await expect(page.locator(REGION('center'))).toBeVisible();
   await clickReal(page, '[data-pkc-field="phone-back"]');
   await expect(page.locator(REGION('sidebar'))).toBeVisible();
+  // 🔴 一覧のページでは、LED は「作る」の行の「メッセージ」の直前に移る(#2160 段 1)── 指に当たる
+  expect(
+    await pressable(`${REGION('create-bar')} [data-pkc-field="sync-indicator"]`),
+    '一覧のページの LED が指に当たらない',
+  ).toBe('toggle-sync-popover');
 
   /**
    * 🔴 **端末の「戻る」(#1659 ①)**。画面上の ← で一覧へ出入りしても履歴は積み上がらず、

@@ -21,6 +21,7 @@ import { recoveryLine } from '@features/capture/capture-journal';
 import { getTipTitle, setTipTitle } from './tooltip';
 import { iconSpan } from './icons';
 import { stateSummary, type StateItem } from './status-line';
+import { announcePopoverOpen, POPOVER_OPEN_EVENT } from './sync-indicator';
 
 export const MESSAGE_ENTRY_FIELD = 'message-entry';
 export const MESSAGE_POPOVER_REGION = 'message-popover';
@@ -418,6 +419,8 @@ export function installMessagePopover(root: HTMLElement, deps: PopoverDeps = {})
     if (pop === null) return;
     clearOpen();
     clearClose();
+    // 🔴 同期の LED のポップオーバー(#2160)を閉じる(同時に 2 つ開かない)
+    announcePopoverOpen(root, 'message');
     anchor = target;
     mode = how;
     pop.hidden = false;
@@ -527,6 +530,11 @@ export function installMessagePopover(root: HTMLElement, deps: PopoverDeps = {})
     if (act !== 'mark-messages-read' && act !== 'close-message-popover') close(false);
   };
 
+  const onOtherOpen = (ev: Event): void => {
+    if ((ev as CustomEvent<string>).detail !== 'message' && isOpen()) close(false);
+  };
+
+  root.addEventListener(POPOVER_OPEN_EVENT, onOtherOpen);
   root.addEventListener('pointerover', onOver);
   root.addEventListener('pointerout', onOut);
   root.addEventListener('click', onPopClick);
@@ -571,6 +579,7 @@ export function installMessagePopover(root: HTMLElement, deps: PopoverDeps = {})
     dispose() {
       clearOpen();
       clearClose();
+      root.removeEventListener(POPOVER_OPEN_EVENT, onOtherOpen);
       root.removeEventListener('pointerover', onOver);
       root.removeEventListener('pointerout', onOut);
       root.removeEventListener('click', onPopClick);

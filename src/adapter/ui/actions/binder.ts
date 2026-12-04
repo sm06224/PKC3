@@ -1139,6 +1139,7 @@ import {
 } from '@adapter/ui/render/app-dialog';
 import { appPasteToast, showPasteToast } from '@adapter/ui/render/paste-toast';
 import { messagePopoverController } from '@adapter/ui/render/message-entry';
+import { syncPopoverController } from '@adapter/ui/render/sync-indicator';
 import { appNoteLabels } from '@adapter/platform/note-label-store';
 import { isNoteLabelColor, NOTE_LABEL_NAMES } from '@features/note-label';
 import { appNotePins } from '@adapter/platform/note-pin-store';
@@ -5757,6 +5758,8 @@ const MENU_OPENERS: ReadonlySet<string> = new Set([
   'note-label-set',
   // 🔑 2026-11-23 ── 左のバー / スマホの帯の「メッセージ」(簡易履歴のポップオーバー)。同じクリックで他の一覧が閉じて何も出ない、を避ける
   'toggle-message-popover',
+  // 🔑 #2160 段 1 ── 左のバー / スマホの上のバーの同期の LED(詳細のポップオーバー)
+  'toggle-sync-popover',
 ]);
 
 /**
@@ -18816,6 +18819,17 @@ const ACTIONS: Record<string, ActionHandler> = {
     closeContextMenu(root);
     messagePopoverController(root)?.toggle(target);
   },
+  /**
+   * 🔴 **同期の LED の詳細を開閉する**(#2160 段 1)。⚠ 開く実体は `sync-indicator.ts` ── ここは押した LED を渡すだけ。
+   *   「今すぐ同期」「同期の設定を開く」は既存の受け手(`sync-folder-now` / `open-sync-settings`)── 押し口を増やさない。
+   */
+  'toggle-sync-popover': (_dispatcher, target, _services, root) => {
+    closeContextMenu(root);
+    syncPopoverController(root)?.toggle(target);
+  },
+  'close-sync-popover': (_dispatcher, _target, _services, root) => {
+    syncPopoverController(root)?.close(true);
+  },
   /** 🔴 簡易履歴の ×。焦点は入口へ戻す(native の dialog が保証していた性質)。 */
   'close-message-popover': (_dispatcher, _target, _services, root) => {
     messagePopoverController(root)?.close(true);
@@ -20115,7 +20129,15 @@ const ACTIONS: Record<string, ActionHandler> = {
     const panel = root.querySelector<HTMLElement>('[data-pkc-region="sync-visibility"]:not([hidden])');
     const history = panel?.querySelector<HTMLDetailsElement>('[data-pkc-field="sync-history"]');
     if (history !== null && history !== undefined) history.open = true;
-    panel?.scrollIntoView({ block: 'center' });
+    if (panel !== null) {
+      panel.scrollIntoView({ block: 'center' });
+      history?.querySelector<HTMLElement>('summary')?.focus({ preventScroll: true });
+      return;
+    }
+    // 🔴 同期がオフ・未接続(#2160 段 1 の LED から来た)── 内訳の節は畳まれているので、「端末間の同期」の欄そのものへ
+    const toggle = root.querySelector<HTMLElement>('[data-pkc-field="sync-enabled"]');
+    toggle?.scrollIntoView({ block: 'center' });
+    toggle?.focus({ preventScroll: true });
   },
   'copy-sync-s3-cors': (_dispatcher, target, services) => {
     const text = target.closest('[data-pkc-region="settings-sync-s3"]')?.querySelector('[data-pkc-field="sync-s3-cors"]')?.textContent ?? '';

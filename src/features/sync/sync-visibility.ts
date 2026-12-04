@@ -249,3 +249,48 @@ export function formatSyncHistoryLine(e: SyncHistoryEntry): string {
   parts.push(e.wroteBytes === null ? '書き出しなし' : `書き出し ${formatSyncBytes(e.wroteBytes)}`);
   return `${head}: ${parts.join(' / ')}${e.ok ? '' : ' / 一部失敗'}${e.note === undefined ? '' : `(${e.note})`}`;
 }
+
+/**
+ * 🔴 **常時見える同期の LED**(#2160 段 1)の 5 段階。`off` = 消灯(オフ・未接続・非対応)。
+ * ⚠ 段 2(AI ピアの連携の分離)で 2 つ並べるときも、この型と `syncIndicatorState` をそのまま系統ごとに使う。
+ */
+export type SyncIndicatorTone = 'ok' | 'running' | 'pending' | 'error' | 'off';
+
+export interface SyncIndicatorView {
+  readonly tone: SyncIndicatorTone;
+  /** 状態の短い言葉(例: `正常(最終同期 14:20)` / `確認待ち 1 件` / `停止中(パスフレーズ待ち)`)。 */
+  readonly label: string;
+  /** 件数のバッジの字(確認待ちのときだけ。それ以外は空)。 */
+  readonly badge: string;
+  /** 読み上げ名と `title`(例: `端末間の同期: 確認待ち 1 件`)。🔴 色だけで状態を伝えない ── 必ず言葉を持つ。 */
+  readonly srText: string;
+}
+
+/** LED の読み上げ名の頭(系統の名前)。段 2 で AI の系統を足すときは、ここを引数で替える。 */
+export const SYNC_INDICATOR_SUBJECT = '端末間の同期';
+
+/**
+ * 🔴 **LED の状態を 1 か所で決める**(#2160 段 1)。入力は「いまの状態」の 1 行(`formatSyncStatusLine`)と同じ `SyncStatusInput`。
+ * 優先順位: 消灯(未接続・オフ・非対応)→ 同期中 → 止まっている(パスフレーズ待ち・許可切れ・停止)→ 確認待ち → 正常。
+ * ⚠ 未接続でも `phase` が `idle` 等になることは無いが、接続先が無いなら何を言っても嘘になるので先に消灯にする。
+ */
+export function syncIndicatorState(input: SyncStatusInput, subject: string = SYNC_INDICATOR_SUBJECT): SyncIndicatorView {
+  const make = (tone: SyncIndicatorTone, label: string, badge = ''): SyncIndicatorView => ({
+    tone,
+    label,
+    badge,
+    srText: `${subject}: ${label}`,
+  });
+  if (!input.connected || input.phase === 'off' || input.phase === 'none' || input.phase === 'unsupported') {
+    return make('off', input.phase === 'unsupported' ? 'オフ(このブラウザでは使えません)' : 'オフ');
+  }
+  if (input.phase === 'running') return make('running', '同期中');
+  if (input.needsPassphrase) return make('error', input.keyringMissing ? '停止中(パスフレーズの設定待ち)' : '停止中(パスフレーズ待ち)');
+  if (input.phase === 'permission') return make('error', '停止中(フォルダの許可待ち)');
+  if (input.phase === 'stopped') return make('error', '停止中');
+  if (input.pending > 0) {
+    const n = input.pending > 99 ? '99+' : String(input.pending);
+    return make('pending', `確認待ち ${String(input.pending)} 件`, n);
+  }
+  return make('ok', input.lastAt !== null ? `正常(最終同期 ${input.lastAt})` : '正常(待機中)');
+}

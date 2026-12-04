@@ -18,6 +18,8 @@ import {
   SYNC_STATUS_RUNNING,
   SYNC_STATUS_STOPPED,
   SYNC_STATUS_WAITING,
+  SYNC_INDICATOR_SUBJECT,
+  syncIndicatorState,
   type SyncHistoryEntry,
   type SyncStatusInput,
   type SyncStatusPhase,
@@ -202,5 +204,50 @@ describe('🔴 共有添付の内訳(#2152 段 2)', () => {
   it('この端末が共有添付を参照している分を、この端末の内訳に出す', () => {
     const t = formatSyncBreakdown({ ...own, sharedAssets: 2, sharedAssetBytes: 3 * 1024 * 1024 }, [], null);
     expect(t).toBe('この端末 42.0 KB: ノート 3 件・添付 0 件・共有添付を参照 2 件 3.0 MB(差分・暗号化)');
+  });
+});
+
+describe('syncIndicatorState(#2160 段 1 の LED)', () => {
+  const base: SyncStatusInput = { phase: 'idle', connected: true, needsPassphrase: false, keyringMissing: false, pending: 0, lastAt: null };
+  const st = (o: Partial<SyncStatusInput>) => syncIndicatorState({ ...base, ...o });
+
+  it.each<[string, Partial<SyncStatusInput>, string, string, string]>([
+    ['未接続', { connected: false, phase: 'none' }, 'off', '端末間の同期: オフ', ''],
+    ['設定がオフ(接続先は保存済み)', { connected: true, phase: 'off' }, 'off', '端末間の同期: オフ', ''],
+    ['接続先が無い(none)', { connected: true, phase: 'none' }, 'off', '端末間の同期: オフ', ''],
+    ['非対応', { connected: false, phase: 'unsupported' }, 'off', '端末間の同期: オフ(このブラウザでは使えません)', ''],
+    ['同期中', { phase: 'running' }, 'running', '端末間の同期: 同期中', ''],
+    ['パスフレーズ待ち', { phase: 'stopped', needsPassphrase: true }, 'error', '端末間の同期: 停止中(パスフレーズ待ち)', ''],
+    ['パスフレーズを決める待ち', { phase: 'stopped', needsPassphrase: true, keyringMissing: true }, 'error', '端末間の同期: 停止中(パスフレーズの設定待ち)', ''],
+    ['許可切れ', { phase: 'permission' }, 'error', '端末間の同期: 停止中(フォルダの許可待ち)', ''],
+    ['停止', { phase: 'stopped' }, 'error', '端末間の同期: 停止中', ''],
+    ['確認待ち 1 件', { pending: 1 }, 'pending', '端末間の同期: 確認待ち 1 件', '1'],
+    ['確認待ち 120 件', { pending: 120 }, 'pending', '端末間の同期: 確認待ち 120 件', '99+'],
+    ['正常(最終同期あり)', { lastAt: '14:20' }, 'ok', '端末間の同期: 正常(最終同期 14:20)', ''],
+    ['正常(まだ同期していない)', {}, 'ok', '端末間の同期: 正常(待機中)', ''],
+  ])('%s', (_name, o, tone, sr, badge) => {
+    const v = st(o);
+    expect(v.tone).toBe(tone);
+    expect(v.srText).toBe(sr);
+    expect(v.badge).toBe(badge);
+    // 🔴 どの状態でも言葉を持つ(色だけで伝えない)
+    expect(v.label).not.toBe('');
+    expect(v.srText.endsWith(v.label)).toBe(true);
+  });
+
+  it('優先順位: 未接続 > 同期中 > 止まっている > 確認待ち > 正常', () => {
+    // 未接続なら、同期中・確認待ちの材料があってもオフ(接続先が無いのに状態を言わない)
+    expect(st({ connected: false, phase: 'running', pending: 3 }).tone).toBe('off');
+    // 同期中は、確認待ちがあっても同期中
+    expect(st({ phase: 'running', pending: 2 }).tone).toBe('running');
+    // パスフレーズ待ちは確認待ちより先
+    expect(st({ phase: 'stopped', needsPassphrase: true, pending: 2 }).tone).toBe('error');
+    // 確認待ちは最終同期の時刻より先
+    expect(st({ pending: 2, lastAt: '09:00' }).tone).toBe('pending');
+  });
+
+  it('系統の名前を替えられる(段 2 で AI の系統を並べる)', () => {
+    expect(syncIndicatorState({ ...base, pending: 1 }, 'AI ピアとの連携').srText).toBe('AI ピアとの連携: 確認待ち 1 件');
+    expect(SYNC_INDICATOR_SUBJECT).toBe('端末間の同期');
   });
 });
