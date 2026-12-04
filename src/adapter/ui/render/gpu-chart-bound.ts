@@ -9,6 +9,8 @@
  */
 import {
   BOUND_EMPTY_REASON,
+  BOUND_FRAMES_SOURCE_LABEL,
+  BOUND_FRAMES_SOURCE_TIP,
   extractBoundChartFrames,
   frameForSignal,
   type BoundChartDataset,
@@ -203,9 +205,14 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
   // 🔴 縮小 ⇄ 実サイズ(v4.2 PR-1)── 上端に固定しているときだけ出す
   const expand = mkBtn('bind-expand', '', '');
   expand.setAttribute('data-pkc-field', 'gpu-chart-expand');
+  // 🔑 データの所在(#2162 §6)── `"frames"` 直書きのときだけ控えめに出す(本文の表から作る連動には出さない)
+  const sourceMark = doc.createElement('span');
+  sourceMark.setAttribute('data-pkc-field', 'gpu-chart-bind-source');
+  sourceMark.textContent = BOUND_FRAMES_SOURCE_LABEL;
+  sourceMark.title = BOUND_FRAMES_SOURCE_TIP;
   const spacer = doc.createElement('span');
   spacer.className = 'pkc-gpu-chart-spacer';
-  bar.append(label, spacer, prev, next, follow, expand, stick);
+  bar.append(label, sourceMark, spacer, prev, next, follow, expand, stick);
   const firstBar = view.element.querySelector('[data-pkc-field="gpu-chart-bar"]');
   if (firstBar !== null) firstBar.after(bar);
   else view.element.prepend(bar);
@@ -276,6 +283,7 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
       ? 'グラフを縮小した表示に戻します(Esc キーでも)'
       : 'グラフを実際の大きさで表示します(縮小したグラフを押しても広がります)';
     applyCompact();
+    sourceMark.hidden = data.source !== 'frames';
     view.element.setAttribute('data-pkc-gpu-chart-following', following ? 'true' : 'false');
     const total = data.frames.length;
     prev.disabled = index <= 0;

@@ -552,6 +552,18 @@ async function lineageInPrintLayout(page: Page): Promise<void> {
       '2,20',
       '```',
       '',
+      // 🔴 #2162 §3 / §4 ── Parquet の添付を引くビュー(DuckDB の事前予告)と、このノートに無い表を引くビュー(参照範囲の案内)。
+      //   ⚠ 添付の鍵は実在しない ── 評価は添付を読む段で断られ、DuckDB は読み込まない(予告は評価の前に本文だけで決まる)
+      '%% dataset: センサー=asset:ast-missing-2162 parquet %%',
+      '',
+      '```sql view=計測',
+      'SELECT * FROM センサー',
+      '```',
+      '',
+      '```sql view=他ノート参照',
+      'SELECT * FROM 他ノートの表',
+      '```',
+      '',
       filler,
       '',
       '+++',
@@ -576,8 +588,25 @@ async function lineageInPrintLayout(page: Page): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.getAttribute('data-pkc-print-layout'))).toBe('1');
   const lineage = page.locator('[data-pkc-lineage-slot]:not([hidden])').first();
   const toggle = lineage.locator('[data-pkc-lineage-toggle]');
+  // 🔴 #2162 §3 ── 図を開く前のボタンの行に、DuckDB で評価されるビューの事前予告(1 件 = 計測)が出る
+  const duckNote = lineage.locator('[data-pkc-lineage-duckdb]');
+  await expect(duckNote).toHaveText('DuckDB で評価(初回は読込・通信が必要) 1 件');
+  expect(await duckNote.getAttribute('title')).toContain('ビュー「計測」: Parquet / JSON の添付を読むため');
+  // ビュー枠にも「DuckDB 予定」(評価の前・断られた後のどちらでも残る)── SQLite のビュー枠には出ない
+  const body = page.locator('[data-pkc-field="detail-body"]');
+  const viewFrame = (name: string): ReturnType<Page['locator']> => body.locator(`[data-pkc-sql-view="${name}"]`);
+  await expect(viewFrame('計測').locator('[data-pkc-field="sql-view-engine"]')).toHaveText('DuckDB 予定');
+  await expect(viewFrame('月別')).toHaveAttribute('data-pkc-sql-view-state', /ready|pending/);
+  await expect(viewFrame('月別').locator('[data-pkc-field="sql-view-engine"]')).toHaveCount(0);
+  // 🔴 #2162 §4 ── このノートに無い表を引いたビューは、ノート内ビューの参照範囲を案内する
+  await expect(viewFrame('他ノート参照').locator('[data-pkc-field="sql-view-error"]')).toContainText(
+    'ノート内ビューはこのノートの中の表だけを参照します',
+  );
   await toggle.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' as ScrollBehavior }));
   await clickReal(page, toggle);
+  await expect(lineage.locator('[data-pkc-lineage-problems]')).toContainText('SQL 画面または sql 埋め込み');
+  const viewNodeStatus = lineage.locator('[data-pkc-lineage-node="view:計測"]');
+  await expect(viewNodeStatus).toHaveCount(1);
   const chartNode = lineage.locator('[data-pkc-lineage-node][data-pkc-lineage-kind="chart"]');
   await expect(chartNode).toHaveCount(1);
   const target = page.locator('[data-pkc-field="detail-body"] [data-pkc-render-lang="chart"]');

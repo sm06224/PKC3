@@ -59,6 +59,26 @@ import { embedViewTextOf, embedViewTitle, parseEmbedView } from '@features/markd
 import { watchVisible, type VisibleWatch } from './visible-watch';
 import { enqueueEmbedJob } from './embed-queue';
 import { chordHint } from './shortcut-hint';
+import {
+  DUCKDB_FORECAST_REASON_TEXT,
+  forecastDataflowEngine,
+} from '@features/dataflow/engine-select';
+import type { NoteDataflowGraph } from '@features/dataflow/types';
+
+/** 🔑 ビュー枠の DuckDB 事前予告の印の欄(#2162 §3)。 */
+export const SQL_VIEW_ENGINE_FIELD = 'sql-view-engine';
+
+/**
+ * 🔴 **ビュー枠の「DuckDB 予定」の印**(#2162 §3)── 評価の前(答えを待つ間)に、DuckDB で評価される見込みを言う。
+ * ⚠ 本文から読める形(形式・本文の表の升の数)だけで決める純関数の答え(`forecastDataflowEngine`)── DuckDB を
+ *   起動しない・添付を読まない。SQLite の見込みなら空の字(通常のビュー枠には何も足さない)。
+ */
+export function duckDbForecastHtml(graph: NoteDataflowGraph, name: string): string {
+  const c = forecastDataflowEngine(graph, name);
+  if (c.engine !== 'duckdb') return '';
+  const tip = `初回は DuckDB の読み込みに数秒と通信が必要です(${DUCKDB_FORECAST_REASON_TEXT[c.reason]})`;
+  return `<span data-pkc-field="${SQL_VIEW_ENGINE_FIELD}" title="${escapeSqlEmbedHtml(tip)}">DuckDB 予定</span>`;
+}
 
 /** 打っている途中の面で、SQL が止まってから引くまでの待ち(ms)。 */
 export const SQL_EMBED_TYPING_MS = 300;
@@ -534,9 +554,10 @@ export class SqlEmbedHydrator {
     const engine = this.dataflow;
     this.bindView(host);
     if (!this.viewResults.has(host)) {
-      const deps = engine.graph(body).views.get(name)?.deps ?? [];
+      const graph = engine.graph(body);
+      const deps = graph.views.get(name)?.deps ?? [];
       host.innerHTML =
-        `<div data-pkc-field="${SQL_VIEW_STATUS_FIELD}"><span>${escapeSqlEmbedHtml(sqlViewStatusText(name, deps, null))}</span></div>` +
+        `<div data-pkc-field="${SQL_VIEW_STATUS_FIELD}"><span>${escapeSqlEmbedHtml(sqlViewStatusText(name, deps, null))}</span>${duckDbForecastHtml(graph, name)}</div>` +
         sqlEmbedPendingHtml();
       host.setAttribute('data-pkc-sql-view-state', 'pending');
     }
@@ -559,8 +580,10 @@ export class SqlEmbedHydrator {
     const status = (text: string, toggle: string): string =>
       `<div data-pkc-field="${SQL_VIEW_STATUS_FIELD}"><span>${escapeSqlEmbedHtml(text)}</span>${toggle}</div>`;
     if (!r.ok) {
+      // 🔑 評価できなかったときも DuckDB の見込みを残す(オフラインで DuckDB を読めなかった理由が分かるように。#2162 §3)
+      const forecast = this.epoch === null || this.dataflow === null ? '' : duckDbForecastHtml(this.dataflow.graph(this.epoch), name);
       host.innerHTML =
-        status(sqlViewStatusText(name, r.deps, null), '') +
+        status(sqlViewStatusText(name, r.deps, null), forecast) +
         `<p data-pkc-field="${SQL_VIEW_ERROR_FIELD}" role="alert">${escapeSqlEmbedHtml(`ビューを評価できませんでした: ${r.error}`)}</p>`;
       host.setAttribute('data-pkc-sql-view-state', 'failed');
       return;

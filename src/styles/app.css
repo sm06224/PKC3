@@ -5203,6 +5203,16 @@ dd[data-pkc-field='inspector-toc'] {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
 }
+/* #2162 §6 ── `"frames"` 直書きの所在の印(控えめに。状態の色は使わない) */
+.pkc-gpu-chart-bind [data-pkc-field='gpu-chart-bind-source'] {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs, 11px);
+  overflow-wrap: anywhere;
+}
+.pkc-gpu-chart-bind [data-pkc-field='gpu-chart-bind-source'][hidden] {
+  display: none;
+}
 .pkc-gpu-chart-bind .pkc-gpu-chart-btn[aria-pressed='true'] {
   color: var(--accent);
   font-weight: 600;
@@ -19204,6 +19214,14 @@ h6:hover > .pkc-heading-anchor,
 }
 [data-pkc-lineage-warn] {
   color: var(--danger);
+}
+/* #2162 §3 ── DuckDB の事前予告(情報。SQLite だけのノートには出ない) */
+[data-pkc-lineage-duckdb],
+[data-pkc-field='sql-view-engine'] {
+  min-width: 0;
+  color: var(--info, var(--muted));
+  font-size: var(--fs-xs, 11px);
+  overflow-wrap: anywhere;
 }
 [data-pkc-lineage-panel] {
   margin: 0 0 var(--s3);

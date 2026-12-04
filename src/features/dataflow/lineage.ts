@@ -22,13 +22,18 @@
  * ⚠ pure module ── DOM / `window` / Worker / adapter 層を import しない(`purity.test.ts`)。
  * ⚠ 行番号はすべて**原文の行番号・0 始まり**(`FenceSpan` と同じ数え方)。
  */
-import { CSV_TABLE_CELLS_MAX, fenceText } from '@features/query/csv-tables';
+import { fenceText } from '@features/query/csv-tables';
 import { fenceInfo, quoteLead, splitLines } from '@features/markdown/source-blocks';
 import { fencesBelowFrontmatter } from '@features/markdown/table-convert';
 import { widgetFenceId } from '@features/markdown/widget-state-block';
-import { buildNoteDataflow, planViewEvaluation } from './dataflow-dag';
+import { buildNoteDataflow } from './dataflow-dag';
 import { foldName } from './names';
-import { isDelimitedAssetFormat } from './note-datasets';
+import {
+  DUCKDB_FORECAST_NOTE,
+  DUCKDB_FORECAST_REASON_TEXT,
+  forecastDataflowEngine,
+  type DataflowEngineChoice,
+} from './engine-select';
 import type { NoteDataflowGraph, NoteDataset } from './types';
 
 /** ノードの種類。`missing` = 参照されているがノートのどこにも無い名前。 */
@@ -49,6 +54,8 @@ export interface LineageNode {
   readonly line: number;
   /** ビューの見込みの器(静的な見当。実行の答えが来たら描く側が上書きする)。 */
   readonly engine?: 'sqlite' | 'duckdb';
+  /** 🔑 DuckDB の見込みの理由(#2162 §3 の事前予告)。`engine === 'duckdb'` のときだけ在る。 */
+  readonly engineReason?: 'format' | 'large';
   /** データセットの行数(本文の中の表だけ)。 */
   readonly rows?: number;
   /** ツールが全ビューを読む(`listViews()` か、名前が字でない呼び出し)。 */
@@ -114,17 +121,8 @@ function datasetBadge(d: NoteDataset): string {
   return d.kind.toUpperCase();
 }
 
-/** ビューの器の静的な見当(`selectDataflowEngine` の形式と升の数の判定。添付の bytes の大きさは見ない)。 */
-function staticEngine(graph: NoteDataflowGraph, name: string): 'sqlite' | 'duckdb' {
-  const plan = planViewEvaluation(graph, name);
-  if (!plan.ok) return 'sqlite';
-  let cells = 0;
-  for (const d of plan.datasets) {
-    if (d.kind === 'asset') {
-      if (!isDelimitedAssetFormat(d.format)) return 'duckdb';
-    } else cells += Math.max(1, d.rows.length) * d.columns.length;
-  }
-  return cells > CSV_TABLE_CELLS_MAX ? 'duckdb' : 'sqlite';
+function engineFields(c: DataflowEngineChoice): Pick<LineageNode, 'engine' | 'engineReason'> {
+  return c.engine === 'duckdb' ? { engine: 'duckdb', engineReason: c.reason } : { engine: 'sqlite' };
 }
 
 interface Consumer {
@@ -243,7 +241,7 @@ export function buildDataflowLineage(body: string, graph?: NoteDataflowGraph): D
       name: v.name,
       badge: '',
       line: v.line,
-      engine: staticEngine(g, v.name),
+      ...engineFields(forecastDataflowEngine(g, v.name)),
       error,
       why,
     });
@@ -577,6 +575,11 @@ export function lineageNodeText(
     }
   }
   if (status === '' && n.rows !== undefined) status = `${String(n.rows)} 行`;
+  // 🔑 評価の前の事前予告(#2162 §3)── 答えが来る前だけ、DuckDB の見込みを状態の行と理由に出す
+  if (n.kind === 'view' && n.engineReason !== undefined && rt === undefined) {
+    if (status === '') status = 'DuckDB 予定';
+    why = [...why, `${DUCKDB_FORECAST_NOTE}: ${DUCKDB_FORECAST_REASON_TEXT[n.engineReason]}`];
+  }
   if (n.kind === 'html' && n.readsAll === true) status = '全ビュー参照';
   if (error !== null) status = n.kind === 'missing' ? 'このノートに定義がありません' : ERROR_TEXT[error];
   return { badge, status, error, why };

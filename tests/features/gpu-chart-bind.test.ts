@@ -156,6 +156,14 @@ describe('page: 改ページ(+++)ごと', () => {
     expect(byList.frames[1]!.spec).toBeNull();
   });
 
+  it('🔑 データの所在(#2162 §6)── frames を書いたら source=frames、本文の表だけなら body', () => {
+    const body = 'a\n+++\nb\n';
+    expect(extractBoundChartFrames(body, spec({ type: 'line', bind: 'page', frames: { '2': [5] } })).source).toBe('frames');
+    expect(extractBoundChartFrames(body, spec({ type: 'line', bind: 'page', frames: [[1]] })).source).toBe('frames');
+    expect(extractBoundChartFrames(body, spec({ type: 'line', bind: 'page' })).source).toBe('body');
+    expect(extractBoundChartFrames(body, spec({ type: 'line', bind: 'log-day' })).source).toBe('body');
+  });
+
   it('frontmatter の中は見ない', () => {
     const d = extractBoundChartFrames('---\ntitle: x\n---\n| a | 1 |\n|---|---|\n| b | 2 |\n', spec({ type: 'bar', bind: 'page' }));
     expect(d.frames).toHaveLength(1);

@@ -33,6 +33,7 @@ export { extractNoteSqlViews, parseSqlViewInfo, type NoteSqlViewExtraction, type
 export { cteNames, findMissingRefs, sqlFromTables, sqlMentions, sqlReferenceText } from './sql-refs';
 export {
   DATAFLOW_HASH_VERSION,
+  DATAFLOW_SCOPE_HINT,
   buildNoteDataflow,
   computeDataflowHash,
   formatMissingSourceError,

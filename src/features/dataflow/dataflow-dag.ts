@@ -63,10 +63,19 @@ export function formatMissingSourceError(
   const names = availableNames(graph);
   const head = `データセットまたはビュー「${missingName}」が見つかりません。`;
   if (names.length === 0) {
-    return `${head}このノートには利用できるデータセット・ビューがありません(表に名前を付けると使えます)`;
+    return `${head}このノートには利用できるデータセット・ビューがありません(表に名前を付けると使えます)。${DATAFLOW_SCOPE_HINT}`;
   }
-  return `${head}このノートで利用可能な名前: ${names.join('、')}`;
+  return `${head}このノートで利用可能な名前: ${names.join('、')}。${DATAFLOW_SCOPE_HINT}`;
 }
+
+/**
+ * 🔑 **ノート内ビューの参照範囲の案内**(#2162 §4)。SQL 画面は全ノートの同名 `csv name=` を積む(union)が、
+ * ノート内ビューは 1 ノートで閉じる(意図した設計)── 他ノートに同名の表があっても見つからない理由を添える。
+ * ⚠ 見つからない名前の 1 文(`formatMissingSourceError`)の 1 か所でだけ足す(DAG の診断・評価計画・
+ *   SQLite / DuckDB の実行時エラーがすべてここを通る)。
+ */
+export const DATAFLOW_SCOPE_HINT =
+  'ノート内ビューはこのノートの中の表だけを参照します(他ノートの同名表と合わせるには SQL 画面または sql 埋め込みを使います)';
 
 /** 名前を正規の綴りへ引く(ASCII の大小は畳む)。 */
 function resolve(graph: NoteDataflowGraph, name: string): { kind: 'dataset' | 'view'; name: string } | null {

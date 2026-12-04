@@ -49,7 +49,20 @@ export interface BoundChartFrame {
 export interface BoundChartDataset {
   readonly mode: ChartBindMode;
   readonly frames: readonly BoundChartFrame[];
+  /**
+   * 🔑 **データの所在**(#2162 §6)。`'frames'` = グラフの JSON に直書きした `"frames"` を持つ(本文の表より優先して描く)、
+   * `'body'` = 本文の表・ログの見出しだけから作った。⚠ 後から読む人・AI がデータの在り処を取り違えないよう、
+   * 描く側は `'frames'` のときだけ控えめな所在の印を出す。
+   */
+  readonly source: BoundChartSource;
 }
+
+/** 連動グラフのデータの所在(#2162 §6)。 */
+export type BoundChartSource = 'frames' | 'body';
+
+/** `"frames"` 直書きの所在の印の字と説明(連動バー・別ウィンドウで共通)。 */
+export const BOUND_FRAMES_SOURCE_LABEL = 'グラフ内定義(frames)';
+export const BOUND_FRAMES_SOURCE_TIP = '本文の表ではなく、このグラフの中に直接書かれたデータを表示しています';
 
 /** データが無い時点の文(種類ごと)。 */
 export const BOUND_EMPTY_REASON: Readonly<Record<ChartBindMode, string>> = {
@@ -388,15 +401,16 @@ function logDayFrames(lines: readonly Line[], base: GpuChartSpec, windowDays: nu
  */
 export function extractBoundChartFrames(markdownBody: string, base: GpuChartSpec): BoundChartDataset {
   const bind = base.bind;
-  if (bind === undefined) return { mode: 'heading', frames: [] };
+  const source: BoundChartSource = base.frameDefs === undefined ? 'body' : 'frames';
+  if (bind === undefined) return { mode: 'heading', frames: [], source };
   const lines = scanLines(markdownBody);
   switch (bind.mode) {
     case 'heading':
-      return { mode: 'heading', frames: headingFrames(lines, base, bind.level) };
+      return { mode: 'heading', frames: headingFrames(lines, base, bind.level), source };
     case 'page':
-      return { mode: 'page', frames: pageFrames(lines, base) };
+      return { mode: 'page', frames: pageFrames(lines, base), source };
     case 'log-day':
-      return { mode: 'log-day', frames: logDayFrames(lines, base, bind.windowDays) };
+      return { mode: 'log-day', frames: logDayFrames(lines, base, bind.windowDays), source };
   }
 }
 
