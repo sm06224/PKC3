@@ -85,3 +85,95 @@ export function shortcutDate(id: DateShortcut, now: Date): string {
   d.setDate(d.getDate() + daysAhead(id, now.getDay()));
   return dateKey(d.getFullYear(), d.getMonth() + 1, d.getDate());
 }
+
+/**
+ * 🔴 **時刻の近道**(#2153 段 2)── 朝 / 昼 / 夕方 / +1時間 / 時刻なし。
+ *
+ * | id | 決めた意味 | 迷いどころ |
+ * |---|---|---|
+ * | 朝 | `09:00` | ── |
+ * | 昼 | `13:00` | ⚠ 正午ちょうどではなく昼休み明け(打ち合わせを置きやすい時刻) |
+ * | 夕方 | `17:00` | ── |
+ * | **+1時間** | `now` の 60 分後を **5 分単位で切り上げ** | ⚠ 切り上げ(1 時間より前にしない)。**日をまたげば翌日の日付も返す** |
+ * | 時刻なし | 時刻を空にする | ── |
+ *
+ * 🔑 pure。`now` は呼ぶ側が渡す(`shortcutDate` と同じ)。
+ */
+export const TIME_SHORTCUTS = [
+  { id: 'morning', label: '朝 09:00' },
+  { id: 'noon', label: '昼 13:00' },
+  { id: 'evening', label: '夕方 17:00' },
+  { id: 'plus-1h', label: '+1時間' },
+  { id: 'clear', label: '時刻なし' },
+] as const;
+
+export type TimeShortcut = (typeof TIME_SHORTCUTS)[number]['id'];
+
+export function isTimeShortcut(v: string): v is TimeShortcut {
+  return TIME_SHORTCUTS.some((s) => s.id === v);
+}
+
+/** `+1時間` の丸めの刻み(分)。 */
+export const PLUS_HOUR_STEP_MINUTES = 5;
+
+/** 時計の字 `HH:MM`(経過の字ではない ── 経過は `elapsed-text.ts`)。 */
+const hhmm = (h: number, m: number): string => [h, m].map((n) => String(n).padStart(2, '0')).join(':');
+
+/**
+ * 時刻の近道を値にする。`time` は `HH:MM`(時刻なしは `null`)。
+ * `date` は**日付も動かすときだけ** `YYYY-MM-DD`(`+1時間` だけ。ほかは `null` = 日付欄はそのまま)。
+ *
+ * ⚠ `+1時間` の日付は**日をまたいだときも必ず返す**(今日の日付も返す)── 日付欄が明日のまま
+ *   `+1時間` を押したとき、「1 時間後」は今日なので、日付欄を今日へ合わせる。
+ */
+export function shortcutTime(id: TimeShortcut, now: Date): { readonly time: string | null; readonly date: string | null } {
+  switch (id) {
+    case 'morning':
+      return { time: '09:00', date: null };
+    case 'noon':
+      return { time: '13:00', date: null };
+    case 'evening':
+      return { time: '17:00', date: null };
+    case 'clear':
+      return { time: null, date: null };
+    case 'plus-1h': {
+      const step = PLUS_HOUR_STEP_MINUTES * 60_000;
+      // ⚠ 秒・ミリ秒も切り上げの対象(10:00:30 の 1 時間後は 11:05)
+      const at = new Date(Math.ceil((now.getTime() + 60 * 60_000) / step) * step);
+      return { time: hhmm(at.getHours(), at.getMinutes()), date: dateKey(at.getFullYear(), at.getMonth() + 1, at.getDate()) };
+    }
+  }
+}
+
+/**
+ * 🔴 **所要時間の近道**(#2153 段 2)── 開始時刻から終了時刻を 1 押しで決める。`minutes: null` = 終了なし。
+ * ⚠ 書く形は `@YYYY-MM-DD HH:mm..HH:mm`(組み立ては `formatLineDate` 1 本)。
+ */
+export const DURATION_SHORTCUTS = [
+  { id: 'plus-30m', label: '+30分', minutes: 30 },
+  { id: 'plus-1h', label: '+1時間', minutes: 60 },
+  { id: 'plus-2h', label: '+2時間', minutes: 120 },
+  { id: 'none', label: '終了なし', minutes: null },
+] as const;
+
+export type DurationShortcut = (typeof DURATION_SHORTCUTS)[number]['id'];
+
+/** 1 日の最後の時刻。終了時刻はここで打ち止め(日をまたぐ幅は書かない ── 読む側が逆順として捨てる)。 */
+export const LAST_TIME_OF_DAY = '23:59';
+
+/**
+ * 開始 `start`(`HH:MM`)の `minutes` 分後を終了時刻にする。
+ * ⚠ 23:59 を超えるなら **23:59 で打ち止め**。打ち止めても開始より後にならない(開始が 23:59)なら `null`(終了なし)。
+ * ⚠ 開始が読めない字なら `null`(不正な時刻を作らない)。
+ */
+export function endTimeAfter(start: string, minutes: number): string | null {
+  const m = /^(\d{2}):(\d{2})$/.exec(start);
+  if (m === null) return null;
+  const h = Number(m[1]);
+  const mi = Number(m[2]);
+  if (h > 23 || mi > 59 || !Number.isInteger(minutes) || minutes <= 0) return null;
+  const from = h * 60 + mi;
+  const to = Math.min(from + minutes, 23 * 60 + 59);
+  if (to <= from) return null;
+  return hhmm(Math.floor(to / 60), to % 60);
+}

@@ -38,6 +38,8 @@ import { noteImagePagesChoices, noteImagePagesNote, type NoteImagePagesChoice } 
 import type { PaletteRow } from '@features/palette/palette-rows';
 import { contextMenuReturnTarget } from './context-menu';
 import { RECENT_COMMANDS_HEADING, splitRecentRows } from '@features/palette/recent-commands';
+import { DURATION_SHORTCUTS, endTimeAfter, shortcutTime, TIME_SHORTCUTS } from '@features/schedule/date-shortcuts';
+import { isScheduleTimeSpan } from '@features/schedule/schedule-date';
 import type { EntryPickRow } from '@features/entry-ref/entry-pick';
 import { SNIPPET_GROUP_LABELS, snippetGroupOf, type SnippetChoice } from '@features/snippet/snippet-menu';
 import { moveMark, toggleMark } from '@features/clipboard/scrap';
@@ -1071,6 +1073,12 @@ export interface PickedDate {
   readonly date: string;
   /** `HH:MM`。空欄なら `null`。 */
   readonly time: string | null;
+  /**
+   * 🔴 **終了時刻**(`HH:MM`。#2153 段 2)。`withEndTime` で開いたときだけ値が入りうる。
+   * ⚠ 時刻が空・終了が開始より後でないなら `null`(読む側が幅として読まない字を返さない)。
+   * ⚠ 省略可 ── 既存の呼び側は `date` / `time` だけを読む。
+   */
+  readonly endTime?: string | null;
 }
 
 export function pickDateInApp(
@@ -1100,12 +1108,24 @@ export function pickDateInApp(
      * ⚠ 予定の「日付なしで足す」道を、この小窓を通っても残すため(片道にしない)。既定 `false`。
      */
     readonly allowEmpty?: boolean;
+    /**
+     * 🔴 **終了時刻の欄と所要時間の近道(+30分 / +1時間 / +2時間 / 終了なし)を出す**(#2153 段 2)。
+     * ⚠ `withTime` のときだけ効く。開始時刻が空の間は押せない(始まりの無い幅は書けない)。既定 `false`。
+     */
+    readonly withEndTime?: boolean;
+    /** 開いた時点で終了時刻欄に入れておく値(`HH:MM`)。⚠ `withEndTime` のときだけ。 */
+    readonly initialEndTime?: string;
+    /** 窓の題名(既定「日付を挿入」)。 */
+    readonly title?: string;
+    /** 確定ボタンの字(既定「日付を挿入」)。 */
+    readonly okLabel?: string;
   } = {},
 ): Promise<PickedDate | null> {
   const withTime = opts.withTime !== false;
+  const withEnd = withTime && opts.withEndTime === true;
   return enqueue(async () => {
     const f = ensureFrame(host);
-    f.title.textContent = '日付を挿入';
+    f.title.textContent = opts.title ?? '日付を挿入';
     // ⚠ 前の中身は捨てる(確認は `textContent` を上書きするので、逆向きも要る)
     f.body.textContent = '';
 
@@ -1141,14 +1161,105 @@ export function pickDateInApp(
     const dateLabel = document.createElement('label');
     dateLabel.append(document.createTextNode('日付 '), date);
     f.body.append(dateLabel);
+    const end = document.createElement('input');
+    end.type = 'time';
+    end.setAttribute('data-pkc-field', 'pick-end-time');
+    if (withEnd && opts.initialEndTime !== undefined) end.value = opts.initialEndTime;
+    /** 所要時間の近道で選んだ分(開始を変えたら終了を引き直す)。手で終了を打ったら外す。 */
+    let duration: number | null = null;
+    const durationButtons: HTMLButtonElement[] = [];
+    const endNote = document.createElement('span');
+    endNote.setAttribute('data-pkc-field', 'pick-end-note');
+    endNote.setAttribute('role', 'status');
+    const markSelected = (field: string, btn: HTMLButtonElement | null): void => {
+      for (const other of f.body.querySelectorAll(`[data-pkc-field="${field}"]`)) other.removeAttribute('data-pkc-selected');
+      if (btn !== null) btn.setAttribute('data-pkc-selected', '');
+    };
+    /** 開始時刻が変わった・終了を打ったあとの後始末(開始が空なら終了も空。終了は開始より後に限る)。 */
+    const syncEnd = (): void => {
+      if (!withEnd) return;
+      const hasStart = time.value !== '';
+      for (const b of durationButtons) b.disabled = !hasStart;
+      end.disabled = !hasStart;
+      endNote.textContent = '';
+      if (!hasStart) {
+        end.value = '';
+        duration = null;
+        markSelected('pick-duration', null);
+        return;
+      }
+      if (duration !== null) end.value = endTimeAfter(time.value, duration) ?? '';
+      else if (end.value !== '' && !isScheduleTimeSpan(time.value, end.value)) {
+        // ⚠ 黙って捨てない ── 外したことを窓の中で言う
+        end.value = '';
+        endNote.textContent = '終了は開始より後の時刻にしてください';
+      }
+    };
+    const row = (field: string): HTMLSpanElement => {
+      const r = document.createElement('span');
+      r.setAttribute('data-pkc-field', field);
+      return r;
+    };
     if (withTime) {
+      // 🔴 時刻の近道(#2153 段 2)── 押すと時刻欄が埋まる。閉じない。`+1時間` は日をまたげば日付欄も動かす
+      const times = row('pick-time-shortcuts');
+      for (const s of TIME_SHORTCUTS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-pkc-field', 'pick-time-shortcut');
+        btn.setAttribute('data-pkc-shortcut', s.id);
+        btn.textContent = s.label;
+        btn.addEventListener('click', () => {
+          const v = shortcutTime(s.id, now);
+          time.value = v.time ?? '';
+          if (v.date !== null) date.value = v.date;
+          markSelected('pick-time-shortcut', btn);
+          syncEnd();
+        });
+        times.append(btn);
+      }
+      f.body.append(times);
       const timeLabel = document.createElement('label');
       // ⚠ 「任意」と書く ── 空欄で通ることが分からないと、user は何か入れようとする
       timeLabel.append(document.createTextNode('時刻(任意) '), time);
       f.body.append(timeLabel);
+      time.addEventListener('input', () => {
+        markSelected('pick-time-shortcut', null);
+        syncEnd();
+      });
+    }
+    if (withEnd) {
+      // 🔴 所要時間の近道(#2153 段 2)── 開始時刻から終了時刻を 1 押しで決める
+      const durs = row('pick-durations');
+      for (const d of DURATION_SHORTCUTS) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-pkc-field', 'pick-duration');
+        btn.setAttribute('data-pkc-shortcut', d.id);
+        btn.textContent = d.label;
+        btn.addEventListener('click', () => {
+          if (time.value === '') return;
+          duration = d.minutes;
+          if (d.minutes === null) end.value = '';
+          markSelected('pick-duration', btn);
+          syncEnd();
+        });
+        durationButtons.push(btn);
+        durs.append(btn);
+      }
+      f.body.append(durs);
+      const endLabel = document.createElement('label');
+      endLabel.append(document.createTextNode('終了時刻(任意) '), end);
+      f.body.append(endLabel, endNote);
+      end.addEventListener('change', () => {
+        duration = null;
+        markSelected('pick-duration', null);
+        syncEnd();
+      });
+      syncEnd();
     }
 
-    f.ok.textContent = '日付を挿入';
+    f.ok.textContent = opts.okLabel ?? '日付を挿入';
     f.ok.removeAttribute('data-pkc-danger');
     f.cancel.textContent = 'やめる';
     f.cancel.hidden = false;
@@ -1167,7 +1278,9 @@ export function pickDateInApp(
     // ⚠ 欄を出していないときは **`null` で返す**(器に残った値を拾わない)
     const picked = withTime && time.value !== '' ? time.value : null;
     if (date.value === '') return opts.allowEmpty === true ? { date: '', time: null } : null;
-    return { date: date.value, time: picked };
+    if (!withEnd) return { date: date.value, time: picked };
+    const endTime = picked !== null && end.value !== '' && isScheduleTimeSpan(picked, end.value) ? end.value : null;
+    return { date: date.value, time: picked, endTime };
   });
 }
 

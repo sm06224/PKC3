@@ -70,7 +70,8 @@ import { blockSpanAt, sliceLines } from '@features/markdown/source-blocks';
 import { assetRefsOf, carryAssets, hasAssetRefs } from '@features/asset/carry-assets';
 import { parseCarryOverOrigin } from '@features/schedule/carry-over';
 import { buildCarryContext } from '@features/schedule/carry-context';
-import { CARRY_LID_ATTR, carryContextController } from '@adapter/ui/render/carry-context';
+import { CARRY_LID_ATTR, carryContextController, TASK_SCHEDULE_LID_ATTR } from '@adapter/ui/render/carry-context';
+import { taskLineSchedule, taskScheduleFields } from '@features/schedule/task-schedule';
 import {
   tableAt,
   tableConvertRefusal,
@@ -3693,6 +3694,8 @@ function selectedExportLids(dispatcher: Dispatcher): string[] {
 
 const BODY_WRITE_ACTIONS: ReadonlySet<string> = new Set([
   'start-edit',
+  // 🔑 タスク行の日時を決める(#2153 段 2)── 行の書き換え(`SET_TASK_DATE`)
+  'schedule-task-line',
   // 🔑 計った時間の行を直す・消すのも**本文を書く**(#683 ①)── 取込・書出しの最中に走らせない
   'timer-run-rename',
   'timer-run-delete',
@@ -18887,6 +18890,59 @@ const ACTIONS: Record<string, ActionHandler> = {
   },
   'close-carry-context': (_dispatcher, _target, _services, root) => {
     carryContextController(root).close(true);
+  },
+  /**
+   * 🔴 **タスク行の日時を決める・変える**(#2153 段 2)── 「関連するタスク」のポップオーバーと、閲覧画面の未完了タスク行の
+   * 時計のボタンから。編集へ入らずに日時の窓(`pickDateInApp`。時刻の近道・所要時間つき)を開き、確定でその行へ
+   * `@YYYY-MM-DD [HH:mm[..HH:mm]]` を書く(日付を空にすると外す)。
+   * 🔑 書くのは既存の 1 本(`SET_TASK_DATE` → 本文の書き換え)── 保存・履歴・予定表・時刻の通知へそのまま届く。
+   *   起点の添え `(起点: …)` があればその手前へ足す(`scheduleInsertAt`)。
+   * ⚠ 押した時点の行の中身を運ぶ(#1087)。編集中のノート・別のタブで編集中のノートへは断る(声に出して)。
+   */
+  'schedule-task-line': (dispatcher, target, services, root) => {
+    const lid = target.getAttribute(TASK_SCHEDULE_LID_ATTR) ?? '';
+    const line = Number(target.getAttribute('data-pkc-task-line'));
+    if (lid === '' || !Number.isInteger(line) || line < 0) return;
+    const st = dispatcher.getState();
+    const blocked = bodyWriteBlockReason(st, lid);
+    if (blocked !== null) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: blockedWithSuffix(blocked, '日時を決めてください') });
+      return;
+    }
+    const openLine = shownBodyLine(st, lid, line);
+    if (openLine === null) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: SHOWN_LINE_LOST });
+      return;
+    }
+    const cur = taskLineSchedule(openLine);
+    // ⚠ 窓が開いている間はポップオーバーを閉じる(窓の背後に浮いたまま残さない)
+    carryContextController(root).close(false);
+    void pickDateInApp(
+      root,
+      new Date(),
+      DATE_SHORTCUTS,
+      (id, now) => (isDateShortcut(id) ? shortcutDate(id, now) : ''),
+      {
+        withTime: true,
+        withEndTime: true,
+        allowEmpty: cur !== null,
+        title: cur === null ? '日時を決める' : '日時を変更',
+        okLabel: '設定する',
+        ...(cur === null ? {} : { initialDate: cur.date }),
+        ...(cur?.time == null ? {} : { initialTime: cur.time }),
+        ...(cur?.endTime == null ? {} : { initialEndTime: cur.endTime }),
+      },
+    ).then((picked) => {
+      if (picked === null) return;
+      const fields = taskScheduleFields({ date: picked.date, time: picked.time, endTime: picked.endTime ?? null });
+      actUnlessEditedElsewhere(
+        dispatcher,
+        services,
+        [lid],
+        '日時を書けませんでした(別のタブの編集を確かめられませんでした)。もう一度押してください',
+        () => dispatcher.dispatch({ type: 'SET_TASK_DATE', lid, line, openLine, ...fields }),
+      );
+    });
   },
   /** 🔴 簡易履歴の ×。焦点は入口へ戻す(native の dialog が保証していた性質)。 */
   'close-message-popover': (_dispatcher, _target, _services, root) => {
