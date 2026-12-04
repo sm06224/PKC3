@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, expectReachable, useSplitEditor, openBrowse, pressCreateTool } from './helpers';
+import { clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, dismissAnnounce, expectReachable, useSplitEditor, openBrowse, pressCreateTool } from './helpers';
 import { peek, withStateOnFail } from './state-dump';
 
 // 2026-08-14(#104 第 2 弾): 既定は live ── この file は全文 textarea
@@ -471,6 +471,98 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
     page.locator('[data-pkc-split-main] [data-pkc-field="detail-title"]'),
     '戻し終わった後、押す前に選び直したノートの選択が戻したノートに奪われた',
   ).toContainText(raceTitle);
+
+  /**
+   * 🔴 **2 日続けて引き継ぐと、起点は最初の日のまま・回数だけ増え、滞留バッジと関連するタスクが出る**(#2153 段 1)。
+   * ⚠ 既存の道中の続きに載せる(新しく起動しない)。日付は上の 2026-10-* より後・今日より前の 11 月に置く
+   *   (前の日 = いちばん近い前の日付のノート)。2026-11-01 → 2026-11-02 → 2026-11-09 と引き継ぐ。
+   */
+  const mainPane = page.locator('[data-pkc-split-main]');
+  const makeDay = async (title: string, body: string): Promise<void> => {
+    await createEntry(page, 'text');
+    await page.locator('[data-pkc-field="editor-title"]').fill(title);
+    await page.locator('[data-pkc-field="editor-body"]').fill(body);
+    await clickReal(page, '[data-pkc-action="commit-edit"]');
+    await expect(mainPane.locator('[data-pkc-field="detail-title"]'), `${title} が開かない`).toContainText(title);
+  };
+  const carryNow = async (from: string): Promise<void> => {
+    await clickReal(page, '[data-pkc-split-main] [data-pkc-field="detail-day-nav"] [data-pkc-action="carry-over-tasks"]');
+    await expect(page.locator('[data-pkc-region="status"]'), `${from} から引き継いだ知らせが出ない`).toContainText(from);
+  };
+  await makeDay('2026-11-01', '# 案件 A\n- [ ] 見積を送る\n  - [x] 下書きを作る\n- [x] 済んだ件\n');
+  await makeDay('2026-11-02', '朝のメモ\n');
+  await carryNow('2026-11-01');
+  const carriedLi = mainPane.locator('[data-pkc-field="detail-body"] li.pkc-task-item', { hasText: '見積を送る' });
+  await expect(carriedLi, '1 回目: 起点の添えが付かない').toContainText('(起点: 2026-11-01・1回目)');
+  await expect(carriedLi.locator('[data-pkc-carry-badge]'), '1 回目: 滞留バッジが出ない').toHaveText('1日滞留');
+  await makeDay('2026-11-09', '');
+  await carryNow('2026-11-02');
+  await expect(carriedLi, '2 回目: 起点が最初の日のまま回数だけ増えていない').toContainText('(起点: 2026-11-01・2回目)');
+  await expect(carriedLi, '2 回目: 直前の日で起点を上書きした').not.toContainText('起点: 2026-11-02');
+  await expect(mainPane.locator('[data-pkc-field="detail-body"]'), '見出しのまとまりが無い').toContainText('案件 A');
+  const badge = carriedLi.locator('[data-pkc-carry-badge]');
+  await expect(badge, '2 回目: 滞留バッジの字').toHaveText('8日滞留 (2回目)');
+  await expect(badge, '7 日以上が強い注意にならない').toHaveAttribute('data-pkc-carry-level', 'stale');
+  await expect(badge).toHaveAttribute('aria-label', /2026-11-01 から 8 日滞留/);
+  // 🔑 色は実ブラウザの計算後の値で見る(対照群: 段の無い普通の字の色と違う)
+  const tone = await badge.evaluate((el) => {
+    const plain = el.closest('li')!;
+    return { badge: getComputedStyle(el).color, text: getComputedStyle(plain).color };
+  });
+  expect(tone.badge, '強い注意の色になっていない(地の字と同じ)').not.toBe(tone.text);
+
+  // 関連するタスク ── 押すと開き、起点のノートの完了済み・引き継ぎ済みが並ぶ
+  const pop = page.locator('[data-pkc-region="carry-context"]');
+  await clickReal(page, '[data-pkc-split-main] [data-pkc-carry-badge]');
+  await expect(pop, '関連するタスクが開かない').toBeVisible();
+  await expect(pop.locator('[data-pkc-field="carry-context-here-list"]')).toContainText('見積を送る');
+  const originSec = pop.locator('[data-pkc-field="carry-context-origin"]');
+  await expect(originSec).toContainText('起点のノート(2026-11-01)');
+  await expect(originSec.locator('[data-pkc-field="carry-context-progress"]')).toHaveText('完了 2 / 合計 3・引き継ぎ済み 1');
+  await expect(originSec.locator('[data-pkc-field="carry-context-origin-list"]')).toContainText('下書きを作る');
+  await page.keyboard.press('Escape');
+  await expect(pop, 'Esc で閉じない').toBeHidden();
+  await expect(mainPane.locator('[data-pkc-field="detail-title"]'), 'Esc が背後の選択まで解いた').toContainText('2026-11-09');
+
+  /**
+   * 🔴 5 幅で、バッジもポップオーバーも画面からはみ出さない(横のスクロールを生まない)。
+   * ⚠ 起動時のお知らせはスマホ幅で上の行に重なる ── user と同じに閉じてから幅を変える。
+   */
+  await dismissAnnounce(page);
+  for (const width of [1920, 1280, 950, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    // スマホ幅では一覧のページが前に出る ──「ノートへ戻る」で本文へ(user と同じ手順)。⚠ 切り替わりを待ってから押す
+    if (width < 600) {
+      const back = page.locator('[data-pkc-field="phone-return"]');
+      await expect(back, 'スマホ幅で「ノートへ戻る」が出ない').toBeVisible();
+      await clickReal(page, '[data-pkc-field="phone-return"]');
+    }
+    const b = page.locator('[data-pkc-carry-badge]:visible').first();
+    await expect(b, `${String(width)}px: バッジが見えない`).toBeVisible();
+    await clickReal(page, b);
+    await expect(pop, `${String(width)}px: 開かない`).toBeVisible();
+    const fit = await page.evaluate(() => {
+      const p = document.querySelector<HTMLElement>('[data-pkc-region="carry-context"]')!.getBoundingClientRect();
+      const bd = document.querySelector<HTMLElement>('[data-pkc-carry-badge]')!.getBoundingClientRect();
+      return { pl: p.left, pr: p.right, br: bd.right, vw: innerWidth, sw: document.documentElement.scrollWidth };
+    });
+    expect(fit.pl, `${String(width)}px: ポップオーバーが左へはみ出す`).toBeGreaterThanOrEqual(0);
+    expect(fit.pr, `${String(width)}px: ポップオーバーが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+    expect(fit.br, `${String(width)}px: バッジが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+    expect(fit.sw, `${String(width)}px: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
+    await page.keyboard.press('Escape');
+    await expect(pop).toBeHidden();
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // 「起点ノートを開く」で起点へ移り、ポップオーバーは閉じる
+  await clickReal(page, '[data-pkc-split-main] [data-pkc-carry-badge]');
+  await clickReal(page, '[data-pkc-region="carry-context"] [data-pkc-field="carry-context-open-origin"]');
+  await expect(pop, '起点を開いても閉じない').toBeHidden();
+  await expect(mainPane.locator('[data-pkc-field="detail-title"]'), '起点ノートへ移らない').toContainText('2026-11-01');
+  await expect(mainPane.locator('[data-pkc-field="detail-body"]'), '起点の側が引き継いだ印になっていない').toContainText(
+    '見積を送る → 2026-11-02',
+  );
 
   expect(errors).toEqual([]);
 });

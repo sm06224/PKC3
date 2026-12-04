@@ -211,6 +211,7 @@ import { appPhoneLinks } from './phone-links';
 import { appDateLinks } from './date-links';
 import { appColorSwatch } from './color-swatch';
 import { appRelativeDays, syncRelativeDays } from './relative-days';
+import { syncCarryBadges } from './carry-context';
 import { appVoiceBoostRouter } from './voice-boost';
 import {
   appExtensionGrants,
@@ -2141,6 +2142,8 @@ export class DetailRenderer {
         this.restoreScroll();
         // 🔴 「あとN日」は**今日が動くと古くなる**(編集のあいだに日付をまたいだ)── 戻すだけでも当て直す(冪等)
         syncRelativeDays(host);
+        // 🔴 引き継いだ項目の滞留バッジ(#2153 段 1)。冪等 ── 塊が差し替わるとバッジが消えるため描画のたびに当てる
+        syncCarryBadges(host, body, this.metasRef?.get(lid)?.title ?? '', lid, new Date());
         host.setAttribute(PAINTED_ATTR, lid);
         this.paintedBody = body;
         this.paintedKey = key;
@@ -2284,6 +2287,8 @@ export class DetailRenderer {
          * ⚠ 設定が切なら**付けず、付いていた物は外す**(変わっていない塊は残る)。
          */
         syncRelativeDays(host);
+        // 🔴 引き継いだ項目の滞留バッジ(#2153 段 1)。冪等 ── 塊が差し替わるとバッジが消えるため描画のたびに当てる
+        syncCarryBadges(host, body, this.metasRef?.get(lid)?.title ?? '', lid, new Date());
         /**
          * 🔴 **リンク先のノートが無い内部リンクの印**(#1174 段①)。
          * ⚠ 描画のたびに呼ぶ(冪等)── 塊が差し替わると印が消えるため。

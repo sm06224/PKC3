@@ -68,6 +68,9 @@ import { logDayOfHeading } from '@features/textlog/log-days';
 import { lineStart } from '@features/markdown/line-start';
 import { blockSpanAt, sliceLines } from '@features/markdown/source-blocks';
 import { assetRefsOf, carryAssets, hasAssetRefs } from '@features/asset/carry-assets';
+import { parseCarryOverOrigin } from '@features/schedule/carry-over';
+import { buildCarryContext } from '@features/schedule/carry-context';
+import { CARRY_LID_ATTR, carryContextController } from '@adapter/ui/render/carry-context';
 import {
   tableAt,
   tableConvertRefusal,
@@ -18847,6 +18850,43 @@ const ACTIONS: Record<string, ActionHandler> = {
   },
   'close-sync-popover': (_dispatcher, _target, _services, root) => {
     syncPopoverController(root)?.close(true);
+  },
+  /**
+   * 🔴 **引き継いだ項目の「関連するタスク」を開閉する**(#2153 段 1)── 閲覧画面の滞留バッジから。
+   * このノートの本文(開いている本文があればそれ、無ければ読む)と、起点のノートの本文を読んでから開く。
+   * ⚠ 起点のノートが無い・ゴミ箱の中・読めないときは落ちずに「起点ノートが見つかりません」と出す。
+   */
+  'toggle-carry-context': (dispatcher, target, services, root) => {
+    const lid = target.getAttribute(CARRY_LID_ATTR);
+    const line = Number(target.getAttribute('data-pkc-task-line'));
+    if (lid === null || lid === '' || !Number.isInteger(line)) return;
+    closeContextMenu(root);
+    carryContextController(root).toggle(target, async () => {
+      const st = dispatcher.getState();
+      const body =
+        st.openBody?.lid === lid ? st.openBody.body : ((await services.readNoteBody?.(lid).catch(() => null)) ?? null);
+      if (body === null) return null;
+      const parsed = parseCarryOverOrigin(body.split('\n')[line] ?? '');
+      let origin: { title: string; body: string } | null = null;
+      if (parsed !== null && parsed.originLid !== lid) {
+        const om = dispatcher.getState().entryMetas.get(parsed.originLid);
+        if (om !== undefined && !om.archived) {
+          const ob = await services.readNoteBody?.(parsed.originLid).catch(() => null);
+          if (typeof ob === 'string') origin = { title: om.title, body: ob };
+        }
+      }
+      return buildCarryContext({
+        title: dispatcher.getState().entryMetas.get(lid)?.title ?? '',
+        lid,
+        body,
+        line,
+        now: new Date(),
+        origin,
+      });
+    });
+  },
+  'close-carry-context': (_dispatcher, _target, _services, root) => {
+    carryContextController(root).close(true);
   },
   /** 🔴 簡易履歴の ×。焦点は入口へ戻す(native の dialog が保証していた性質)。 */
   'close-message-popover': (_dispatcher, _target, _services, root) => {

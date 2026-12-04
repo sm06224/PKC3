@@ -71,7 +71,7 @@ describe('carryOverTasks(worker の 1 tx)', () => {
     expect(r.moved).toBe(1);
     expect(r.wrote.map((w) => w.lid)).toEqual(['d15', 'd16']);
     expect(await bodyOf('d15')).toBe('- ~~見積を送る @2026-11-15~~ → [2026-11-16](entry:d16)\n- [x] 済み\n');
-    expect(await bodyOf('d16')).toBe('朝のメモ\n\n前の日から引き継ぎ: [2026-11-15](entry:d15)\n- [ ] 見積を送る @2026-11-15\n');
+    expect(await bodyOf('d16')).toBe('朝のメモ\n\n前の日から引き継ぎ: [2026-11-15](entry:d15)\n- [ ] 見積を送る @2026-11-15 (起点: [2026-11-15](entry:d15)・1回目)\n');
   });
 
   it('🔑 2 冊とも題名・並びを保ち、履歴に引き継ぐ前の版を積む', async () => {
