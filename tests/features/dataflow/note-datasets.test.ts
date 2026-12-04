@@ -404,3 +404,74 @@ describe('🔴 Parquet / JSON / NDJSON の添付(v4.2 PR-7)', () => {
     expect(r.diagnostics.map((d) => [d.kind, d.name])).toEqual([['invalid-asset', 'x']]);
   });
 });
+
+describe('🔴 csv の式は表示と同じ正本で評価した値として渡す(#2162 §2)', () => {
+  it('式の列は数(REAL)になり、=SUM(B2:B3) / =B2*C2 は表示と同じ升を指す(見出しの行 = 1 行目)', () => {
+    const r = extractNoteDatasets(
+      body(`${F}csv name=売上`, '品目,単価,数量,金額', 'りんご,120,3,=B2*C2', 'みかん,80,5,=B3*C3', '小計,=SUM(B2:B3),=SUM(C2:C3),=SUM(D2:D3)', F),
+    );
+    const d = inline(r.datasets[0]);
+    expect(d.rows).toEqual([
+      ['りんご', '120', '3', '360'],
+      ['みかん', '80', '5', '400'],
+      ['小計', '200', '8', '760'],
+    ]);
+    expect(d.types).toEqual(['TEXT', 'REAL', 'REAL', 'REAL']);
+    expect(r.diagnostics).toEqual([]);
+  });
+
+  it('noheader では 1 行目がデータの先頭(=A1 は 1 行目の升)', () => {
+    const r = extractNoteDatasets(body(`${F}csv name=x noheader`, '10,=A1*2', '5,=A2+A1', F));
+    const d = inline(r.datasets[0]);
+    expect(d.columns).toEqual(['col1', 'col2']);
+    expect(d.rows).toEqual([
+      ['10', '20'],
+      ['5', '15'],
+    ]);
+    expect(d.types).toEqual(['REAL', 'REAL']);
+  });
+
+  it('小数の答えは桁区切りの無い素の字(数の列のまま)', () => {
+    const r = extractNoteDatasets(body(`${F}csv name=x`, 'a,b', '1000,=A2/3', F));
+    const d = inline(r.datasets[0]);
+    expect(d.rows[0]?.[1]).toBe('333.333333333');
+    expect(d.types).toEqual(['REAL', 'REAL']);
+  });
+
+  it('🔴 0 除算・循環は落ちずに空の升 + 断らない診断(formula-error)を 1 件', () => {
+    const r = extractNoteDatasets(body(`${F}csv name=割合`, 'a,b,c', '10,=A2/0,=C3', '5,1,=C2', F));
+    const d = inline(r.datasets[0]);
+    expect(d.rows).toEqual([
+      ['10', '', ''],
+      ['5', '1', ''],
+    ]);
+    // 空の升は数の列を字の列に落とさない
+    expect(d.types).toEqual(['REAL', 'REAL', 'TEXT']);
+    expect(r.diagnostics).toHaveLength(1);
+    const diag = r.diagnostics[0]!;
+    expect(diag).toMatchObject({ kind: 'formula-error', name: '割合', line: 0 });
+    expect(diag.why).toContain('B2: #DIV/0!');
+    expect(diag.why).toContain('#CYCLE!');
+    expect(diag.why).toContain('3 か所');
+  });
+
+  it('式の無い表は従来と完全に同じ(字・型・診断)/ `\'` で始まる升は字のまま', () => {
+    const src = body(`${F}csv name=x`, 'a,b', "1,'=A2", '2,3', F);
+    const r = extractNoteDatasets(src);
+    const d = inline(r.datasets[0]);
+    expect(d.rows).toEqual([
+      ['1', "'=A2"],
+      ['2', '3'],
+    ]);
+    expect(d.types).toEqual(['REAL', 'TEXT']);
+    expect(r.diagnostics).toEqual([]);
+  });
+
+  it('原文は 1 バイトも書き換えない(同じ本文から何度読んでも同じ)', () => {
+    const src = body(`${F}csv name=x`, 'a,b', '1,=A2+1', F);
+    const before = src.slice();
+    extractNoteDatasets(src);
+    expect(src).toBe(before);
+    expect(renderMarkdown(src)).toContain('2');
+  });
+});

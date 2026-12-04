@@ -26,7 +26,12 @@
 import { safeName } from '@features/export/file-name';
 import { inlineJson, storageShimInvocation } from '@features/launcher/app-storage-shim';
 import { buildHtmlSandboxDoc } from './html-sandbox';
-import { DEFAULT_WIDGET_PERMISSIONS, type WidgetPermissionSet } from './widget-permissions';
+import {
+  DEFAULT_WIDGET_PERMISSIONS,
+  grantedWidgetPermissions,
+  WIDGET_PERMISSION_LABELS,
+  type WidgetPermissionSet,
+} from './widget-permissions';
 import {
   safeTokenValue,
   WIDGET_ID_RE,
@@ -187,14 +192,64 @@ export function standaloneShell(doc: string, title: string, tone: WidgetTheme['t
  * 画面と同じに読める(完全な文書は `body` の中に入り、ブラウザが `<html>` / `<head>` の重なりを畳む)。
  */
 export function buildStandaloneWidgetHtml(opts: StandaloneWidgetOptions): string {
+  const permissions = opts.permissions ?? DEFAULT_WIDGET_PERMISSIONS;
   const doc = buildHtmlSandboxDoc(
     opts.content,
     frameIdOf(opts),
     opts.allowExternalImages === true,
-    standaloneWidgetHead(opts),
-    opts.permissions ?? DEFAULT_WIDGET_PERMISSIONS,
+    standaloneWidgetHead(opts) + widgetPermissionsMeta(permissions),
+    permissions,
   );
-  return standaloneShell(doc, opts.title, opts.theme.tone);
+  return withPermissionBanner(standaloneShell(doc, opts.title, opts.theme.tone), permissions);
+}
+
+/** 🔴 権限を含めた単体の HTML の機械向けの印(#2162 §1)。`content` は権限の種別をスペースで並べた字。 */
+export const WIDGET_PERMISSIONS_META_NAME = 'pkc3-widget-permissions';
+
+/** 受け手向けの帯の印(test と smoke が引く)。 */
+export const WIDGET_PERMISSION_BANNER_ATTR = 'data-pkc3-permission-banner';
+
+/** 受け手向けの帯の字(権限の表示名は `WIDGET_PERMISSION_LABELS` の 1 本)。 */
+export function widgetPermissionBannerText(permissions: WidgetPermissionSet): string {
+  const names = grantedWidgetPermissions(permissions).map((p) => WIDGET_PERMISSION_LABELS[p].label);
+  return `このファイルには許可された権限が含まれています: ${names.join('・')}`;
+}
+
+/** 権限の印の `<meta>`(権限が 0 件なら空の字 ── 権限なしの 1 枚は従来と 1 バイトも違わない)。 */
+function widgetPermissionsMeta(permissions: WidgetPermissionSet): string {
+  const granted = grantedWidgetPermissions(permissions);
+  if (granted.length === 0) return '';
+  // ⚠ 種別は固定の英字(`external-scripts` / `network`)だけ ── それでも属性の字は逃がす
+  return `<meta name="${WIDGET_PERMISSIONS_META_NAME}" content="${escapeAttr(granted.join(' '))}">`;
+}
+
+function escapeAttr(s: string): string {
+  return escapeText(s).replace(/"/g, '&quot;');
+}
+
+/**
+ * 🔴 **権限を含めた単体の HTML の受け手に、一目で分かる控えめな帯を出す**(#2162 §1)。
+ * - 文書の `<body>` の直後(ウィジェットの中身より前)に 1 本だけ差す。`×` で閉じられる。
+ * - ⚠ 権限が 0 件なら**何も足さない**。
+ * - ⚠ 字は `escapeText` を通す(表示名は固定の字だが、HTML に字を焼く所は必ず逃がす)。
+ * - 🔑 見た目はウィジェットの CSS に崩されないよう `all:initial` から組む。閉じる操作は inline の属性
+ *   (CSP は `script-src 'unsafe-inline'` ── 箱と同じ方針のまま。外へ出る口は増やさない)。
+ */
+function withPermissionBanner(doc: string, permissions: WidgetPermissionSet): string {
+  if (grantedWidgetPermissions(permissions).length === 0) return doc;
+  // 🔑 最初の `</head><body>` は組み手の物(`<head>` に入る字は CSP・逃がした JSON・固定の台本だけ)
+  const at = doc.indexOf('</head><body>');
+  if (at < 0) return doc;
+  const cut = at + '</head><body>'.length;
+  const banner =
+    `<div ${WIDGET_PERMISSION_BANNER_ATTR}="" role="note" style="all:initial;display:flex;align-items:center;gap:8px;` +
+    'box-sizing:border-box;width:100%;padding:4px 8px;font:12px/1.5 system-ui,sans-serif;' +
+    'color:var(--pkc-fg,#222);background:var(--pkc-surface,#fff8e1);border-bottom:1px solid var(--pkc-border,#e0c870);">' +
+    `<span style="all:initial;flex:1;font:inherit;color:inherit;">${escapeText(widgetPermissionBannerText(permissions))}</span>` +
+    '<button type="button" aria-label="閉じる" title="閉じる" onclick="this.parentNode.remove()" ' +
+    'style="all:initial;cursor:pointer;padding:0 4px;font:14px/1 system-ui,sans-serif;color:inherit;">×</button>' +
+    '</div>';
+  return doc.slice(0, cut) + banner + doc.slice(cut);
 }
 
 /** 拡張子 `.html` / `.htm` を外した名前。 */

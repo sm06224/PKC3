@@ -56,6 +56,7 @@ import {
   WIDGET_IO_TIMEOUT_MS,
 } from '../../src/features/markdown/widget-io';
 import { WidgetPermissionGate } from '../../src/adapter/platform/widget-permission-grants';
+import { WIDGET_PERMISSION_BANNER_ATTR, WIDGET_PERMISSIONS_META_NAME } from '../../src/features/markdown/widget-export';
 import {
   applyWidgetStorageOp,
   clearEntryWidgetStorage,
@@ -1311,7 +1312,7 @@ describe('🔴 添付 HTML ウィジェットの追加権限(#2090 ②)', () => 
     for (const s of scopes) s.dispose();
   });
 
-  it('🔴「HTML で保存」は許している権限を単体の HTML の CSP に引き継ぐ(未許可なら厳格)', async () => {
+  it('🔴「HTML で保存」── 権限 0 件は聞かずに厳格な CSP で即保存(#2162 §1)', async () => {
     setWidgetNoteHost({ ...fakeHost({ L1: '' }), titleOf: () => '道具のノート' });
     const files: Blob[] = [];
     vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
@@ -1321,17 +1322,66 @@ describe('🔴 添付 HTML ウィジェットの追加権限(#2090 ②)', () => 
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     const { body, scopes } = await mountKey(`\`\`\`html asset:${KEY}\n\`\`\`\n`);
-    const dl = (): HTMLButtonElement => body.querySelector<HTMLButtonElement>('[data-pkc-field="widget-download"]')!;
-    dl().click();
+    body.querySelector<HTMLButtonElement>('[data-pkc-field="widget-download"]')!.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.querySelector<HTMLDialogElement>(`[data-pkc-region="${DIALOG_REGION}"]`)?.open ?? false).toBe(false);
+    expect(files).toHaveLength(1);
     const strict = await files[0]!.text();
     expect(strict).toContain("connect-src 'none'");
     expect(strict).not.toContain('https: http:');
+    expect(strict).not.toContain(WIDGET_PERMISSIONS_META_NAME);
+    expect(strict).not.toContain(WIDGET_PERMISSION_BANNER_ATTR);
+    expect(widgetAssetLabel(KEY)).toBe('道具のノート');
+    for (const s of scopes) s.dispose();
+  });
+
+  it('🔴「HTML で保存」── 権限を許していれば 3 択(権限なし → 厳格 / 含める → 権限つき + 帯 / やめる → 0 件)(#2162 §1)', async () => {
+    setWidgetNoteHost({ ...fakeHost({ L1: '' }), titleOf: () => '道具のノート' });
+    const files: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => {
+      files.push(b as Blob);
+      return `blob:t/${files.length}`;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
     gate.set(KEY, 'external-scripts', true);
-    dl().click();
+    gate.set(KEY, 'network', true);
+    const { body, scopes } = await mountKey(`\`\`\`html asset:${KEY}\n\`\`\`\n`);
+    const dl = (): HTMLButtonElement => body.querySelector<HTMLButtonElement>('[data-pkc-field="widget-download"]')!;
+    const choose = async (index: number | null): Promise<void> => {
+      dl().click();
+      await new Promise((r) => setTimeout(r, 0));
+      const dialog = document.querySelector<HTMLDialogElement>(`[data-pkc-region="${DIALOG_REGION}"]`)!;
+      expect(dialog.open).toBe(true);
+      const rows = [...dialog.querySelectorAll<HTMLButtonElement>('[data-pkc-field="pick-widget-export-permissions"]')];
+      expect(rows.map((r) => r.textContent)).toEqual(['権限なしで保存(推奨)', '付与中の権限を含めて保存', 'やめる']);
+      // 🔑 権限名を明示している
+      const note = dialog.querySelector('[data-pkc-field="pick-widget-export-permissions-note"]')!.textContent;
+      expect(note).toContain('外部スクリプト・スタイルの読み込み');
+      expect(note).toContain('外部への通信');
+      // 🔑 最初の焦点は「権限なしで保存」(押し損ねで持ち出さない)
+      expect(document.activeElement).toBe(rows[0]);
+      if (index === null) document.querySelector<HTMLButtonElement>('[data-pkc-field="dialog-cancel"]')!.click();
+      else rows[index]!.click();
+      for (let i = 0; i < 3; i += 1) await new Promise((r) => setTimeout(r, 0));
+    };
+    await choose(0);
+    expect(files).toHaveLength(1);
+    const strict = await files[0]!.text();
+    expect(strict).toContain("connect-src 'none'");
+    expect(strict).not.toContain('https: http:');
+    expect(strict).not.toContain(WIDGET_PERMISSION_BANNER_ATTR);
+    await choose(1);
+    expect(files).toHaveLength(2);
     const opened = await files[1]!.text();
     expect(opened).toContain("script-src 'unsafe-inline' https: http:");
-    expect(opened).toContain("connect-src 'none'");
-    expect(widgetAssetLabel(KEY)).toBe('道具のノート');
+    expect(opened).toContain('connect-src https: http: wss: ws:');
+    expect(opened).toContain(`<meta name="${WIDGET_PERMISSIONS_META_NAME}" content="external-scripts network">`);
+    expect(opened).toContain(WIDGET_PERMISSION_BANNER_ATTR);
+    expect(opened).toContain('このファイルには許可された権限が含まれています: 外部スクリプト・スタイルの読み込み・外部への通信');
+    await choose(2);
+    await choose(null);
+    expect(files, 'やめる / Escape は 1 件も落とさない').toHaveLength(2);
     for (const s of scopes) s.dispose();
   });
 });

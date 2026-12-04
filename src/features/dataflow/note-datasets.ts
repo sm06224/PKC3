@@ -42,6 +42,7 @@ import {
 import { fencesBelowFrontmatter, mdCellGate, mdTableAtGate } from '@features/markdown/table-convert';
 import { DELIMITER, detectCsvLang, isHeaderDisabled, parseCsv } from '@features/markdown/csv-table';
 import { takeFenceAsset } from '@features/markdown/fence-asset';
+import { cellName, createFormulaContext, evaluateFormula, isFormula } from '@features/markdown/csv-formula';
 import {
   csvCellsOverBudget,
   csvColumnNames,
@@ -134,8 +135,11 @@ export interface NoteDatasetExtraction {
 interface Candidate {
   readonly line: number;
   readonly name: string;
-  /** 名乗れたら作る(升の組み立てはここで初めて走る)。診断を返せば断る。 */
-  readonly build: () => NoteDataset | Omit<DataflowDiagnostic, 'name' | 'line'>;
+  /**
+   * 名乗れたら作る(升の組み立てはここで初めて走る)。診断を返せば断る。
+   * `warn` は**断らない**診断(csv の式のエラー等。#2162 §2)── データセットは作り、理由だけ添える。
+   */
+  readonly build: (warn: (d: Omit<DataflowDiagnostic, 'name' | 'line'>) => void) => NoteDataset | Omit<DataflowDiagnostic, 'name' | 'line'>;
 }
 
 /** 本文の地図(1 回だけ組む)。 */
@@ -207,6 +211,48 @@ export function delimitedTextDataset(
   return { ok: true, columns: ds.columns, types: ds.types, rows: ds.rows };
 }
 
+/** 式のエラーの診断に名指す升の数(残りは「ほか N か所」に畳む)。 */
+const FORMULA_ERROR_SAMPLES = 3;
+
+/**
+ * 🔴 **csv の升の式を、表示と同じ正本で評価した値にする**(#2162 §2)。
+ *
+ * - 式の升が 1 つも無ければ**同じ配列をそのまま返す**(従来の経路・余計な仕事 0)。
+ * - 評価は描く側(`csv-table.ts` の `rowsToHtml`)と**同じ `grid`**(見出しの行も込み。`noheader` なら 1 行目がデータ)を
+ *   `createFormulaContext` に渡す ── `=SUM(B2:B4)` の指す升が表示と 1 つもずれない。
+ * - 数の答えは `formatNumber` の素の字(桁区切りなし)なので、`numericColumns` がその列を数(`REAL`)と読む。
+ * - 🔴 式のエラー(`#DIV/0!` / `#REF!` / `#CYCLE!` 等)は**空の升**にして(数の列を字の列に落とさない)、
+ *   `warn` で「どの表のどの升か」を 1 件の診断にまとめて添える(黙って空にしない)。
+ * - ⚠ 原文は変えない(返すのは新しい配列)。`'` で始まる升・式でない升は触らない(従来の経路と同じ字)。
+ */
+export function evaluateCsvFormulas(
+  name: string,
+  grid: readonly (readonly string[])[],
+  warn: (d: Omit<DataflowDiagnostic, 'name' | 'line'>) => void,
+): readonly (readonly string[])[] {
+  if (!grid.some((r) => r.some(isFormula))) return grid;
+  const ctx = createFormulaContext(grid);
+  const errors: string[] = [];
+  const out = grid.map((r, ri) =>
+    r.map((cell, ci) => {
+      if (!isFormula(cell)) return cell;
+      const res = evaluateFormula(cell, grid, ctx);
+      if (res.why === undefined) return res.text;
+      errors.push(`${cellName(ri, ci)}: ${res.text} ${res.why}`);
+      return '';
+    }),
+  );
+  if (errors.length > 0) {
+    const shown = errors.slice(0, FORMULA_ERROR_SAMPLES).join('、');
+    const rest = errors.length > FORMULA_ERROR_SAMPLES ? ` ほか ${String(errors.length - FORMULA_ERROR_SAMPLES)} か所` : '';
+    warn({
+      kind: 'formula-error',
+      why: `表「${name}」の式 ${String(errors.length)} か所がエラーです(${shown}${rest})。そのセルは空としてビュー・グラフへ渡します`,
+    });
+  }
+  return out;
+}
+
 /** csv / tsv / psv の囲みの候補。 */
 function fenceCandidates(map: BodyMap, out: Candidate[], diags: DataflowDiagnostic[]): void {
   for (const span of map.fences) {
@@ -253,9 +299,11 @@ function fenceCandidates(map: BodyMap, out: Candidate[], diags: DataflowDiagnost
     out.push({
       line,
       name,
-      build: () => {
-        const grid = parseCsv(fenceText(map.lines, span), DELIMITER[lang]);
-        if (grid === null) return { kind: 'empty', why: `表「${name}」のブロックが空です` };
+      build: (warn) => {
+        const raw = parseCsv(fenceText(map.lines, span), DELIMITER[lang]);
+        if (raw === null) return { kind: 'empty', why: `表「${name}」のブロックが空です` };
+        // 🔴 式は表示と同じ正本で評価した値にして渡す(#2162 §2。式が無ければ同じ配列のまま)
+        const grid = evaluateCsvFormulas(name, raw, warn);
         return noHeader
           ? inlineDataset(lang, name, line, null, grid)
           : inlineDataset(lang, name, line, grid[0] ?? [], grid.slice(1));
@@ -475,13 +523,15 @@ export function collectExplicitDatasets(body: string): NoteDatasetExtraction {
       });
       continue;
     }
-    const built = c.build();
+    const warnings: DataflowDiagnostic[] = [];
+    const built = c.build((d) => warnings.push({ ...d, name: c.name, line: c.line }));
     if ('why' in built) {
       diagnostics.push({ ...built, name: c.name, line: c.line });
       continue;
     }
     book.claim(c.name);
     datasets.push(built);
+    diagnostics.push(...warnings);
   }
   diagnostics.sort((a, b) => a.line - b.line);
   return { datasets, diagnostics };

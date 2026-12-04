@@ -41,6 +41,7 @@
  *
  * #2097 / #2098(v4.1 Phase 2 / PR-5)── 同じ起動の続き(起動を増やさない):
  * 22. ここまでのノートを全部「閲覧用 HTML」で書き出し、PKC3 の無いページとして開く(`blob:` の文書 ── 起動を足さない)
+ * 10b'. csv の式の列(`=B2*2`)がビュー集計で数として合計される(#2162 §2)
  * 22b. ビュー集計のノートの view: のグラフが画像・sql view= の結果表が <details>・ビュー集計が ctx.views から行数と合計を出す(v4.2 PR-6)
  * 23. 表のノートの「表の集計」が、書き出した HTML の中でも `readTables()` で同じ行数・合計を出す
  *     / 箱は allow-scripts のみ / `getTheme()` に開いた先の配色が届き、OS を暗くすると箱を読み直さずに dark へ変わる
@@ -383,11 +384,12 @@ async function prOEight(page: Page): Promise<void> {
  * ツールが `listViews()` で一覧を並べ、`readView()` で親の隔離した SQLite が評価した結果(行数・合計)を表示する。
  */
 const VIEW_NOTE = [
+  // 🔴 #2162 §2 ── 式の列(倍)も、表示と同じに計算した数としてビューへ渡る
   '```csv name=売上',
-  '地域,金額',
-  '東,100',
-  '西,250',
-  '東,50',
+  '地域,金額,倍',
+  '東,100,=B2*2',
+  '西,250,=B3*2',
+  '東,50,=B4*2',
   '```',
   '',
   '%% dataset: 目標 %%',
@@ -432,6 +434,8 @@ async function viewExplorer(page: Page): Promise<void> {
   await f!.locator('#pick').selectOption('売上');
   await expect(f!.locator('#meta')).toHaveAttribute('data-view-rows', '3', { timeout: 10_000 });
   await expect(f!.locator('td[data-col="金額"]')).toHaveAttribute('data-sum', '400');
+  // 🔴 #2162 §2 ── 式の列は字(`=B2*2`)ではなく数として集計される
+  await expect(f!.locator('td[data-col="倍"]'), '式の列が数として渡っていない').toHaveAttribute('data-sum', '800');
   /**
    * 🔴 v4.2 PR-9 ⑥-4 ── `<select>` を**マウスで**切り替えられる(箱の外の層・箱の中の styles が押下を奪っていない)。
    *   ① 選択欄の真ん中の点に在るのは箱(iframe)で、箱の中のその点は選択欄 ② 実クリックで選択欄に焦点が入る
