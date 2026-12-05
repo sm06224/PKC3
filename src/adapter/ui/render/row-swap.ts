@@ -555,6 +555,26 @@ export class RowSwap {
     return this.active !== null;
   }
 
+  /**
+   * 🔴 **確定の描き直しが届かなかった**(本文を描くワーカーの失敗 ── 呼び側の描き直しの失敗の口が呼ぶ。#2174)。
+   * ⚠ 着弾待ち(`awaitingUpdate`)の間の「全文を編集」は予約に回るので、着弾しないと**永久に開かず、ボタンが「開いています…」で固まる**。
+   * 🔑 待ちを解き、座標が古くなければ(行数の変わらない確定 = 本文の写しは進めてある)予約を果たす。
+   *   座標が古い窓(`staleAfter`)では開くと古い行番号で継ぎ足して無関係な行を潰すので、**開かずに予約を捨てて理由を出す**。
+   */
+  renderFailed(): void {
+    if (!this.awaitingUpdate && this.staleAfter === null) return;
+    this.awaitingUpdate = false;
+    if (this.pendingOpen === null) return;
+    if (this.painted && this.staleAfter === null && this.active === null) {
+      this.openPending();
+      return;
+    }
+    if (this.staleAfter !== null) {
+      this.setPending(null);
+      this.cb.notify?.('描き直しに失敗したので、予約していた編集を開けませんでした。もう一度押してください');
+    }
+  }
+
   /** 🔴 「全文を編集」が予約に回って、まだ開いていないか(押した直後の処理中の表示 ── #2159 §2)。 */
   get pendingAll(): boolean {
     return this.pendingOpen?.kind === 'all';
@@ -1183,6 +1203,20 @@ export class RowSwap {
      * ⚠ 「片側を直したら対称の反対側を疑う」── 3 つの入口のうち 2 つだけ直っていた。
      */
     if (this.staleAfter !== null) {
+      this.setPending({ kind: 'all' });
+      return true;
+    }
+    /**
+     * 🔴 **確定の着弾待ち(`awaitingUpdate`)の間も、開かずに予約する**(#2174「全文を編集」の再発)。
+     * ⚠ 実マウスでは `mousedown → blur(= 編集中の塊を確定)→ click(ここ)` の順なので、押した瞬間はほぼ必ずこの窓にいる。
+     *   行数の変わらない確定は `this.body` だけ先に進める(楽観反映)が、**塊の表(`starts` / `ends` / `view`)は古い分割のまま**。
+     *   そこで開くと、確定で塊の数が変わったとき(段落の 1 行を空にして 2 つに割る・`---` にする等)に
+     *   着弾の描き直しが新しい分割で組み直し、**全文の欄の下に最後の段落が二重に残った**(実ブラウザで再現 ── live-editor smoke)。
+     *   本文の写しが外とずれる経路(state 側の書き戻し等)では、着弾の「外から本文が変わった」ガードが**開いたばかりの欄を閉じる**。
+     * 🔑 予約に回し、着弾後の新しい本文・新しい分割で開く(`staleAfter` / `!painted` と同じ口)。押した直後からボタンは「開いています…」。
+     * ⚠ 着弾しないまま止まる経路(描き直しの失敗)は `renderFailed()` が予約を外す ── ボタンが「開いています…」で固まらない。
+     */
+    if (this.awaitingUpdate) {
       this.setPending({ kind: 'all' });
       return true;
     }

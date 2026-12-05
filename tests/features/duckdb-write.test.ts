@@ -248,3 +248,13 @@ describe('🔴 通った直後に言う 1 行(件数と寿命)', () => {
     expect(duckDbWriteNote('create', c, r)).not.toContain('元のファイル');
   });
 });
+
+/** 🔴 #2173 ── 書ける DuckDB の門(`checkDuckDbRunSql`)も embed 行の案内を書き換えない。 */
+describe('#2173 duckdb-write と embed 行の案内', () => {
+  it('🔴 embed recent days=7 は案内のまま断る', () => {
+    const r = checkDuckDbRunSql('embed recent days=7');
+    expect(r.ok).toBe(false);
+    expect(r.why).toContain('```embed recent days=7');
+    expect(r.why).not.toContain('では始められません');
+  });
+});

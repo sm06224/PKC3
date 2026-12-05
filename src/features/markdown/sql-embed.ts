@@ -113,6 +113,12 @@ export interface SqlEmbedAnswer {
  */
 export const EMBED_VIEW_PREFIX = '@pkc-view ';
 
+/**
+ * 既製の表の名前(画面の案内・検査・SQL の字の門が読む ── #2173)。
+ * ⚠ 正本はここ 1 か所。`embed-view.ts` は再輸出するだけ(字の門 `sql-guard.ts` が予定表の読み方を引き込まないよう、軽いこの module に置く)。
+ */
+export const EMBED_VIEW_NAMES = ['open-tasks', 'recent', 'smart'] as const;
+
 /** 器の字が既製の表か。 */
 export function isEmbedViewSource(src: string): boolean {
   return src.startsWith(EMBED_VIEW_PREFIX);

@@ -40,6 +40,8 @@
  * 知らない書き方が出たときに**通してしまう**側へ倒れる)。
  */
 
+import { EMBED_VIEW_NAMES } from '../markdown/sql-embed';
+
 /** 判定の結果。⚠ 断るときは**理由を字で**返す(無言で断らない)。 */
 export interface SqlCheck {
   readonly ok: boolean;
@@ -230,6 +232,30 @@ export const QUOTE_HINT_RE = /。列の名前なら "[^"]+" のように二重�
 const READ_HEADS = ['select', 'with', 'values', 'explain'] as const;
 
 /**
+ * 🔴 **`sql embed` の中に既製の表の行(`embed recent days=7` 等)を書いたときの案内**(#2173)。
+ *
+ * > 実機の報告(2026-12-04):` ```sql embed ` の次の行に `embed recent days=7` と書くと
+ * >  「EMBED では始められません(SQL は SELECT / … で始めます)」と出て、正しい書き方に気づけない。
+ * ⚠ 既製の表は SQL ではなく**コードブロックの 1 行目(フェンスの見出し)**に書く記法である ── 打ち間違いの SQL と同じ字で断ると、
+ *   user は SQL を直しに行く(直す所はフェンスの 1 行目)。
+ * 🔑 **断ることは変えない**(字の門は緩めない)── 断り文だけを、正しい書き方へ直接案内する字にする。
+ * ⚠ 案内するのは、続く語が既製の表の名前か `embed` 単独のときだけ(`embed foo` は打ち間違いの SQL かもしれないので汎用の字のまま)。
+ * ⚠ 「では始められません」を**含めない** ── DuckDB の門(`duckdb-guard.ts` / `duckdb-write.ts`)はその字で汎用の断りを
+ *   組み直すので、含めるとこの案内が SQL の始め方の字に書き換えられる。
+ * ⚠ バッククォート 3 つは**飾りではなく打つ字そのもの**なので出す(この 1 行は `textContent` で出る)。
+ */
+export function embedFenceHint(text: string): string | null {
+  const line = (text.split('\n')[0] ?? '').trim();
+  const m = /^embed(?:\s+([a-z-]+))?/i.exec(line);
+  if (m === null) return null;
+  const next = m[1]?.toLowerCase();
+  if (next !== undefined && !(EMBED_VIEW_NAMES as readonly string[]).includes(next)) return null;
+  const example = next === undefined ? 'embed recent days=7' : line.slice(0, 80);
+  const names = EMBED_VIEW_NAMES.map((n) => `embed ${n === 'smart' ? 'smart=…' : n}`).join(' / ');
+  return `既製の表(${names})は sql ブロックの中ではなく、コードブロックの 1 行目に \`\`\`${example} のように書きます(sql embed の行は要りません)`;
+}
+
+/**
  * 打たれた SQL が「読むだけ」か。
  *
  * ⚠ **1 文だけ**しか受けない ── `SELECT 1; DROP TABLE t` を通さないため。
@@ -281,6 +307,9 @@ export function checkReadOnlySql(input: string): SqlCheck {
     if (WRITE_WORDS.includes(head as (typeof WRITE_WORDS)[number])) {
       return { ok: false, why: `読み取り専用です: ${shown} は打てません(ここは読むだけです)`, sql };
     }
+    // ⚠ 例に出す行は雑音を落とす前の字から取る(`smart="週次 レビュー"` の引用符の中を空白にしない)
+    const embedHint = head === 'embed' ? embedFenceHint(sql.replace(/^[\s(]+/, '')) : null;
+    if (embedHint !== null) return { ok: false, why: embedHint, sql };
     return {
       ok: false,
       why: `${shown} では始められません(SQL は SELECT / WITH / VALUES / EXPLAIN のどれかで始めます)`,

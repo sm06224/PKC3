@@ -3908,6 +3908,12 @@ export class DetailRenderer {
         endPeek();
         if (!pane.isConnected) return;
         note.textContent = `描けませんでした: ${String(e).slice(0, 120)}`;
+        /**
+         * 🔴 **着弾を待っている予約を外す**(#2174)── 確定の後の「全文を編集」は描き直しの着弾を待って開く。
+         *   描けなかったら着弾は来ないので、待ちを解いて開く(または理由を出す)。ボタンの「開いています…」も戻す。
+         */
+        swap.renderFailed();
+        syncEditAllBusy();
       },
       { withRanges: true },
     );

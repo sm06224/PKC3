@@ -2686,3 +2686,182 @@ describe('RowSwap — #2138 の破綻系', () => {
     host.remove();
   });
 });
+
+/**
+ * 🔴 **#2174「全文を編集」が開かない/一瞬開いて閉じる(再発)** ── 確定の着弾待ち(`awaitingUpdate`)の窓。
+ *
+ * 実マウスでは `mousedown → blur(編集中の塊を確定)→ click → activateAll()` の順なので、押した瞬間はほぼ必ずこの窓にいる。
+ * 直す前は行数の変わらない確定のとき(`staleAfter === null`)は予約せず**古い分割のまま**開いていた:
+ * - 確定で塊の数が変わる(段落の 1 行を空にして 2 つに割る)と、着弾の描き直しで**全文の欄の下に最後の段落が二重に残った**(実ブラウザで再現)
+ * - 本文の写しが外とずれていると、着弾の「外から本文が変わった」ガードが**開いたばかりの全文の欄を閉じた**
+ * 🔑 着弾待ちの間は予約に回し、着弾後の新しい本文・分割で開く。描き直しが失敗したら `renderFailed()` が待ちを解く。
+ */
+describe('RowSwap — #2174 着弾待ちの「全文を編集」', () => {
+  const SPLIT_DOC = '# 題\n\nP1行1\nP1行2\nP1行3\n\n次の段落。\n\n三つ目。';
+  /** 全文の欄の外に残っている塊(二重に描かれた本文)。 */
+  const leftovers = (host: HTMLElement): string[] =>
+    [...host.children].filter((c) => !c.hasAttribute('data-pkc-row-slot')).map((c) => c.textContent ?? '');
+
+  it('🔴 行数を変えずに塊を割る確定の直後でも、着弾後の分割で全文が開き、全文の欄の外に段落が残らない', () => {
+    const r = rig(SPLIT_DOC, true);
+    openClick(findByText(r.host, 'p', 'P1行1'));
+    const ta = box(r.host)!;
+    ta.value = 'P1行1\n\nP1行3'; // 行数は同じ(3 行)── 段落が 2 つに割れる
+    ta.dispatchEvent(new Event('blur')); // mousedown で走る確定
+    expect(r.commits.length, '前提: 確定が外へ出ている').toBe(1);
+
+    expect(r.swap.activateAll(), '押したのに断った').toBe(true);
+    expect(box(r.host), '着弾前に古い分割のまま開いた').toBeNull();
+    expect(r.swap.pendingAll, '予約に回っていない(ボタンが「開いています…」にならない)').toBe(true);
+
+    r.flush(); // 確定の描き直しが着弾
+    const all = box(r.host);
+    expect(all, '着弾後に全文が開かない').not.toBeNull();
+    expect(all!.getAttribute('data-pkc-row-whole')).toBe('1');
+    expect(all!.value, '打った字が失われた').toBe('# 題\n\nP1行1\n\nP1行3\n\n次の段落。\n\n三つ目。');
+    expect(r.swap.pendingAll).toBe(false);
+    expect(leftovers(r.host), '全文の欄の外に段落が二重に残っている').toEqual([]);
+    expect(r.notes.join('/'), '開いた欄が閉じられた').not.toContain('外から本文が変わった');
+
+    // 確定しても本文が壊れない(1 文字足す)
+    all!.value = `${all!.value}X`;
+    all!.dispatchEvent(new Event('blur'));
+    expect(r.body()).toBe('# 題\n\nP1行1\n\nP1行3\n\n次の段落。\n\n三つ目。X');
+  });
+
+  it('🔴 1 文字だけの編集(行数・塊の数とも不変)の直後でも、着弾を待って開き、後から閉じられない', () => {
+    const r = rig(DOC, true);
+    openClick(findByText(r.host, 'p', '最初の段落。'));
+    const ta = box(r.host)!;
+    ta.value = '最初の段落。X';
+    ta.dispatchEvent(new Event('blur'));
+    expect(r.swap.activateAll()).toBe(true);
+    expect(box(r.host)).toBeNull();
+    r.flush();
+    const all = box(r.host)!;
+    expect(all.value).toBe(DOC.replace('最初の段落。', '最初の段落。X'));
+    // もう 1 度同じ本文の描き直しが来ても閉じない
+    r.render(r.body());
+    expect(box(r.host), '後から来た描き直しで全文の欄が閉じた').toBe(all);
+    expect(r.notes).toEqual([]);
+  });
+
+  it('🔴 着弾待ちの間に本文が外で書き換わっても、新しい本文で開く(開いた直後に「外から変わった」で閉じない)', () => {
+    const r = rig(DOC, true);
+    openClick(findByText(r.host, 'p', '最初の段落。'));
+    box(r.host)!.value = '最初の段落。X';
+    box(r.host)!.dispatchEvent(new Event('blur'));
+    expect(r.swap.activateAll()).toBe(true);
+    // 外の書き戻し(state 側の整形など)が先に着弾する ── 自前の写しとずれた本文
+    const outside = `${r.body()}\n\n外で足した段落。`;
+    r.render(outside);
+    const all = box(r.host);
+    expect(all, '外の本文が着弾したのに全文が開かない').not.toBeNull();
+    expect(all!.value).toBe(outside);
+    expect(r.notes.join('/')).not.toContain('外から本文が変わった');
+  });
+
+  it('🔴 編集中の欄が開いたまま押されても(blur の無い押し方)、確定 → 着弾を待って開く', () => {
+    const r = rig(DOC, true);
+    openClick(findByText(r.host, 'p', '最後の段落。'));
+    box(r.host)!.value = '最後の段落。Y';
+    expect(r.swap.activateAll()).toBe(true);
+    expect(r.commits).toEqual([{ start: 12, end: 12, text: '最後の段落。Y' }]);
+    expect(box(r.host)).toBeNull();
+    r.flush();
+    expect(box(r.host)!.value).toBe(DOC.replace('最後の段落。', '最後の段落。Y'));
+  });
+
+  it('🔴 1 つの塊だけのノートでも、着弾後に本文の全部の印を持つ欄で開き、焦点が入る', () => {
+    const r = rig('ひとつだけの段落。', true);
+    openClick(findByText(r.host, 'p', 'ひとつだけ'));
+    box(r.host)!.value = 'ひとつだけの段落。Z';
+    box(r.host)!.dispatchEvent(new Event('blur'));
+    expect(r.swap.activateAll()).toBe(true);
+    r.flush();
+    const all = box(r.host)!;
+    expect(all.getAttribute('data-pkc-row-whole')).toBe('1');
+    expect(all.value).toBe('ひとつだけの段落。Z');
+    expect(document.activeElement).toBe(all);
+  });
+
+  it('🔴 対照: 変えずに閉じた(確定が外へ出ない)ときは待たずにすぐ開く(予約に回さない)', () => {
+    const r = rig(DOC, true);
+    openClick(findByText(r.host, 'p', '最初の段落。'));
+    box(r.host)!.dispatchEvent(new Event('blur'));
+    expect(r.commits).toEqual([]);
+    expect(r.swap.activateAll()).toBe(true);
+    expect(r.swap.pendingAll).toBe(false);
+    expect(box(r.host)!.getAttribute('data-pkc-row-whole')).toBe('1');
+  });
+
+  it('🔴 リッチ編集のセルを打ち替えたまま押しても、確定 → 着弾を待って全文(原文の欄)で開く', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    let body = DOC;
+    let queued: string | null = null;
+    const swap = new RowSwap(host, {
+      commit: (start, end, text) => {
+        const lines = body.split('\n');
+        body = [...lines.slice(0, start), ...text.split('\n'), ...lines.slice(end + 1)].join('\n');
+        queued = body;
+      },
+      onInserted: () => undefined,
+      richEnabled: () => true,
+    });
+    const paint = (t: string): void => {
+      const { html, ranges } = renderMarkdownWithRanges(t);
+      expect(swap.update(t, html, ranges).ok).toBe(true);
+    };
+    paint(body);
+    openClick(findByText(host, 'p', '最初の段落。'));
+    const cell = host.querySelector<HTMLElement>('[data-pkc-field="rich-cell"]');
+    expect(cell, '前提: リッチのセルで開いていない').not.toBeNull();
+    cell!.textContent = '最初の段落。R';
+    cell!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(swap.activateAll()).toBe(true);
+    expect(body, '前提: セルの打ち替えが確定していない').toContain('最初の段落。R');
+    expect(box(host), '着弾前に開いた').toBeNull();
+    expect(swap.pendingAll).toBe(true);
+    paint(queued!);
+    const all = box(host)!;
+    expect(all.getAttribute('data-pkc-row-whole')).toBe('1');
+    expect(all.value).toBe(body);
+    expect(host.querySelector('[data-pkc-field="rich-cell"]')).toBeNull();
+    swap.dispose();
+    host.remove();
+  });
+
+  it('🔴 描き直しが失敗したら(着弾が来ない)、待ちを解いて開く ── 「開いています…」で固まらない', () => {
+    const r = rig(DOC, true);
+    openClick(findByText(r.host, 'p', '最初の段落。'));
+    box(r.host)!.value = '最初の段落。W';
+    box(r.host)!.dispatchEvent(new Event('blur'));
+    expect(r.swap.activateAll()).toBe(true);
+    expect(r.swap.pendingAll).toBe(true);
+    r.swap.renderFailed(); // ワーカーが描けなかった
+    expect(r.swap.pendingAll, '予約が残ったまま(ボタンが固まる)').toBe(false);
+    const all = box(r.host);
+    expect(all, '描き直しの失敗で全文が開かない').not.toBeNull();
+    expect(all!.value, '自前の写し(打った字を含む本文)で開いていない').toBe(DOC.replace('最初の段落。', '最初の段落。W'));
+  });
+
+  it('🔴 行数の変わる確定の後で描き直しが失敗したら、古い座標では開かず、予約を外して理由を出す', () => {
+    const r = rig(DOC, true);
+    openClick(findByText(r.host, 'p', '最初の段落。'));
+    box(r.host)!.value = '1 行目。\n2 行目。';
+    box(r.host)!.dispatchEvent(new Event('blur'));
+    expect(r.swap.activateAll()).toBe(true);
+    r.swap.renderFailed();
+    expect(r.swap.pendingAll).toBe(false);
+    expect(box(r.host), '古い座標のまま全文を開いた(継ぎ足しが無関係な行を潰す)').toBeNull();
+    expect(r.notes.join('/')).toContain('もう一度押してください');
+  });
+
+  it('対照: 待っていないときの renderFailed は何もしない', () => {
+    const r = rig(DOC, true);
+    r.swap.renderFailed();
+    expect(box(r.host)).toBeNull();
+    expect(r.notes).toEqual([]);
+  });
+});

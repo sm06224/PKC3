@@ -137,3 +137,16 @@ describe('🔴 DuckDB の断り文は、DuckDB で始められる語を挙げる
     expect(checkDuckDbSql('DELETE FROM t').why).not.toContain('PIVOT');
   });
 });
+
+/**
+ * 🔴 **DuckDB の門でも #2173 の案内を書き換えない**── DuckDB の門は「では始められません」の字を見て汎用の断りを組み直すので、
+ *   案内の字にその語が混じると SQL の始め方の字に化ける。
+ */
+describe('#2173 duckdb の門と embed 行の案内', () => {
+  it.each(['embed recent days=7', 'embed open-tasks', 'embed smart=週次レビュー'])('🔴 %s は案内のまま断る', (sql) => {
+    const r = checkDuckDbSql(sql);
+    expect(r.ok).toBe(false);
+    expect(r.why).toContain('コードブロックの 1 行目');
+    expect(r.why).not.toContain('DuckDB では');
+  });
+});
