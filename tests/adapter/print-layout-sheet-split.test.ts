@@ -42,10 +42,29 @@ describe('紙の継ぎ目の CSS', () => {
     expect(b[0]).toContain('border-bottom-color: var(--accent)');
     expect(b[0]).toContain('color-mix(in srgb, var(--accent)');
   });
-  it('帯の 2 択は 1100px 以下でだけ出す', () => {
-    expect(rulesFor("[data-pkc-field='bar-print-layout']").some((b) => /display:\s*none/.test(b))).toBe(true);
-    const m = /@media \(max-width: 1100px\)\s*\{\s*\[data-pkc-field='bar-print-layout'\]\s*\{\s*display:\s*inline-flex/.exec(CSS);
-    expect(m).not.toBeNull();
+  /**
+   * 🔴 #2177 段 0: バーに常設していた 2 択(1100px 以下でだけ出していた)は撤去した。代わりは
+   *   ① オンの間だけ出る、解除できる小さな表示 ② 「表示」のボタンのオンの見た目 ── 幅の `@media` は持たない。
+   */
+  it('バーの 2 択の規則は無く、オンの間だけ出る表示と「表示」のボタンのオンの見た目が在る', () => {
+    expect(rulesFor("[data-pkc-field='bar-print-layout']"), 'バーの 2 択の規則が残っている').toEqual([]);
+    // オフのあいだは 1px も取らない(`hidden` を CSS の display が打ち消さない)
+    const gone = rulesFor("[data-pkc-field='print-layout-chip'][hidden]");
+    expect(gone.length).toBe(1);
+    expect(gone[0]).toMatch(/display:\s*none/);
+    // 色は 2 択の選ばれている側と同じ(アクセントの薄い地)
+    const chip = rulesFor("[data-pkc-field='print-layout-chip']").find((b) => b.includes('border-radius'))!;
+    expect(chip).toContain('color-mix(in srgb, var(--accent)');
+    const on = rulesFor(":root[data-pkc-print-layout='1'] [data-pkc-bar='read'] > [data-pkc-action='open-view-menu']");
+    expect(on.length).toBe(1);
+    expect(on[0]).toContain('var(--accent)');
+    // 幅の @media の中に、閲覧のバー・印刷レイアウトの表示の規則を書いていない
+    const media = [...CSS.matchAll(/@media \((?:max|min)-width:[^{]+\{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}/g)].map((m) => m[1]!);
+    expect(media.length, '幅の @media を拾えていない(空振り)').toBeGreaterThan(0);
+    for (const body of media) {
+      expect(body).not.toContain('print-layout-chip');
+      expect(body).not.toContain("data-pkc-bar='read'");
+    }
   });
 });
 

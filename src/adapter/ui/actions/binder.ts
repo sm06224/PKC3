@@ -240,7 +240,7 @@ import { matchContact, visibleContacts, type ContactCard } from '@features/conta
 import { buildVcf, countUnwritableBirthdays, isVcfFileName, vcfNoteOf } from '@features/contact/vcard';
 import { isIcsFileName } from '@features/schedule/ics-import';
 import { isMarkdownFileName, isPlainTextFileName } from '@features/import/plain-markdown';
-import { ARCHETYPE_ICONS, BAR_TILE_ATTR, setActionIcon, VARIANT_ATTR } from '@adapter/ui/render/icons';
+import { ACTION_ICONS, ARCHETYPE_ICONS, BAR_TILE_ATTR, setActionIcon, VARIANT_ATTR } from '@adapter/ui/render/icons';
 import { OVERFLOW_ATTR } from '@adapter/ui/render/bar-overflow';
 import { setContainerRepairToggle } from '@adapter/ui/render/commands';
 import { isIconName } from '@features/icon/symbols';
@@ -290,7 +290,7 @@ import { isTextScale } from '@features/text-scale';
 import { chooseTextScale } from '@adapter/ui/render/text-scale';
 import { isAccentChoice, isFontChoice } from '@features/appearance-choice';
 import { chooseAccent, chooseFont } from '@adapter/ui/render/appearance-choice';
-import { isReadColumns, readColumnsSpec } from '@features/read-columns';
+import { isReadColumns, READ_COLUMN_CHOICES, readColumnsSpec } from '@features/read-columns';
 import { isPageFormat, pageFormatSpec } from '@features/page-format';
 import { isProseAlign, proseAlignSpec } from '@features/prose-align';
 import { plainChoiceLabel } from '../render/settings/default-mark';
@@ -299,7 +299,8 @@ import { isTagBadge } from '@features/tag-badge';
 import { chooseColumnRule } from '@adapter/ui/render/column-rule';
 import { chooseTagBadge } from '@adapter/ui/render/tag-badge';
 import { currentTagColor } from '@adapter/ui/render/tag-color';
-import { chooseReadColumns, cycleReadColumns } from '@adapter/ui/render/read-columns';
+import { chooseReadColumns, currentReadColumns, cycleReadColumns, pickReadColumns } from '@adapter/ui/render/read-columns';
+import { dayNavModel } from '@adapter/ui/render/day-nav';
 import { choosePrintLayout, isPrintLayoutOn, refreshNoteLayout, togglePrintLayout } from '@adapter/ui/render/note-layout';
 import { CLEAR_NOTE_LAYOUT, noteLayoutPatchFor, printLayoutToggledText } from '@features/page-layout';
 import { appendModeOf } from '@adapter/ui/render/append-box';
@@ -776,6 +777,251 @@ function inspectorMenuAnchor(target: HTMLElement, root: HTMLElement): HTMLElemen
   return (
     inspectorActionsOf(root)?.querySelector<HTMLElement>('button[data-pkc-action="open-inspector-more"]') ?? target
   );
+}
+
+/** 閲覧画面の操作のバー(`detail.ts` が組む。スマホ・タブレットでは上部のバーの中に入っている)。 */
+const READ_BAR = '[data-pkc-field="detail-toolbar"][data-pkc-bar="read"]';
+
+/**
+ * 🔴 **操作のバーのメニュー(コピー / 表示 / その他)を出す基準のボタン**(#2177 段 0)。
+ * ⚠ スマホの「その他」の一覧の項目から来たときは、押した物が一覧の中に居る(一覧は root の直下に出る)──
+ *   基準と、閉じたあとの焦点の戻り先は、**画面に見えている**「その他」のボタンにする。
+ */
+function readBarMenuAnchor(target: HTMLElement, root: HTMLElement): HTMLElement {
+  if (target.closest('[data-pkc-region="context-menu"]') === null) return target;
+  const visible = [
+    ...root.querySelectorAll<HTMLElement>('[data-pkc-action="phone-menu"], [data-pkc-action="open-note-menu"]'),
+  ].find((b) => b.closest('[hidden]') === null && b.getClientRects().length > 0);
+  return visible ?? target;
+}
+
+/** メニューの器に、どのボタンから開いたかを書く属性(同じボタンの 2 度目で閉じるために読む)。 */
+const MENU_OWNER_ATTR = 'data-pkc-menu-owner';
+
+/**
+ * 🔴 **操作のバーのメニューを開く。同じボタンの 2 度目は閉じる**(片道の操作を作らない。user 指示 2026-08-23)。
+ * ⚠ 別のメニュー(右クリック・ほかのボタン)が出ているときは、閉じずに差し替える(2 回押させない)。
+ * ⚠ 一覧の項目から来たとき(スマホの「その他」→「表示…」)は、いつも開く(その 1 回で親の一覧は差し替わる)。
+ */
+function openReadBarMenu(
+  root: HTMLElement,
+  target: HTMLElement,
+  owner: string,
+  items: readonly MenuItem[],
+  carry: Readonly<Record<string, string>> = {},
+): void {
+  const fromItem = target.closest('[data-pkc-region="context-menu"]') !== null;
+  if (!fromItem && contextMenuOpen(root)) {
+    const open = [...root.children].find((c) => c.getAttribute('data-pkc-region') === 'context-menu');
+    if (open?.getAttribute(MENU_OWNER_ATTR) === owner) {
+      closeContextMenu(root);
+      return;
+    }
+  }
+  if (items.length === 0) return;
+  const anchor = readBarMenuAnchor(target, root);
+  const r = anchor.getBoundingClientRect();
+  openContextMenu(root, { x: r.left, y: r.bottom }, items, anchor, carry)?.el.setAttribute(MENU_OWNER_ATTR, owner);
+}
+
+/**
+ * 🔴 **「表示」のメニューの項目**(#2177 段 0。標準書 §3 Tier 4)── 本文の段組み(1〜4 段)と印刷レイアウト表示。
+ * いまの選択に印が付く(`checked`)。受け手は既存の `set-read-columns` / `toggle-print-layout`(新しい判定を作らない)。
+ */
+function viewMenuItems(): readonly MenuItem[] {
+  const cur = currentReadColumns(document.documentElement);
+  const print = isPrintLayoutOn(document.documentElement);
+  const printKey = chordHint('toggle-print-layout');
+  return [
+    ...READ_COLUMN_CHOICES.map(
+      (c): MenuItem => ({
+        action: 'set-read-columns',
+        label: `段組み: ${c.label}`,
+        hint:
+          c.count <= 1
+            ? '本文を 1 段で読みます'
+            : `本文を ${c.count} 段に並べて読みます(幅が足りない画面では、入る段数で出ます)`,
+        checked: c.id === cur,
+        // 🔑 `data-pkc-read-columns-tell` = 押したあと、実際に何段で出ているかまで言う(設定の画面の選択欄とは言い方が違う)
+        attrs: { 'data-pkc-read-columns-value': c.id, 'data-pkc-read-columns-tell': '' },
+        group: 'read-columns',
+      }),
+    ),
+    {
+      action: 'toggle-print-layout',
+      label: '通常の表示',
+      hint: '本文を通常の画面表示にします',
+      checked: !print,
+      attrs: { 'data-pkc-print-layout-choice': 'off' },
+      group: 'print-layout',
+    },
+    {
+      action: 'toggle-print-layout',
+      label: '印刷レイアウト表示',
+      hint: '本文を印刷する紙の大きさ・余白で、1 枚の紙のように表示します(右の情報ペインの「ページ設定」で紙を選べます)',
+      checked: print,
+      ...(printKey === null ? {} : { shortcut: printKey }),
+      attrs: { 'data-pkc-print-layout-choice': 'on' },
+      group: 'print-layout',
+    },
+  ];
+}
+
+/**
+ * 🔴 **「その他」のメニューの項目**(#2177 段 0)。PC・タブレットの操作のバーの「その他」と、スマホの上部のバーの
+ *   「その他」が**同じ表**から描く(2 本目の一覧を作らない)。
+ *
+ * 並びは使う順:
+ *   ① スマホだけ: 上部のバーに出していない 3 つ(探す / コピー… / 表示…)── 「…」は押すと次の一覧で選ぶ印
+ *   ② 日付ノートだけ: 前の日 / 次の日 / 引き継ぎ / タスクセット(アイコンの並びと同じ表 `dayNavModel`・同じ受け手)
+ *   ③ 毎日使う道具 4 つ → ノートの操作(消す物はいちばん下)→ コピーした物 / 追記欄 / 操作を探す
+ * ⚠ system 領域のノート(メッセージ・処理の記録)には、ノートの操作を出さない(`isSystemMessageLid`)。
+ */
+function noteMenuItems(st: AppState, lid: string, root: HTMLElement, opener: 'phone-menu' | 'open-note-menu'): readonly MenuItem[] {
+  const system = isSystemMessageLid(lid);
+  /**
+   * 🔑 バーに出ていない操作は、この一覧の先頭に並べる(片道にしない):
+   *   スマホの上部のバーは「編集」しか出さない(`app.css`)/ 幅が足りないときは `detail.ts` の `fitChrome` が後ろから引っ込める。
+   * ⚠ 操作のバーが無い形(編集中・システムのメッセージ)では並べない ── 受け手はバーの中の元を読む。
+   */
+  const bar = root.querySelector<HTMLElement>(READ_BAR);
+  const tucked = (action: string): boolean => {
+    const b = bar?.querySelector<HTMLElement>(`:scope > [data-pkc-action="${action}"]`) ?? null;
+    return b !== null && (opener === 'phone-menu' || b.hasAttribute(OVERFLOW_ATTR));
+  };
+  const day = system || st.phase !== 'ready' ? null : dayNavModel(st.entryMetas, lid);
+  const tuckedItems: MenuItem[] = [];
+  // ⚠ 本文が見えていないとき(スマホの情報のページ)は並べない ── 欄は本文の上に出るので、押しても何も見えない
+  if (tucked('find-in-note') && canNoteFind(root))
+    tuckedItems.push({
+      action: 'find-in-note',
+      label: 'ノート内を探す',
+      icon: 'search',
+      hint: 'このノートの本文の中だけを探す小さな欄を開きます',
+      ...(chordHint('find-in-note') === null ? {} : { shortcut: chordHint('find-in-note')! }),
+      group: 'read',
+    });
+  if (tucked('open-copy-menu'))
+    tuckedItems.push({
+      action: 'open-copy-menu',
+      label: 'コピー…',
+      icon: 'copy',
+      hint: 'Markdown・書式付き・HTML ソース・選択範囲から、コピーの仕方を選びます',
+      group: 'read',
+    });
+  if (tucked('open-view-menu'))
+    tuckedItems.push({
+      action: 'open-view-menu',
+      label: '表示…',
+      icon: 'columns',
+      hint: '本文の段組みと印刷レイアウト表示を切り替えます',
+      group: 'read',
+    });
+  const head: MenuItem[] = [
+    ...tuckedItems,
+    ...(day === null
+      ? []
+      : day.items.map(
+          (i): MenuItem => ({
+            action: i.action,
+            label: i.menuLabel,
+            icon: ACTION_ICONS[i.iconKey]!,
+            hint: i.hint,
+            ...(i.disabled ? { disabled: true } : {}),
+            ...(i.dir === undefined ? {} : { attrs: { 'data-pkc-dir': i.dir } }),
+            group: 'day',
+          }),
+        )),
+  ];
+  return [
+    ...head,
+    /**
+     * 🔴 **足すのは真ん中**(着地前レビュー 欠陥 7)── 末尾へ足すと、
+     *   `ENTRY_MENU_ACTIONS` が守っている「**消す物をいちばん下**」が黙って壊れる。
+     * ⚠ 足す 5 つ:左の列にしか無い道具 4 つ(添付 / 録音 / 画面録画 / 時間を計る)と
+     *   操作を探す。4 つとも `selectedLid` を要るのに押し口は一覧の中にしか無く、
+     *   スマホでは**戻ると対象が消える**(円環の dead click)。
+     */
+    // ⚠ `MenuItem` で型を留める ── 追記欄の項目だけが持つ `attrs` を通すため
+    ...withTrailingLast<MenuItem>(
+      [
+        /**
+         * 🔴 **毎日使うものを上へ**(user 裁定 2026-09-02)。
+         *
+         * ⚠ 直す前は右クリックの 11 項目(印を付ける / 複製 / 書き出す…)が
+         *   先頭を占めていて、**添付・録音・画面録画・計測が下**だった ──
+         *   スマホでこの 4 つに届く道は ⋯ **しか無い**のに、いちばん遠い。
+         * 🔑 並べる順は**使う頻度**であって、実装の由来(既存の登記 → 足した物)
+         *   ではない。
+         */
+        /**
+         * 🔴 **system 領域のノート(メッセージ・処理の記録)には、ノートの操作を出さない**
+         * (#1038 台帳③ C1 の着地前レビュー)。
+         * ⚠ 本文の上の帯は `detail.ts` が system のノートでは出さない(設計 doc §7
+         *   「編集・追記・削除・改名・履歴の押し口は system のノートでは出さない」)が、
+         *   この ⋯ は **判定を持たずに**全部を並べていた ── 「編集」を足したことで、
+         *   メッセージのノートを全文編集に入れられる抜け道になった(reducer でも再現)。
+         * 🔑 判定は `detail.ts` と同じ `isSystemMessageLid` 1 か所から引く(§7)。
+         */
+        ...(system
+          ? []
+          : [
+              ...noteToolActions(),
+              /**
+               * 🔴 **本文が届くまで「編集」は押せない**(#1038 台帳③ C1)。
+               * ⚠ ここも `selectedLid` = 開いているノートなので、本文の上のボタンと
+               *   **同じ条件**(`openBody?.lid === lid`)で判定する。
+               */
+              ...withEditReady(
+                entryMenuActions({
+                  archetype: st.entryMetas.get(lid)?.archetype ?? null,
+                  linkedFile: st.linkedFiles.get(lid) ?? null,
+                  ...transcriptMenuCtx(st, lid),
+                }),
+                st.openBody?.lid === lid,
+              ),
+            ]),
+      ],
+      [
+        /**
+         * 🔴 **コピーした物**(#678)。⚠ スマホには `Ctrl+Shift+V` が無く、
+         *   左の列も見えていない ── **ここが唯一の入口**である。
+         * ⚠ 置き場は**追記欄の項目より前** ── 「追記欄を畳む」が
+         *   「操作を探す」の直前に在る並び(#701 C)を崩さない。
+         */
+        {
+          action: 'open-copy-history',
+          label: 'コピーした物を開く',
+          hint: 'この端末で前にコピーした物を出します(押すともう一度コピーされます)',
+        },
+        /**
+         * 🔴 **追記欄を畳む / 戻す**(#701 C)。⚠ スマホには取っ手が 8px しか無く、
+         *   畳めることを知る口が無かった ── この面の道具の中で ⋯ に無いのはこれだけだった。
+         *   受け手は `toggle-pane`(新しい受け手を作らない)、`data-pkc-pane` は
+         *   **この項目だけ**に付ける(`attrs`)。置き場は「操作を探す」の直前 ──
+         *   先頭 4 つ(毎日使う道具)と右クリックの並びを崩さない(unit が順番を pin する)。
+         * ⚠ 追記欄の出ない種類(フォルダ・添付)では出さない ── 押しても何も起きない。
+         */
+        ...(isAppendable(st.entryMetas.get(lid)?.archetype)
+          ? [
+              {
+                action: 'toggle-pane',
+                label: appPanes.getHidden().includes('append') ? '追記欄を戻す' : '追記欄を折りたたむ',
+                hint: appPanes.getHidden().includes('append')
+                  ? '本文の下に追記欄を出します'
+                  : '本文の下の追記欄を折りたたんで、本文を広く読みます(もう一度で戻ります)',
+                attrs: { 'data-pkc-pane': 'append' },
+              },
+            ]
+          : []),
+        {
+          action: 'open-palette',
+          label: '操作を探す',
+          hint: 'できる操作を名前で絞り込んで、その場で実行します',
+        },
+      ],
+    ),
+  ];
 }
 
 /**
@@ -5769,6 +6015,9 @@ const MENU_OPENERS: ReadonlySet<string> = new Set([
   'open-bar-more',
   // 🔑 A2 ── 本文の帯の「コピー ▾」
   'open-copy-menu',
+  // 🔑 #2177 段 0 ── 閲覧画面の操作のバーの「表示」と「その他」(スマホの「その他」の一覧の項目からも 2 枚目として開く)
+  'open-view-menu',
+  'open-note-menu',
   'open-repeat-menu',
   // 🔑 台帳 #1852 束 S1(依頼 128-2)── 予定の札の「⋯」(右クリックのメニューと同じ物を開く)
   'open-task-menu',
@@ -11528,108 +11777,25 @@ const ACTIONS: Record<string, ActionHandler> = {
     });
     openContextMenu(root, { x: rect.left, y: rect.bottom }, items, target);
   },
+  /**
+   * 🔴 **スマホの上部のバーの「その他」**と、**操作のバーの「その他」**(#2177 段 0)。項目は `noteMenuItems` の 1 本。
+   * ⚠ 同じボタンの 2 度目は閉じる(片道の操作を作らない ── user 指示 2026-08-23)。⚠ `MENU_OPENERS` に載せてある。
+   */
   'phone-menu': (dispatcher, target, _services, root) => {
-    // ⚠ 2 度目の ⋯ は閉じる(片道の操作を作らない ── user 指示 2026-08-23)
-    if (contextMenuOpen(root)) {
-      closeContextMenu(root);
-      return;
-    }
     const st = dispatcher.getState();
     const lid = st.selectedLid;
     if (lid === null) return;
-    const rect = target.getBoundingClientRect();
-    openContextMenu(
-      root,
-      { x: rect.left, y: rect.bottom },
-      /**
-       * 🔴 **足すのは真ん中**(着地前レビュー 欠陥 7)── 末尾へ足すと、
-       *   `ENTRY_MENU_ACTIONS` が守っている「**消す物をいちばん下**」が黙って壊れる。
-       * ⚠ 足す 5 つ:左の列にしか無い道具 4 つ(添付 / 録音 / 画面録画 / 時間を計る)と
-       *   操作を探す。4 つとも `selectedLid` を要るのに押し口は一覧の中にしか無く、
-       *   スマホでは**戻ると対象が消える**(円環の dead click)。
-       */
-      // ⚠ `MenuItem` で型を留める ── 追記欄の項目だけが持つ `attrs` を通すため
-      withTrailingLast<MenuItem>(
-        [
-          /**
-           * 🔴 **毎日使うものを上へ**(user 裁定 2026-09-02)。
-           *
-           * ⚠ 直す前は右クリックの 11 項目(印を付ける / 複製 / 書き出す…)が
-           *   先頭を占めていて、**添付・録音・画面録画・計測が下**だった ──
-           *   スマホでこの 4 つに届く道は ⋯ **しか無い**のに、いちばん遠い。
-           * 🔑 並べる順は**使う頻度**であって、実装の由来(既存の登記 → 足した物)
-           *   ではない。
-           */
-          /**
-           * 🔴 **system 領域のノート(メッセージ・処理の記録)には、ノートの操作を出さない**
-           * (#1038 台帳③ C1 の着地前レビュー)。
-           * ⚠ 本文の上の帯は `detail.ts` が system のノートでは出さない(設計 doc §7
-           *   「編集・追記・削除・改名・履歴の押し口は system のノートでは出さない」)が、
-           *   この ⋯ は **判定を持たずに**全部を並べていた ── 「編集」を足したことで、
-           *   メッセージのノートを全文編集に入れられる抜け道になった(reducer でも再現)。
-           * 🔑 判定は `detail.ts` と同じ `isSystemMessageLid` 1 か所から引く(§7)。
-           */
-          ...(isSystemMessageLid(lid)
-            ? []
-            : [
-                ...noteToolActions(),
-                /**
-                 * 🔴 **本文が届くまで「編集」は押せない**(#1038 台帳③ C1)。
-                 * ⚠ ここも `selectedLid` = 開いているノートなので、本文の上のボタンと
-                 *   **同じ条件**(`openBody?.lid === lid`)で判定する。
-                 */
-                ...withEditReady(
-                  entryMenuActions({
-                    archetype: st.entryMetas.get(lid)?.archetype ?? null,
-                    linkedFile: st.linkedFiles.get(lid) ?? null,
-                    ...transcriptMenuCtx(st, lid),
-                  }),
-                  st.openBody?.lid === lid,
-                ),
-              ]),
-        ],
-        [
-          /**
-           * 🔴 **コピーした物**(#678)。⚠ スマホには `Ctrl+Shift+V` が無く、
-           *   左の列も見えていない ── **ここが唯一の入口**である。
-           * ⚠ 置き場は**追記欄の項目より前** ── 「追記欄を畳む」が
-           *   「操作を探す」の直前に在る並び(#701 C)を崩さない。
-           */
-          {
-            action: 'open-copy-history',
-            label: 'コピーした物を開く',
-            hint: 'この端末で前にコピーした物を出します(押すともう一度コピーされます)',
-          },
-          /**
-           * 🔴 **追記欄を畳む / 戻す**(#701 C)。⚠ スマホには取っ手が 8px しか無く、
-           *   畳めることを知る口が無かった ── この面の道具の中で ⋯ に無いのはこれだけだった。
-           *   受け手は `toggle-pane`(新しい受け手を作らない)、`data-pkc-pane` は
-           *   **この項目だけ**に付ける(`attrs`)。置き場は「操作を探す」の直前 ──
-           *   先頭 4 つ(毎日使う道具)と右クリックの並びを崩さない(unit が順番を pin する)。
-           * ⚠ 追記欄の出ない種類(フォルダ・添付)では出さない ── 押しても何も起きない。
-           */
-          ...(isAppendable(st.entryMetas.get(lid)?.archetype)
-            ? [
-                {
-                  action: 'toggle-pane',
-                  label: appPanes.getHidden().includes('append') ? '追記欄を戻す' : '追記欄を折りたたむ',
-                  hint: appPanes.getHidden().includes('append')
-                    ? '本文の下に追記欄を出します'
-                    : '本文の下の追記欄を折りたたんで、本文を広く読みます(もう一度で戻ります)',
-                  attrs: { 'data-pkc-pane': 'append' },
-                },
-              ]
-            : []),
-          {
-            action: 'open-palette',
-            label: '操作を探す',
-            hint: 'できる操作を名前で絞り込んで、その場で実行します',
-          },
-        ],
-      ),
-      root.ownerDocument.activeElement,
-      { [MENU_LID_ATTR]: lid },
-    );
+    openReadBarMenu(root, target, 'phone-menu', noteMenuItems(st, lid, root, 'phone-menu'), { [MENU_LID_ATTR]: lid });
+  },
+  'open-note-menu': (dispatcher, target, _services, root) => {
+    const st = dispatcher.getState();
+    const lid = st.selectedLid;
+    if (lid === null) return;
+    openReadBarMenu(root, target, 'open-note-menu', noteMenuItems(st, lid, root, 'open-note-menu'), { [MENU_LID_ATTR]: lid });
+  },
+  /** 🔴 **操作のバーの「表示」**(#2177 段 0)── 段組みと印刷レイアウト表示を、いまの選択の印つきで選ぶ。項目は `viewMenuItems`。 */
+  'open-view-menu': (_dispatcher, target, _services, root) => {
+    openReadBarMenu(root, target, 'open-view-menu', viewMenuItems());
   },
   'open-palette': (dispatcher, _target, services, root) =>
     openPaletteFor(root, dispatcher, appKeymap, (t, o) => services.showStatus?.(t, o)),
@@ -13597,11 +13763,13 @@ const ACTIONS: Record<string, ActionHandler> = {
   },
   /** 🔴 **読む面の帯の「コピー ▾」**(A2)── 項目は隠した元(`copy-more-source`)の同じボタンから読む(「その他 ▾」と同じ作法)。 */
   'open-copy-menu': (_dispatcher, target, _services, root) => {
-    const src = target.closest('[data-pkc-field="detail-toolbar"]')?.querySelector('[data-pkc-field="copy-more-source"]');
-    const items = exportMenuItemsFrom(src ?? null, 'open-copy-menu');
-    if (items.length === 0) return;
-    const r = target.getBoundingClientRect();
-    openContextMenu(root, { x: r.left, y: r.bottom }, items, target);
+    // 🔑 スマホの「その他」の一覧の項目から来たときは、押した物がバーの中に居ない ── 元は root から引く(#2177 段 0)
+    const bar = target.closest('[data-pkc-field="detail-toolbar"]') ?? root.querySelector(READ_BAR);
+    const src = bar?.querySelector('[data-pkc-field="copy-more-source"]');
+    // 🔑 コピーできた合図は**画面に見えているボタン**へ出す(スマホではバーの「コピー」を出していないので「その他」)
+    const anchor = readBarMenuAnchor(target, root);
+    const opener = anchor.getAttribute('data-pkc-action') ?? 'open-copy-menu';
+    openReadBarMenu(root, target, 'open-copy-menu', exportMenuItemsFrom(src ?? null, opener));
   },
   /**
    * 選択範囲を Markdown の原文でコピーする。逆引きの規則は `copy-source.ts` の
@@ -20080,11 +20248,17 @@ const ACTIONS: Record<string, ActionHandler> = {
    * 🔴 **本文の段組み**(#505 段①)。⚠ 当てる先は `text-scale` と同じ
    *   `document.documentElement` ── CSS が `:root[...]` で読む。
    */
-  'set-read-columns': (_dispatcher, target, services) => {
+  'set-read-columns': (_dispatcher, target, services, root) => {
     const v =
       target instanceof HTMLSelectElement
         ? target.value
         : target.getAttribute('data-pkc-read-columns-value');
+    if (v !== null && isReadColumns(v) && target.hasAttribute('data-pkc-read-columns-tell')) {
+      // 🔴 閲覧画面の「表示」のメニュー(#2177 段 0)── 本文が見えているので、実際に何段で出ているかまで言う(`Alt+C` と同じ字)
+      pickReadColumns(root, v, (text) => services.showStatus?.(text));
+      refreshNoteLayout();
+      return;
+    }
     if (v !== null && isReadColumns(v)) {
       chooseReadColumns(document.documentElement, v);
       // 🔴 効いたことを言う(#1650 項目 3)── 設定の画面が中央を占めていて本文は隠れたまま

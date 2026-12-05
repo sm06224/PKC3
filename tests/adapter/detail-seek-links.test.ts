@@ -289,12 +289,16 @@ describe('音・動画の添付の説明(#1232 段 b)', () => {
       const bar0 = root.querySelector('[data-pkc-field="detail-bar-slot"]');
       expect(live('detail-bar-slot').map((w) => w.target), '前提: 帯を今の器で見張っていない').toEqual([bar0]);
       expect(live('attachment-preview'), '前提: 再生機の器を見張っていない').toHaveLength(1);
-      expect(total(), '前提: 見張りの総数が帯 + 再生機の 2 本でない').toBe(2);
+      // ⚠ 2026-12-05(#2177 段 0): 操作のバーを 1 段に収める見張り(`chromeWidthWatch`)が 1 本増えた ── 寿命は操作のバーと同じ
+      //   (器・バー・印刷レイアウトの表示の 3 つを 1 本で見る。この偽物は最後に見た物を覚えるので、印刷レイアウトの表示を指す)
+      expect(live('print-layout-chip'), '前提: 操作のバーを収める見張りが無い').toHaveLength(1);
+      expect(total(), '前提: 見張りの総数が帯 + 再生機 + 操作のバーの 3 本でない').toBe(3);
 
       // ② 別のノートへ移る:古い見張りは切れ、**生きているのは今の器の 1 本ずつ**(増えない)
       d.dispatch({ type: 'SELECT_ENTRY', lid: 'a2' });
       await tick(30);
-      expect(total(), 'ノートを移ったら見張りが増えた(古い器の見張りを切っていない)').toBe(2);
+      expect(total(), 'ノートを移ったら見張りが増えた(古い器の見張りを切っていない)').toBe(3);
+      expect(live('print-layout-chip'), '操作のバーの見張りが増えた / 切れたまま').toHaveLength(1);
       const bar1 = root.querySelector('[data-pkc-field="detail-bar-slot"]');
       expect(live('detail-bar-slot').map((w) => w.target), '帯の見張りが今の器を指していない').toEqual([bar1]);
 
@@ -307,7 +311,7 @@ describe('音・動画の添付の説明(#1232 段 b)', () => {
       // ④ 戻る:また 1 本ずつ
       d.dispatch({ type: 'CANCEL_EDIT' });
       await tick(30);
-      expect(total(), '編集から戻っても見張りが戻らない / 増えている').toBe(2);
+      expect(total(), '編集から戻っても見張りが戻らない / 増えている').toBe(3);
       const bar2 = root.querySelector<HTMLElement>('[data-pkc-field="detail-bar-slot"]')!;
       const region = bar2.parentElement!;
 

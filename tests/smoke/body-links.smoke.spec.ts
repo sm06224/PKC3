@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, dismissAnnounce, expectReachable, useSplitEditor, openBrowse, pressCreateTool } from './helpers';
+import { clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, dismissAnnounce, expectReachable, expectReadChrome, useSplitEditor, openBrowse, pressCreateTool } from './helpers';
 import { peek, withStateOnFail } from './state-dump';
 
 // 2026-08-14(#104 第 2 弾): 既定は live ── この file は全文 textarea
@@ -527,16 +527,26 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
   /**
    * 🔴 5 幅で、バッジもポップオーバーも画面からはみ出さない(横のスクロールを生まない)。
    * ⚠ 起動時のお知らせはスマホ幅で上の行に重なる ── user と同じに閉じてから幅を変える。
+   * 🔴 **窓をスマホの幅へ縮めても、読んでいたノートのページに留まる**(#2177 段 0 で直した)── 直す前は、PC の「戻る」の番兵を畳む戻りが
+   *   スマホの側の番兵を消費して、縮めた少し後に一覧のページへ飛んでいた(この検査は「ノートへ戻る」を押してしのいでいた)。
+   *   飛ぶのは少し後なので、「いま本文のページか」だけでは見逃す ── 履歴が動いた回数(popstate)を数え、2 つの幅の繰り返しの最後まで 0 のままを確かめる。
    */
   await dismissAnnounce(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __pops: number };
+    w.__pops = 0;
+    window.addEventListener('popstate', () => (w.__pops += 1));
+  });
+  const phoneStays = async (width: number): Promise<void> => {
+    if (width > 720) return;
+    await expect(page.locator('[data-pkc-region="shell"]'), `${String(width)}px: 本文のページに留まっていない`).toHaveAttribute('data-pkc-page', 'note');
+    expect(
+      await page.evaluate(() => (window as unknown as { __pops: number }).__pops),
+      `${String(width)}px: 幅を変えただけで履歴が動いた(一覧のページへ飛ぶ)`,
+    ).toBe(0);
+  };
   for (const width of [1920, 1280, 950, 720, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    // スマホ幅では一覧のページが前に出る ──「ノートへ戻る」で本文へ(user と同じ手順)。⚠ 切り替わりを待ってから押す
-    if (width < 600) {
-      const back = page.locator('[data-pkc-field="phone-return"]');
-      await expect(back, 'スマホ幅で「ノートへ戻る」が出ない').toBeVisible();
-      await clickReal(page, '[data-pkc-field="phone-return"]');
-    }
     const b = page.locator('[data-pkc-carry-badge]:visible').first();
     await expect(b, `${String(width)}px: バッジが見えない`).toBeVisible();
     await clickReal(page, b);
@@ -566,6 +576,8 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
     expect(fit.sw, `${String(width)}px: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
+    // ⚠ 幅を変えてから、バッジを押す・測る・閉じる の後で見る(飛ぶなら、ここまでに飛んでいる)
+    await phoneStays(width);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
@@ -622,27 +634,57 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
   await expect(chip, '進捗が出ない').toHaveText('0 / 3');
   await clickReal(page, setLi.locator('input.pkc-task-checkbox'));
   await expect(chip, 'チェックしても進捗が数え直されない').toHaveText('1 / 3');
+  /**
+   * 🔴 **本文の上の操作のバーは、5 つの幅すべてで 1 段(スマホの日付ノートだけ 2 段)に収まる**(#2177 段 0。
+   *   正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。⚠ 既存の道中の続き(新しく起動しない)。
+   *   - PC(1920 / 1280): 本文の上のバー 1 段(44px 以下)。日付ノートの操作も同じ段の中
+   *   - タブレット(950): 上部のバー 1 段(44px 以下)。本文の上には何も足さない
+   *   - スマホ(720 / 390): 上部のバー(44px 以下)+ そのすぐ下の日付の段(36px 以下)。合計 80px 以下
+   *   押す所は重ならず、画面の外へ出ない。アイコンだけのボタンは名前(`aria-label`)と説明(`title`)を持つ。
+   *   「引き継ぐ」「タスクセット」は、アイコンと「その他」の一覧の両方から届く。
+   * ⚠ スマホの幅へ縮めても本文のページに留まる(上の幅の繰り返しの `phoneStays`)── 幅ごとの終わりにもう一度確かめる。
+   */
+  // ⚠ 上の繰り返しの最後に PC の幅へ戻したとき、スマホの側が自分の番兵を畳んだ(正しい戻り 1 回)── 数え直してから始める
+  await page.evaluate(() => ((window as unknown as { __pops: number }).__pops = 0));
   for (const width of [1920, 1280, 950, 720, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    if (width < 600) {
-      const back = page.locator('[data-pkc-field="phone-return"]');
-      if (await back.isVisible()) await clickReal(page, '[data-pkc-field="phone-return"]');
-    }
     await expect(page.locator('[data-pkc-task-set-progress]:visible'), `${String(width)}px: 進捗が見えない`).toHaveCount(1);
-    const fit = await page.evaluate(() => {
-      const nav = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-pkc-split-main] [data-pkc-field="detail-day-nav"] button'),
-      ).map((e) => e.getBoundingClientRect());
-      const overlap = nav.some((a, i) =>
-        nav.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom),
+    const at = `${String(width)}px`;
+    await expectReadChrome(page, width, 'day');
+    const chipR = await page.evaluate(
+      () => document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-task-set-progress]')!.getBoundingClientRect().right,
+    );
+    expect(chipR, `${at}: 進捗が右へはみ出す`).toBeLessThanOrEqual(width);
+    // 「その他」の一覧にも同じ 2 つが在る(アイコンと説明つき)。スマホは上部のバーの右端、ほかは本文の上のバーの右端
+    const more =
+      width > 720 ? '[data-pkc-bar="read"] > [data-pkc-action="open-note-menu"]' : '[data-pkc-region="phone-bar"] [data-pkc-field="phone-menu"]';
+    await clickReal(page, more);
+    const menu = page.locator('[data-pkc-region="context-menu"]');
+    await expect(menu, `${at}: 「その他」の一覧が開かない`).toBeVisible();
+    for (const action of ['carry-over-tasks', 'expand-task-set']) {
+      const row = menu.locator(`[data-pkc-action="${action}"]`);
+      await expect(row, `${at}: 「その他」に ${action} が無い`).toHaveCount(1);
+      await expect(row.locator('[data-pkc-icon]'), `${at}: ${action} の行にアイコンが無い`).toHaveCount(1);
+      expect((await row.getAttribute('data-pkc-hint')) ?? '', `${at}: ${action} の行に説明が無い`).not.toBe('');
+    }
+    if (width === 390) {
+      // スマホ: 「その他」→「タスクセットを展開」で、アイコンと同じ選ぶ画面が開く
+      await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="expand-task-set"]');
+      await expect(dlg, '「その他」から、タスクセットを選ぶ画面が開かない').toBeVisible();
+      await expect(dlg.locator('[data-pkc-field="dialog-title"]')).toHaveText('タスクセットを展開');
+      await clickReal(page, 'dialog[open] [data-pkc-field="dialog-cancel"]');
+      await expect(dlg).toBeHidden();
+    } else if (width === 1280) {
+      // PC: 「その他」→「前の日の未完了を引き継ぐ」は、アイコンと同じ引き継ぎを走らせる(前の日の未完了はもう無い ── そう言う)
+      await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="carry-over-tasks"]');
+      await expect(page.locator('[data-pkc-region="status"]'), '「その他」から引き継ぎが走らない').toContainText(
+        '2026-11-02 に引き継ぐ未完了はありません',
       );
-      const c = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-task-set-progress]')!.getBoundingClientRect();
-      return { navR: Math.max(...nav.map((r) => r.right)), overlap, chipR: c.right, vw: innerWidth, sw: document.documentElement.scrollWidth };
-    });
-    expect(fit.navR, `${String(width)}px: 日付の並びのボタンが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
-    expect(fit.overlap, `${String(width)}px: 日付の並びのボタンが重なる`).toBe(false);
-    expect(fit.chipR, `${String(width)}px: 進捗が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
-    expect(fit.sw, `${String(width)}px: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
+    } else {
+      await page.keyboard.press('Escape');
+    }
+    await expect(menu, `${at}: 一覧が閉じない`).toBeHidden();
+    await phoneStays(width);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 

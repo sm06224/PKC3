@@ -1051,6 +1051,43 @@ describe('差し替えを 1 コマにまとめる(#1467)', () => {
     root.remove();
   });
 
+  /** 署名 + IHDR(幅・高さまで)だけの PNG の先頭。後ろに中身のふりをした詰め物を付ける。 */
+  function pngBlob(width: number, height: number): Blob {
+    const bytes = new Uint8Array(64);
+    bytes.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82], 0);
+    const v = new DataView(bytes.buffer);
+    v.setUint32(16, width);
+    v.setUint32(20, height);
+    return new Blob([bytes], { type: 'image/png' });
+  }
+
+  it('🔴 差し替える `<img>` は、**載った時点で**縦横を持っている(読み込み前に器を縮ませない)', async () => {
+    const { root, hosts } = mount(2);
+    // dpr 2 で焼いた 1376×286 を 688px 幅で置く図と、大きさの読めない図(対照)
+    vi.mocked(renderToPng)
+      .mockResolvedValueOnce({ png: pngBlob(1376, 286), cssWidth: 688 })
+      .mockResolvedValueOnce({ png: new Blob(['png'], { type: 'image/png' }), cssWidth: 320 });
+    const scope = hydrateMermaid([...root.children]);
+    fire!([hosts[0]!]);
+    await settle();
+    fire!([hosts[1]!]);
+    await settle();
+    runFrame();
+    const sized = hosts[0]!.querySelector('img')!;
+    expect(sized, '大きさの読める図が載っていない').not.toBeNull();
+    // ⚠ 置く幅に合わせた値(焼いた画素数 1376×286 ではない)
+    expect([sized.getAttribute('width'), sized.getAttribute('height')]).toEqual(['688', '143']);
+    // ⚠ 見た目の大きさは今までどおり `style` が決める
+    expect([sized.style.width, sized.style.height, sized.style.maxWidth]).toEqual(['688px', 'auto', '100%']);
+    // 対照 ── 大きさが読めない絵も、今までどおり載る(属性は書かない)
+    const plain = hosts[1]!.querySelector('img')!;
+    expect(plain, '大きさの読めない図が載っていない').not.toBeNull();
+    expect([plain.hasAttribute('width'), plain.hasAttribute('height')]).toEqual([false, false]);
+    expect(plain.style.width).toBe('320px');
+    scope.dispose();
+    root.remove();
+  });
+
   it('🔴 1 枚の差し替えが失敗しても、同じコマの残りは載る(失敗はその図にだけ出る)', async () => {
     const { root, hosts } = mount(2);
     vi.mocked(URL.createObjectURL).mockImplementationOnce(() => {

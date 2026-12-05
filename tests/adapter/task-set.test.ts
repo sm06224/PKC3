@@ -219,7 +219,13 @@ describe('🔴 日付ノートの上の「タスクセット」', () => {
     paintDayNav(host, metas, 'day');
     const actions = Array.from(host.querySelectorAll('button')).map((b) => b.getAttribute('data-pkc-action'));
     expect(actions.slice(-2)).toEqual(['carry-over-tasks', 'expand-task-set']);
-    expect(host.querySelector('[data-pkc-action="expand-task-set"]')!.textContent).toBe('タスクセット');
+    // 🔴 アイコンだけのボタン(#2177 段 0)── 名前は器の中の字・`aria-label`・`title` の先頭に在る
+    const btn = host.querySelector<HTMLButtonElement>('[data-pkc-action="expand-task-set"]')!;
+    expect(btn.textContent).toBe('タスクセットを展開');
+    expect(btn.getAttribute('aria-label')).toBe('タスクセットを展開');
+    expect(btn.title).toBe('タスクセットを展開: 定型のチェックリスト(タスクセット)を選んで、2026-12-04 のノートの末尾に加えます');
+    expect(btn.hasAttribute('data-pkc-icon-only')).toBe(true);
+    expect(btn.disabled).toBe(false);
     paintDayNav(host, metas, 'plain');
     expect(host.hidden).toBe(true);
   });

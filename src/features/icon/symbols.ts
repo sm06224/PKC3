@@ -206,6 +206,16 @@ export const PKC_SYMBOLS = {
    *   `tone: 'create'`(「ノートを編集する」と同じ色の系統)へ揃える。
    */
   rename: { icon: 'pencil-simple-line', tone: 'create' },
+  /**
+   * 🔴 **ツールバー・メニューの標準で足した 5 つ**(#2177 段 0。正本 `docs/development/ui-toolbar-menu-standard-2026-12.md`)。
+   * 閲覧画面の上部のバーをアイコン中心にするために要る物だけ(戻る / その他 / 情報 / 表示 / 引き継ぎ)。
+   * ⚠ **末尾に足す**(符号位置は並び順で採番される ── 途中へ挿すと以降が全部ずれる)。
+   */
+  back: { icon: 'arrow-left', tone: 'neutral' },
+  more: { icon: 'dots-three', tone: 'neutral' },
+  info: { icon: 'info', tone: 'neutral' },
+  columns: { icon: 'columns', tone: 'neutral' },
+  carry: { icon: 'arrow-bend-down-right', tone: 'create' },
 } as const satisfies Readonly<Record<string, { readonly icon: string; readonly tone: IconTone }>>;
 
 /**

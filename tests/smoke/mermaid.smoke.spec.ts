@@ -914,6 +914,8 @@ test('🔴 grafu を押して開く別窓は、画面より大きく焼き直さ
  * ⚠ 打鍵と打鍵の間が負荷で 1 秒以上空いたときに始めたもの(製品は正しく再開している)は数えない ──
  *   「直前の打鍵から 1 秒たっていない」間に始めたものだけを違反とする(製品の判定と同じ定義)。
  * ⚠ 打ち終えて 1 秒ほどたつと画面の外の図が焼ける(= 止めっぱなしではない)ことを対で見る。
+ * ⚠ 2026-12 に常に落ちていた原因は製品の側だった ── 絵に差し替えた瞬間(読み込み前)に器が縮み、
+ *   すぐ下の図が 1 コマだけ画面に入って「見えた図」として焼き始めていた。③ がその縮みを直接見る。
  */
 test('🔴 打っている間は画面の外の図を先読みせず、止まると再開する (#1467)', async ({ page }) => {
   const errors = collectPageErrors(page);
@@ -944,6 +946,29 @@ test('🔴 打っている間は画面の外の図を先読みせず、止まる
         w.__pkcBakeStarts.push({ t, off: b.bottom < p.top || b.top > p.bottom });
       }
     }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-busy'] });
+    // 🔑 差し替えの記録 ── 絵が入った**その時**(読み込み前)の器の高さと、絵が読めた後の高さを控える。
+    //    ⚠ 読み込み前に器が縮むと、下の図が上へずれて 1 コマだけ「見えた」ことになり、打っている間に焼き始める
+    //    (2026-12 に実測: 器 52px → 19px → 143px。上の ② が落ちていた原因)
+    type Swap = { early: boolean; before: number; after: number };
+    const sw = window as unknown as { __pkcSwaps: Swap[] };
+    sw.__pkcSwaps = [];
+    new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (!(n instanceof HTMLImageElement)) continue;
+          const h = n.closest<HTMLElement>('[data-pkc-region="editor-preview"] [data-pkc-mermaid-src]');
+          if (h === null) continue;
+          const early = !(n.complete && n.naturalWidth > 0);
+          const before = h.getBoundingClientRect().height;
+          const done = (): void => {
+            // ⚠ 描き直しで外れた器は測らない(高さ 0 を「縮んだ」と読まない)
+            if (h.isConnected && n.isConnected) sw.__pkcSwaps.push({ early, before, after: h.getBoundingClientRect().height });
+          };
+          if (!early) done();
+          else n.addEventListener('load', done, { once: true });
+        }
+      }
+    }).observe(document.body, { subtree: true, childList: true });
   });
   const parts: string[] = [];
   for (let i = 0; i < 40; i++) {
@@ -1015,6 +1040,27 @@ test('🔴 打っている間は画面の外の図を先読みせず、止まる
   await expect
     .poll(offscreenReady, { timeout: 30000, message: '打つのをやめても画面の外の図が焼き上がらない' })
     .toBeGreaterThan(0);
+  // ③ 🔴 絵に差し替えた瞬間に器が縮まない ── 読み込み前でも、読めた後と同じ高さを取っている
+  //    ⚠ ここが見るのは「高さが変わらない」ことだけ。`<img>` に書く値そのもの(置く幅に合わせた整数)は
+  //    単体(`tests/adapter/png-size.test.ts`)が決めている ── 縦横比が同じなら、ここは値の違いを見分けない
+  const swapsOf = (): Promise<{ early: boolean; before: number; after: number }[]> =>
+    page.evaluate(
+      () => (window as unknown as { __pkcSwaps: { early: boolean; before: number; after: number }[] }).__pkcSwaps,
+    );
+  // 空振り防止 ── 読み込み前に測れた差し替えが在ること(読めた後しか測れていないなら、何も見ていない)
+  await expect
+    .poll(async () => (await swapsOf()).filter((x) => x.early).length, {
+      timeout: 15000,
+      message: '読み込み前の差し替えを 1 つも測れていない(この検査は何も見ていない)',
+    })
+    .toBeGreaterThan(0);
+  const early = (await swapsOf()).filter((x) => x.early);
+  expect(Math.min(...early.map((x) => x.after)), '絵が読めた後の器の高さが取れていない').toBeGreaterThan(40);
+  const jumped = early.filter((x) => Math.abs(x.before - x.after) > 1);
+  expect(
+    jumped,
+    `絵に差し替えた瞬間と、絵が読めた後とで器の高さが違う(${JSON.stringify(jumped.slice(0, 3))} / 測った ${early.length} 枚)`,
+  ).toEqual([]);
   expect(errors, 'ページ例外が出ている').toEqual([]);
 });
 

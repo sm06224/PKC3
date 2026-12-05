@@ -1657,3 +1657,158 @@ export async function expectTopPlate(page: Page, s: SafeArea, under: readonly st
   for (const n of under) expect(m.hits[n], `${label}: ${n} が上端の板と重なる`).toBe('self');
   expect(m.over, `${label}: ライトボックス・メニューが上端の板の下に隠れる`).toEqual({ lightbox: true, menu: true });
 }
+
+/** `expectReadChrome` が読んだ値(呼び側が追加で見るための返り値)。 */
+export interface ReadChrome {
+  readonly layout: string;
+  /** 上部のバー(スマホ・タブレット)の高さ。出ていなければ 0。 */
+  readonly bandH: number;
+  /** 本文の上のバーの高さ(PC の 1 段 / スマホの日付の段)。出ていなければ 0。 */
+  readonly slotH: number;
+  readonly gap: number;
+  readonly total: number;
+  readonly barIn: string;
+  readonly navIn: string;
+  /** 閲覧のバーに見えている押し所(`data-pkc-action`。並び順)。 */
+  readonly barActions: readonly string[];
+  readonly navNames: readonly string[];
+  readonly navTitles: number;
+  readonly right: number;
+  /** 重なっている押し所の組(名前と左右の位置)。 */
+  readonly overlap: readonly string[];
+  readonly small: readonly string[];
+  readonly unnamed: readonly string[];
+  readonly iconOnly: number;
+  readonly vw: number;
+  readonly sw: number;
+  /** 見えている同期の入口(通常の LED)の数。 */
+  readonly syncShown: number;
+  /** 見えているメッセージの入口の数。 */
+  readonly messagesShown: number;
+}
+
+/**
+ * 🔴 **本文の上の操作のバー(上部クローム)が、その幅の上限に収まっていること**(#2177 段 0。
+ *   正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。5 つの幅(1920 / 1280 / 950 / 720 / 390)で呼ぶ。
+ *
+ * | 幅 | 通常のノート | 日付ノート |
+ * |---|---|---|
+ * | PC(1101px〜) | 本文の上のバー 1 段(44px 以下) | 同じ 1 段の中に日付の操作 |
+ * | タブレット(721〜1100px) | 上部のバー 1 段(44px 以下)。本文の上は無し | 同じ 1 段の中に日付の操作 |
+ * | スマホ(〜720px) | 上部のバー 1 段(44px 以下)。本文の上は無し | 上部のバー + すぐ下の日付の段(36px 以下)。合計 80px 以下 |
+ *
+ * 共通: 横のスクロールが生まれない / 押す所が重ならず画面の外へ出ない / アイコンだけのボタンは名前(`aria-label`)と
+ *   説明(`title`)を持つ。スマホは押す所が 36px 以上。
+ * ⚠ 上限だけでは「バーが消えた」を通す ── 下限(20px を超える)と、アイコンだけのボタンを 1 つ以上見たこともあわせて見る。
+ * ⚠ 幅の境(720 / 1100)はここでは版面の印(`data-pkc-layout`)の期待値を決めるのにだけ使う。置き場所は実測で読む。
+ */
+export async function expectReadChrome(page: Page, width: number, kind: 'note' | 'day'): Promise<ReadChrome> {
+  const fit = await page.evaluate((): ReadChrome => {
+    const shown = (e: Element | null): e is HTMLElement => {
+      if (!(e instanceof HTMLElement)) return false;
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+    };
+    const band = document.querySelector<HTMLElement>('[data-pkc-region="phone-bar"]');
+    const slot = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-field="detail-bar-slot"]');
+    const bar = document.querySelector<HTMLElement>('[data-pkc-field="detail-toolbar"][data-pkc-bar="read"]');
+    const nav = document.querySelector<HTMLElement>('[data-pkc-field="detail-day-nav"]');
+    const bandR = shown(band) ? band.getBoundingClientRect() : null;
+    const slotR = shown(slot) ? slot.getBoundingClientRect() : null;
+    const buttons = [band, slot]
+      .filter(shown)
+      .flatMap((box) => Array.from(box.querySelectorAll<HTMLElement>('button')))
+      .filter(shown);
+    const rects = buttons.map((b) => b.getBoundingClientRect());
+    const navButtons = shown(nav) ? Array.from(nav.querySelectorAll<HTMLElement>('button')).filter(shown) : [];
+    // ⚠ ポインタが乗っている 1 つは、説明を自前のツールチップへ渡している(`title` を `data-pkc-tip-title` へ退避する)── 両方を読む
+    const tip = (b: HTMLElement): string => b.getAttribute('data-pkc-tip-title') ?? b.getAttribute('title') ?? '';
+    const name = (b: HTMLElement): string =>
+      b.getAttribute('data-pkc-action') ?? b.getAttribute('data-pkc-field') ?? (b.className === '' ? '?' : b.className);
+    const box = (r: DOMRect): string => `${String(Math.round(r.left))}-${String(Math.round(r.right))}`;
+    const overlap = rects.flatMap((a, i) =>
+      rects
+        .map((b, j) => ({ b, j }))
+        .filter(({ b, j }) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5)
+        .map(({ b, j }) => `${name(buttons[i]!)}(${box(a)}) × ${name(buttons[j]!)}(${box(b)})`),
+    );
+    return {
+      layout: document.querySelector('[data-pkc-region="shell"]')?.getAttribute('data-pkc-layout') ?? 'pc',
+      bandH: bandR?.height ?? 0,
+      slotH: slotR?.height ?? 0,
+      gap: bandR !== null && slotR !== null ? Math.abs(slotR.top - bandR.bottom) : 0,
+      total: (bandR?.height ?? 0) + (slotR?.height ?? 0),
+      barIn: !shown(bar) ? '' : bar.closest('[data-pkc-region="phone-bar"]') !== null ? 'band' : 'slot',
+      navIn: !shown(nav) ? '' : bar !== null && bar.contains(nav) ? 'bar' : 'strip',
+      barActions: !shown(bar)
+        ? []
+        : Array.from(bar.querySelectorAll<HTMLElement>(':scope > [data-pkc-action]'))
+            .filter(shown)
+            .map((b) => b.getAttribute('data-pkc-action') ?? ''),
+      navNames: navButtons.map((b) => b.getAttribute('aria-label') ?? ''),
+      navTitles: navButtons.filter((b) => tip(b) !== '').length,
+      right: Math.max(0, ...rects.map((r) => r.right)),
+      overlap,
+      small: buttons
+        .map((b, i) => `${name(b)} ${String(Math.round(rects[i]!.width))}x${String(Math.round(rects[i]!.height))}`)
+        .filter((_, i) => rects[i]!.width < 36 || rects[i]!.height < 36),
+      unnamed: buttons
+        .filter((b) => b.hasAttribute('data-pkc-icon-only'))
+        .filter((b) => (b.getAttribute('aria-label') ?? '') === '' || tip(b) === '')
+        .map(name),
+      iconOnly: buttons.filter((b) => b.hasAttribute('data-pkc-icon-only')).length,
+      vw: innerWidth,
+      sw: document.documentElement.scrollWidth,
+      syncShown: Array.from(document.querySelectorAll('[data-pkc-field="sync-indicator"][data-pkc-action="toggle-sync-popover"]')).filter(shown).length,
+      messagesShown: Array.from(document.querySelectorAll('[data-pkc-action="toggle-message-popover"]')).filter(shown).length,
+    };
+  });
+  const at = `${String(width)}px`;
+  const day = kind === 'day';
+  expect(fit.unnamed, `${at}: アイコンだけのボタンに名前か説明が無い`).toEqual([]);
+  expect(fit.iconOnly, `${at}: アイコンだけのボタンを 1 つも見ていない`).toBeGreaterThanOrEqual(1);
+  expect(fit.right, `${at}: 押す所が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+  expect(fit.overlap, `${at}: 押す所が重なる`).toEqual([]);
+  expect(fit.sw, `${at}: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
+  expect(fit.barActions[0], `${at}: 閲覧のバーの先頭が「編集」でない`).toBe('start-edit');
+  // 🔴 同期・メッセージの入口は、どの幅でも見えているのが 1 つずつ(PC・タブレット = 左のバーの最下段 / スマホ = 上部のバー)。
+  //   ⚠ タブレットは左のバーと上部のバーの両方に出ていた(同じ物が 1 画面に 2 つ。#2177 段 0 で上部のバー側を出さない形にした)
+  expect(fit.syncShown, `${at}: 見えている同期の入口が 1 つでない`).toBe(1);
+  expect(fit.messagesShown, `${at}: 見えているメッセージの入口が 1 つでない`).toBe(1);
+  if (day) {
+    expect(fit.navNames, `${at}: 日付ノートの操作 4 つがアイコンで出ていない`).toEqual([
+      '前の日',
+      '次の日',
+      '前の日の未完了を引き継ぐ',
+      'タスクセットを展開',
+    ]);
+    expect(fit.navTitles, `${at}: 日付ノートの操作に説明(title)が無い`).toBe(4);
+  } else {
+    expect(fit.navIn, `${at}: 日付でないノートに日付の操作が出ている`).toBe('');
+  }
+  if (width > 1100) {
+    expect([fit.layout, fit.barIn, fit.navIn], `${at}: 本文の上の 1 段に並んでいない`).toEqual(['pc', 'slot', day ? 'bar' : '']);
+    expect(fit.bandH, `${at}: PC の幅で上部のバーが出ている`).toBe(0);
+    expect(fit.slotH, `${at}: 本文の上のバーが出ていない`).toBeGreaterThan(20);
+    expect(fit.slotH, `${at}: 本文の上のバーが 44px を超えた(2 段になった)`).toBeLessThanOrEqual(44);
+  } else if (width > 720) {
+    expect([fit.layout, fit.barIn, fit.navIn], `${at}: 上部のバーの 1 段に並んでいない`).toEqual(['tablet', 'band', day ? 'bar' : '']);
+    expect(fit.bandH, `${at}: 上部のバーが出ていない`).toBeGreaterThan(20);
+    expect(fit.bandH, `${at}: 上部のバーが 44px を超えた`).toBeLessThanOrEqual(44);
+    expect(fit.slotH, `${at}: 本文の上に 2 段目が出た`).toBe(0);
+  } else {
+    expect([fit.layout, fit.barIn, fit.navIn], `${at}: 上部のバー(+ 日付の段)になっていない`).toEqual(['phone', 'band', day ? 'strip' : '']);
+    expect(fit.bandH, `${at}: 上部のバーが出ていない`).toBeGreaterThan(20);
+    expect(fit.bandH, `${at}: 上部のバーが 44px を超えた`).toBeLessThanOrEqual(44);
+    if (day) {
+      expect(fit.slotH, `${at}: 日付の段が出ていない`).toBeGreaterThan(20);
+      expect(fit.slotH, `${at}: 日付の段が 36px を超えた`).toBeLessThanOrEqual(36);
+      expect(fit.gap, `${at}: 日付の段が上部のバーのすぐ下に付いていない`).toBeLessThanOrEqual(1);
+    } else {
+      expect(fit.slotH, `${at}: 通常のノートで本文の上に 2 段目が出た`).toBe(0);
+    }
+    expect(fit.total, `${at}: 上部の操作が合計 ${day ? '80' : '44'}px を超えた`).toBeLessThanOrEqual(day ? 80 : 44);
+    expect(fit.small, `${at}: 指で押す所が 36px に足りない`).toEqual([]);
+  }
+  return fit;
+}

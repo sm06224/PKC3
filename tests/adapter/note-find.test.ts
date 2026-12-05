@@ -11,6 +11,7 @@ import { buildShell } from '../../src/adapter/ui/render/shell';
 import { bindActions, runGlobalCommand } from '../../src/adapter/ui/actions/binder';
 import { KeymapStore } from '../../src/adapter/ui/render/keymap';
 import {
+  canNoteFind,
   closeNoteFind,
   isNoteFindOpen,
   NOTE_FIND_CURRENT_HIGHLIGHT,
@@ -100,6 +101,28 @@ describe('note-find: 対象の決め方', () => {
     live.setAttribute('data-pkc-region', 'editor-live');
     root.querySelector('[data-pkc-region="detail"]')!.append(live);
     expect(resolveFindTarget(root, null), 'ライブが他に負けている').toBe(live);
+  });
+
+  /**
+   * 🔴 **見えていない本文は対象にしない**(#2177 段 0 着地前レビュー)── スマホの幅では、出ていないページの中央の列は
+   *   `hidden` ではなく `inert`(+ CSS の `visibility: hidden`)で隠す。`[hidden]` だけを見ると、情報のページに居るときに
+   *   見えない本文の上へ欄を出してしまう(押しても何も見えない)。
+   * ⚠ 本文の器そのものの `inert`(描き直しの間だけ付く)は別物 ── それで対象から外すと、その間の `Ctrl+F` が左の探す欄へ逃げる。
+   */
+  it('🔴 中央の列が inert(スマホで別のページを出している)なら null。本文の器だけの inert では外さない', () => {
+    const { root, body: found } = mounted();
+    const center = root.querySelector<HTMLElement>('[data-pkc-region="center"]')!;
+    expect(found, '本文が無い(この検査の前提が崩れた)').not.toBeNull();
+    const body = found!;
+    expect(center.contains(body), '本文が中央の列の中に無い(この検査の前提が崩れた)').toBe(true);
+    body.setAttribute('inert', '');
+    expect(resolveFindTarget(root, null), '描き直しの間の inert で対象から外した').toBe(body);
+    body.removeAttribute('inert');
+    center.setAttribute('inert', '');
+    expect(resolveFindTarget(root, null), '見えていない本文を対象にした').toBeNull();
+    expect(canNoteFind(root)).toBe(false);
+    center.removeAttribute('inert');
+    expect(resolveFindTarget(root, null)).toBe(body);
   });
 
   it('ノートが無ければ null(対照群)', () => {

@@ -2496,25 +2496,63 @@ tr[data-pkc-note-label] td:first-child {
   font-size: var(--fs-xs);
   margin: calc(-1 * var(--s2)) 0 var(--s2);
 }
-/* 🔴 日付ノートの「‹ 前の日 / 次の日 ›」(#1640 項 2)── 題名の下の小さな行。地は無彩色 */
+/**
+ * 🔴 **日付ノートの操作(前の日 / 次の日 / 引き継ぎ / タスクセット)**(#1640 項 2 → #2177 段 0 でアイコンの並びへ)。
+ * 置き場所は `detail.ts` の `placeChrome` が決める(正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4):
+ *   PC・タブレット = 操作のバーの中(同じ 1 段)/ スマホ = 上部のバーのすぐ下の細い 2 段目(`detail-bar-slot` の直接の子)。
+ * ⚠ 折り返さない(多段にしない)。名前は器の中に残し、見た目だけ隠す(下の「アイコンだけのボタン」の規則)。
+ */
 [data-pkc-field='detail-day-nav'] {
   display: flex;
-  gap: var(--s2);
-  margin: calc(-1 * var(--s2)) 0 var(--s2);
-  font-size: var(--fs-sm);
+  flex: none;
+  align-items: center;
+  gap: var(--s1);
 }
 [data-pkc-field='detail-day-nav'][hidden] {
   display: none;
 }
-[data-pkc-field='detail-day-nav'] button {
+/* バーの中では、メニューの並びと少し離す(意味の違う並び)。日付は題名がすぐ上に出ているので出さない */
+[data-pkc-bar='read'] > [data-pkc-field='detail-day-nav'] {
+  margin-inline-start: var(--s3);
+}
+[data-pkc-bar='read'] > [data-pkc-field='detail-day-nav'] > [data-pkc-field='day-nav-date'] {
+  display: none;
+}
+/* 2 段目(スマホ。幅が足りないタブレット・PC も同じ形 ── `detail.ts` の `fitChrome`)── 高さ 36px。
+ * 真ん中に日付、右端に道具 2 つ。地は上部のバーと同じ無彩色 */
+[data-pkc-field='detail-bar-slot'] > [data-pkc-field='detail-day-nav'] {
+  box-sizing: border-box;
+  height: 36px;
+  margin: 0 0 var(--s2);
   padding: 0 var(--s2);
+  background: var(--bg);
 }
-/* 🔴 「前の日の未完了を引き継ぐ」(#1966 4-4)は移る 2 つと意味が違うので右へ離す。狭い画面では折り返す */
-[data-pkc-field='detail-day-nav'] {
-  flex-wrap: wrap;
+/* スマホでは上部のバーのすぐ下に、隙間なく端から端まで敷く(本文の器の余白 `--s3` を打ち消す。題名は上部のバーに在る)。
+ * ⚠ 2 段目だけを持つときに限る(メッセージのバーなど、ほかの中身の置き方は変えない)。
+ * ⚠ 合計の高さ(上部のバー + 2 段目)は 80px 以下(標準書 §2 の上限。`body-links.smoke.spec.ts` が実寸で見る) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='detail-bar-slot']:has(> [data-pkc-field='detail-day-nav']:first-child:not([hidden])) {
+  order: -1;
+  margin: calc(-1 * var(--s3)) calc(-1 * var(--s3)) var(--s2);
 }
-[data-pkc-field='detail-day-nav'] [data-pkc-action='carry-over-tasks'] {
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='detail-bar-slot'] > [data-pkc-field='detail-day-nav']:first-child {
+  margin-bottom: 0;
+}
+[data-pkc-field='detail-bar-slot'] > [data-pkc-field='detail-day-nav'] > [data-pkc-icon-only] {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+  padding: 0;
+}
+[data-pkc-field='detail-bar-slot'] > [data-pkc-field='detail-day-nav'] > [data-pkc-action='carry-over-tasks'] {
   margin-inline-start: auto;
+}
+[data-pkc-field='day-nav-date'] {
+  padding: 0 var(--s2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 [data-pkc-field='detail-reading-time'] {
   color: var(--muted);
@@ -2621,6 +2659,75 @@ tr[data-pkc-note-label] td:first-child {
 }
 [data-pkc-field='detail-toolbar'] {
   margin-bottom: var(--s3);
+}
+/**
+ * 🔴 **閲覧画面の操作のバーは 1 段・折り返さない**(#2177 段 0。正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §2 の上限:
+ *   通常ノートは 1 段 44px 以下)。⚠ 編集の面・メッセージのバーは同じ field だが折り返す並べ方のまま(印 `data-pkc-bar='read'` で分ける)。
+ * ⚠ ボタンの地・枠は書かない(素の `button` と型に任せる ── `button-resting-css.test`)。ここが持つのは並べ方と寸法だけ。
+ */
+[data-pkc-field='detail-toolbar'][data-pkc-bar='read'] {
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+}
+/* 何も出す物が無い器は出さない(空のバーを残さない)。出し入れは `detail.ts` の `placeChrome` */
+[data-pkc-field='detail-bar-slot'][hidden] {
+  display: none;
+}
+/**
+ * 🔴 **アイコンだけのボタンの名前は、器の中に残して見た目だけ隠す**(定番の「見えないが読める」形)。
+ * ⚠ `display: none` にしない(読み上げからも消える)。`textContent` を読む検査・読み上げ・メニューの項目名はここを読む。
+ * 対象は標準のバー 3 つ(閲覧画面の操作のバー / 日付ノートの操作 / スマホ・タブレットの上部のバー)。
+ */
+[data-pkc-bar='read'] [data-pkc-icon-only] > [data-pkc-field='label'],
+[data-pkc-field='detail-day-nav'] [data-pkc-icon-only] > [data-pkc-field='label'],
+[data-pkc-region='phone-bar'] [data-pkc-icon-only] > [data-pkc-field='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-pkc-bar='read'] [data-pkc-icon-only],
+[data-pkc-field='detail-day-nav'] [data-pkc-icon-only] {
+  min-width: 28px;
+  padding: 0 var(--s1);
+  gap: 0;
+}
+/* メニューが開くボタンの小さな ▾(アイコンの書体。字ではないので `textContent` に入らない) */
+[data-pkc-field='menu-caret'] {
+  width: 0.9em;
+  height: 0.9em;
+  font-size: var(--fs-xs);
+}
+/**
+ * 🔴 **印刷レイアウト表示がオンの間だけ出る、解除できる小さな表示**と、「表示」のボタンのオンの見た目(#2177 段 0)。
+ * 常設していた「通常 | 印刷レイアウト」の 2 択の代わり。色は 2 択の選ばれている側と同じ(アクセントの薄い地)。
+ */
+[data-pkc-field='print-layout-chip'] {
+  flex: 0 1 auto;
+  min-width: 0;
+  gap: var(--s1);
+  padding: 0 var(--s2);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+[data-pkc-field='print-layout-chip'][hidden] {
+  display: none;
+}
+[data-pkc-field='print-layout-chip'] > [data-pkc-field='label'] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-pkc-field='print-layout-chip'] > [data-pkc-field='chip-close'] {
+  font-size: var(--fs-sm);
+}
+:root[data-pkc-print-layout='1'] [data-pkc-bar='read'] > [data-pkc-action='open-view-menu'] {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 /* 🔴 選んだ範囲の文字数と行数(#1215)。帯の右端に**常設**する枠 ── 選んでいないときは
  * 字が空なだけで枠は残る(高さは `align-self: center` で帯に任せ、出入りで版面が動かない)。
@@ -2771,31 +2878,6 @@ button[data-pkc-variant='primary'] [data-pkc-icon] {
 }
 [data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='create-bar'] button[data-pkc-field='create-pick'] {
   width: 32px;
-  min-width: 32px;
-}
-/**
- * 🔴 **「コピー ▾」の分割ボタン**(A2。user 裁定 2026-11-22)── 本体(Markdown をコピー)と ▾ を隙間なしの 1 つに見せる。
- *   ⚠ 地と枠は素のボタンのまま(本文の帯の button は地・枠を書かない ── `button-resting-css.test`)。
- *   ⚠ 2 つは 1 つの器(`copy-split`)に入っている ── 帯が折り返しても器ごと折れ、本体と ▾ が割れない。
- *   器の中で枠 1px を重ね、内側の角だけ落とす。
- */
-[data-pkc-field='detail-toolbar'] [data-pkc-field='copy-split'] {
-  display: inline-flex;
-  flex: none;
-}
-[data-pkc-field='detail-toolbar'] [data-pkc-field='copy-run'] {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
-}
-[data-pkc-field='detail-toolbar'] [data-pkc-field='copy-pick'] {
-  min-width: 20px;
-  padding-inline: var(--s1);
-  margin-inline-start: -1px;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-}
-/* 指で押す幅(スマホ幅は 32px。作成の ▼ と同じ) */
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='detail-toolbar'] [data-pkc-field='copy-pick'] {
   min-width: 32px;
 }
 /* ゴースト ── 枠も地も無い型。字のあるゴースト(「この値を消す」など)は標準と同じ薄い地 + 枠を受ける(#1982 ①)。
@@ -13675,10 +13757,6 @@ h3[data-pkc-section] {
   color: var(--ok);
   background: color-mix(in srgb, var(--ok) 12%, transparent);
 }
-/* 🔴 日付ノートの上の「タスクセット」(#2153 段 3)── 引き継ぐボタンの隣。狭い画面では並び全体が折り返す */
-[data-pkc-field='detail-day-nav'] [data-pkc-action='expand-task-set'] {
-  white-space: nowrap;
-}
 /* 🔴 未完了のタスク行の「日時」ボタン(#2153 段 2)── 普段は薄く、行に触れる・フォーカスで濃くなる。
  *   マウスの無い端末(hover: none)では常に見える濃さにする(押せる物を隠さない)。字の高さに収まる大きさ */
 [data-pkc-task-schedule] {
@@ -14130,7 +14208,8 @@ li:focus-within > [data-pkc-task-schedule],
  *   版面の印を持つ shell 全部に置く(スマホとタブレットで別の数字を持たない)。
  */
 [data-pkc-region='shell'][data-pkc-layout] {
-  --pkc-phone-bar: 36px;
+  /* 🔑 40px(#2177 段 0)── 中のアイコンのボタンを 36px 角(指で押せる下限)にするため。上限は 44px(標準書 §2) */
+  --pkc-phone-bar: 40px;
 }
 [data-pkc-region='shell'][data-pkc-layout='phone'] {
   grid-template-columns: minmax(0, 1fr);
@@ -14372,9 +14451,10 @@ li:focus-within > [data-pkc-task-schedule],
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-/* ⚠ 題名は**縮む側**(両端のボタンを押せなくしない) */
+/* ⚠ 題名は**縮む側**(両端のボタンを押せなくしない)。縮む割合を桁違いに大きくして、並んだ操作のバーより先に縮める
+ *   (#2177 段 0 ── 同じ割合だと操作のバーも一緒に縮み、中のボタンが隣のボタンへはみ出して重なる) */
 [data-pkc-field='phone-title'] {
-  flex: 1 1 auto;
+  flex: 1 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -14389,9 +14469,86 @@ li:focus-within > [data-pkc-task-schedule],
 }
 [data-pkc-region='phone-bar'] button {
   flex: 0 0 auto;
-  /* ⚠ 指で押す所は狭くしない(段② で触る端末の最小丈をまとめて見る) */
-  min-height: 32px;
+  /* ⚠ 指で押す所は狭くしない ── 36px(#2177 段 0。標準書 §5 のタップ領域の下限) */
+  min-height: 36px;
   padding: 0 var(--s2);
+}
+/**
+ * 🔴 **上部のバーの 1 段にまとめる**(#2177 段 0。正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。
+ *   スマホ = 戻る ｜ 題名 ｜ 編集(主)｜ 情報 ｜ 同期 ｜ メッセージ ｜ その他
+ *   タブレット = 題名 ｜ 編集・探す・コピー・表示・その他(+ 日付ノートの操作)｜ 情報
+ * ⚠ 幅の数字はここに書かない(版面の印 `data-pkc-layout` を読むだけ ── 判定は `phone-layout.ts` の 1 本)。
+ */
+[data-pkc-region='phone-bar'] [data-pkc-icon-only] {
+  min-width: 36px;
+  padding: 0;
+  gap: 0;
+}
+/* 差し込み口は箱を作らない(中のバーがそのまま並ぶ。空のあいだは 1px も取らない) */
+[data-pkc-field='phone-actions'] {
+  display: contents;
+}
+/**
+ * 🔴 **タブレットの上部のバーには、同期・メッセージを出さない** ── タブレットでは左のバーが出ていて、同じ 2 つ(+ AI 連携)が
+ *   その最下段に在る(左のバーを畳んでいても、この 2 つは残る)。両方に出すと、同じ物が 1 画面に 2 つ並ぶ
+ *   (#2151「見えている LED は 1 つ」。上部のバーの幅も、ノートの操作に回せる)。スマホは左のバーが無いので上部のバーに出す。
+ * ⚠ `hidden` 属性では隠さない ── AI 連携の LED は `paintSyncIndicators` が `hidden` を出し入れしていて、書き手が 2 人になる。
+ */
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='phone-bar'] > [data-pkc-action='toggle-sync-popover'],
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='phone-bar'] > [data-pkc-action='toggle-message-popover'] {
+  display: none;
+}
+/* ⚠ 縮むのは題名が先(下の規則で縮む割合を桁違いに大きくする)── 題名が下限まで縮んだあとで、印刷レイアウトの表示の名前が縮む。
+ *   それでも入らない物は `detail.ts` の `fitChrome` が「その他」の一覧へ回す */
+[data-pkc-region='phone-bar'] [data-pkc-field='detail-toolbar'] {
+  flex: 0 1 auto;
+  margin-bottom: 0;
+  background: transparent;
+}
+/* 印刷レイアウトの表示だけは、上部のバーの中でも名前を縮められる(ほかのボタンは縮まない ── 上の `button` の規則) */
+[data-pkc-region='phone-bar'] [data-pkc-field='print-layout-chip'] {
+  flex: 0 1 auto;
+  min-width: 36px;
+}
+/* タブレットは題名を読める幅だけ残す(操作のバーが並ぶので、何も決めないと題名が 0 まで縮む)。
+ * スマホは下限を置かない(置くと狭い端末で横にはみ出す)── 読めないほど縮んだら `fitChrome` が目次を引っ込める */
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-field='phone-title'] {
+  min-width: 5em;
+}
+[data-pkc-region='phone-bar'] .pkc-quick-toc[data-pkc-docked] {
+  margin-inline-start: 0;
+}
+[data-pkc-region='phone-bar'] .pkc-quick-toc[data-pkc-docked] .pkc-quick-toc-btn {
+  height: 36px;
+  min-height: 36px;
+  max-height: 36px;
+}
+/* スマホは「編集」だけを出す(探す・コピー・表示は「その他」の一覧に並ぶ ── `binder.ts` の `noteMenuItems`)。
+ * 「その他」は上部のバーの右端の 1 つを使う(同じ一覧。2 つ並べない) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-action='find-in-note'],
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-action='open-copy-menu'],
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-action='open-view-menu'],
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-action='open-note-menu'] {
+  display: none;
+}
+/* スマホでは主の操作もアイコンだけ(名前は器の中に残す)。印刷レイアウトの表示と目次も同じ */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-action='start-edit'] > [data-pkc-field='label'],
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-field='print-layout-chip'] > [data-pkc-field='label'],
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] .pkc-quick-toc-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-action='start-edit'],
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] [data-pkc-field='print-layout-chip'],
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] .pkc-quick-toc[data-pkc-docked] .pkc-quick-toc-btn {
+  width: 36px;
+  min-width: 36px;
+  padding: 0;
+  gap: 0;
 }
 
 /**
@@ -14528,9 +14685,11 @@ li:focus-within > [data-pkc-task-schedule],
  *   マウスを繋いだタブレットのように**片方だけ真**の端末で消える。
  */
 @media (hover: none) {
-  /* 🔴 タスク行の「日時」ボタン(#2153 段 2)── 指の端末では押せる物を薄く隠さない */
+  /* 🔴 タスク行の「日時」ボタン(#2153 段 2)── 指の端末では押せる物を薄く隠さない。
+   *   幅も 24px を割らせない(素の規則は字の高さに収める `min-width: 0` で、実測 23px だった ── #706 の全数検査の下限) */
   [data-pkc-task-schedule] {
     opacity: 0.8;
+    min-width: 24px;
   }
   /* 🔴 付箋の下端の「追記」(#529 W5-a)── 指で触る端末では最初から出す(出し方の理由は素の規則の注釈)。
    * ⚠ 規則を足す場所はこの既存の `@media` の中 ── ファイルの前のほうに新しい `@media` を足すと、
@@ -18573,15 +18732,6 @@ h6:hover > .pkc-heading-anchor,
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border-bottom-color: var(--accent);
   font-weight: 600;
-}
-/* 読む面の帯の 2 択は、右の情報ペインが畳まれる 1100px 以下でだけ出す(それより広いときは情報ペインの物を使う) */
-[data-pkc-field='bar-print-layout'] {
-  display: none;
-}
-@media (max-width: 1100px) {
-  [data-pkc-field='bar-print-layout'] {
-    display: inline-flex;
-  }
 }
 
 /* 🔴 書式の帯の「ページ設定 ▾」のパネル(v4.0 Phase 1 / PR-04)── 中身は情報ペインの「ページ設定」と同じ部品(`note-layout-controls.ts`)。

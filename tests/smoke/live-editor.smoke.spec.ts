@@ -1514,8 +1514,10 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
    *   ⚠ 直す前は行を確定するまで打った字が本文に無く、グラフは旧い値のまま描かれていた。
    */
   const hashOf = (): Promise<string | null> => chartHost.getAttribute('data-pkc-gpu-chart-data-hash');
+  // ⚠ 直前の `wholeBody()` が全文の欄を開いて閉じるので、グラフの器は描き直されている ── 指紋は評価が返ってから付く
+  //   (待たずに読むと、付く前を読んで落ちる。#2177 段 0 のフル smoke で 3 回続けて踏んだ)
+  await expect(chartHost, '前提: グラフに入力の指紋が付いていない').toHaveAttribute('data-pkc-gpu-chart-data-hash', /./, { timeout: 30_000 });
   const h100 = await hashOf();
-  expect(h100, '前提: グラフに入力の指紋が付いていない').toMatch(/./);
   await live.locator('tbody tr', { hasText: '1月' }).first().locator('td').first().click({ modifiers: ['ControlOrMeta'] });
   await expect(box).toHaveValue('| 1月 | 100 |');
   // 対照群: 開いただけ(値は同じ)ではグラフは変わらない

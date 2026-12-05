@@ -43,6 +43,7 @@ export const PRINT_LAYOUT_STORAGE_KEY = 'pkc3.print-layout';
 /** 印刷レイアウト表示の印(`<html>` に付く)。CSS と smoke が読む。⚠ 綴りの正本は `read-columns.ts`(段組みの判定が読む)。 */
 export { NOTE_COLUMNS_ATTR, PRINT_LAYOUT_ATTR } from './read-columns';
 import { PRINT_LAYOUT_ATTR } from './read-columns';
+import { getTipTitle, setTipTitle } from './tooltip';
 /** ノートが字体を指定しているときだけ器に付く印(`app.css` がこれを見て `font-family: var(--font)` を当て直す)。 */
 export const NOTE_FONT_ATTR = 'data-pkc-note-font';
 /** 印刷レイアウト表示で紙の中の段数(2 以上のときだけ器に付く)。 */
@@ -96,6 +97,13 @@ export const TOGGLE_PRINT_LAYOUT_ACTION = 'toggle-print-layout';
 export const PRINT_LAYOUT_CHOICE_ATTR = 'data-pkc-print-layout-choice';
 
 /**
+ * 🔴 **印刷レイアウト表示がオンの間だけ出る、解除できる小さな表示**(#2177 段 0)の `data-pkc-field`。
+ * 閲覧画面の操作のバーに常設していた 2 択の代わり ── オンの間だけ出て、押すと通常の表示へ戻る
+ * (`toggle-print-layout` + 選択の印 `off`)。組むのは `detail.ts`、出し入れは下の {@link paintPrintLayoutButton}。
+ */
+export const PRINT_LAYOUT_CHIP_FIELD = 'print-layout-chip';
+
+/**
  * 🔴 **印刷レイアウト表示の 2 択ボタン**(`通常` | `印刷レイアウト`)を組む。
  * 情報ペイン・ページ設定のパネル・読む面の帯が**同じ部品**を使う(字・説明・押し方を 1 か所に)。
  * 各ボタンは `toggle-print-layout`(押した側へそろえる。既にその側なら何も変わらない)。
@@ -130,6 +138,14 @@ export function paintPrintLayoutSegment(group: HTMLElement, on: boolean): void {
  * ⚠ 値が変わらなければ書かない。2 択のボタン(`data-pkc-print-layout-choice`)は字が固定で、自分の側が選ばれているとき押された状態になる。
  */
 export function paintPrintLayoutButton(b: HTMLButtonElement, on: boolean): void {
+  if (b.getAttribute('data-pkc-field') === PRINT_LAYOUT_CHIP_FIELD) {
+    // 🔑 解除の表示はオンの間だけ出す(字と名前は固定。押された状態は持たない ── 出ていること自体が状態)
+    if (b.hidden === on) b.hidden = !on;
+    const tip = '印刷レイアウト表示がオンです。押すと通常の表示へ戻します';
+    // ⚠ 説明は `setTipTitle` の口で書く(ツールチップ表示中は `title` が退避されている ── 直に書くと二重に出る)
+    if (getTipTitle(b) !== tip) setTipTitle(b, tip);
+    return;
+  }
   const choice = b.getAttribute(PRINT_LAYOUT_CHOICE_ATTR);
   const mine = choice === null ? on : (choice === 'on') === on;
   const pressed = mine ? 'true' : 'false';

@@ -73,6 +73,10 @@ function rig(opts: { canBack?: boolean; phone?: boolean } = {}) {
       phone = v;
       listener?.();
     },
+    /** ほかの持ち主(`phone-back.ts`)が、こちらの番兵の上に項目を足した(履歴が 1 つ伸びる。popstate は来ない)。 */
+    pushOther: () => {
+      hist.length += 1;
+    },
     setPhoneQuiet: (v: boolean) => {
       phone = v;
     },
@@ -180,6 +184,25 @@ describe('マウスの戻る・進むボタン / PC のブラウザの戻る(A1)
     q.setPhoneQuiet(false);
     q.resize();
     expect(q.pushes.length, '幅がパソコンへ戻ったのに番兵を置かない').toBe(1);
+  });
+
+  it('🔴 番兵の上に別の項目(スマホの側の番兵)が積まれていたら、畳む戻りを撃たない(スマホの側の番兵を消費して一覧へ飛ばさない)', () => {
+    const r = rig();
+    expect(r.pushes.length).toBe(1);
+    // 窓をスマホの幅へ縮めた: 先に phone-back が自分の番兵を上に足し(履歴が 1 つ伸びる)、そのあとでこちらの判断が走る
+    r.pushOther();
+    r.setPhone(true);
+    expect(r.backs(), '上に積まれた別の番兵を消費する戻りを撃った').toBe(0);
+    // 印は下ろしている: 幅をパソコンへ戻せば置き直す / その前の popstate(スマホの側の戻る)では戻らない
+    r.pop();
+    expect(r.calls).toEqual([]);
+    r.setPhoneQuiet(false);
+    r.resize();
+    expect(r.pushes.length, '幅がパソコンへ戻ったのに番兵を置き直さない').toBe(2);
+    // 対照群: 上に何も積まれていなければ、今までどおり畳む(戻る 1 回)
+    const q = rig();
+    q.setPhone(true);
+    expect(q.backs()).toBe(1);
   });
 
   it('🔴 住所の #… だけを変える移動の popstate(直リンク・見出しへのリンク)では戻らない / 番兵を置き直す', () => {

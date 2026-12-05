@@ -28,6 +28,7 @@ import { ACTION_ICONS, iconSpan } from './icons';
 import { markViewBig } from './view-big';
 import { watchDevicePixelRatio } from './dpr-watch';
 import { watchVisible } from './visible-watch';
+import { readPngSize, reserveImageBox } from './png-size';
 import { typingQuietIn } from './typing-gate';
 import { PRINT_PALETTE, PRINT_THEME, printLightActive, setPrintLight } from './diagram-print';
 
@@ -429,6 +430,10 @@ export function hydrateDiagrams(
       p.host.setAttribute('aria-busy', 'true');
       const raster = await kind.render(key);
       if (disposed) return;
+      // 🔴 **差し替える前に絵の大きさを読む**(#1467)── 読み込み前の `<img>` は高さが決まらず、
+      //    差し替えた瞬間に器が縮んで下の物が上へずれる。ずれた先で「見えた」図が、打っている間に焼き始めていた
+      const natural = await readPngSize(raster.png);
+      if (disposed) return;
       await commit(() => {
         // ⚠ 焼いている間(と、溜めている間)に配色が変わった / 器が外れたなら**載せない**
         //    (載せると古い配色の絵が最後に勝つ)
@@ -446,6 +451,8 @@ export function hydrateDiagrams(
         img.style.width = `${raster.cssWidth}px`;
         img.style.maxWidth = '100%';
         img.style.height = 'auto';
+        // 🔑 読み込み前でも場所が決まるよう、縦横を持たせる(見た目の大きさは上の `style` のまま)
+        reserveImageBox(img, raster.cssWidth, natural);
         /**
          * 🔴 **押すと別窓で実寸で見られる**(#527 案 A。user 指示 2026-08-28
          * 「**別ウィンドウで実寸で開いて拡大縮小できるようにしてほしい**」)。

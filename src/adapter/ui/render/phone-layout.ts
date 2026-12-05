@@ -42,6 +42,7 @@ import {
   type PhonePage,
   type PhoneShape,
 } from '@features/phone-layout';
+import { getTipTitle, setTipTitle } from './tooltip';
 
 /** 器の印。⚠ unit / smoke はこの印で見る。 */
 export const PHONE_BAR_REGION = 'phone-bar';
@@ -52,6 +53,11 @@ export const PHONE_BAR_REGION = 'phone-bar';
 export const PHONE_RETURN_REGION = 'phone-return';
 /** shell に書く属性 2 つ。⚠ CSS が読むのはこの 2 つだけ。 */
 export const PHONE_LAYOUT_ATTR = 'data-pkc-layout';
+/**
+ * 🔴 **上部のバーの中の「ノートの操作」の差し込み口**(#2177 段 0。標準書 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。
+ * 器は `shell.ts` が 1 度だけ組む。中へ入れるのは `detail.ts` の `placeChrome`(閲覧画面の操作のバーの node を移す)。
+ */
+export const PHONE_ACTIONS_FIELD = 'phone-actions';
 export const PHONE_PAGE_ATTR = 'data-pkc-page';
 
 /**
@@ -471,6 +477,59 @@ export class PhoneLayout {
   private paint(): void {
     this.paintInner();
     this.tellPage();
+    this.tellBand();
+  }
+
+  /**
+   * 🔴 **その面の版面**(#2177 段 0)。⚠ この器が繋がっている root の中の要素にだけ答える(別の root・外れた面は `null` = PC 扱い)。
+   * 🔑 幅の判定を 2 つ目の場所で作らない ── `isPhone()` / `isTablet()` の答えをそのまま返す。
+   */
+  layoutOf(within: Element): 'phone' | 'tablet' | null {
+    if (this.root === null || !this.root.contains(within)) return null;
+    return this.isPhone() ? 'phone' : this.isTablet() ? 'tablet' : null;
+  }
+
+  /**
+   * 🔴 **閲覧画面の操作のバーを差し込める場所**(#2177 段 0)。差し込めないときは `null`(呼び側は本文の上へ置く)。
+   *
+   * 差し込めるのは、上部のバーが出ていて、その下に本文が見えているとき:
+   *   スマホ = 本文のページ(情報のページでは本文が見えないので出さない)/ タブレット = バーが出ている間。
+   * ⚠ バーが隠れている間(一覧のページ・設定などの画面)に差し込むと、押せないボタンが「在る」ことになる。
+   */
+  bandActionsHost(within: Element): HTMLElement | null {
+    const layout = this.layoutOf(within);
+    if (layout === null) return null;
+    const bar = this.root?.querySelector<HTMLElement>(`[data-pkc-region="${PHONE_BAR_REGION}"]`) ?? null;
+    if (bar === null || bar.hidden) return null;
+    if (layout === 'phone' && this.page() !== 'note') return null;
+    return bar.querySelector<HTMLElement>(`[data-pkc-field="${PHONE_ACTIONS_FIELD}"]`);
+  }
+
+  /**
+   * 🔴 **{@link bandActionsHost} の答えが「変わったとき」に伝える**購読口(#2177 段 0)。
+   * ⚠ 画面の描き直し(`detail.ts`)と、この器の描き直しのどちらが先でも同じ結果に落ち着かせるための合図 ──
+   *   変わったときだけ伝える(毎描画で node を動かさせない)。
+   */
+  onBandChange(cb: () => void): () => void {
+    this.bandSubs.push(cb);
+    return () => {
+      this.bandSubs = this.bandSubs.filter((f) => f !== cb);
+    };
+  }
+
+  private bandSubs: Array<() => void> = [];
+  private lastBand: string | null = null;
+
+  private tellBand(): void {
+    const bar = this.root?.querySelector<HTMLElement>(`[data-pkc-region="${PHONE_BAR_REGION}"]`) ?? null;
+    const layout = this.isPhone() ? 'phone' : this.isTablet() ? 'tablet' : 'pc';
+    // ⚠ 題名の字も合図に入れる ── 題名が長くなると、並んだ操作のバーの収め方が変わる(`detail.ts` の `fitChrome` は
+    //   題名が読めないほど縮んだら目次を引っ込める)。題名だけが変わる描き直し(改名)では、ほかに誰も収め直しを呼ばない
+    const title = bar?.querySelector('[data-pkc-field="phone-title"]')?.textContent ?? '';
+    const key = `${layout}|${this.page() ?? ''}|${bar === null || bar.hidden ? '0' : '1'}|${title}`;
+    if (key === this.lastBand) return;
+    this.lastBand = key;
+    for (const cb of [...this.bandSubs]) cb();
   }
 
   /**
@@ -587,8 +646,14 @@ export class PhoneLayout {
        */
       const toList = page !== 'info';
       back.setAttribute(PHONE_PAGE_ATTR, toList ? 'list' : 'note');
-      back.textContent = toList ? '← 一覧へ戻る' : '← ノートへ戻る';
-      back.title = toList ? '一覧へ戻ります' : 'ノートの本文へ戻ります';
+      // 🔑 アイコンのボタン(#2177 段 0)── 名前は器の中の字(見た目だけ隠す)と `aria-label` に、行き先の説明は `title` に書く
+      const name = toList ? '一覧へ戻る' : 'ノートへ戻る';
+      const label = back.querySelector<HTMLElement>('[data-pkc-field="label"]');
+      if (label !== null && label.textContent !== name) label.textContent = name;
+      if (back.getAttribute('aria-label') !== name) back.setAttribute('aria-label', name);
+      // ⚠ `setTipTitle` の口で書く(ツールチップ表示中は `title` が退避されている ── 直に書くと二重に出る)
+      const tip = toList ? '一覧へ戻る: ノートは開いたまま、一覧のページへ戻ります' : 'ノートへ戻る: ノートの本文へ戻ります';
+      if (getTipTitle(back) !== tip) setTipTitle(back, tip);
     }
     // ⚠ 情報ページでは「情報」を出さない ── いま居る場所へ行くボタンは dead click
     if (info) info.hidden = page === 'info';

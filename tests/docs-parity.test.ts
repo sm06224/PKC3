@@ -573,9 +573,15 @@ describe('マニュアルと実装の突合', () => {
     // entry に対する操作(書き出す / 履歴 / 削除)は右の情報ペインへ移した
     // ⚠ 図案つきボタンは `iconButton(action, label)` で作る ── 文言はその第 2 引数
     const detail = readFileSync('src/adapter/ui/render/detail.ts', 'utf-8');
-    for (const label of ['ノートを編集する', '編集を保存する', '編集をやめる']) {
+    for (const label of ['編集を保存する', '編集をやめる']) {
       expect(detail, `本文まわりから「${label}」が消えた`).toContain(`, '${label}')`);
     }
+    // 🔑 #2177 段 0 ── 読むバーの主のボタンは、見える字が「編集」、名前(`aria-label`)が
+    //   「ノートを編集する」。⚠ 以前は `, 'ノートを編集する')` の 1 本で見ていたので、
+    //   見える字を変えても `setAttribute('aria-label', …)` の行に当たって通っていた
+    expect(detail, '読むバーの「編集」が消えた').toContain("iconButton('start-edit', '編集')");
+    expect(detail, '「編集」の名前(aria-label)が消えた').toContain("setAttribute('aria-label', 'ノートを編集する')");
+    expect(MANUAL, 'マニュアルに読むバーの「編集」の説明が無い').toMatch(/上のバーの \*\*編集\*\*/);
     // 🔴 **追記は本文の上に無い**(P8 段⑧)── 段⑥ ではここに置いたが、
     // 「編集に入って末尾へ飛ぶ」形は追記型の意味を成していなかった。
     // 追記は編集画面を通らない別の器が持つ(`append-box.ts`)
@@ -2412,6 +2418,16 @@ describe('お知らせの受け皿(CHANGELOG)', () => {
    *   (`.claude/skills/notice-writing/SKILL.md`)。
    */
   const DROPPED: readonly string[] = [
+    /**
+     * ⚠ **2026-12-05(1467)に、いちばん古い 1 件が枠から出た**。
+     * 🔑 配布済み:CHANGELOG.md の 2026-11-26 の節に原本
+     */
+    '関係グラフを最大 1,000 件の大規模表示と 3D で見られるようになりました',
+    /**
+     * ⚠ **2026-12-05(2177)に、いちばん古い 1 件が枠から出た**。
+     * 🔑 配布済み:CHANGELOG.md の 2026-11-26 の節に原本
+     */
+    '3D モデルの添付と、3D の図(3d のコードブロック)をその場で回して見られるようになりました',
     /**
      * ⚠ **2026-12-05(2174)に、いちばん古い 1 件が枠から出た**。
      * 🔑 配布済み:CHANGELOG.md の 2026-11-26 の節に原本
