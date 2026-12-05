@@ -891,7 +891,8 @@ function noteMenuItems(st: AppState, lid: string, root: HTMLElement, opener: 'ph
   };
   const day = system || st.phase !== 'ready' ? null : dayNavModel(st.entryMetas, lid);
   const tuckedItems: MenuItem[] = [];
-  if (tucked('find-in-note'))
+  // ⚠ 本文が見えていないとき(スマホの情報のページ)は並べない ── 欄は本文の上に出るので、押しても何も見えない
+  if (tucked('find-in-note') && canNoteFind(root))
     tuckedItems.push({
       action: 'find-in-note',
       label: 'ノート内を探す',

@@ -523,7 +523,10 @@ export class PhoneLayout {
   private tellBand(): void {
     const bar = this.root?.querySelector<HTMLElement>(`[data-pkc-region="${PHONE_BAR_REGION}"]`) ?? null;
     const layout = this.isPhone() ? 'phone' : this.isTablet() ? 'tablet' : 'pc';
-    const key = `${layout}|${this.page() ?? ''}|${bar === null || bar.hidden ? '0' : '1'}`;
+    // ⚠ 題名の字も合図に入れる ── 題名が長くなると、並んだ操作のバーの収め方が変わる(`detail.ts` の `fitChrome` は
+    //   題名が読めないほど縮んだら目次を引っ込める)。題名だけが変わる描き直し(改名)では、ほかに誰も収め直しを呼ばない
+    const title = bar?.querySelector('[data-pkc-field="phone-title"]')?.textContent ?? '';
+    const key = `${layout}|${this.page() ?? ''}|${bar === null || bar.hidden ? '0' : '1'}|${title}`;
     if (key === this.lastBand) return;
     this.lastBand = key;
     for (const cb of [...this.bandSubs]) cb();

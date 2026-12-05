@@ -46,7 +46,7 @@ const RECOUNT_MS = 120;
  * (`active` を含む `[data-pkc-region="detail"]` / `split-frame`)を先に取り、無ければ最初の枠。
  * ⚠ 編集の 2 ペインの**原文(textarea)は対象にしない** ── 打っている字そのものは `Ctrl+F` の相手ではなく、
  *   プレビューのほうが「見ている物」である(`collectHitRanges` も textarea は数えない)。
- * @returns ノートが開いていなければ `null`(呼び側は左の探す欄へ回す)
+ * @returns ノートが開いていない・本文が見えていない(スマホの情報のページ)なら `null`(呼び側は左の探す欄へ回す)
  */
 export function resolveFindTarget(root: HTMLElement, active: Element | null): HTMLElement | null {
   const frames = [
@@ -63,7 +63,9 @@ export function resolveFindTarget(root: HTMLElement, active: Element | null): HT
       scope.querySelector<HTMLElement>('[data-pkc-region="editor-live"]') ??
       scope.querySelector<HTMLElement>('[data-pkc-region="editor-preview"]') ??
       scope.querySelector<HTMLElement>(BODY_HOST_SELECTOR);
-    if (hit !== null && hit.closest('[hidden]') === null) return hit;
+    // ⚠ スマホの幅では、出ていないページの中央の列は `visibility: hidden` + `inert`(`phone-layout.ts`)──
+    //   `[hidden]` だけを見ると、情報のページに居るときに見えない本文へ欄を出してしまう(押しても何も見えない)
+    if (hit !== null && hit.closest('[hidden]') === null && hit.closest('[data-pkc-region="center"][inert]') === null) return hit;
   }
   return null;
 }

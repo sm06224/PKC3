@@ -883,8 +883,6 @@ export class DetailRenderer {
    * ⚠ 収め直しは条件の鍵(`fitKey`)が同じなら何もしない ── 自分の変更(引っ込める・戻す)で鳴っても輪にならない。
    */
   private chromeWidthWatch: ResizeObserver | null = null;
-  /** 幅が足りず、日付ノートの操作を 2 段目へ出しているか({@link fitChrome} が決める)。 */
-  private navToStrip = false;
   /** 前回収めたときの条件(同じなら測り直さない ── 焦点を握っているボタンを動かさない)。 */
   private fitKey = '';
 
@@ -1285,7 +1283,6 @@ export class DetailRenderer {
     this.toolbarEl = null;
     this.printChip = null;
     this.fitKey = '';
-    this.navToStrip = false;
     this.chromeWidthWatch?.disconnect();
     this.chromeWidthWatch = null;
     if (bar === null) return;
@@ -1337,11 +1334,13 @@ export class DetailRenderer {
     const nav = this.dayNavEl;
     if (nav !== null) {
       const inBar =
-        bar !== null && this.barShape === 'edit' && appPhone.layoutOf(this.region) !== 'phone' && !this.navToStrip;
+        bar !== null && this.barShape === 'edit' && appPhone.layoutOf(this.region) !== 'phone';
       const after = this.printChip;
       if (inBar && after !== null) {
         if (nav.previousElementSibling !== after) after.after(nav);
       } else if (nav.parentElement !== slot) {
+        // ⚠ 2 段目(スマホ)では引っ込めない ── バーの中で付いた合図を持ち越さない
+        nav.removeAttribute(OVERFLOW_ATTR);
         slot.append(nav);
       }
     }
@@ -1354,8 +1353,10 @@ export class DetailRenderer {
    *
    * 幅が足りないとき、**後ろの物から順に**引っ込める(どれも「その他」の一覧から同じ操作に届く ──
    *   `binder.ts` の `noteMenuItems` が、引っ込んだ物を一覧の先頭へ並べる):
-   *   ① 日付ノートの操作を 2 段目へ出す(スマホと同じ形) ② 表示 ③ コピー ④ ノート内を探す ⑤ 目次(「情報」の目次から届く)。
+   *   ① 表示 ② コピー ③ ノート内を探す ④ 目次(「情報」の目次から届く) ⑤ バーの中の日付ノートの操作(同じ 4 つが「その他」の一覧に在る)。
    *   「編集」と「その他」は引っ込めない。印刷レイアウトの表示は CSS が先に名前を縮める(消さない)。
+   * ⚠ **PC・タブレットでは 2 段目を作らない**(標準書 §2 ── 2 段になってよいのはスマホの日付ノートだけ)。
+   *   日付ノートの操作を下の段へ逃がすと、幅の狭い PC・タブレットの日付ノートが 2 段になる。
    * 🔑 測るのは「はみ出しているか」(`scrollWidth > clientWidth`)と「上部のバーの題名が読めないほど縮んだか」
    *   (切れていて、かつ 4 字ぶんに届かない ── 字の大きさから測る)だけ。画面の幅の数字を持たない。
    *   ⚠ 題名は CSS で先に縮む(縮む割合が桁違いに大きい)ので、はみ出しだけを見ると、題名が 0 まで潰れてから初めて引っ込める。
@@ -1371,12 +1372,13 @@ export class DetailRenderer {
     const box = band ?? bar;
     const width = box.clientWidth;
     if (width === 0) return;
+    const nav = this.dayNavEl;
     const folds = [
       ...['open-view-menu', 'open-copy-menu', 'find-in-note'].map((a) => bar.querySelector<HTMLElement>(`:scope > [data-pkc-action="${a}"]`)),
       bar.querySelector<HTMLElement>('.pkc-quick-toc'),
+      nav !== null && !nav.hidden && nav.parentElement === bar ? nav : null,
     ].filter((b): b is HTMLElement => b !== null);
     const title = band?.querySelector<HTMLElement>('[data-pkc-field="phone-title"]') ?? null;
-    const nav = this.dayNavEl;
     const key = [
       width,
       band === null ? 'slot' : 'band',
@@ -1385,6 +1387,9 @@ export class DetailRenderer {
       nav === null || nav.hidden ? '' : nav.getAttribute('data-pkc-day-nav-key'),
       this.printChip === null || this.printChip.hidden ? '' : 'chip',
       bar.querySelector('.pkc-quick-toc') === null ? '' : 'toc',
+      // ⚠ 題名の字も条件 ── `cramped` は題名の寸法を読む。ノートを切り替えてもバーは作り直さないので、
+      //   これが無いと、長い題名のノートへ移っても前のノートの収め方のまま残る
+      title?.textContent ?? '',
     ].join('|');
     if (key === this.fitKey) return;
     this.fitKey = key;
@@ -1394,16 +1399,7 @@ export class DetailRenderer {
     };
     const over = (): boolean => box.scrollWidth > box.clientWidth || bar.scrollWidth > bar.clientWidth || cramped();
     for (const b of folds) b.removeAttribute(OVERFLOW_ATTR);
-    if (this.navToStrip) {
-      this.navToStrip = false;
-      this.placeDayNav();
-    }
     if (!over()) return;
-    if (nav !== null && !nav.hidden && bar.contains(nav)) {
-      this.navToStrip = true;
-      this.placeDayNav();
-      if (!over()) return;
-    }
     for (const b of folds) {
       b.setAttribute(OVERFLOW_ATTR, '');
       if (!over()) return;

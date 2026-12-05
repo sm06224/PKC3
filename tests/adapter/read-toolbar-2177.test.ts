@@ -423,6 +423,26 @@ describe('置き場所: PC は本文の上、スマホ・タブレットは上�
     expect(order.at(-1)).toBe('phone-menu');
   });
 
+  /**
+   * 🔴 **スマホの情報のページでは、「その他」に「ノート内を探す」を並べない**(着地前レビュー)── 探す欄は本文の上に出るが、
+   *   情報のページでは本文(中央の列)が見えていない。並べると、押しても何も起きないように見える。
+   * 対照: 本文のページでは並ぶ。コピー・表示は本文が見えていなくても働くので、情報のページでも並ぶ。
+   */
+  it('🔴 スマホ: 「その他」の「ノート内を探す」は本文のページでだけ並ぶ(情報のページでは並べない)', () => {
+    const s = setup('n', 'phone');
+    const menu = (): HTMLButtonElement => s.q<HTMLButtonElement>('[data-pkc-field="phone-menu"]')!;
+    const labels = (): string[] => s.menuRows().map((b) => b.textContent ?? '');
+    menu().click();
+    expect(labels().slice(0, 3), '本文のページで先頭の 3 つが揃っていない').toEqual(['ノート内を探す', 'コピー…', '表示…']);
+    menu().click();
+    s.q<HTMLButtonElement>('[data-pkc-field="phone-info"]')!.click();
+    expect(s.frame.getAttribute('data-pkc-page'), '情報のページへ移っていない(この検査の前提が崩れた)').toBe('info');
+    expect(s.q('[data-pkc-region="center"]')!.hasAttribute('inert')).toBe(true);
+    menu().click();
+    expect(labels(), '本文が見えていないのに「ノート内を探す」を並べた').not.toContain('ノート内を探す');
+    expect(labels().slice(0, 2), 'コピー・表示まで消えた').toEqual(['コピー…', '表示…']);
+  });
+
   it('🔴 スマホの日付ノート: 日付ノートの操作だけが 2 段目(本文の上の器)に残る', () => {
     const s = setup('d2', 'phone');
     const nav = s.q('[data-pkc-field="detail-day-nav"]')!;
@@ -506,47 +526,63 @@ describe('幅が足りないときの収め方(#2177 段 0。後ろから順に�
       for (const cb of [...fire]) cb([{ contentRect: { width: w } }]);
     };
     const tucked = (): string[] =>
-      [...s.bar().querySelectorAll(`:scope > [${OVERFLOW_ATTR}]`)].map((b) => b.getAttribute('data-pkc-action')!);
+      [...s.bar().querySelectorAll(`:scope > button[${OVERFLOW_ATTR}]`)].map((b) => b.getAttribute('data-pkc-action')!);
     return { s, resize, tucked };
   }
 
-  it('🔴 日付ノート: まず日付ノートの操作を 2 段目へ出し、次に 表示 → コピー → 探す の順で引っ込める。編集とその他は残る', () => {
+  it('🔴 日付ノート(PC): 表示 → コピー → 探す → 日付ノートの操作 の順で引っ込める。2 段目は作らない。編集とその他は残る', () => {
     const { s, resize, tucked } = narrowable('d2');
     const nav = s.q('[data-pkc-field="detail-day-nav"]')!;
     const slot = s.q('[data-pkc-field="detail-bar-slot"]')!;
+    /** PC・タブレットは 1 段だけ ── 日付ノートの操作は、どの幅でもバーの中に居る(下の段へ逃がさない) */
+    const oneRow = (): void => {
+      expect(nav.parentElement, '日付ノートの操作を下の段へ出した(PC が 2 段になる)').toBe(s.bar());
+      expect([...slot.children], '本文の上の器にバー以外の段が在る').toEqual([s.bar()]);
+    };
     // 広い: 5 × 40 + 150 = 350 ≤ 1000 ── 何も引っ込めない
-    expect(nav.parentElement).toBe(s.bar());
+    oneRow();
     expect(tucked()).toEqual([]);
-    // 340: 日付ノートの操作だけ 2 段目へ(200 ≤ 340)
+    expect(nav.hasAttribute(OVERFLOW_ATTR)).toBe(false);
+    // 340: 表示を引っ込める(310 ≤ 340)。日付ノートの操作は残る
     resize(340);
-    expect(nav.parentElement, '日付ノートの操作を 2 段目へ出していない').toBe(slot);
-    expect(tucked()).toEqual([]);
-    // 190: 表示を引っ込める(160 ≤ 190)
-    resize(190);
     expect(tucked()).toEqual(['open-view-menu']);
-    // 130: 表示とコピー(120 ≤ 130)
-    resize(130);
+    expect(nav.hasAttribute(OVERFLOW_ATTR)).toBe(false);
+    oneRow();
+    // 280: 表示とコピー(270 ≤ 280)
+    resize(280);
     expect(tucked()).toEqual(['open-copy-menu', 'open-view-menu']);
-    // 90: 表示・コピー・探す(80 ≤ 90)。編集とその他は引っ込めない
-    resize(90);
+    // 240: 表示・コピー・探す(230 ≤ 240)
+    resize(240);
     expect(tucked()).toEqual(['find-in-note', 'open-copy-menu', 'open-view-menu']);
+    expect(nav.hasAttribute(OVERFLOW_ATTR), '探すまで引っ込めれば収まるのに、日付ノートの操作まで引っ込めた').toBe(false);
+    // 100: 最後に日付ノートの操作も引っ込める(80 ≤ 100)。編集とその他は引っ込めない
+    resize(100);
+    expect(nav.hasAttribute(OVERFLOW_ATTR), '収まらないのに日付ノートの操作が出たまま').toBe(true);
+    oneRow();
     const left = shownButtons(s.bar())
-      .filter((b) => !b.hasAttribute(OVERFLOW_ATTR))
+      .filter((b) => b.closest(`[${OVERFLOW_ATTR}]`) === null)
       .map((b) => b.getAttribute('data-pkc-action'));
     expect(left).toEqual(['start-edit', 'open-note-menu']);
-    // 🔴 引っ込めた物は「その他」の一覧の先頭から届く(片道にしない)
+    // 🔴 引っ込めた物は「その他」の一覧から届く(片道にしない)── 先頭に 探す・コピー・表示、続けて日付ノートの 4 つ
     s.bar().querySelector<HTMLButtonElement>(':scope > [data-pkc-action="open-note-menu"]')!.click();
     expect(s.menuRows().slice(0, 3).map((b) => b.textContent)).toEqual(['ノート内を探す', 'コピー…', '表示…']);
+    const actions = s.menuRows().map((b) => b.getAttribute('data-pkc-action'));
+    expect(
+      actions.filter((a) => a === 'open-adjacent-day'),
+      '引っ込めた「前の日 / 次の日」が「その他」の一覧に無い',
+    ).toHaveLength(2);
+    for (const a of ['carry-over-tasks', 'expand-task-set'])
+      expect(actions, `引っ込めた日付ノートの操作「${a}」が「その他」の一覧に無い`).toContain(a);
     s.menuRows()
       .find((b) => b.textContent === '表示…')!
       .click();
     expect(s.menuRows().map((b) => b.textContent)).toContain('印刷レイアウト表示');
     s.bar().querySelector<HTMLButtonElement>(':scope > [data-pkc-action="open-note-menu"]')!.click();
-    // 広げると全部戻る(日付ノートの操作もバーの中へ)
+    // 広げると全部戻る
     resize(1000);
     expect(tucked()).toEqual([]);
-    expect(nav.parentElement).toBe(s.bar());
-    expect(slot.contains(nav) && nav.parentElement === slot).toBe(false);
+    expect(nav.hasAttribute(OVERFLOW_ATTR)).toBe(false);
+    oneRow();
   });
 
   it('通常ノート: 引っ込めるのは 表示 → コピー → 探す。同じ幅で鳴らし直しても変わらない(輪にならない)', () => {
@@ -554,9 +590,18 @@ describe('幅が足りないときの収め方(#2177 段 0。後ろから順に�
     resize(170);
     expect(tucked()).toEqual(['open-view-menu']);
     const before = s.bar().innerHTML;
+    // 🔴 条件が同じなら**触らない**(付け外しをやり直さない)── やり直すと、焦点を握っているボタンが一瞬消えて焦点が落ちる。
+    //   ⚠ 結果の HTML が同じことだけでは足りない(外して同じ物を付け直しても同じになる)ので、書き込みそのものを数える
+    const view = s.bar().querySelector<HTMLElement>(':scope > [data-pkc-action="open-view-menu"]')!;
+    const off = vi.spyOn(view, 'removeAttribute');
+    const on = vi.spyOn(view, 'setAttribute');
     resize(170);
     resize(170);
     expect(s.bar().innerHTML).toBe(before);
+    expect(off.mock.calls.filter(([n]) => n === OVERFLOW_ATTR), '同じ幅なのに引っ込めた合図を外した').toEqual([]);
+    expect(on.mock.calls.filter(([n]) => n === OVERFLOW_ATTR), '同じ幅なのに引っ込めた合図を付け直した').toEqual([]);
+    off.mockRestore();
+    on.mockRestore();
     // 一部だけ引っ込んだとき、「その他」の先頭に並ぶのは引っ込んだ物だけ
     s.bar().querySelector<HTMLButtonElement>(':scope > [data-pkc-action="open-note-menu"]')!.click();
     const head = s.menuRows().map((b) => b.textContent);
@@ -615,7 +660,6 @@ describe('幅が足りないときの収め方(#2177 段 0。後ろから順に�
     };
     resize(389);
     expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が 40px しか無いのに目次を引っ込めていない').toBe(true);
-    expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が 40px しか無いのに目次を引っ込めていない').toBe(true);
     // 主の操作は引っ込めない(スマホのバーに出ているのは「編集」だけ)
     expect(s.bar().querySelector(':scope > [data-pkc-action="start-edit"]')!.hasAttribute(OVERFLOW_ATTR)).toBe(false);
     // 広がって題名が全部出れば戻す
@@ -631,5 +675,27 @@ describe('幅が足りないときの収め方(#2177 段 0。後ろから順に�
     });
     resize(500);
     expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が 4 字ぶん出ているのに目次を引っ込めた').toBe(false);
+    /**
+     * 🔴 **題名が変わったら、同じ幅でも収め直す**(着地前レビュー)── 題名を変えてもバーは作り直さず、
+     *   見張り(ResizeObserver)も鳴らない。条件の鍵に題名が無いと、前の題名の収め方のまま残る。
+     * 偽物: 題名が「買い物」でないあいだだけ、題名は 40px(目次が出ている)/ 90px(引っ込めた)しか残らない。
+     */
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-pkc-region') === 'phone-bar') return bandWidth;
+      if (this.getAttribute('data-pkc-field') === 'phone-title')
+        return this.textContent === '買い物' ? 200 : tocOut(this) ? 40 : 90;
+      return this.getAttribute('data-pkc-bar') === 'read' ? 100 : 0;
+    });
+    const barBefore = s.bar();
+    s.d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n', title: '題名のとても長い買い物の覚え書き' });
+    expect(s.bar(), 'バーを作り直している(この検査の前提が崩れた)').toBe(barBefore);
+    expect(s.q('[data-pkc-field="phone-title"]')!.textContent).toBe('題名のとても長い買い物の覚え書き');
+    expect(toc.isConnected, '目次のボタンが差し替わった(この検査の前提が崩れた)').toBe(true);
+    expect(
+      toc.hasAttribute(OVERFLOW_ATTR),
+      '題名が長くなったのに、目次を引っ込めていない(前の題名の収め方のまま)',
+    ).toBe(true);
+    s.d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n', title: '買い物' });
+    expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が短く戻ったのに、目次が引っ込んだまま').toBe(false);
   });
 });

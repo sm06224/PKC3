@@ -186,7 +186,7 @@ test('🔴 別の窓で開くと、その窓がそのノートを開いて立ち
    * ⚠ 焦点を入力欄の外へ置く(入力欄に焦点が在る間は別の門が Escape を止めるので、
    *   それでは今回の門を見たことにならない)。
    */
-  await clickReal(win2, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await clickReal(win2, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   await expect(
     win2.locator('[data-pkc-region="detail"] [data-pkc-action="commit-edit"]'),
     '前提が崩れた(付箋の窓で編集に入れていない)',
@@ -399,7 +399,7 @@ test('🔴 付箋の中から同じノートを押しても 2 枚目は出ない
    * 🔑 濃さの器(`status-state`)に入っていることまで見る ── 字だけだと、器に分ける
    *   直しを外しても緑になる。
    */
-  await clickReal(win, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await clickReal(win, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   // 🔴 2026-11-23: 画面下の常設の行を廃止した ── 状態語は「メッセージ」の簡易履歴の「いまの状態」と、入口の説明に出る
   const winPop = await openMessagePopover(win);
   await expect(
