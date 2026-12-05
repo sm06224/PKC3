@@ -880,9 +880,25 @@ test('🔴 Alt+C で段組みが回り、いま何段で出ているかを言う
   await expect(status).toContainText('本文の段組み: 1 段');
   await expect.poll(async () => (await readGeom(page)).on, { timeout: 5_000 }).toBe(false);
 
-  // 🔴 #522: 中央のバーのボタンでも同じに回る(キーを知らなくても届く)
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cycle-read-columns"]');
-  await expect(status, 'バーのボタンで段組みが回らない').toContainText('本文の段組み: 2 段');
+  /**
+   * 🔴 #522 → #2177 段 0: 閲覧のバーの「表示 ▾」からも選べる(キーを知らなくても届く)。
+   *   回すボタンは一覧に替わった ── いまの段数は一覧の印(`aria-checked`)で読め、選ぶと本文が実際にその段数になり、同じ字を言う。
+   */
+  const VIEW = '[data-pkc-bar="read"] > [data-pkc-action="open-view-menu"]';
+  const menu = page.locator('[data-pkc-region="context-menu"]');
+  const pick = (cols: string) => menu.locator(`[data-pkc-action="set-read-columns"][data-pkc-read-columns-value="${cols}"]`);
+  await clickReal(page, VIEW);
+  await expect(pick('1'), '「表示 ▾」の一覧に、いまの段数(1 段)の印が無い').toHaveAttribute('aria-checked', 'true');
+  await expect(pick('2')).toHaveAttribute('aria-checked', 'false');
+  await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="set-read-columns"][data-pkc-read-columns-value="2"]');
+  await expect(menu, '選んだのに一覧が閉じない').toBeHidden();
+  await expect(status, '「表示 ▾」から段組みが変わらない').toContainText('本文の段組み: 2 段');
+  await expect.poll(async () => (await readGeom(page)).lefts, { timeout: 5_000 }).toBe(2);
+  await clickReal(page, VIEW);
+  await expect(pick('2'), '選んだ段数へ印が動かない').toHaveAttribute('aria-checked', 'true');
+  await expect(pick('1')).toHaveAttribute('aria-checked', 'false');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
 
   expect(errors).toEqual([]);
 });

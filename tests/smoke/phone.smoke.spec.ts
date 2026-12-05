@@ -8,6 +8,7 @@ import {
   dismissAnnounce,
   expectInsideSafeArea,
   expectNoSafeAreaShift,
+  expectReadChrome,
   expectTopPlate,
   setSafeArea,
   openViewPane,
@@ -688,7 +689,7 @@ test('🔴 ← 一覧 で戻っても、「ノートへ →」で読んでいた
    * ⚠ 起動を増やさず、同じ道中の続きで見る。スマホは一覧と本文が同時に出ない ── 予定のタブは一覧のページにあるので、
    *   一覧まで出さないと、押したのに何も見えない(dead tap)。
    */
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="start-edit"]`);
+  await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-action="start-edit"]');
   await page.locator('[data-pkc-field="editor-body"]').fill('@2026-10-15 の件\n');
   await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
   await page.locator('.pkc-date-link').first().click({ button: 'right' });
@@ -1996,29 +1997,15 @@ test('🔴 スマホでは、表の升が押せることが字で出る (#750 I2
   expect(box.overlaps, '升と縦に重なっている(押し所を削る)').toBe(false);
 
   /**
-   * 🔴 **目次の押しが操作の帯のボタンに被さらない**(#1966 3-4。起動は増やさない)。
-   * ⚠ スマホ幅では帯が 3 段に折れる(実測 170px ほど)── 直す前は目次の押しが帯の上から 42px に
-   *   決め打ちで浮いており、「書式付きでコピー」の上に被さって押せなかった(390px 実測)。
-   * 🔑 観測点は**矩形の重なり**(目次の押しと帯の各ボタン)。⚠ `elementFromPoint` で中心だけを見ると、
-   *   端が数 px 被さる形(393px の実測で 2px)を通してしまう ── 端を押した指は目次に取られる。
+   * 🔴 **目次のボタンが、上部のバーのほかのボタンに被さらない**(#1966 3-4 → #2177 段 0。起動は増やさない)。
+   * ⚠ 直す前(#1966)は目次のボタンが決め打ちの位置に浮いていて「書式付きでコピー」に被さり、#2177 段 0 の途中では
+   *   上部のバーの中で「情報」に 5px 被さった(題名と操作のバーが同じ割合で縮んでいた)。
+   * 🔑 観測点は**矩形の重なり**(上部のバーの全ボタンの総当たり ── `expectReadChrome`)。⚠ `elementFromPoint` で中心だけを見ると、
+   *   端が数 px 被さる形を通してしまう ── 端を押した指は隣のボタンに取られる。
    */
-  await expect(page.locator('.pkc-quick-toc-btn'), '目次の押しが出ていない(検査の空振り)').toBeVisible();
-  const covered = await page.evaluate(() => {
-    const toc = document.querySelector('.pkc-quick-toc-btn')!.getBoundingClientRect();
-    const bar = document.querySelector('[data-pkc-region="detail"] [data-pkc-field="detail-bar-slot"]');
-    // ⚠ 目次の押しは帯の中に入った(2026-11-22)── 自分自身は数えない
-    const buttons = bar ? [...bar.querySelectorAll('button')].filter((b) => !b.classList.contains('pkc-quick-toc-btn') && !b.closest('.pkc-quick-toc-popover')) : [];
-    const out: string[] = [];
-    for (const b of buttons) {
-      const r = b.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
-      const hit = toc.left < r.right && r.left < toc.right && toc.top < r.bottom && r.top < toc.bottom;
-      if (hit) out.push(`${(b.textContent ?? '').trim()} (${Math.round(r.top)}〜${Math.round(r.bottom)} / 目次 ${Math.round(toc.top)}〜)`);
-    }
-    return { n: buttons.length, out };
-  });
-  expect(covered.n, '帯のボタンが採れない(検査の空振り)').toBeGreaterThan(2);
-  expect(covered.out, '目次の押しが帯のボタンに被さっている').toEqual([]);
+  const tocBtn = page.locator('[data-pkc-region="phone-bar"] .pkc-quick-toc-btn');
+  await expect(tocBtn, '目次のボタンが上部のバーに出ていない(検査の空振り)').toBeVisible();
+  await expectReadChrome(page, page.viewportSize()!.width, 'note');
 
   expect(errors, `console/pageerror: ${errors.join(' | ')}`).toEqual([]);
 });

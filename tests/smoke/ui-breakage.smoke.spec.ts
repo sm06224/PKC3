@@ -245,18 +245,23 @@ test('🔴 ボタンの段違い: 「新規作成 ▼」は 1 つの分割ボタ
   await expect(page.locator('[data-pkc-region="detail"] .pkc-quick-toc-btn')).toBeVisible();
   const tb = await page.evaluate(() => {
     const box = (sel: string) => {
-      const e = document.querySelector<HTMLElement>(`[data-pkc-region="detail"] [data-pkc-field="detail-toolbar"] ${sel}`)!;
+      const e = document.querySelector<HTMLElement>('[data-pkc-region="detail"] [data-pkc-field="detail-toolbar"]')!.querySelector<HTMLElement>(sel)!;
       const r = e.getBoundingClientRect();
       const cs = getComputedStyle(e);
       return { top: r.top, h: r.height, bg: cs.backgroundColor, shadow: cs.boxShadow, fs: cs.fontSize };
     };
-    return { toc: box('.pkc-quick-toc-btn'), md: box('[data-pkc-action="copy-note-md"]') };
+    // ⚠ 並びのボタン = 主の「編集」(字のあるボタン。#2177 段 0 で「Markdown をコピー」は「コピー ▾」の一覧へ入った)。
+    //   地の色は、標準の型の字のあるボタン(左の列の「今日を開く」)と比べる ── 閲覧のバーのほかのボタンはアイコンだけで、静止では地を持たない
+    const std = getComputedStyle(document.querySelector<HTMLElement>('[data-pkc-region="create-bar"] [data-pkc-field="open-today"]')!);
+    return { toc: box('.pkc-quick-toc-btn'), edit: box(':scope > [data-pkc-action="start-edit"]'), icon: box(':scope > [data-pkc-action="open-copy-menu"]'), stdBg: std.backgroundColor };
   });
-  expect(Math.abs(tb.toc.top - tb.md.top), '目次の押しが帯のボタンより上に飛び出す').toBeLessThanOrEqual(1);
-  expect(Math.abs(tb.toc.h - tb.md.h), '目次の押しの高さが帯のボタンと違う').toBeLessThanOrEqual(1);
-  expect(tb.toc.bg, '目次の押しの地が帯のボタンと違う(白い地)').toBe(tb.md.bg);
+  expect(Math.abs(tb.toc.top - tb.edit.top), '目次の押しが帯のボタンより上に飛び出す').toBeLessThanOrEqual(1);
+  expect(Math.abs(tb.toc.h - tb.edit.h), '目次の押しの高さが帯のボタンと違う').toBeLessThanOrEqual(1);
+  expect(Math.abs(tb.icon.top - tb.edit.top), 'アイコンのボタンの上端が「編集」とずれている').toBeLessThanOrEqual(1);
+  expect(Math.abs(tb.icon.h - tb.edit.h), 'アイコンのボタンの高さが「編集」と違う').toBeLessThanOrEqual(1);
+  expect(tb.toc.bg, '目次の押しの地が標準のボタンと違う(白い地)').toBe(tb.stdBg);
   expect(tb.toc.shadow, '目次の押しだけ影を持つ').toBe('none');
-  expect(tb.toc.fs).toBe(tb.md.fs);
+  expect(tb.toc.fs).toBe(tb.edit.fs);
   await shot(page, 'detail-toolbar', '[data-pkc-region="detail"] [data-pkc-field="detail-toolbar"]');
 });
 

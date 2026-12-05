@@ -79,32 +79,27 @@ test('🔴 主の操作だけテーマのアクセント色で見える (#722 P2
 
   // 読む面の主 =「編集」
   const primary = await paint('[data-pkc-region="detail"] button[data-pkc-variant=primary]');
-  // 同じ面の普通のボタン(コピーの帯)
-  const plain = await paint(
-    '[data-pkc-region="detail"] button[data-pkc-action="copy-note-md"]',
-  );
+  // 同じ面の普通のボタン(閲覧のバーの「コピー ▾」。アイコンだけのボタン)
+  const plain = await paint('[data-pkc-bar="read"] > button[data-pkc-action="open-copy-menu"]');
 
-  // ⚠ 空振り防止 ── 標準のボタンと同じ地なら、主として区別されていない
+  // ⚠ 空振り防止 ── 普通のボタンと同じ地なら、主として区別されていない
   expect(primary.bg, `主のボタンの地が普通のボタンと同じ(${primary.bg})── 区別されていない`).not.toBe(
     plain.bg,
   );
   /**
-   * 🔴 **字のあるボタンは、字と見分けがつく**(#1982 ①。「Markdown をコピー」が「読了 約 1 分」と同じに見えた不具合)。
-   * ⚠ 帯の中のボタンの規則が地も枠も消していた ── 詳細度で外れやすいので computed で測る。
-   *   ① 地が透明でない ② 帯の地(= 周り)と違う ③ 字だけのラベル(題名)の地と違う ④ 縁(1px)が見える。
+   * 🔴 **閲覧のバーで塗られているのは主の「編集」だけ**(#2177 段 0。標準書 §1 ── Tier 2・3 のアイコンは地も枠も持たない)。
+   *   アイコンだけのボタンは静止では透明(`data-pkc-icon-only` の型)で、乗せたときだけ薄い地が出る(下の ④ で測る)。
+   * ⚠ 字のあるボタン(標準の型)が地と枠を持つこと(#1982 ①「字と見分けがつく」)は、上の書式バーと、すぐ下の「日付を外す」で測っている。
+   *   閲覧のバーには、主の「編集」のほかに字を見せる標準のボタンが無くなった(「Markdown をコピー」は「コピー ▾」の一覧の中)。
    */
-  const surround = await paint('[data-pkc-field="detail-toolbar"]');
-  const label = await paint('[data-pkc-region="detail"] [data-pkc-field="detail-title"]');
   const edge = await page.evaluate(() => {
-    const cs = getComputedStyle(document.querySelector('[data-pkc-region="detail"] button[data-pkc-action="copy-note-md"]')!);
-    return { w: cs.borderTopWidth, style: cs.borderTopStyle, color: cs.borderTopColor };
+    const cs = getComputedStyle(document.querySelector('[data-pkc-bar="read"] > button[data-pkc-action="open-copy-menu"]')!);
+    return { w: cs.borderTopWidth, color: cs.borderTopColor };
   });
-  expect(plain.bg, `字のあるボタンの地が透明(${plain.bg})── 字と見分けがつかない`).not.toMatch(/, 0\)$|^transparent$/);
-  expect(plain.bg, `字のあるボタンの地が帯の地と同じ(${plain.bg})`).not.toBe(surround.bg);
-  expect(plain.bg, `字のあるボタンの地が字だけのラベルと同じ(${plain.bg})`).not.toBe(label.bg);
-  expect(edge.w, '字のあるボタンに縁が無い').toBe('1px');
-  expect(edge.style).toBe('solid');
-  expect(edge.color, `縁が透明(${edge.color})`).not.toMatch(/, 0\)$|^transparent$/);
+  expect(plain.bg, `アイコンだけのボタンが静止で地を持っている(${plain.bg})── 主の「編集」が埋もれる`).toMatch(clear);
+  expect(edge.color, `アイコンだけのボタンが静止で枠を見せている(${edge.color})`).toMatch(clear);
+  // 枠の太さは標準と同じ(乗せても大きさが変わらない)
+  expect(edge.w, 'アイコンだけのボタンの枠の太さが標準と違う(乗せたときに大きさが動く)').toBe('1px');
   // 🔴 情報ペインの「日付を外す」は操作なので標準のボタン(地と枠を持つ)。⚠ 値の札(日付そのもの)とは別
   const clearDate = await restOf('[data-pkc-region="inspector"] [data-pkc-action="clear-entry-date"]');
   expect(clearDate.bg, `「日付を外す」の地が透明(${clearDate.bg})`).not.toMatch(clear);
@@ -167,7 +162,7 @@ test('🔴 主の操作だけテーマのアクセント色で見える (#722 P2
 
   // ④ 🔴 乗せても濃いまま(`button:hover` のほうが詳細度が高い ── 書き足さないと外れる)
   const primDetail = page.locator('[data-pkc-region="detail"] button[data-pkc-variant=primary]');
-  const plainDetail = page.locator('[data-pkc-region="detail"] button[data-pkc-action="copy-note-md"]');
+  const plainDetail = page.locator('[data-pkc-bar="read"] > button[data-pkc-action="open-copy-menu"]');
   // ⚠ 地は `--dur-fast` で遷移する(#1982 段 1)── 乗せた直後の途中の色を読まない
   await primDetail.hover();
   await transitionsSettled(primDetail);
@@ -175,7 +170,9 @@ test('🔴 主の操作だけテーマのアクセント色で見える (#722 P2
   // 🔴 乗せると少し暗くなる(85% の --accent + 15% の --fg)。⚠ **普通のボタンの乗せた色へ戻っていない**ことを見る
   await plainDetail.hover();
   await transitionsSettled(plainDetail);
-  const plainHover = await paint('[data-pkc-region="detail"] button[data-pkc-action="copy-note-md"]');
+  const plainHover = await paint('[data-pkc-bar="read"] > button[data-pkc-action="open-copy-menu"]');
+  // 🔴 アイコンだけのボタンも、乗せれば薄い地が出る(押せる物だと分かる手応え)
+  expect(plainHover.bg, `アイコンだけのボタンに乗せても地が出ない(${plainHover.bg})`).not.toMatch(clear);
   await page.locator('[data-pkc-region="detail"] button[data-pkc-variant=primary]').hover();
   expect(hovered.bg, `乗せたら地が普通のボタンの乗せた色へ戻った(${hovered.bg})`).not.toBe(plainHover.bg);
   expect(hovered.bg, `乗せても主の地が変わらない(${hovered.bg})── 乗せた手応えが無い`).not.toBe(primary.bg);
@@ -231,7 +228,7 @@ test('🔴 主の操作だけテーマのアクセント色で見える (#722 P2
    *   `:focus-visible` に当たらない(ブラウザは「鍵で移ったか」で決める)。
    *   🔑 隣のボタンへ焦点を置いて **`Shift+Tab`** で戻る = 本物の鍵の移動にする。
    */
-  await page.locator('[data-pkc-region="detail"] button[data-pkc-action="copy-note-md"]').focus();
+  await page.locator('[data-pkc-bar="read"] > button[data-pkc-action="find-in-note"]').focus();
   await page.keyboard.press('Shift+Tab');
   /**
    * ⚠ **空振り防止**(変異試験 N3 が SURVIVED で教えた)── `.focus()` を呼んだだけでは

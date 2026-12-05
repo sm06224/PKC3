@@ -121,6 +121,15 @@ test.describe('指で触る端末(#706)', () => {
     await dismissAnnounce(page);
     await noteWithTargets(page);
 
+    /**
+     * ⚠ **保存を押したマウスを、本文の外へ退かしてから数える**(#2177 段 0)── 閲覧のバーが上部のバーへ移って本文が上へ詰まり、
+     *   保存を押した位置(`clickReal` のマウスが残る)が見出しとチェック項目の上になった。そこでは、乗せたときだけ出る補助の押し所
+     *   (見出しのリンクのコピー・タスクの日時・ブロックのつまみ)が出て、数に入る。
+     * 🔑 この検査が数えるのは「何もしなくても画面に出ている押し所」。乗せたときだけ出る補助の押し所の大きさは、ここでは見ていない
+     *   (直す前から同じ ── マウスがたまたま本文の外に在っただけ)。
+     */
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     // ① 本文ページ(⋯ / 見出しの帯 / チェックの箱 / ⧉ / 目次の行)
     expect(await tooSmall(page), '本文ページに 24px 未満の押し所がある').toEqual([]);
     // ② 情報ページ(情報ペインの目次の行)
