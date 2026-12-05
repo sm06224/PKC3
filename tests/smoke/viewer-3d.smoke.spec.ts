@@ -354,6 +354,8 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   const bStage = bChart.locator('[data-pkc-gpu-chart-stage]');
   await expect(bLabel).toHaveText('連動: Q1 (1 / 3)');
   await expect(bStage).toHaveAttribute('aria-label', /売上/);
+  // 🔴 #2162 §6 ── 本文の表から作る連動グラフには所在の印(グラフ内定義)を出さない(対照群)
+  await expect(bChart.locator('[data-pkc-field="gpu-chart-bind-source"]')).toBeHidden();
   // 上端に固定(既定)── 本文の根の直下の塊(器を包む塊)が sticky
   const stuck = page.locator('[data-pkc-field="detail-body"] > .pkc-gpu-chart-sticky');
   await expect(stuck).toHaveCount(1);
@@ -652,6 +654,41 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await pop2.close({ runBeforeUnload: true });
   await page.waitForTimeout(400);
   expect(pop2Errors, pop2Errors.join('\n')).toEqual([]);
+
+  /**
+   * ⑧ 🔴 #2162 §6 ── `"frames"` を直書きした連動グラフは、連動バーにデータの所在(グラフ内定義)を出す。
+   *   (同じ節に本文の表があっても frames が優先する ── その所在が画面で分かることを見る)
+   */
+  await writeNote(
+    page,
+    '連動グラフ(frames)',
+    [
+      '```chart live',
+      '{"type":"bar","title":"直書き","bind":{"mode":"heading","sticky":false},"frames":{"Q1":[1,2,3]},"height":200}',
+      '```',
+      '',
+      '## Q1',
+      '',
+      '| 月 | 売上 |',
+      '|---|---:|',
+      '| 1月 | 99 |',
+    ].join('\n'),
+  );
+  const fHost = page.locator('[data-pkc-field="detail-body"] [data-pkc-gpu-chart-src]').first();
+  await expect(fHost).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
+  const fChart = fHost.locator('[data-pkc-gpu-chart]');
+  const fSource = fChart.locator('[data-pkc-field="gpu-chart-bind-source"]');
+  await expect(fSource).toBeVisible();
+  await expect(fSource).toHaveText('グラフ内定義(frames)');
+  await expect(fSource).toHaveAttribute('title', '本文の表ではなく、このグラフの中に直接書かれたデータを表示しています');
+  // 連動バーの中で、他のボタンと重ならずに見えている(押下を奪わない)
+  const srcBox = (await fSource.boundingBox())!;
+  expect(
+    await page.evaluate(
+      ([x, y]) => (document.elementFromPoint(x!, y!) as Element | null)?.getAttribute('data-pkc-field') ?? '',
+      [srcBox.x + srcBox.width / 2, srcBox.y + srcBox.height / 2],
+    ),
+  ).toBe('gpu-chart-bind-source');
 
   expect(errors, errors.join('\n')).toEqual([]);
 });

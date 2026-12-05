@@ -14,6 +14,7 @@ import {
   buildNoteDataflow,
   computeDataflowHash,
   formatMissingSourceError,
+  DATAFLOW_SCOPE_HINT,
   planViewEvaluation,
   type ViewEvaluationPlanOk,
 } from '../../../src/features/dataflow';
@@ -155,7 +156,7 @@ describe('名前が見つからない(改名・削除)', () => {
     const d = g.diagnostics.find((x) => x.kind === 'missing-ref');
     expect(d).toMatchObject({ name: 'V', line: 4 });
     expect(d?.why).toBe(
-      'ビュー「V」: データセットまたはビュー「旧売上」が見つかりません。このノートで利用可能な名前: 新売上、V',
+      'ビュー「V」: データセットまたはビュー「旧売上」が見つかりません。このノートで利用可能な名前: 新売上、V。' + DATAFLOW_SCOPE_HINT,
     );
   });
 
@@ -167,7 +168,7 @@ describe('名前が見つからない(改名・削除)', () => {
   it('利用できる名前が 0 件なら、その旨を言う', () => {
     const empty = buildNoteDataflow('ただの本文');
     expect(formatMissingSourceError('売上', empty)).toBe(
-      'データセットまたはビュー「売上」が見つかりません。このノートには利用できるデータセット・ビューがありません(表に名前を付けると使えます)',
+      'データセットまたはビュー「売上」が見つかりません。このノートには利用できるデータセット・ビューがありません(表に名前を付けると使えます)。' + DATAFLOW_SCOPE_HINT,
     );
     const p = planViewEvaluation(empty, '売上');
     expect(p).toEqual({ ok: false, error: formatMissingSourceError('売上', empty) });

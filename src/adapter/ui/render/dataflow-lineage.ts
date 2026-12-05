@@ -28,6 +28,11 @@ import {
   renderDataflowLineageSvg,
   type DataflowLineage,
 } from '@features/dataflow/lineage';
+import {
+  DUCKDB_FORECAST_NOTE,
+  DUCKDB_FORECAST_REASON_TEXT,
+  forecastDuckDbViews,
+} from '@features/dataflow/engine-select';
 import { frontmatterLineCount } from '@features/markdown/frontmatter';
 import { revealBlock } from './heading-fold';
 import { scrollSettled } from './long-note';
@@ -287,6 +292,20 @@ export class DataflowLineageControl {
       warn.setAttribute('data-pkc-lineage-warn', '');
       warn.textContent = `問題 ${String(errors)} 件`;
       bar.append(warn);
+    }
+    // 🔴 DuckDB の事前予告(#2162 §3)── 評価の前に、初回の読込・通信が要るビューを言う。
+    //   ⚠ 本文から読める形(形式・本文の表の升の数)だけで決める。DuckDB は起動しない・添付は読まない。
+    //   SQLite だけのノートでは何も出さない(静けさを保つ)。
+    const duck = forecastDuckDbViews(graph);
+    if (duck.length > 0) {
+      const note = doc.createElement('span');
+      note.setAttribute('data-pkc-lineage-duckdb', '');
+      note.textContent = `${DUCKDB_FORECAST_NOTE} ${String(duck.length)} 件`;
+      note.title = [
+        '初回は DuckDB の読み込みに数秒と通信が必要です(オフラインでは評価できません)',
+        ...duck.map((d) => `ビュー「${d.name}」: ${DUCKDB_FORECAST_REASON_TEXT[d.reason]}`),
+      ].join('\n');
+      bar.append(note);
     }
     slot.append(bar);
     if (keptFocus === 'toggle') btn.focus({ preventScroll: true });
