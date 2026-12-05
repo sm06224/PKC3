@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, dismissAnnounce } from './helpers';
+import { gotoApp, clickReal, createEntry, collectPageErrors, expectReadChrome, useSplitEditor, dismissAnnounce } from './helpers';
 
 /**
  * 🔴 ノート単位のページ設定と印刷レイアウト表示(v4.0 Phase 1 / PR-03。ビジョン 3-A)の実ブラウザ検証。
@@ -23,7 +23,7 @@ async function makeNote(page: Page, body: string): Promise<string> {
   await createEntry(page, 'text');
   await page.locator('[data-pkc-field="editor-body"]').fill(body);
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
-  await page.waitForSelector('[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await page.waitForSelector('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   const lid = await page.evaluate(
     () => document.querySelector('[data-pkc-region="sidebar"] [data-pkc-action="select-entry"][data-pkc-entry][data-pkc-selected]')?.getAttribute('data-pkc-entry') ?? null,
   );
@@ -33,12 +33,12 @@ async function makeNote(page: Page, body: string): Promise<string> {
 
 /** いまのノートの原文(前書き込み)を、編集を開いて読む(読んだら編集をやめる)。 */
 async function sourceOf(page: Page): Promise<string> {
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await clickReal(page, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   const ta = page.locator('[data-pkc-field="editor-body"]');
   await expect(ta).toBeVisible();
   const v = await ta.inputValue();
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');
-  await page.waitForSelector('[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await page.waitForSelector('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   return v;
 }
 
@@ -192,7 +192,7 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
   expect(await page.evaluate(() => document.documentElement.getAttribute('data-pkc-print-layout'))).toBe('1');
   await expect(page.locator('[data-pkc-field="detail-body"] [data-pkc-gpu-chart-src]').first()).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
   await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'rich'));
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await clickReal(page, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   const LIVE = '[data-pkc-region="detail"] [data-pkc-region="editor-live"]';
   await expect(page.locator(LIVE)).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => page.locator(`${LIVE} table`).count(), { timeout: 15_000 }).toBeGreaterThan(0);
@@ -220,7 +220,7 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
     expect(y!, `編集面の${name}が本文ペインより上へ外れている`).toBeGreaterThanOrEqual(top.regionTop - 1);
   }
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');
-  await page.waitForSelector('[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
+  await page.waitForSelector('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'split'));
   expect(rich).not.toBe(target);
   await selectNote(page, target);
@@ -239,24 +239,48 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
   expect(after.startsWith('---'), '空の前書きの囲みが残っている').toBe(false);
   expect(after).toBe('最初の段落。\n\n+++\n\n改ページの後の段落。\n');
 
-  // ⑤ 読む面のバーにも 2 択がある(1100px 以下で出て 1 クリックで切り替わる。広い幅では隠れる)
-  const BARSEG = '[data-pkc-region="detail"] [data-pkc-field="bar-print-layout"]';
-  await expect(page.locator(BARSEG), '1600px ではバーの 2 択は隠れる').toBeHidden();
-  for (const width of [1100, 390]) {
+  /**
+   * ⑤ 🔴 閲覧のバーの「表示 ▾」から印刷レイアウト表示を切り替える(#2177 段 0。標準書 §3 ── 常設の 2 択は撤去した)。
+   *   オンの間だけ、バーに「印刷レイアウト表示」の表示が出る(押すと通常の表示へ戻る ── 置いた所から外せる)。
+   *   PC(1600px)・タブレット(1100px)は「表示 ▾」、スマホ(390px)は「その他」→「表示…」から同じ一覧が開く。
+   *   オンの間も上部の操作は 1 段のまま(`expectReadChrome`)。
+   */
+  await expect(page.locator('[data-pkc-field="bar-print-layout"]'), '常設の 2 択がバーに残っている').toHaveCount(0);
+  const chip = page.locator('[data-pkc-bar="read"] > [data-pkc-field="print-layout-chip"]');
+  const menu = page.locator('[data-pkc-region="context-menu"]');
+  const openViewMenu = async (width: number): Promise<void> => {
+    if (width > 720) {
+      await clickReal(page, '[data-pkc-bar="read"] > [data-pkc-action="open-view-menu"]');
+    } else {
+      await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-field="phone-menu"]');
+      await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="open-view-menu"]');
+    }
+    await expect(menu.locator('[data-pkc-print-layout-choice="on"]'), `${String(width)}px: 表示の一覧が開かない`).toBeVisible();
+  };
+  for (const width of [1600, 1100, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    const seg = page.locator(BARSEG);
-    await expect(seg, `${width}px でバーの 2 択が見えない`).toBeVisible();
-    const on = seg.locator('[data-pkc-print-layout-choice="on"]');
-    const off = seg.locator('[data-pkc-print-layout-choice="off"]');
-    await expect(off).toHaveAttribute('aria-pressed', 'true');
-    await clickReal(page, on);
-    await expect(on).toHaveAttribute('aria-pressed', 'true');
+    await expect(chip, `${String(width)}px: オフなのに印刷レイアウトの表示が出ている`).toBeHidden();
+    await openViewMenu(width);
+    // いまの状態は一覧の印で読める(通常の表示 = 選ばれている)
+    await expect(menu.locator('[data-pkc-print-layout-choice="off"]')).toHaveAttribute('aria-checked', 'true');
+    await expect(menu.locator('[data-pkc-print-layout-choice="on"]')).toHaveAttribute('aria-checked', 'false');
+    await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-print-layout-choice="on"]');
+    await expect(menu, `${String(width)}px: 選んだのに一覧が閉じない`).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.getAttribute('data-pkc-print-layout'))).toBe('1');
-    const box = (await on.boundingBox())!;
-    expect(box.x + box.width, `${width}px で 2 択が画面の右へはみ出している`).toBeLessThanOrEqual(width + 1);
-    await clickReal(page, off);
-    await expect(off).toHaveAttribute('aria-pressed', 'true');
+    await expect(chip, `${String(width)}px: オンなのに印刷レイアウトの表示が出ない`).toBeVisible();
+    await expect(chip).toHaveAttribute('aria-label', /印刷レイアウト表示/);
+    // オンの間も 1 段のまま・横に溢れない・押す所が重ならない
+    const chrome = await expectReadChrome(page, width, 'note');
+    expect(chrome.barActions, `${String(width)}px: 印刷レイアウトの表示がバーの押し所に数えられていない`).toContain('toggle-print-layout');
+    // 一覧の印もオンへ動く(片方だけ古いままにならない)
+    await openViewMenu(width);
+    await expect(menu.locator('[data-pkc-print-layout-choice="on"]')).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    // 表示そのものを押すと通常の表示へ戻り、表示は消える
+    await clickReal(page, chip);
     expect(await page.evaluate(() => document.documentElement.hasAttribute('data-pkc-print-layout'))).toBe(false);
+    await expect(chip, `${String(width)}px: 戻したのに表示が残る`).toBeHidden();
   }
 
   expect(errors, `console エラー: ${errors.join(' / ')}`).toEqual([]);

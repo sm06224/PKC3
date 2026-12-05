@@ -564,4 +564,72 @@ describe('幅が足りないときの収め方(#2177 段 0。後ろから順に�
     expect(head).not.toContain('コピー…');
     expect(head).not.toContain('ノート内を探す');
   });
+
+  /**
+   * 🔴 **スマホの上部のバーは、題名が先に縮む** ── はみ出しだけを見ていると、題名が 0 まで潰れてから初めて引っ込める。
+   *   題名が切れていて 4 字ぶん(字の大きさ × 4)に届かなくなったら、最後の 1 つ(目次)を引っ込める。目次は「情報」の目次から届く。
+   * 🔑 偽物の幅: 題名の字は 200px ぶん。目次が出ている間は 40px しか残らず、引っ込めると 90px 残る(字の大きさ 20px → 下限 80px)。
+   */
+  it('🔴 スマホ: 題名が 4 字ぶんに届かないほど縮んだら目次を引っ込め、広がれば戻す', () => {
+    type Cb = (entries: Array<{ contentRect: { width: number } }>) => void;
+    const fire = new Set<Cb>();
+    class FakeResizeObserver {
+      constructor(private readonly cb: Cb) {}
+      observe(): void {
+        fire.add(this.cb);
+      }
+      disconnect(): void {
+        fire.delete(this.cb);
+      }
+      unobserve(): void {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+    let bandWidth = 390;
+    // 初めは題名が全部出る幅(何も引っ込めない)
+    let wide = true;
+    const tocOut = (el: HTMLElement): boolean => {
+      const toc = el.closest('[data-pkc-region="phone-bar"]')?.querySelector('.pkc-quick-toc') ?? null;
+      return toc !== null && !toc.hasAttribute(OVERFLOW_ATTR);
+    };
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-pkc-region') === 'phone-bar') return bandWidth;
+      if (this.getAttribute('data-pkc-field') === 'phone-title') return wide ? 200 : tocOut(this) ? 40 : 90;
+      return this.getAttribute('data-pkc-bar') === 'read' ? 100 : 0;
+    });
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-pkc-region') === 'phone-bar') return bandWidth;
+      if (this.getAttribute('data-pkc-field') === 'phone-title') return 200;
+      return this.getAttribute('data-pkc-bar') === 'read' ? 100 : 0;
+    });
+    const s = setup('n', 'phone');
+    s.q('[data-pkc-field="phone-title"]')!.style.fontSize = '20px';
+    // 目次のボタンは、閲覧のバーの中に 1 つだけ入っている(`dockQuickToc`)
+    const tocs = s.bar().querySelectorAll<HTMLElement>('.pkc-quick-toc');
+    expect(tocs).toHaveLength(1);
+    const toc = tocs[0]!;
+    expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が全部出ているのに、初めから引っ込んでいる').toBe(false);
+    wide = false;
+    const resize = (w: number): void => {
+      bandWidth = w;
+      for (const cb of [...fire]) cb([{ contentRect: { width: w } }]);
+    };
+    resize(389);
+    expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が 40px しか無いのに目次を引っ込めていない').toBe(true);
+    expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が 40px しか無いのに目次を引っ込めていない').toBe(true);
+    // 主の操作は引っ込めない(スマホのバーに出ているのは「編集」だけ)
+    expect(s.bar().querySelector(':scope > [data-pkc-action="start-edit"]')!.hasAttribute(OVERFLOW_ATTR)).toBe(false);
+    // 広がって題名が全部出れば戻す
+    wide = true;
+    resize(700);
+    expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が全部出ているのに目次が戻らない').toBe(false);
+    // 題名が切れていても 4 字ぶん(80px)出ていれば引っ込めない
+    wide = false;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('data-pkc-region') === 'phone-bar') return bandWidth;
+      if (this.getAttribute('data-pkc-field') === 'phone-title') return 80;
+      return this.getAttribute('data-pkc-bar') === 'read' ? 100 : 0;
+    });
+    resize(500);
+    expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が 4 字ぶん出ているのに目次を引っ込めた').toBe(false);
+  });
 });

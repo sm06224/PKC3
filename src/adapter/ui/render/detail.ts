@@ -1354,9 +1354,11 @@ export class DetailRenderer {
    *
    * 幅が足りないとき、**後ろの物から順に**引っ込める(どれも「その他」の一覧から同じ操作に届く ──
    *   `binder.ts` の `noteMenuItems` が、引っ込んだ物を一覧の先頭へ並べる):
-   *   ① 日付ノートの操作を 2 段目へ出す(スマホと同じ形) ② 表示 ③ コピー ④ ノート内を探す。
+   *   ① 日付ノートの操作を 2 段目へ出す(スマホと同じ形) ② 表示 ③ コピー ④ ノート内を探す ⑤ 目次(「情報」の目次から届く)。
    *   「編集」と「その他」は引っ込めない。印刷レイアウトの表示は CSS が先に名前を縮める(消さない)。
-   * 🔑 測るのは「はみ出しているか」だけ(`scrollWidth > clientWidth`)── 幅の数字を持たない。
+   * 🔑 測るのは「はみ出しているか」(`scrollWidth > clientWidth`)と「上部のバーの題名が読めないほど縮んだか」
+   *   (切れていて、かつ 4 字ぶんに届かない ── 字の大きさから測る)だけ。画面の幅の数字を持たない。
+   *   ⚠ 題名は CSS で先に縮む(縮む割合が桁違いに大きい)ので、はみ出しだけを見ると、題名が 0 まで潰れてから初めて引っ込める。
    * ⚠ 条件(器の幅・版面・出ている物)が同じなら測り直さない ── 引っ込める / 戻すは焦点を落としうる。
    * ⚠ 幅 0(出ていない・単体の happy-dom)では何もしない ── 0 で測ると全部引っ込めてしまう。
    */
@@ -1369,9 +1371,11 @@ export class DetailRenderer {
     const box = band ?? bar;
     const width = box.clientWidth;
     if (width === 0) return;
-    const folds = ['open-view-menu', 'open-copy-menu', 'find-in-note']
-      .map((a) => bar.querySelector<HTMLElement>(`:scope > [data-pkc-action="${a}"]`))
-      .filter((b): b is HTMLElement => b !== null);
+    const folds = [
+      ...['open-view-menu', 'open-copy-menu', 'find-in-note'].map((a) => bar.querySelector<HTMLElement>(`:scope > [data-pkc-action="${a}"]`)),
+      bar.querySelector<HTMLElement>('.pkc-quick-toc'),
+    ].filter((b): b is HTMLElement => b !== null);
+    const title = band?.querySelector<HTMLElement>('[data-pkc-field="phone-title"]') ?? null;
     const nav = this.dayNavEl;
     const key = [
       width,
@@ -1384,7 +1388,11 @@ export class DetailRenderer {
     ].join('|');
     if (key === this.fitKey) return;
     this.fitKey = key;
-    const over = (): boolean => box.scrollWidth > box.clientWidth || bar.scrollWidth > bar.clientWidth;
+    const cramped = (): boolean => {
+      if (title === null || title.scrollWidth <= title.clientWidth) return false;
+      return title.clientWidth < parseFloat(getComputedStyle(title).fontSize) * 4;
+    };
+    const over = (): boolean => box.scrollWidth > box.clientWidth || bar.scrollWidth > bar.clientWidth || cramped();
     for (const b of folds) b.removeAttribute(OVERFLOW_ATTR);
     if (this.navToStrip) {
       this.navToStrip = false;

@@ -14451,9 +14451,10 @@ li:focus-within > [data-pkc-task-schedule],
   background: var(--bg);
   border-bottom: 1px solid var(--border);
 }
-/* ⚠ 題名は**縮む側**(両端のボタンを押せなくしない) */
+/* ⚠ 題名は**縮む側**(両端のボタンを押せなくしない)。縮む割合を桁違いに大きくして、並んだ操作のバーより先に縮める
+ *   (#2177 段 0 ── 同じ割合だと操作のバーも一緒に縮み、中のボタンが隣のボタンへはみ出して重なる) */
 [data-pkc-field='phone-title'] {
-  flex: 1 1 auto;
+  flex: 1 1000 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -14499,9 +14500,9 @@ li:focus-within > [data-pkc-task-schedule],
   flex: 0 1 auto;
   min-width: 36px;
 }
-/* タブレットは題名を読める幅だけ残す(操作のバーが並ぶので、何も決めないと題名が 0 まで縮む) */
+/* タブレットは題名を読める幅だけ残す(操作のバーが並ぶので、何も決めないと題名が 0 まで縮む)。
+ * スマホは下限を置かない(置くと狭い端末で横にはみ出す)── 読めないほど縮んだら `fitChrome` が目次を引っ込める */
 [data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-field='phone-title'] {
-  flex-shrink: 1000;
   min-width: 5em;
 }
 [data-pkc-region='phone-bar'] .pkc-quick-toc[data-pkc-docked] {

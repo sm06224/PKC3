@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, dismissAnnounce, expectReachable, useSplitEditor, openBrowse, pressCreateTool } from './helpers';
+import { clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, dismissAnnounce, expectReachable, expectReadChrome, useSplitEditor, openBrowse, pressCreateTool } from './helpers';
 import { peek, withStateOnFail } from './state-dump';
 
 // 2026-08-14(#104 第 2 弾): 既定は live ── この file は全文 textarea
@@ -527,16 +527,26 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
   /**
    * 🔴 5 幅で、バッジもポップオーバーも画面からはみ出さない(横のスクロールを生まない)。
    * ⚠ 起動時のお知らせはスマホ幅で上の行に重なる ── user と同じに閉じてから幅を変える。
+   * 🔴 **窓をスマホの幅へ縮めても、読んでいたノートのページに留まる**(#2177 段 0 で直した)── 直す前は、PC の「戻る」の番兵を畳む戻りが
+   *   スマホの側の番兵を消費して、縮めた少し後に一覧のページへ飛んでいた(この検査は「ノートへ戻る」を押してしのいでいた)。
+   *   飛ぶのは少し後なので、「いま本文のページか」だけでは見逃す ── 履歴が動いた回数(popstate)を数え、2 つの幅の繰り返しの最後まで 0 のままを確かめる。
    */
   await dismissAnnounce(page);
+  await page.evaluate(() => {
+    const w = window as unknown as { __pops: number };
+    w.__pops = 0;
+    window.addEventListener('popstate', () => (w.__pops += 1));
+  });
+  const phoneStays = async (width: number): Promise<void> => {
+    if (width > 720) return;
+    await expect(page.locator('[data-pkc-region="shell"]'), `${String(width)}px: 本文のページに留まっていない`).toHaveAttribute('data-pkc-page', 'note');
+    expect(
+      await page.evaluate(() => (window as unknown as { __pops: number }).__pops),
+      `${String(width)}px: 幅を変えただけで履歴が動いた(一覧のページへ飛ぶ)`,
+    ).toBe(0);
+  };
   for (const width of [1920, 1280, 950, 720, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    // スマホ幅では一覧のページが前に出る ──「ノートへ戻る」で本文へ(user と同じ手順)。⚠ 切り替わりを待ってから押す
-    if (width < 600) {
-      const back = page.locator('[data-pkc-field="phone-return"]');
-      await expect(back, 'スマホ幅で「ノートへ戻る」が出ない').toBeVisible();
-      await clickReal(page, '[data-pkc-field="phone-return"]');
-    }
     const b = page.locator('[data-pkc-carry-badge]:visible').first();
     await expect(b, `${String(width)}px: バッジが見えない`).toBeVisible();
     await clickReal(page, b);
@@ -566,6 +576,8 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
     expect(fit.sw, `${String(width)}px: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
     await page.keyboard.press('Escape');
     await expect(pop).toBeHidden();
+    // ⚠ 幅を変えてから、バッジを押す・測る・閉じる の後で見る(飛ぶなら、ここまでに飛んでいる)
+    await phoneStays(width);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
@@ -630,97 +642,19 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
    *   - スマホ(720 / 390): 上部のバー(44px 以下)+ そのすぐ下の日付の段(36px 以下)。合計 80px 以下
    *   押す所は重ならず、画面の外へ出ない。アイコンだけのボタンは名前(`aria-label`)と説明(`title`)を持つ。
    *   「引き継ぐ」「タスクセット」は、アイコンと「その他」の一覧の両方から届く。
-   * ⚠ スマホ幅へ縮めると一覧のページが前に出る(上の幅の繰り返しと同じ)──「ノートへ戻る」が出るのを待ってから押す。
-   *   直す前は出ているかを 1 度だけ見ていたので、切り替わりより先に見ると一覧のページのまま測っていた。
+   * ⚠ スマホの幅へ縮めても本文のページに留まる(上の幅の繰り返しの `phoneStays`)── 幅ごとの終わりにもう一度確かめる。
    */
-  const NAMES = ['前の日', '次の日', '前の日の未完了を引き継ぐ', 'タスクセットを展開'];
+  // ⚠ 上の繰り返しの最後に PC の幅へ戻したとき、スマホの側が自分の番兵を畳んだ(正しい戻り 1 回)── 数え直してから始める
+  await page.evaluate(() => ((window as unknown as { __pops: number }).__pops = 0));
   for (const width of [1920, 1280, 950, 720, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    if (width < 600) {
-      const back = page.locator('[data-pkc-field="phone-return"]');
-      await expect(back, `${String(width)}px: スマホ幅で「ノートへ戻る」が出ない`).toBeVisible();
-      await clickReal(page, '[data-pkc-field="phone-return"]');
-    }
     await expect(page.locator('[data-pkc-task-set-progress]:visible'), `${String(width)}px: 進捗が見えない`).toHaveCount(1);
-    const fit = await page.evaluate(() => {
-      const shown = (e: Element | null): e is HTMLElement => {
-        if (!(e instanceof HTMLElement)) return false;
-        const r = e.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
-      };
-      const band = document.querySelector<HTMLElement>('[data-pkc-region="phone-bar"]');
-      const slot = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-field="detail-bar-slot"]');
-      const bar = document.querySelector<HTMLElement>('[data-pkc-field="detail-toolbar"][data-pkc-bar="read"]');
-      const nav = document.querySelector<HTMLElement>('[data-pkc-field="detail-day-nav"]');
-      const bandR = shown(band) ? band.getBoundingClientRect() : null;
-      const slotR = shown(slot) ? slot.getBoundingClientRect() : null;
-      const buttons = [band, slot]
-        .filter(shown)
-        .flatMap((box) => Array.from(box.querySelectorAll<HTMLElement>('button')))
-        .filter(shown);
-      const rects = buttons.map((b) => b.getBoundingClientRect());
-      const overlap = rects.some((a, i) =>
-        rects.some((b, j) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5),
-      );
-      const navButtons = nav === null ? [] : Array.from(nav.querySelectorAll<HTMLElement>('button')).filter(shown);
-      const c = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-task-set-progress]')!.getBoundingClientRect();
-      // ⚠ ポインタが乗っている 1 つは、説明を自前のツールチップへ渡している(`title` を `data-pkc-tip-title` へ退避する)── 両方を読む
-      const tip = (b: HTMLElement): string => b.getAttribute('data-pkc-tip-title') ?? b.getAttribute('title') ?? '';
-      const name = (b: HTMLElement): string => b.getAttribute('data-pkc-action') ?? b.getAttribute('data-pkc-field') ?? '?';
-      return {
-        layout: document.querySelector('[data-pkc-region="shell"]')?.getAttribute('data-pkc-layout') ?? 'pc',
-        bandH: bandR?.height ?? 0,
-        slotH: slotR?.height ?? 0,
-        gap: bandR !== null && slotR !== null ? Math.abs(slotR.top - bandR.bottom) : 0,
-        total: bandR !== null && slotR !== null ? slotR.bottom - bandR.top : 0,
-        barIn: bar === null ? '' : bar.closest('[data-pkc-region="phone-bar"]') !== null ? 'band' : 'slot',
-        navIn: nav === null ? '' : bar !== null && bar.contains(nav) ? 'bar' : 'strip',
-        navNames: navButtons.map((b) => b.getAttribute('aria-label') ?? ''),
-        navTitles: navButtons.filter((b) => tip(b) !== '').length,
-        right: Math.max(0, ...rects.map((r) => r.right)),
-        overlap,
-        small: buttons
-          .map((b, i) => `${name(b)} ${String(Math.round(rects[i]!.width))}x${String(Math.round(rects[i]!.height))}`)
-          .filter((_, i) => rects[i]!.width < 36 || rects[i]!.height < 36),
-        unnamed: buttons
-          .filter((b) => b.hasAttribute('data-pkc-icon-only'))
-          .filter((b) => (b.getAttribute('aria-label') ?? '') === '' || tip(b) === '')
-          .map(name),
-        iconOnly: buttons.filter((b) => b.hasAttribute('data-pkc-icon-only')).length,
-        chipR: c.right,
-        vw: innerWidth,
-        sw: document.documentElement.scrollWidth,
-      };
-    });
     const at = `${String(width)}px`;
-    expect(fit.navNames, `${at}: 日付ノートの操作 4 つがアイコンで出ていない(名前を持たない)`).toEqual(NAMES);
-    expect(fit.navTitles, `${at}: 日付ノートの操作に説明(title)が無い`).toBe(4);
-    expect(fit.unnamed, `${at}: アイコンだけのボタンに名前か説明が無い`).toEqual([]);
-    expect(fit.iconOnly, `${at}: アイコンだけのボタンを 1 つも見ていない`).toBeGreaterThanOrEqual(4);
-    expect(fit.right, `${at}: 押す所が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
-    expect(fit.overlap, `${at}: 押す所が重なる`).toBe(false);
-    expect(fit.chipR, `${at}: 進捗が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
-    expect(fit.sw, `${at}: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
-    if (width > 1100) {
-      expect([fit.layout, fit.barIn, fit.navIn], `${at}: 本文の上の 1 段に並んでいない`).toEqual(['pc', 'slot', 'bar']);
-      expect(fit.bandH, `${at}: PC の幅で上部のバーが出ている`).toBe(0);
-      expect(fit.slotH, `${at}: 本文の上のバーが出ていない`).toBeGreaterThan(20);
-      expect(fit.slotH, `${at}: 本文の上のバーが 44px を超えた(2 段になった)`).toBeLessThanOrEqual(44);
-    } else if (width > 720) {
-      expect([fit.layout, fit.barIn, fit.navIn], `${at}: 上部のバーの 1 段に並んでいない`).toEqual(['tablet', 'band', 'bar']);
-      expect(fit.bandH, `${at}: 上部のバーが出ていない`).toBeGreaterThan(20);
-      expect(fit.bandH, `${at}: 上部のバーが 44px を超えた`).toBeLessThanOrEqual(44);
-      expect(fit.slotH, `${at}: 本文の上に 2 段目が出た`).toBe(0);
-    } else {
-      expect([fit.layout, fit.barIn, fit.navIn], `${at}: 上部のバー + 日付の段になっていない`).toEqual(['phone', 'band', 'strip']);
-      expect(fit.bandH, `${at}: 上部のバーが出ていない`).toBeGreaterThan(20);
-      expect(fit.bandH, `${at}: 上部のバーが 44px を超えた`).toBeLessThanOrEqual(44);
-      expect(fit.slotH, `${at}: 日付の段が出ていない`).toBeGreaterThan(20);
-      expect(fit.slotH, `${at}: 日付の段が 36px を超えた`).toBeLessThanOrEqual(36);
-      expect(fit.gap, `${at}: 日付の段が上部のバーのすぐ下に付いていない`).toBeLessThanOrEqual(1);
-      expect(fit.total, `${at}: 上部の操作が合計 80px を超えた`).toBeLessThanOrEqual(80);
-      expect(fit.small, `${at}: 指で押す所が 36px に足りない`).toEqual([]);
-    }
+    await expectReadChrome(page, width, 'day');
+    const chipR = await page.evaluate(
+      () => document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-task-set-progress]')!.getBoundingClientRect().right,
+    );
+    expect(chipR, `${at}: 進捗が右へはみ出す`).toBeLessThanOrEqual(width);
     // 「その他」の一覧にも同じ 2 つが在る(アイコンと説明つき)。スマホは上部のバーの右端、ほかは本文の上のバーの右端
     const more =
       width > 720 ? '[data-pkc-bar="read"] > [data-pkc-action="open-note-menu"]' : '[data-pkc-region="phone-bar"] [data-pkc-field="phone-menu"]';
@@ -750,6 +684,7 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
       await page.keyboard.press('Escape');
     }
     await expect(menu, `${at}: 一覧が閉じない`).toBeHidden();
+    await phoneStays(width);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 

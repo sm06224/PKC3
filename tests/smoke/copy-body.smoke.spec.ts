@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { clickReal, createEntry, collectPageErrors, gotoApp, useSplitEditor,
+import { clickReal, createEntry, collectPageErrors, dismissAnnounce, expectReadChrome, gotoApp, useSplitEditor,
   gotoCollectionPane,
   openCollectionMore,
   openInspectorMore,
@@ -119,14 +119,39 @@ async function copyAndWait(page: Page, action: string): Promise<void> {
     .toBe(true);
 }
 
+/** 閲覧のバーの「コピー ▾」(PC・タブレット)。スマホでは「その他」の一覧の「コピー…」から同じ一覧が開く。 */
+const COPY_MENU = '[data-pkc-bar="read"] > [data-pkc-action="open-copy-menu"]';
+
 /**
- * 🔴 **「コピー ▾」の一覧から選んでコピーする**(A2)── 書式付き・HTML ソース・選択範囲は ▾ の中に入った。
+ * 🔴 **「コピー ▾」の一覧から選んでコピーする**(A2 → #2177 段 0)── Markdown・書式付き・HTML ソース・選択範囲はすべて ▾ の中。
  * ⚠ 押す前にクリップボードへ目印を書き、**目印から変わる**まで待つ(押した結果が入ったことの観測点)。
+ * 🔴 成功の合図(`data-pkc-flash`)は、一覧を開いた**見えているボタン**に出る(一覧の項目は押すと消えるので、そこに出ても誰にも見えない)。
+ *   700ms で消えるので、押す前に観測を仕掛ける。
+ * @param phone スマホの幅 ── 上部のバーの「その他」→「コピー…」と 2 段で開く(合図は「その他」に出る)
  */
-async function copyViaMenu(page: Page, label: string): Promise<void> {
+async function copyViaMenu(page: Page, label: string, phone = false): Promise<void> {
   await page.evaluate(() => navigator.clipboard.writeText('__before__'));
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-field="copy-pick"]');
-  const row = page.locator('[data-pkc-region="context-menu"] button', { hasText: label });
+  const opener = phone ? '[data-pkc-region="phone-bar"] [data-pkc-field="phone-menu"]' : COPY_MENU;
+  await page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    if (el === null) throw new Error(`一覧を開くボタン ${sel} が無い`);
+    const w = window as unknown as { __menuFlashed: boolean };
+    w.__menuFlashed = false;
+    const mo = new MutationObserver(() => {
+      if (el.getAttribute('data-pkc-flash') === 'true') {
+        w.__menuFlashed = true;
+        mo.disconnect();
+      }
+    });
+    mo.observe(el, { attributes: true, attributeFilter: ['data-pkc-flash'] });
+  }, opener);
+  await clickReal(page, opener);
+  const menu = page.locator('[data-pkc-region="context-menu"]');
+  if (phone) {
+    await expect(menu.locator('[data-pkc-action="open-copy-menu"]'), '「その他」の一覧に「コピー…」が無い').toBeVisible({ timeout: 5_000 });
+    await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="open-copy-menu"]');
+  }
+  const row = menu.locator('button', { hasText: label });
   await expect(row, `▾ の一覧に「${label}」が無い`).toBeVisible({ timeout: 5_000 });
   await row.click();
   await expect
@@ -135,6 +160,12 @@ async function copyViaMenu(page: Page, label: string): Promise<void> {
       timeout: 10_000,
     })
     .not.toBe('__before__');
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __menuFlashed: boolean }).__menuFlashed), {
+      message: `${label}: コピー成功の合図が、一覧を開いたボタンに出ない`,
+      timeout: 5_000,
+    })
+    .toBe(true);
 }
 
 test('🔴 本文を Markdown でも書式付きでもコピーでき、選択範囲は原文で入る', async ({
@@ -157,26 +188,21 @@ test('🔴 本文を Markdown でも書式付きでもコピーでき、選択�
     timeout: 15_000,
   });
 
-  // ① Markdown をコピー = 原文がそのまま入る(描画されたテキストではない)
-  await copyAndWait(page, 'copy-note-md');
+  // ① Markdown をコピー = 原文がそのまま入る(描画されたテキストではない)。「コピー ▾」の一覧のいちばん上
+  await copyViaMenu(page, 'Markdown をコピー');
   const plain = await page.evaluate(() => navigator.clipboard.readText());
   expect(plain, '原文ではなく描画後のテキストが入っている').toContain('**強い**段落');
   expect(plain, 'frontmatter ごと原文が入っていない').toContain('align: left');
 
-  // 🔴 A2: 「コピー ▾」は隙間なしの 1 つの分割ボタン(本体と ▾ の上端・高さがそろい、横に離れていない)
-  const split = await page.evaluate(() => {
-    const r = (s: string) => document.querySelector(`[data-pkc-region="detail"] ${s}`)!.getBoundingClientRect();
-    const run = r('[data-pkc-field="copy-run"]');
-    const pick = r('[data-pkc-field="copy-pick"]');
-    return { gap: pick.left - run.right, dTop: Math.abs(pick.top - run.top), dH: Math.abs(pick.height - run.height), pickW: pick.width };
-  });
-  expect(split.gap, '本体と ▾ が離れている(別のボタンに見える)').toBeLessThanOrEqual(0);
-  expect(split.gap, '本体と ▾ が重なりすぎている').toBeGreaterThanOrEqual(-1.5);
-  expect(split.dTop, '本体と ▾ の上端がずれている').toBeLessThanOrEqual(0.5);
-  expect(split.dH, '本体と ▾ の高さが違う').toBeLessThanOrEqual(0.5);
-  expect(split.pickW, '▾ が潰れている').toBeGreaterThanOrEqual(16);
-  // 帯の上に並ぶのは本体と ▾ だけ(書式付き・HTML ソース・選択範囲は ▾ の中)
-  await expect(page.locator('[data-pkc-region="detail"] [data-pkc-action="copy-note-rich"]')).toBeHidden();
+  // 🔴 #2177 段 0: 閲覧のバーに出るコピーは「コピー ▾」の 1 つだけ(アイコン + ▾)。中身の 4 つは一覧の中で、バーには並ばない
+  const copyBtn = page.locator(COPY_MENU);
+  await expect(copyBtn, '「コピー ▾」がバーに無い').toBeVisible();
+  await expect(copyBtn, '「コピー ▾」に名前(aria-label)が無い').toHaveAttribute('aria-label', 'コピーの仕方を選ぶ');
+  await expect(copyBtn, '「コピー ▾」が一覧を開くボタンとして読まれない').toHaveAttribute('aria-haspopup', 'menu');
+  await expect(copyBtn.locator('[data-pkc-icon]:not([data-pkc-field="menu-caret"])'), '「コピー ▾」にアイコンが無い').toHaveCount(1);
+  await expect(copyBtn.locator('[data-pkc-field="menu-caret"]'), '「コピー ▾」に ▾ が無い').toHaveCount(1);
+  for (const hiddenSource of ['copy-note-md', 'copy-note-rich', 'copy-note-html', 'copy-selection-md'])
+    await expect(page.locator(`[data-pkc-region="detail"] [data-pkc-action="${hiddenSource}"]`), `${hiddenSource} がバーに並んでいる`).toBeHidden();
 
   // ② 書式付きでコピー = text/html が**実際に**載っている(Word へ貼れる形)
   await copyViaMenu(page, '書式付きでコピー');
@@ -204,7 +230,7 @@ test('🔴 本文を Markdown でも書式付きでもコピーでき、選択�
   // ③ 選択が無い間は押せない(▾ の一覧の行も、元の状態どおり押せない)
   const sel = page.locator('[data-pkc-action="copy-selection-md"]');
   await expect(sel, '選択していないのに「選択範囲をコピー」が押せる').toBeDisabled();
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-field="copy-pick"]');
+  await clickReal(page, COPY_MENU);
   await expect(
     page.locator('[data-pkc-region="context-menu"] button', { hasText: '選択範囲をコピー' }),
     '選択していないのに一覧の「選択範囲をコピー」が押せる',
@@ -231,6 +257,35 @@ test('🔴 本文を Markdown でも書式付きでもコピーでき、選択�
   // ⚠ frontmatter の行ずれが無いこと ── 補正を落とすと 3 行ずれて別の行が入る
   expect(picked, 'frontmatter の行数だけずれた別の行が入っている').not.toContain('align: left');
   expect(picked, '選択していない次の段落まで入っている').not.toContain('次の段落');
+
+  /**
+   * 🔴 **通常のノートの上部の操作は、5 つの幅すべてで 1 段(44px 以下)**(#2177 段 0。標準書 §4)。⚠ 既存の道中の続き(新しく起動しない)。
+   *   どの幅でも、コピーは「コピー ▾」(スマホは「その他」→「コピー…」)から届き、原文が入る。
+   *   PC・タブレットのバーは 編集 / ノート内を探す / コピー ▾ / 表示 ▾ / その他 の 5 つ、スマホは「編集」だけ(残りは「その他」の一覧)。
+   * ⚠ 戻れるノートが無い(このノート 1 件だけ)ので、スマホ幅へ縮めても一覧のページへは移らない ── そのことを先に確かめる。
+   */
+  await page.evaluate(() => window.getSelection()?.removeAllRanges());
+  // ⚠ 起動時のお知らせはスマホ幅で上の行に重なる ── user と同じに閉じてから幅を変える
+  await dismissAnnounce(page);
+  await expect(page.locator('[data-pkc-action="nav-back"]').first(), '戻れるノートが在る(スマホ幅で一覧へ移る前提になる)').toBeDisabled();
+  for (const width of [1920, 1280, 950, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const chrome = await expectReadChrome(page, width, 'note');
+    expect(chrome.barActions, `${String(width)}px: 閲覧のバーの並びが違う`).toEqual(
+      width > 720 ? ['start-edit', 'find-in-note', 'open-copy-menu', 'open-view-menu', 'open-note-menu'] : ['start-edit'],
+    );
+    await copyViaMenu(page, 'Markdown をコピー', width <= 720);
+    expect(await page.evaluate(() => navigator.clipboard.readText()), `${String(width)}px: 原文が入らない`).toContain('**強い**段落');
+  }
+  // 🔴 スマホ(390px): 上部のバーの主のボタン(鉛筆のアイコン)で編集が始まり、取り消すと同じボタンへフォーカスが戻る
+  const editBtn = page.locator('[data-pkc-region="phone-bar"] [data-pkc-action="start-edit"]');
+  await expect(editBtn, 'スマホの主のボタンに名前が無い').toHaveAttribute('aria-label', 'ノートを編集する');
+  await clickReal(page, editBtn);
+  await expect(page.locator('[data-pkc-field="editor-body"]'), 'スマホの「編集」で編集が始まらない').toBeVisible();
+  await clickReal(page, '[data-pkc-action="cancel-edit"]');
+  await expect(page.locator('[data-pkc-field="editor-body"]')).toHaveCount(0);
+  await expect(editBtn, '取り消したあと、フォーカスが「編集」へ戻らない').toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   expect(errors).toEqual([]);
 });
