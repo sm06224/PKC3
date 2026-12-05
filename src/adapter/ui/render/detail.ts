@@ -1338,10 +1338,11 @@ export class DetailRenderer {
       const after = this.printChip;
       if (inBar && after !== null) {
         if (nav.previousElementSibling !== after) after.after(nav);
-      } else if (nav.parentElement !== slot) {
-        // ⚠ 2 段目(スマホ)では引っ込めない ── バーの中で付いた合図を持ち越さない
-        nav.removeAttribute(OVERFLOW_ATTR);
-        slot.append(nav);
+      } else {
+        // ⚠ バーの外(スマホの 2 段目・バーが無い形)では引っ込めない ── バーの中で付いた合図を持ち越さない。
+        //   バーを捨てたとき(`dropToolbar`)は既に器の中に居るので、居場所が同じでも必ず外す(残ると隠れたまま戻らない)
+        if (nav.hasAttribute(OVERFLOW_ATTR)) nav.removeAttribute(OVERFLOW_ATTR);
+        if (nav.parentElement !== slot) slot.append(nav);
       }
     }
     const shown = [...slot.children].some((c) => !(c as HTMLElement).hidden);

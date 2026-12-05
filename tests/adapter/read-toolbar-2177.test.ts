@@ -585,6 +585,24 @@ describe('幅が足りないときの収め方(#2177 段 0。後ろから順に�
     oneRow();
   });
 
+  /**
+   * 🔴 **引っ込めた合図を、バーの外へ持ち越さない**(着地前レビュー 2 巡目)── バーを捨てる形(編集中・保存の失敗で「編集」を出さない間)では
+   *   日付ノートの操作は本文の上の器へ戻る。合図(`data-pkc-overflow`)が付いたまま戻ると、CSS が隠したまま誰も外さない
+   *   (収め直しはバーが在るときしか走らない)── 前の日・次の日へ行くボタンが画面から消える。
+   */
+  it('🔴 日付ノート(PC): 引っ込めた日付ノートの操作は、バーが無くなったら合図を外して器へ戻る(隠れたまま残らない)', () => {
+    const { s, resize } = narrowable('d2');
+    const nav = s.q('[data-pkc-field="detail-day-nav"]')!;
+    const slot = s.q('[data-pkc-field="detail-bar-slot"]')!;
+    resize(100);
+    expect(nav.hasAttribute(OVERFLOW_ATTR), '前提: 日付ノートの操作が引っ込んでいない').toBe(true);
+    // 読む画面のまま「編集」を出さない形(保存の失敗などで phase が error)── 操作のバーだけが捨てられる(`dropToolbar`)
+    s.detail.render({ ...s.d.getState(), phase: 'error' });
+    expect(s.q('[data-pkc-bar="read"]'), '前提: 操作のバーが残っている(バーを捨てる形になっていない)').toBeNull();
+    expect(nav.parentElement, '日付ノートの操作が器へ戻っていない').toBe(slot);
+    expect(nav.hasAttribute(OVERFLOW_ATTR), 'バーが無いのに、引っ込めた合図が残っている(隠れたまま戻らない)').toBe(false);
+  });
+
   it('通常ノート: 引っ込めるのは 表示 → コピー → 探す。同じ幅で鳴らし直しても変わらない(輪にならない)', () => {
     const { s, resize, tucked } = narrowable('n');
     resize(170);
