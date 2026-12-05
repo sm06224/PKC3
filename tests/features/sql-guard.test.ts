@@ -309,3 +309,41 @@ describe('DuckDB の失敗も日本語で言う(#1087)', () => {
     expect(duckRunFailureText('IO Error: Could not open file')).toBe('IO Error: Could not open file');
   });
 });
+
+/**
+ * 🔴 **`sql embed` の中に既製の表の行を書いたら、フェンスの 1 行目へ直接案内する**(#2173)。
+ * > 実機の報告(2026-12-04):` ```sql embed ` の次の行に `embed recent days=7` と書くと「EMBED では始められません」と出て、
+ * >  正しい記法(` ```embed recent days=7 `)に気づけなかった。
+ * ⚠ 断ること自体は変えない(門は緩めない)── 見るのは `ok: false` と、字が汎用の断りでないこと。
+ */
+describe('#2173 sql embed の中の embed 行', () => {
+  it.each([
+    ['embed recent days=7', '```embed recent days=7'],
+    ['embed open-tasks', '```embed open-tasks'],
+    ['embed smart=週次レビュー', '```embed smart=週次レビュー'],
+    ['EMBED Recent days=30', '```EMBED Recent days=30'],
+    ['  embed recent\nSELECT 1', '```embed recent'],
+    ['EMBED', '```embed recent days=7'],
+    ['embed smart="週次 レビュー"', '```embed smart="週次 レビュー"'],
+  ])('🔴 %s は断り、フェンスの 1 行目に書くよう案内する', (sql, fence) => {
+    const r = checkReadOnlySql(sql);
+    expect(r.ok, '既製の表の行が SQL として通った').toBe(false);
+    expect(r.why).toContain(fence);
+    expect(r.why).toContain('コードブロックの 1 行目');
+    expect(r.why, '汎用の断り(SQL の始め方)が出ている').not.toContain('では始められません');
+    // 表の名前の一覧は正本(EMBED_VIEW_NAMES)から組む
+    expect(r.why).toContain('embed open-tasks / embed recent / embed smart=…');
+  });
+
+  it('🔴 既製の表の名前でない語(打ち間違いの SQL かもしれない)は汎用の断りのまま', () => {
+    const r = checkReadOnlySql('embed foo');
+    expect(r.ok).toBe(false);
+    expect(r.why).toContain('EMBED では始められません');
+    // 対照: 名前を正しく書けば案内に変わる(上の検査が空振りでないこと)
+    expect(checkReadOnlySql('embed recent').why).not.toContain('では始められません');
+  });
+
+  it('🔴 SELECT の中に embed という語があっても門の判定は変わらない(案内は先頭語が EMBED のときだけ)', () => {
+    expect(checkReadOnlySql("SELECT 'embed recent' AS x").ok).toBe(true);
+  });
+});

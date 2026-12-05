@@ -1634,6 +1634,66 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
   await page.keyboard.press('Escape');
   await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
 
+  /**
+   * ── #2174「全文を編集」が開かない/一瞬開いて閉じる(再発)── ブロックを編集したまま**実マウスで 1 回**押す。
+   *   実マウスは `mousedown → blur(編集中の塊を確定)→ click` の順なので、押した瞬間は確定の描き直しの着弾待ちの窓にいる。
+   *   直す前は行数の変わらない確定のとき古い分割のまま開き、確定で塊の数が変わると**全文の欄の下に最後の段落が二重に残った**
+   *   (この箱の Chromium で再現)。本文の写しが外とずれる経路では、着弾が開いたばかりの欄を「外から変わった」で閉じた。
+   *   🔑 着弾待ちの間は予約し、着弾後の新しい本文・分割で開く。⚠ `el.click()` ではなく `page.mouse`(blur の順序が本題)。
+   */
+  const editAllAt = async (): Promise<void> => {
+    const b = (await editAllBtn.boundingBox())!;
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  /** 全文の欄の外に残っている塊(二重に描かれた本文)の字。 */
+  const leftovers = (): Promise<string[]> =>
+    live.evaluate((el) =>
+      [...el.children].filter((c) => !c.hasAttribute('data-pkc-row-slot')).map((c) => (c.textContent ?? '').trim()),
+    );
+  await editAllAt();
+  await expect(wholeRow).toBeVisible();
+  await wholeRow.fill('P1行1\nP1行2\nP1行3\n\n次の段落です。\n\n三つ目の段落です。');
+  await page.keyboard.press('Tab');
+  await expect(live.locator('p', { hasText: '三つ目の段落です。' })).toBeVisible();
+  for (const c of [
+    // ① 通常ブロックを 1 文字編集(行数・塊の数とも不変)
+    { from: '次の段落です。', to: '次の段落です。X', want: 'P1行1\nP1行2\nP1行3\n\n次の段落です。X\n\n三つ目の段落です。' },
+    // ② 行数は変えずに段落を 2 つに割る(真ん中の行を空にする)── 直す前は全文の欄の下に「三つ目の段落です。」が残った
+    { from: 'P1行1', to: 'P1行1\n\nP1行3', want: 'P1行1\n\nP1行3\n\n次の段落です。X\n\n三つ目の段落です。' },
+  ]) {
+    await modClickReal(page, live.locator('p', { hasText: c.from }));
+    const row = live.locator('[data-pkc-field="row-source"]');
+    await expect(row).toBeVisible();
+    await row.fill(c.to);
+    await editAllAt();
+    await expect(wholeRow, `ブロックを編集したまま押した「全文を編集」が開かない(${c.to})`).toBeVisible();
+    await expect(wholeRow, '打った字が失われた').toHaveValue(c.want);
+    await expect(wholeRow).toBeFocused();
+    await page.waitForTimeout(800);
+    await expect(wholeRow, `開いた全文の欄が後から閉じられた(${c.to})`).toBeVisible();
+    await expect(wholeRow).toHaveValue(c.want);
+    expect(await leftovers(), '全文の欄の外に本文の段落が二重に残っている').toEqual([]);
+    await expect(editAllBtn, 'ボタンが「開いています…」のまま').toHaveText('全文を編集');
+    await page.keyboard.press('Tab');
+    await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  }
+  // ③ リッチ編集のセルで 1 文字編集したまま押す(セル → 確定 → 全文の原文の欄)
+  await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'rich'));
+  await live.locator('p', { hasText: '三つ目の段落です。' }).click();
+  const richCell = live.locator('[data-pkc-field="rich-cell"]');
+  await expect(richCell, '前提: リッチ編集のセルで開いていない').toBeVisible();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('R');
+  await editAllAt();
+  await expect(wholeRow, 'リッチ編集のセルを編集したまま押した「全文を編集」が開かない').toBeVisible();
+  await expect(wholeRow).toHaveValue(/三つ目の段落です。R$/);
+  await page.waitForTimeout(800);
+  await expect(wholeRow, 'リッチ編集から開いた全文の欄が後から閉じられた').toBeVisible();
+  expect(await leftovers()).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  await page.evaluate(() => localStorage.removeItem('pkc3.editor-mode'));
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 

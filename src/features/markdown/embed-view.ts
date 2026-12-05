@@ -38,6 +38,7 @@ import type { TaskCard } from '../schedule/task-cards';
 import type { WeekStart } from '../schedule/week-start';
 import { formatStoredMinute, storedInstant } from '../datetime/stored-date';
 import {
+  EMBED_VIEW_NAMES,
   EMBED_VIEW_PREFIX,
   embedViewSource,
   isEmbedViewInfo,
@@ -45,8 +46,8 @@ import {
 
 export { EMBED_VIEW_PREFIX, embedViewSource, isEmbedViewInfo };
 
-/** 使える表の名前(画面の案内と検査が読む)。 */
-export const EMBED_VIEW_NAMES = ['open-tasks', 'recent', 'smart'] as const;
+/** 使える表の名前(画面の案内と検査が読む)。⚠ 正本は `sql-embed.ts`(#2173 ── SQL の字の門も読む)。 */
+export { EMBED_VIEW_NAMES };
 export type EmbedViewName = (typeof EMBED_VIEW_NAMES)[number];
 
 export type OpenTasksRange = 'today' | 'week' | 'all';
