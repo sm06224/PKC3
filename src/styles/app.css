@@ -3365,6 +3365,8 @@ button[data-pkc-variant='danger']:hover:not(:disabled),
 [data-pkc-region='format-bar'] [data-pkc-field='edit-stats'] {
   display: flex;
   flex: 1 1 auto;
+  /* ⚠ 0 にしないと、選んだ範囲の字の長さ(nowrap)が器の最小幅になって帯の右から切れる(「…」が効かない) */
+  min-width: 0;
   justify-content: flex-end;
   align-items: center;
 }
@@ -3373,7 +3375,8 @@ button[data-pkc-variant='danger']:hover:not(:disabled),
 }
 [data-pkc-region='format-bar'] [data-pkc-field='selection-stats'] {
   flex: 0 1 auto;
-  min-width: 0;
+  /* 常設の枠の取り分(空でも持つ ── 字の出入りで書式のボタンが回ったり戻ったりしない)。長い字は「…」で切り、全文は title */
+  min-width: 8em;
   overflow: hidden;
   text-overflow: ellipsis;
 }

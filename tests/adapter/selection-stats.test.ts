@@ -94,6 +94,17 @@ describe('出る / 消える(#1215)', () => {
     un();
   });
 
+  it('🔴 枠の字は title にも写す(書式バーの右端で「…」に切れても全文が読める ── #2177 段 1)/ 空にしたら title も外す', () => {
+    const { region, slot, ta } = surface();
+    const un = watchSelectionStats(region);
+    expect(slot.hasAttribute('title'), '選ぶ前から title がある').toBe(false);
+    select(ta, 1, 6);
+    expect(slot.title).toBe('選択: 5 文字(2 行)');
+    select(ta, 2, 2);
+    expect(slot.hasAttribute('title'), '空にしたのに title が残った(古い数がマウスで出る)').toBe(false);
+    un();
+  });
+
   it('🔴 数は UTF-16 の長さ(selectionEnd - selectionStart)── 絵文字 1 つは 2', () => {
     const { region, slot, ta } = surface('editor-body', 'a😀b');
     const un = watchSelectionStats(region);

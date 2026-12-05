@@ -1813,6 +1813,13 @@ export async function expectReadChrome(page: Page, width: number, kind: 'note' |
   return fit;
 }
 
+/**
+ * 🔴 **編集の「保存」/「×(編集をやめる)」を幅によらず指す**(#2177 段 1)。
+ * パソコン幅では本文の上(`detail` の中)、タブレット・スマホ幅では上部のバー(`phone-bar`)に入る ── どちらか一方にだけ在る。
+ */
+export const EDIT_SAVE = '[data-pkc-region="detail"] [data-pkc-action="commit-edit"], [data-pkc-region="phone-bar"] [data-pkc-action="commit-edit"]';
+export const EDIT_CANCEL = '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"], [data-pkc-region="phone-bar"] [data-pkc-action="cancel-edit"]';
+
 /** `expectEditChrome` が測った値(失敗の文言と、呼び側の追加の確かめに使う)。 */
 export interface EditChrome {
   readonly layout: string;

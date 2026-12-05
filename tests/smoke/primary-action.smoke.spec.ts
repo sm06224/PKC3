@@ -47,10 +47,12 @@ test('🔴 主の操作だけテーマのアクセント色で見える (#722 P2
       return { bg: cs.backgroundColor, w: cs.borderTopWidth, bc: cs.borderTopColor };
     }, sel);
   const clear = /, 0\)$|^transparent$/;
-  const fmt = await restOf('[data-pkc-region="format-bar"] button[data-pkc-action]:not([data-pkc-action="open-format-more"])');
-  expect(fmt.bg, `書式バーのボタンの地が透明(${fmt.bg})`).not.toMatch(clear);
-  expect(fmt.w, '書式バーのボタンに枠が無い').toBe('1px');
-  expect(fmt.bc, `書式バーのボタンの枠が透明(${fmt.bc})`).not.toMatch(clear);
+  // 🔴 #2177 段 1: 書式バーのボタンはアイコンだけ(Tier 2)── 静止では地も枠も持たない(主の「保存」だけが目立つ。標準書 §5)
+  const fmt = await restOf('[data-pkc-region="format-bar"] button[data-pkc-icon-only][data-pkc-format="bold"]');
+  expect(fmt.bg, `書式バーのアイコンのボタンに静止の地がある(${fmt.bg})`).toMatch(clear);
+  expect(fmt.bc, `書式バーのアイコンのボタンに静止の枠がある(${fmt.bc})`).toMatch(clear);
+  const save = await restOf('[data-pkc-bar="edit"] [data-pkc-action="commit-edit"]');
+  expect(save.bg, `編集の主の「保存」に塗りが無い(${save.bg})`).not.toMatch(clear);
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
 
   /**
@@ -332,10 +334,12 @@ test('🔴 編集中は「+ ノート」が薄くなり、鍵で撃つと理由�
       return { bg: cs.backgroundColor, w: cs.borderTopWidth, bc: cs.borderTopColor };
     }, sel);
   const clear = /, 0\)$|^transparent$/;
-  const fmt = await restOf('[data-pkc-region="format-bar"] button[data-pkc-action]:not([data-pkc-action="open-format-more"])');
-  expect(fmt.bg, `書式バーのボタンの地が透明(${fmt.bg})`).not.toMatch(clear);
-  expect(fmt.w, '書式バーのボタンに枠が無い').toBe('1px');
-  expect(fmt.bc, `書式バーのボタンの枠が透明(${fmt.bc})`).not.toMatch(clear);
+  // 🔴 #2177 段 1: 書式バーのボタンはアイコンだけ(Tier 2)── 静止では地も枠も持たない(主の「保存」だけが目立つ。標準書 §5)
+  const fmt = await restOf('[data-pkc-region="format-bar"] button[data-pkc-icon-only][data-pkc-format="bold"]');
+  expect(fmt.bg, `書式バーのアイコンのボタンに静止の地がある(${fmt.bg})`).toMatch(clear);
+  expect(fmt.bc, `書式バーのアイコンのボタンに静止の枠がある(${fmt.bc})`).toMatch(clear);
+  const save = await restOf('[data-pkc-bar="edit"] [data-pkc-action="commit-edit"]');
+  expect(save.bg, `編集の主の「保存」に塗りが無い(${save.bg})`).not.toMatch(clear);
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
   await page.mouse.move(0, 0);
 

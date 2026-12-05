@@ -205,7 +205,7 @@ test('🔴 スマホの幅では 1 枚ずつ出る(一覧 → 本文 → 情報 
   await createEntry(page, 'text');
   await expect(center, '本文ページへ進んでいない').toBeVisible();
   // ⚠ 作った直後は**編集中** ── そのままでは ← も 情報 も断られる(それが正しい)
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-action="commit-edit"]');
   await expect(sidebar, '一覧が残っている(本文が狭くなる)').not.toBeVisible();
   const body = (await center.boundingBox())!;
   expect(body.width, '本文が全幅を使っていない').toBeGreaterThan(440);
@@ -1738,7 +1738,7 @@ for (const [w, h] of [
     await gotoApp(page);
     await dismissAnnounce(page);
     await createEntry(page, 'text');
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-action="commit-edit"]');
 
     await expect(page.locator('[data-pkc-region="shell"]'), 'タブレットの版面になっていない').toHaveAttribute(
       'data-pkc-layout',
@@ -1927,7 +1927,7 @@ test('🔴 編集中は「書き出す / 履歴 / 削除」が押せない(見�
   expect(dim.cursor, '編集中の「その他 ▾」の cursor が not-allowed でない').toBe('not-allowed');
   const note = page.locator('[data-pkc-field="inspector-editing-note"]');
   await expect(note, '押せない理由の 1 行が出ていない').toBeVisible();
-  await expect(note).toHaveText(/「編集を保存する」か「編集をやめる」を押すと戻ります/);
+  await expect(note).toHaveText(/「保存」か「編集をやめる」を押すと戻ります/);
 
   // ③ 取り消すと戻る
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');

@@ -13,7 +13,7 @@
  *   (`documentElement.scrollWidth` が `clientWidth` を超えない)。
  */
 import { test, expect, type Page } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, dismissAnnounce, useSplitEditor } from './helpers';
+import { gotoApp, clickReal, createEntry, dismissAnnounce, useSplitEditor, EDIT_SAVE } from './helpers';
 
 /**
  * ⚠ **狭い器で表が押し込まれる本文**にする(2 つとも、直す前は数字が割れた形)。
@@ -48,7 +48,7 @@ async function openTables(page: Page): Promise<void> {
   await dismissAnnounce(page);
   await createEntry(page, 'text');
   await page.locator('[data-pkc-field="editor-body"]').fill(BODY);
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await expect(
     page.locator('[data-pkc-field="detail-body"] table.pkc-md-rendered-csv'),
     'csv の表が描かれていない(台の空振り)',
@@ -170,7 +170,7 @@ test.describe('PC(1366 幅)', () => {
     await page
       .locator('[data-pkc-field="editor-body"]')
       .fill(['段落。'.repeat(60), '', '| あ | い |', '|---|---|', '| 1 | 2 |', '', '```csv', 'a,b,c', '1,2,3', '```', ''].join('\n'));
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, EDIT_SAVE);
     const csv = page.locator('[data-pkc-field="detail-body"] table.pkc-md-rendered-csv');
     await expect(csv, 'csv の表が描かれていない(台の空振り)').toBeVisible({ timeout: 10_000 });
 

@@ -1,13 +1,5 @@
 import { test, expect } from '@playwright/test';
-import {
-  clickReal,
-  collectPageErrors,
-  createEntry,
-  dismissAnnounce,
-  gotoApp,
-  useSplitEditor,
-  openMessagePopover,
-} from './helpers';
+import { clickReal, collectPageErrors, createEntry, dismissAnnounce, gotoApp, useSplitEditor, openMessagePopover, EDIT_SAVE, EDIT_CANCEL } from './helpers';
 
 /**
  * 🔴 **このノートを別の窓で開く ── 付箋**(#685 段②、user 裁定 2026-09-04)。
@@ -188,7 +180,7 @@ test('🔴 別の窓で開くと、その窓がそのノートを開いて立ち
    */
   await clickReal(win2, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   await expect(
-    win2.locator('[data-pkc-region="detail"] [data-pkc-action="commit-edit"]'),
+    win2.locator(EDIT_SAVE),
     '前提が崩れた(付箋の窓で編集に入れていない)',
   ).toBeVisible();
   await win2.evaluate(() => {
@@ -412,7 +404,7 @@ test('🔴 付箋の中から同じノートを押しても 2 枚目は出ない
   ).toHaveAttribute('aria-label', /編集中/);
   await win.keyboard.press('Escape');
   await expect(winPop).toBeHidden();
-  await clickReal(win, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');
+  await clickReal(win, EDIT_CANCEL);
   // ⚠ 閉じたままだと隠れているだけで緑になる ── 開き直してから「残っていない」を見る
   const winPop2 = await openMessagePopover(win);
   await expect(

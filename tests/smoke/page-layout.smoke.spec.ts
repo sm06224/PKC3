@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, collectPageErrors, expectReadChrome, useSplitEditor, dismissAnnounce } from './helpers';
+import { gotoApp, clickReal, createEntry, collectPageErrors, expectReadChrome, useSplitEditor, dismissAnnounce, EDIT_SAVE, EDIT_CANCEL } from './helpers';
 
 /**
  * 🔴 ノート単位のページ設定と印刷レイアウト表示(v4.0 Phase 1 / PR-03。ビジョン 3-A)の実ブラウザ検証。
@@ -22,7 +22,7 @@ const LAYOUT = '[data-pkc-field="inspector-page-layout"]';
 async function makeNote(page: Page, body: string): Promise<string> {
   await createEntry(page, 'text');
   await page.locator('[data-pkc-field="editor-body"]').fill(body);
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await page.waitForSelector('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   const lid = await page.evaluate(
     () => document.querySelector('[data-pkc-region="sidebar"] [data-pkc-action="select-entry"][data-pkc-entry][data-pkc-selected]')?.getAttribute('data-pkc-entry') ?? null,
@@ -37,7 +37,7 @@ async function sourceOf(page: Page): Promise<string> {
   const ta = page.locator('[data-pkc-field="editor-body"]');
   await expect(ta).toBeVisible();
   const v = await ta.inputValue();
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');
+  await clickReal(page, EDIT_CANCEL);
   await page.waitForSelector('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   return v;
 }
@@ -219,7 +219,7 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
     expect(y!, `編集面の${name}が本文ペインの見えている範囲より下にある(${y} / ${top.regionBottom})`).toBeLessThan(top.regionBottom);
     expect(y!, `編集面の${name}が本文ペインより上へ外れている`).toBeGreaterThanOrEqual(top.regionTop - 1);
   }
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');
+  await clickReal(page, EDIT_CANCEL);
   await page.waitForSelector('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   await page.evaluate(() => localStorage.setItem('pkc3.editor-mode', 'split'));
   expect(rich).not.toBe(target);
