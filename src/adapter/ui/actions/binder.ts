@@ -585,8 +585,10 @@ import {
 import {
   FORMAT_MENU_ATTR,
   FORMAT_MENU_SOURCE_FIELD,
+  MENU_HINT_ATTR,
   syncReplaceToggle,
   TEXT_COLOR_ATTR,
+  tuckedFormatItems,
 } from '../render/format-bar';
 import { closePageSetupPanel, paintPageSetupPanel, pageSetupPanelOf, togglePageSetupPanel } from '../render/page-setup-panel';
 import { applyTextColor, refusalOf, textColorValue } from '@features/markdown/word-format';
@@ -692,8 +694,14 @@ import { copyLabel } from '@features/clipboard/history';
  * ⚠ **本文の欄に居たまま開く**(`keepFocus`)── 焦点が外れると 1 行ずつ打つ編集の行が確定して閉じ、書き込む先が消える。
  *   矢印キー(↑ ↓ Home End)で項目を選び Enter で押せる(`attachKeepFocusNav`)。それ以外の 1 打鍵では一覧を閉じる(打鍵は本文へ届く)。
  */
-function openFormatBarMenu(root: HTMLElement, target: HTMLElement, src: Element | null, opener: string): void {
-  const items = exportMenuItemsFrom(src, opener, true);
+function openFormatBarMenu(
+  root: HTMLElement,
+  target: HTMLElement,
+  src: Element | null,
+  opener: string,
+  lead: readonly MenuItem[] = [],
+): void {
+  const items = [...lead, ...exportMenuItemsFrom(src, opener, true)];
   if (items.length === 0) return;
   const doc = root.ownerDocument;
   // 🔴 リッチ編集のセル(PR-05)に居ても欄に居たまま開く(焦点が外れるとセルが確定して閉じ、文字色の書き込む先が消える)
@@ -728,36 +736,77 @@ function openFormatBarMenu(root: HTMLElement, target: HTMLElement, src: Element 
 function exportMenuItemsFrom(src: Element | null, opener: string, grouped = false): MenuItem[] {
   if (src === null) return [];
   const items: MenuItem[] = [];
-  // 🔴 塊は右クリックと同じ正本(`ENTRY_ACTION_GROUPS`)。表に無いボタン(書き出す ▾ / 取り込み)は置かれた塊(親の `data-pkc-group`)から引く
-  const groupOf = (b: HTMLElement): string | undefined =>
-    ENTRY_ACTION_GROUPS[b.getAttribute('data-pkc-action') ?? ''] ??
-    b.parentElement?.getAttribute('data-pkc-group') ??
-    undefined;
   for (const b of src.querySelectorAll<HTMLButtonElement>('button[data-pkc-action]')) {
     if (b.hidden) continue;
-    const label = b.querySelector('[data-pkc-field="label"]')?.textContent ?? b.textContent ?? '';
-    if (label === '') continue;
-    items.push({
-      action: b.getAttribute('data-pkc-action') ?? '',
-      label,
-      hint: b.title,
-      disabled: b.disabled,
-      // 🔑 コピー系の合図は、閉じてしまう一覧の項目ではなく「書き出す ▾」のボタンに出す(`flashCopied` が読む)。
-      //   型(危険 = 赤)は元のボタンの `data-pkc-variant` をそのまま写す(#1982)
-      attrs: {
-        [MENU_FROM_ATTR]: opener,
-        // 🔑 書式の帯の「その他 ▾」(#1982 段 3)── `format-text` は押した物の `data-pkc-format` が要る
-        ...(b.getAttribute('data-pkc-format') !== null ? { 'data-pkc-format': b.getAttribute('data-pkc-format')! } : {}),
-        // 🔑 書式の帯の「文字色 ▾」(PR-04)── 押した見本の id と、頭に描く見本の色(`--pkc-swatch`)を写す
-        ...(b.getAttribute(TEXT_COLOR_ATTR) !== null ? { [TEXT_COLOR_ATTR]: b.getAttribute(TEXT_COLOR_ATTR)! } : {}),
-        ...(b.getAttribute('style') !== null ? { style: b.getAttribute('style')! } : {}),
-        // 🔑 灰色(押せるが理由を出す口。1 行ずつ打つ編集の「番号を振り直す」など)は一覧の項目にも写す
-        ...(b.getAttribute('aria-disabled') === 'true' ? { 'aria-disabled': 'true' } : {}),
-        ...(b.getAttribute(VARIANT_ATTR) !== null ? { [VARIANT_ATTR]: b.getAttribute(VARIANT_ATTR)! } : {}),
-      },
-      // 🔑 塊は右クリックと同じ正本(`ENTRY_ACTION_GROUPS`)から ── 「バックアップ(ノート)」と「(フォルダ)」の間が空く
-      ...(grouped && groupOf(b) !== undefined ? { group: groupOf(b)! } : {}),
-    });
+    const item = menuItemFromButton(b, opener, grouped);
+    if (item !== null) items.push(item);
+  }
+  return items;
+}
+
+/**
+ * 隠した元の 1 つのボタンを一覧の項目にする(`exportMenuItemsFrom` の中身。書式の帯の「その他」は、帯から回した物にも使う)。
+ * @param group 塊の名前を上書きする(帯から回した物は、置かれた塊ではなく「回した物」の塊にまとめる)
+ */
+function menuItemFromButton(b: HTMLButtonElement, opener: string, grouped: boolean, group?: string): MenuItem | null {
+  // 🔴 塊は右クリックと同じ正本(`ENTRY_ACTION_GROUPS`)。表に無いボタン(書き出す ▾ / 取り込み)は置かれた塊(親の `data-pkc-group`)から引く
+  const groupOf = (el: HTMLElement): string | undefined =>
+    group ??
+    ENTRY_ACTION_GROUPS[el.getAttribute('data-pkc-action') ?? ''] ??
+    el.parentElement?.getAttribute('data-pkc-group') ??
+    undefined;
+  const label = b.querySelector('[data-pkc-field="label"]')?.textContent ?? b.textContent ?? '';
+  if (label === '') return null;
+  // 🔴 書式の帯(#2177 段 1)の項目は「アイコン + 名前」(標準書 §7)── 元のボタンの絵を写す。説明は名前を繰り返さない字(`MENU_HINT_ATTR`)
+  //   ⚠ 書式の帯の物だけ(右の列の一覧は段 2 で揃える ── ここで黙って変えない)
+  const symbol =
+    b.closest('[data-pkc-region="format-bar"]') === null
+      ? null
+      : (b.querySelector(':scope > [data-pkc-icon]')?.getAttribute('data-pkc-symbol') ?? null);
+  return {
+    action: b.getAttribute('data-pkc-action') ?? '',
+    label,
+    ...(symbol !== null && isIconName(symbol) ? { icon: symbol } : {}),
+    hint: b.getAttribute(MENU_HINT_ATTR) ?? b.title,
+    disabled: b.disabled,
+    // 🔑 コピー系の合図は、閉じてしまう一覧の項目ではなく「書き出す ▾」のボタンに出す(`flashCopied` が読む)。
+    //   型(危険 = 赤)は元のボタンの `data-pkc-variant` をそのまま写す(#1982)
+    attrs: {
+      [MENU_FROM_ATTR]: opener,
+      // 🔑 書式の帯の「その他 ▾」(#1982 段 3)── `format-text` は押した物の `data-pkc-format` が要る
+      ...(b.getAttribute('data-pkc-format') !== null ? { 'data-pkc-format': b.getAttribute('data-pkc-format')! } : {}),
+      // 🔑 書式の帯の「文字色 ▾」(PR-04)── 押した見本の id と、頭に描く見本の色(`--pkc-swatch`)を写す
+      ...(b.getAttribute(TEXT_COLOR_ATTR) !== null ? { [TEXT_COLOR_ATTR]: b.getAttribute(TEXT_COLOR_ATTR)! } : {}),
+      ...(b.getAttribute('style') !== null ? { style: b.getAttribute('style')! } : {}),
+      // 🔑 灰色(押せるが理由を出す口。1 行ずつ打つ編集の「番号を振り直す」など)は一覧の項目にも写す
+      ...(b.getAttribute('aria-disabled') === 'true' ? { 'aria-disabled': 'true' } : {}),
+      ...(b.getAttribute(VARIANT_ATTR) !== null ? { [VARIANT_ATTR]: b.getAttribute(VARIANT_ATTR)! } : {}),
+    },
+    // 🔑 塊は右クリックと同じ正本(`ENTRY_ACTION_GROUPS`)から ── 「バックアップ(ノート)」と「(フォルダ)」の間が空く
+    ...(grouped && groupOf(b) !== undefined ? { group: groupOf(b)! } : {}),
+  };
+}
+
+/**
+ * 🔴 **書式の帯から「その他」へ回した物を、一覧の先頭の項目にする**(#2177 段 1。標準書 §7 ①「バーから引っ込んだ物」)。
+ * ⚠ 「文字色 ▾」「配置 ▾」を回したときは、その一覧の中身をそのまま並べる(一覧の中から別の一覧を開かせない)。
+ * ⚠ 押す先は帯のボタンと同じ action(`format-text` / `apply-text-color` …)── 一覧専用の受け手を作らない。
+ */
+function tuckedFormatMenuItems(bar: Element | null, opener: string): MenuItem[] {
+  if (bar === null) return [];
+  const items: MenuItem[] = [];
+  for (const b of tuckedFormatItems(bar)) {
+    const menuId = b.getAttribute('data-pkc-action') === 'open-format-menu' ? b.getAttribute(FORMAT_MENU_ATTR) : null;
+    if (menuId === null) {
+      const item = menuItemFromButton(b, opener, true, 'tucked');
+      if (item !== null) items.push(item);
+      continue;
+    }
+    const src = bar.querySelector(`[data-pkc-field="${FORMAT_MENU_SOURCE_FIELD}"][${FORMAT_MENU_ATTR}="${menuId}"]`);
+    for (const inner of src?.querySelectorAll<HTMLButtonElement>('button[data-pkc-action]') ?? []) {
+      const item = menuItemFromButton(inner, opener, true, `tucked-${menuId}`);
+      if (item !== null) items.push(item);
+    }
   }
   return items;
 }
@@ -6921,7 +6970,7 @@ function pickAppendTarget(dispatcher: Dispatcher, root: HTMLElement, line: numbe
       type: 'OP_FAILED',
       error:
         mode.kind === 'editing'
-          ? '編集中は追記欄を使えません(「編集を保存する」か「編集をやめる」を押すと追記先を選べます)'
+          ? '編集中は追記欄を使えません(「保存」か「編集をやめる」を押すと追記先を選べます)'
           : '追記を書き込んでいる間は、追記先を変えられません',
     });
     return;
@@ -9774,7 +9823,7 @@ async function waitPainted(
  * 🔑 **1 本にする**(§7)── 目次と添付で別々に書くと、片方だけ言い回しが変わる。
  */
 const JUMP_REFUSED_WHILE_EDITING =
-  '編集中は本文が表示されていないので移動できません(「編集を保存する」を押すか、システムの「編集の仕方」を「2 ペイン(原文とプレビュー)」にしてください)';
+  '編集中は本文が表示されていないので移動できません(「保存」を押すか、システムの「編集の仕方」を「2 ペイン(原文とプレビュー)」にしてください)';
 
 /**
  * 🔴 **目次の行から本文の見出しへ飛ぶ**(#514 / #517)。
@@ -21027,8 +21076,10 @@ const ACTIONS: Record<string, ActionHandler> = {
    *   矢印キー(↑ ↓ Home End)で項目を選び Enter で押せる(`attachKeepFocusNav`)。それ以外の 1 打鍵では一覧を閉じる(打鍵は本文へ届く)。
    */
   'open-format-more': (_dispatcher, target, _services, root) => {
-    const src = target.closest('[data-pkc-region="format-bar"]')?.querySelector('[data-pkc-field="format-more-source"]');
-    openFormatBarMenu(root, target, src ?? null, 'open-format-more');
+    const bar = target.closest('[data-pkc-region="format-bar"]');
+    const src = bar?.querySelector('[data-pkc-field="format-more-source"]');
+    // 🔴 帯に入り切らずに回した書式が先頭(#2177 段 1)── 幅が足りない画面でも、帯から消えた書式に一覧から届く
+    openFormatBarMenu(root, target, src ?? null, 'open-format-more', tuckedFormatMenuItems(bar ?? null, 'open-format-more'));
   },
   /**
    * 🔴 **書式の帯の「文字色 ▾」「配置 ▾」**(v4.0 Phase 1 / PR-04)。開き方は「その他 ▾」と**同じ 1 本**(`openFormatBarMenu`)──
@@ -21083,10 +21134,16 @@ const ACTIONS: Record<string, ActionHandler> = {
    * ⚠ 開く前に 1 画面編集の行の打ちかけを state へ届ける(パネルの選択欄へ焦点が移ると行が閉じるので、先に確定させる)。
    */
   'open-page-setup': (dispatcher, target, _services, root) => {
+    /**
+     * 🔴 パネルを出す基準の位置(#2177 段 1)── 「ページ設定…」は書式の帯の「その他」の一覧の項目になった。
+     *   一覧の項目・隠した元(大きさ 0)から来たときは、見えている「その他」のボタンを基準にする(閉じたあとの焦点の戻り先にもなる)。
+     */
+    const visibleIn = (el: HTMLElement | null): el is HTMLElement => el !== null && el.closest('[hidden]') === null;
+    const shown = target.closest('[data-pkc-region="format-bar"]') !== null && visibleIn(target) ? target : null;
     const anchor =
-      target.closest('[data-pkc-region="format-bar"]') !== null
-        ? target
-        : (root.querySelector<HTMLElement>('[data-pkc-region="format-bar"] button[data-pkc-action="open-page-setup"]') ?? target);
+      shown ??
+      root.querySelector<HTMLElement>('[data-pkc-region="format-bar"] > button[data-pkc-action="open-format-more"]') ??
+      target;
     if (pageSetupPanelOf(root) === null) settleRowEditor(root);
     if (!togglePageSetupPanel(root, anchor, dispatcher.getState())) return;
     const off = dispatcher.onState((st) => {

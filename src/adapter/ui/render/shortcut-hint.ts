@@ -62,6 +62,16 @@ export const HINT_WRAP_ON = 'data-pkc-wrap-on';
 export const WRAP_HINT = '選んだ範囲を囲みます';
 
 /**
+ * 🔴 **選んでいる間の説明の土台**(#950 ① + #2177 段 1)。アイコンだけのボタン(書式の帯)は名前を字で見せないので、
+ *   説明の頭に名前を残す(「表: 選んだ範囲を囲みます」)。字のあるボタンは今までどおり `WRAP_HINT` だけ。
+ * ⚠ 切り替える側(`format-wrap-hint.ts`)と割当を書き直す側(`applyShortcutHints`)が**同じ 1 本**を通る。
+ */
+export function wrapHintFor(el: Element): string {
+  const name = el.hasAttribute('data-pkc-icon-only') ? el.getAttribute('aria-label') : null;
+  return name === null || name === '' ? WRAP_HINT : `${name}: ${WRAP_HINT}`;
+}
+
+/**
  * その命令の**いまの第 1 割当**を画面の綴りで返す。⚠ 割当が 1 つも無ければ `null`
  * ── 呼び側は括弧ごと出さない(空の `()` を画面に出さない)。
  */
@@ -137,7 +147,7 @@ export function applyShortcutHints(root: ParentNode, keymap: KeymapStore = appKe
   let applied = 0;
   for (const el of targets) {
     // ⚠ **選んでいる間は土台が違う**(#950 ①)── 元の土台へ戻すと切替が割当変更で消える
-    const base = el.hasAttribute(HINT_WRAP_ON) ? WRAP_HINT : el.getAttribute(HINT_BASE);
+    const base = el.hasAttribute(HINT_WRAP_ON) ? wrapHintFor(el) : el.getAttribute(HINT_BASE);
     const id = el.getAttribute(HINT_COMMAND);
     if (base === null || id === null) continue;
     // ⚠ **理由を消さない**(#761)── 割当を変えるたびに呼ばれるので、

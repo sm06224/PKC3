@@ -75,7 +75,7 @@ describe('本文の保存が失敗したときの字', () => {
     expect(st.openBody?.body, '書きかけの字が消えた').toBe('A2');
     expect(st.openBody?.baseline, '基準が disk に戻っていない(押し直しても何も書かれない)').toBe('# A');
     expect(e).toContain('空き容量が足りません');
-    expect(e, '編集の画面にあるボタンを言う').toContain('「編集を保存する」');
+    expect(e, '編集の画面にあるボタンを言う').toContain('「保存」');
     expect(e, '編集の画面に無いボタンを案内している').not.toContain('ノートを保存し直す');
     expect(e, '括弧の外に英語の前置きが出た').not.toMatch(/^(エラー: )?(Quota|Error)/);
   });

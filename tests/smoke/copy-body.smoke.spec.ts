@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { clickReal, createEntry, collectPageErrors, dismissAnnounce, expectReadChrome, gotoApp, useSplitEditor,
+import { clickReal, createEntry, collectPageErrors, dismissAnnounce, expectEditChrome, expectReadChrome, gotoApp, useSplitEditor,
   gotoCollectionPane,
   openCollectionMore,
   openInspectorMore,
@@ -282,6 +282,27 @@ test('🔴 本文を Markdown でも書式付きでもコピーでき、選択�
   await expect(editBtn, 'スマホの主のボタンに名前が無い').toHaveAttribute('aria-label', 'ノートを編集する');
   await clickReal(page, editBtn);
   await expect(page.locator('[data-pkc-field="editor-body"]'), 'スマホの「編集」で編集が始まらない').toBeVisible();
+  /**
+   * 🔴 **編集画面の操作のバーと書式バーも、5 つの幅すべてで上限に収まる**(#2177 段 1。標準書 §4.1)。⚠ 既存の道中の続き(新しく起動しない)。
+   *   編集のまま幅を変える ── 編集の操作のバーは版面に合わせて置き直され(上部のバー ⇄ 題名の下)、「保存」の 2 字はどの幅でも見え、
+   *   書式バーは 1 段のまま、入り切らない物は「その他」へ回る(狭いほど多く回る)。
+   */
+  const tuckedAt: Record<number, number> = {};
+  for (const width of [390, 720, 950, 1280, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    tuckedAt[width] = (await expectEditChrome(page, width)).tucked;
+  }
+  expect(tuckedAt[390]!, '390px で書式バーから「その他」へ何も回っていない(1 段に収める仕組みが動いていない)').toBeGreaterThan(0);
+  expect(tuckedAt[1920], '1920px で書式バーの物を「その他」へ回している').toBe(0);
+  expect(tuckedAt[390]!, '狭いほど多く回る').toBeGreaterThanOrEqual(tuckedAt[720]!);
+  // 390px で「その他」を開くと、回した書式が一覧の先頭に並び、押すと効く(行き止まりにしない)
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expectEditChrome(page, 390);
+  await clickReal(page, '[data-pkc-split-main] [data-pkc-region="format-bar"] > [data-pkc-action="open-format-more"]');
+  const firstTucked = page.locator('[data-pkc-region="context-menu"] [data-pkc-group="tucked"] [data-pkc-action]').first();
+  await expect(firstTucked, '「その他」の一覧の先頭に回した書式が無い').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-pkc-region="context-menu"]')).toHaveCount(0);
   await clickReal(page, '[data-pkc-action="cancel-edit"]');
   await expect(page.locator('[data-pkc-field="editor-body"]')).toHaveCount(0);
   await expect(editBtn, '取り消したあと、フォーカスが「編集」へ戻らない').toBeFocused();

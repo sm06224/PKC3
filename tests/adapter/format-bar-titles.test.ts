@@ -63,12 +63,14 @@ describe('書式の帯の説明と字(#717)', () => {
     const bold = byOp('bold');
     const chord = chordHint('format-bold');
     expect(chord, '前提が崩れている(format-bold に既定の割当が無い)').not.toBeNull();
-    expect(bold.title).toBe(`${hintOf('bold')}(${chord})`);
+    // 🔴 #2177 段 1: 帯に直接出すボタンはアイコンだけ ── 説明の頭に名前を添える(「太字: …」)。一覧で読む説明は名前を繰り返さない
+    expect(bold.title).toBe(`太字: ${hintOf('bold')}(${chord})`);
+    expect(bold.getAttribute('data-pkc-menu-hint')).toBe(hintOf('bold'));
     // ⚠ 割当が変わったら書き直せるよう名乗っていること(置換のボタンと同じ作法)
     expect(bold.getAttribute('data-pkc-hint-command')).toBe('format-bold');
     // 鍵なし(見出し1)── 素の説明。空の括弧を出さない
     const h1 = byOp('h1');
-    expect(h1.title).toBe(hintOf('h1'));
+    expect(h1.title).toBe(`見出し1: ${hintOf('h1')}`);
     expect(h1.getAttribute('data-pkc-hint-command')).toBeNull();
   });
 });
@@ -83,8 +85,11 @@ describe('道具の列の 4 ボタンの説明は、字の繰り返しではな�
   it.each(Object.entries(EXPECT))('🔴 %s:説明が文として載り、字(label)と同じではない', (action, text) => {
     const b = buttons().find((x) => x.getAttribute('data-pkc-action') === action);
     expect(b, `${action} のボタンが帯に無い`).toBeDefined();
-    expect(b!.title.startsWith(text), '説明が載っていない').toBe(true);
-    expect(b!.getAttribute('data-pkc-hint-base'), '鍵の併記を作り直す元の説明が違う').toBe(text);
+    // 🔴 #2177 段 1: 帯に直接出す物(アイコンだけ)は「名前: 説明」、一覧の元は説明だけ
+    const label = b!.querySelector('[data-pkc-field="label"]')!.textContent;
+    const base = b!.hasAttribute('data-pkc-icon-only') ? `${label}: ${text}` : text;
+    expect(b!.title.startsWith(base), '説明が載っていない').toBe(true);
+    expect(b!.getAttribute('data-pkc-hint-base'), '鍵の併記を作り直す元の説明が違う').toBe(base);
     expect(b!.title).not.toBe(b!.querySelector('[data-pkc-field="label"]')!.textContent);
   });
 });

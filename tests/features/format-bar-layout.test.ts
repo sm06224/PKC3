@@ -16,13 +16,14 @@ import { BAR_FORMAT_OPS } from '../../src/features/markdown/text-ops';
  * 🔴 書式の帯の並び(#1982 段 3)── 「直接出す」と「その他 ▾ へ入れる」の正本が 1 つの表であること。
  */
 describe('書式の帯の並び(1 つの表)', () => {
-  it('直接出すのは 4 つのグループ(見出し | 文字装飾・文字色 ▾・コード・リンク | 段落・リスト・配置 ▾ | 挿入・ページ設定 ▾)', () => {
-    // 🔴 v4.0 Phase 1 / PR-04: 取り消し線・下線・ハイライト・文字色 ▾・配置 ▾・ページ設定 ▾ を足した
+  it('直接出すのは 4 つのグループ(見出し | 文字装飾・文字色 ▾・コード・リンク | 段落・リスト・配置 ▾ | 挿入)', () => {
+    // 🔴 v4.0 Phase 1 / PR-04: 取り消し線・下線・ハイライト・文字色 ▾・配置 ▾ を足した
+    // 🔴 #2177 段 1: 「ページ設定」は設定の切り替え(Tier 4)なので帯から外し、「その他」の一覧の末尾へ
     expect(FORMAT_BAR_GROUPS.map((g) => g.map(barItemId))).toEqual([
       ['op:h1', 'op:h2', 'op:h3'],
       ['op:bold', 'op:italic', 'op:strike', 'op:underline', 'op:highlight', 'menu:color', 'op:code', 'op:link'],
       ['op:ul', 'op:ol', 'op:task', 'op:quote', 'menu:align'],
-      ['op:table', 'action:insert-entry-link', 'action:insert-attachment', 'action:open-page-setup'],
+      ['op:table', 'action:insert-entry-link', 'action:insert-attachment'],
     ]);
   });
 
@@ -42,7 +43,7 @@ describe('書式の帯の並び(1 つの表)', () => {
     ]);
   });
 
-  it('「その他 ▾」の顔ぶれと並び(挿入 → 整える → 探す)', () => {
+  it('「その他 ▾」の顔ぶれと並び(挿入 → 整える → 探す → 設定)', () => {
     expect(FORMAT_BAR_MORE_GROUPS.map((g) => [g.group, g.items.map(barItemId)])).toEqual([
       [
         'insert',
@@ -61,6 +62,7 @@ describe('書式の帯の並び(1 つの表)', () => {
       ],
       ['tidy', ['action:renumber-lists', 'action:sort-tasks', 'action:calc-line']],
       ['find', ['action:find-in-note', 'action:toggle-replace']],
+      ['settings', ['action:open-page-setup']],
     ]);
   });
 

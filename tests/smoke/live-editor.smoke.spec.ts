@@ -4,6 +4,7 @@ import {
   modClickReal,
   createEntry,
   collectPageErrors,
+  expectEditChrome,
   gotoApp,
   clickBarMoreItem,
 } from './helpers';
@@ -1695,6 +1696,23 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
   await page.keyboard.press('Escape');
   await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
   await page.evaluate(() => localStorage.removeItem('pkc3.editor-mode'));
+
+  /**
+   * 🔴 **1 画面編集の操作のバー(保存 / やめる / 全文を編集)も、5 つの幅で上限に収まる**(#2177 段 1。標準書 §4.1)。
+   *   ⚠ 既存の道中の続き(新しく起動しない)。2 ペインの編集は `copy-body` の道中が見る ── こちらは「全文を編集」が並ぶ側。
+   *   スマホの上部のバーに 3 つが並んでも「保存」の 2 字は消えず、戻る・情報とも重ならない。
+   */
+  for (const width of [1920, 1280, 950, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const chrome = await expectEditChrome(page, width);
+    expect(chrome.barActions, `${String(width)}px: 1 画面編集の操作のバーの並びが違う`).toEqual(['commit-edit', 'cancel-edit', 'edit-all']);
+  }
+  // 版面をまたいでも同じボタンで「全文を編集」が開く(上部のバーへ移した後も受け手は同じ)
+  await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-field="edit-all"]');
+  await expect(wholeRow, 'スマホの上部のバーの「全文を編集」で開かない').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });

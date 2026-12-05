@@ -4,9 +4,11 @@
  *
  * 🔑 方針は「普段使いは出す、副次は 1 段奥」。本文が主役で、道具は静かに退く:
  *   直接出すのは 見出し | 太字・斜体・取り消し線・下線・ハイライト・文字色 ▾・コード・リンク |
- *   箇条書き・番号・チェック・引用・配置 ▾ | 表・ノートリンク・添付・ページ設定 ▾ の 4 塊(v4.0 Phase 1 / PR-04 で文字装飾と ▾ を足した)。
- *   「文字色 ▾」「配置 ▾」は押すと一覧が出る(色・揃え・字下げは選ぶ物が多いので 1 段奥)。「ページ設定 ▾」は小さなパネルを開く。
- *   それ以外(図・コードブロック・数式・注意書き・日付・テンプレート・アイコン・改ページ・整える・探す・置換)は「その他 ▾」の一覧。
+ *   箇条書き・番号・チェック・引用・配置 ▾ | 表・ノートリンク・添付 の 4 塊(v4.0 Phase 1 / PR-04 で文字装飾と ▾ を足した)。
+ *   どれもアイコンだけのボタン(#2177 段 1。名前は `aria-label` と器の中の字、説明は `title`)。
+ *   「文字色 ▾」「配置 ▾」は押すと一覧が出る(色・揃え・字下げは選ぶ物が多いので 1 段奥)。
+ *   それ以外(図・コードブロック・数式・注意書き・日付・テンプレート・アイコン・改ページ・整える・探す・置換・ページ設定)は「その他」の一覧。
+ *   幅が足りないときは `FORMAT_BAR_FOLD_ORDER` の順に「その他」の一覧の先頭へ回す(帯は折り返さない ── #2177 段 1)。
  * ⚠ 純関数・定数だけ(browser API を持たない)。書式そのものの字と説明は `text-ops.ts` の `FORMAT_OPS` が正本。
  */
 import { BAR_FORMAT_OPS, type FormatOp } from './text-ops';
@@ -34,7 +36,36 @@ export const FORMAT_BAR_GROUPS: readonly (readonly BarItem[])[] = [
   [op('h1'), op('h2'), op('h3')],
   [op('bold'), op('italic'), op('strike'), op('underline'), op('highlight'), menu('color'), op('code'), op('link')],
   [op('ul'), op('ol'), op('task'), op('quote'), menu('align')],
-  [op('table'), act('insert-entry-link'), act('insert-attachment'), act('open-page-setup')],
+  // 🔴 #2177 段 1: 「ページ設定」は設定の切り替え(Tier 4)なので帯に常設しない ──「その他」の一覧の末尾(`settings`)へ移した
+  [op('table'), act('insert-entry-link'), act('insert-attachment')],
+];
+
+/**
+ * 🔴 **幅が足りないときに「その他」へ回す順**(#2177 段 1。標準書 §2.1 と同じ「後ろから順に」の考え)。先頭から順に回す。
+ * ⚠ 最後まで残すのはスマホで続けて押す 5 つ(太字 / 斜体 / 箇条書き / チェック / リンク ── 台帳 #1852、#1163 依頼 237 = A)。
+ * ⚠ 直接出す物(`FORMAT_BAR_GROUPS`)と**同じ顔ぶれ**であること(`tests/adapter/edit-toolbar-2177.test.ts` が等値で見る)。
+ *   「その他」そのものは回さない(回した物の行き先なので)。
+ */
+export const FORMAT_BAR_FOLD_ORDER: readonly string[] = [
+  'action:insert-attachment',
+  'action:insert-entry-link',
+  'op:table',
+  'menu:align',
+  'op:quote',
+  'op:ol',
+  'menu:color',
+  'op:highlight',
+  'op:underline',
+  'op:strike',
+  'op:code',
+  'op:h3',
+  'op:h2',
+  'op:h1',
+  'op:link',
+  'op:task',
+  'op:ul',
+  'op:italic',
+  'op:bold',
 ];
 
 /**
@@ -74,6 +105,8 @@ export const FORMAT_BAR_MORE_GROUPS: readonly { readonly group: string; readonly
   },
   { group: 'tidy', items: [act('renumber-lists'), act('sort-tasks'), act('calc-line')] },
   { group: 'find', items: [act('find-in-note'), act('toggle-replace')] },
+  // 🔴 #2177 段 1: 設定の切り替え(Tier 4)は一覧の末尾 ── 押すと小さなパネルが開く(情報ペインの「ページ設定」と同じ設定)
+  { group: 'settings', items: [act('open-page-setup')] },
 ];
 
 /** 項目の識別子(書式は `op:<op>` / 道具は `action:<name>`)。テストと突合に使う。 */

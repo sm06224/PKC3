@@ -515,10 +515,11 @@ describe('編集セッションの寿命(#1215)', () => {
     // 帯(wrap-hint と本件)で 2 つ
     expect(added.length - addedBefore, '編集を始めても購読が 2 つ増えていない').toBe(2);
 
-    // 枠は編集の帯の中の最後の要素(右端)
-    const slot = q('[data-pkc-field="detail-toolbar"] [data-pkc-field="selection-stats"]')!;
+    // 枠は書式の帯の右端の字数の器の中の最後の要素(#2177 段 1 で編集の操作のバーから書式の帯の右端へ移した)
+    const slot = q('[data-pkc-region="format-bar"] > [data-pkc-field="edit-stats"] > [data-pkc-field="selection-stats"]')!;
     expect(slot, '帯の中に枠が無い').not.toBeNull();
-    expect(slot.parentElement!.lastElementChild, '枠が帯の右端(最後)にいない').toBe(slot);
+    expect(slot.parentElement!.lastElementChild, '枠が字数の器の右端(最後)にいない').toBe(slot);
+    expect(slot.parentElement!.parentElement!.lastElementChild, '字数の器が書式の帯の右端(最後)にいない').toBe(slot.parentElement);
 
     ta.setSelectionRange(1, 6);
     selectionChanged();

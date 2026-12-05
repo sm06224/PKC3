@@ -102,7 +102,7 @@ export function reduceView(state: AppState, action: ViewAction): ReduceResult {
         return {
           state: {
             ...state,
-            error: `編集中は${viewModeLabel(action.mode)}を開けません(「編集を保存する」か「編集をやめる」を押すと開けます)`,
+            error: `編集中は${viewModeLabel(action.mode)}を開けません(「保存」か「編集をやめる」を押すと開けます)`,
           },
           events: [],
         };

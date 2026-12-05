@@ -163,7 +163,8 @@ describe('編集中の出口は上の帯だけ(#716 → #1982 段 3)', () => {
       const titles = new Set(all.map((b) => b.title));
       expect([...titles], `${action} の説明が面で違う`).toHaveLength(1);
       // 🔴 説明は**起きること**で書く ── 空だと「保存」の 1 語だけで何が起きるか読めない
-      expect([...titles][0], `${action} の説明が空`).toMatch(/編集を終えます$/);
+      // 🔴 #2177 段 1: 「名前: 起きること(ショートカットキー)」── 「×」はアイコンだけなので、説明の頭で名前が読める
+      expect([...titles][0], `${action} の説明が空`).toMatch(/^(保存|編集をやめる): .*編集を終えます\((Ctrl \+ S|Escape)\)$/);
     });
   }
 

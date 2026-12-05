@@ -114,7 +114,10 @@ describe('帯の並び(描いた DOM)', () => {
     const openers = bar.querySelectorAll('button[data-pkc-action="open-format-more"]');
     expect(openers).toHaveLength(1);
     expect(openers[0]!.getAttribute('aria-haspopup')).toBe('menu');
-    expect(openers[0]!.textContent).toBe('その他 ▾');
+    // 🔴 #2177 段 1: 「▾」は字ではなくアイコン(器の中の字は名前だけ)。帯ではアイコンだけのボタン
+    expect(openers[0]!.textContent).toBe('その他');
+    expect(openers[0]!.querySelector('[data-pkc-field="menu-caret"]'), '▾ の印が無い').not.toBeNull();
+    expect(openers[0]!.hasAttribute('data-pkc-icon-only')).toBe(true);
     expect(openers[0]!.closest('[data-pkc-field="format-more-source"]')).toBeNull();
   });
 });
@@ -132,9 +135,9 @@ describe('「その他 ▾」を押す', () => {
     );
     expect(items.map((b) => b.getAttribute('data-pkc-hint'))).toEqual(src.map((b) => (b as HTMLElement).title));
     expect(items.length, '空振り').toBeGreaterThanOrEqual(12);
-    // 塊は 3 つ(挿入 | 整える | 探す)の間で空く
+    // 塊は 4 つ(挿入 | 整える | 探す | 設定)の間で空く(#2177 段 1: 「ページ設定」は帯から一覧の末尾へ)
     expect([...m!.querySelectorAll('[data-pkc-field="context-menu-group"]')].map((g) => g.getAttribute('data-pkc-group'))).toEqual(
-      ['insert', 'tidy', 'find'],
+      ['insert', 'tidy', 'find', 'settings'],
     );
   });
 

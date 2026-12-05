@@ -99,7 +99,7 @@ export function reduceNotice(state: AppState, action: NoticeAction): ReduceResul
       /**
        * 🔴 **空きが足りない断りは、編集の画面へ戻す**(依頼 104-1 B)。戻せるのは、保存した直後の画面が
        *   そのノートのままで(`ready`)、別のタブの版が先に在らないとき。書きかけの字(`baseline`)を
-       *   編集の字に戻し、基準は disk(`persisted`)へ戻す ── 「編集を保存する」でもう一度同じ字が書かれる。
+       *   編集の字に戻し、基準は disk(`persisted`)へ戻す ── 「保存」でもう一度同じ字が書かれる。
        */
       const ob = state.openBody;
       if (

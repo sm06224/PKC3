@@ -1812,3 +1812,135 @@ export async function expectReadChrome(page: Page, width: number, kind: 'note' |
   }
   return fit;
 }
+
+/** `expectEditChrome` が測った値(失敗の文言と、呼び側の追加の確かめに使う)。 */
+export interface EditChrome {
+  readonly layout: string;
+  /** 編集の操作のバーの置き場所(`band` = 上部のバー / `detail` = 本文の器)。 */
+  readonly editIn: string;
+  readonly bandH: number;
+  readonly barH: number;
+  readonly fmtH: number;
+  /** 書式バーの上端 − 編集の操作のバーの下端(PC で縦に重なっていないか)。 */
+  readonly stackGap: number;
+  /** 編集の操作のバーの、見えている押す所の並び。 */
+  readonly barActions: readonly string[];
+  /** 「保存」の見えている字(隠れていれば空)。 */
+  readonly saveText: string;
+  /** 書式バーのボタンの上端の種類の数(1 = 1 段)。 */
+  readonly fmtRows: number;
+  /** 「その他」へ回した書式バーの項目の数。 */
+  readonly tucked: number;
+  readonly right: number;
+  readonly overlap: readonly string[];
+  readonly small: readonly string[];
+  readonly unnamed: readonly string[];
+  readonly iconOnly: number;
+  readonly vw: number;
+  readonly sw: number;
+}
+
+/**
+ * 🔴 **編集画面の操作のバーと書式バーが、その幅の上限に収まっていること**(#2177 段 1。
+ *   正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4.1)。`expectReadChrome` の対。5 つの幅で呼ぶ。
+ *
+ * | 幅 | 編集の操作のバー | 書式バー |
+ * |---|---|---|
+ * | PC(1101px〜) | 題名の欄の下に 1 段(44px 以下) | その下に 1 段(40px 以下)。合計 84px 以下 |
+ * | タブレット・スマホ(〜1100px) | 上部のバーの中(上部のバー 44px 以下) | 本文の器の上に 1 段(40px 以下)。合計 84px 以下 |
+ *
+ * 共通: 「保存」の 2 字がどの幅でも見えている / 書式バーは 1 段(折り返さない)/ 横のスクロールが生まれない /
+ *   押す所が重ならず画面の外へ出ない / アイコンだけのボタンは名前(`aria-label`)と説明(`title`)を持つ。スマホは押す所が 36px 以上。
+ * ⚠ 上限だけでは「バーが消えた」を通す ── 下限(20px を超える)と、アイコンだけのボタンを 1 つ以上見たこともあわせて見る。
+ */
+export async function expectEditChrome(page: Page, width: number): Promise<EditChrome> {
+  // ⚠ 書式バーの「その他」への回し込みは ResizeObserver の後(次のコマ)── 2 コマ待ってから測る
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  const fit = await page.evaluate((): EditChrome => {
+    const shown = (e: Element | null): e is HTMLElement => {
+      if (!(e instanceof HTMLElement)) return false;
+      const r = e.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+    };
+    const band = document.querySelector<HTMLElement>('[data-pkc-region="phone-bar"]');
+    const bar = document.querySelector<HTMLElement>('[data-pkc-field="detail-toolbar"][data-pkc-bar="edit"]');
+    const fmt = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-region="format-bar"]');
+    const bandR = shown(band) ? band.getBoundingClientRect() : null;
+    const barR = shown(bar) ? bar.getBoundingClientRect() : null;
+    const fmtR = shown(fmt) ? fmt.getBoundingClientRect() : null;
+    const barButtons = shown(bar) ? Array.from(bar.querySelectorAll<HTMLElement>('button')).filter(shown) : [];
+    const fmtButtons = shown(fmt) ? Array.from(fmt.querySelectorAll<HTMLElement>('button')).filter(shown) : [];
+    // ⚠ 上部のバーに入ったときは、同じバーの戻る・情報などとも重ならないこと(上部のバーのほかのボタンも数える)
+    const bandButtons = shown(band)
+      ? Array.from(band.querySelectorAll<HTMLElement>('button')).filter((b) => shown(b) && !(bar?.contains(b) ?? false))
+      : [];
+    const buttons = [...bandButtons, ...barButtons, ...fmtButtons];
+    const rects = buttons.map((b) => b.getBoundingClientRect());
+    const tip = (b: HTMLElement): string => b.getAttribute('data-pkc-tip-title') ?? b.getAttribute('title') ?? '';
+    const name = (b: HTMLElement): string =>
+      b.getAttribute('data-pkc-bar-item') ?? b.getAttribute('data-pkc-action') ?? b.getAttribute('data-pkc-field') ?? '?';
+    const box = (r: DOMRect): string => `${String(Math.round(r.left))}-${String(Math.round(r.right))}`;
+    const overlap = rects.flatMap((a, i) =>
+      rects
+        .map((b, j) => ({ b, j }))
+        .filter(({ b, j }) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5)
+        .map(({ b, j }) => `${name(buttons[i]!)}(${box(a)}) × ${name(buttons[j]!)}(${box(b)})`),
+    );
+    const save = barButtons.find((b) => b.getAttribute('data-pkc-action') === 'commit-edit') ?? null;
+    const saveLabel = save?.querySelector<HTMLElement>('[data-pkc-field="label"]') ?? null;
+    const saveText =
+      saveLabel !== null && shown(saveLabel) && saveLabel.getBoundingClientRect().right <= save!.getBoundingClientRect().right + 0.5
+        ? (saveLabel.textContent ?? '')
+        : '';
+    return {
+      layout: document.querySelector('[data-pkc-region="shell"]')?.getAttribute('data-pkc-layout') ?? 'pc',
+      editIn: !shown(bar) ? '' : bar.closest('[data-pkc-region="phone-bar"]') !== null ? 'band' : 'detail',
+      bandH: bandR?.height ?? 0,
+      barH: barR?.height ?? 0,
+      fmtH: fmtR?.height ?? 0,
+      stackGap: barR !== null && fmtR !== null ? fmtR.top - barR.bottom : 0,
+      barActions: barButtons.map((b) => b.getAttribute('data-pkc-action') ?? b.getAttribute('data-pkc-field') ?? ''),
+      saveText,
+      fmtRows: new Set(fmtButtons.map((b) => Math.round(b.getBoundingClientRect().top / 4))).size,
+      tucked: shown(fmt) ? fmt.querySelectorAll('[data-pkc-bar-item][data-pkc-overflow]').length : 0,
+      right: Math.max(0, ...rects.map((r) => r.right)),
+      overlap,
+      small: buttons
+        .map((b, i) => `${name(b)} ${String(Math.round(rects[i]!.width))}x${String(Math.round(rects[i]!.height))}`)
+        .filter((_, i) => rects[i]!.width < 36 || rects[i]!.height < 36),
+      unnamed: buttons
+        .filter((b) => b.hasAttribute('data-pkc-icon-only'))
+        .filter((b) => (b.getAttribute('aria-label') ?? '') === '' || tip(b) === '')
+        .map(name),
+      iconOnly: buttons.filter((b) => b.hasAttribute('data-pkc-icon-only')).length,
+      vw: innerWidth,
+      sw: document.documentElement.scrollWidth,
+    };
+  });
+  const at = `${String(width)}px`;
+  expect(fit.saveText, `${at}: 「保存」の字が見えていない(どの幅でも字を落とさない)`).toBe('保存');
+  expect(fit.barActions.slice(0, 2), `${at}: 編集の操作のバーの先頭が 保存 / やめる でない`).toEqual(['commit-edit', 'cancel-edit']);
+  expect(fit.unnamed, `${at}: アイコンだけのボタンに名前か説明が無い`).toEqual([]);
+  expect(fit.iconOnly, `${at}: アイコンだけのボタンを見ていない(書式バーが空?)`).toBeGreaterThanOrEqual(6);
+  expect(fit.right, `${at}: 押す所が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+  expect(fit.overlap, `${at}: 押す所が重なる`).toEqual([]);
+  expect(fit.sw, `${at}: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
+  expect(fit.fmtRows, `${at}: 書式バーが折り返した(1 段でない)`).toBe(1);
+  expect(fit.fmtH, `${at}: 書式バーが出ていない`).toBeGreaterThan(20);
+  expect(fit.fmtH, `${at}: 書式バーが 40px を超えた`).toBeLessThanOrEqual(40);
+  if (width > 1100) {
+    expect([fit.layout, fit.editIn], `${at}: 編集の操作のバーが本文の器(題名の下)に無い`).toEqual(['pc', 'detail']);
+    expect(fit.bandH, `${at}: PC の幅で上部のバーが出ている`).toBe(0);
+    expect(fit.barH, `${at}: 編集の操作のバーが出ていない`).toBeGreaterThan(20);
+    expect(fit.barH, `${at}: 編集の操作のバーが 44px を超えた(2 段になった)`).toBeLessThanOrEqual(44);
+    expect(fit.stackGap, `${at}: 書式バーが編集の操作のバーに重なった`).toBeGreaterThanOrEqual(-0.5);
+    expect(fit.barH + fit.fmtH, `${at}: 編集の操作のバーと書式バーが合計 84px を超えた`).toBeLessThanOrEqual(84);
+  } else {
+    expect([fit.layout, fit.editIn], `${at}: 編集の操作のバーが上部のバーに無い`).toEqual([width > 720 ? 'tablet' : 'phone', 'band']);
+    expect(fit.bandH, `${at}: 上部のバーが出ていない`).toBeGreaterThan(20);
+    expect(fit.bandH, `${at}: 上部のバーが 44px を超えた`).toBeLessThanOrEqual(44);
+    expect(fit.bandH + fit.fmtH, `${at}: 上部のバーと書式バーが合計 84px を超えた`).toBeLessThanOrEqual(84);
+    if (width <= 720) expect(fit.small, `${at}: 指で押す所が 36px に足りない`).toEqual([]);
+  }
+  return fit;
+}

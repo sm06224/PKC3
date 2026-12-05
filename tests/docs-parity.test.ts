@@ -573,9 +573,13 @@ describe('マニュアルと実装の突合', () => {
     // entry に対する操作(書き出す / 履歴 / 削除)は右の情報ペインへ移した
     // ⚠ 図案つきボタンは `iconButton(action, label)` で作る ── 文言はその第 2 引数
     const detail = readFileSync('src/adapter/ui/render/detail.ts', 'utf-8');
-    for (const label of ['編集を保存する', '編集をやめる']) {
-      expect(detail, `本文まわりから「${label}」が消えた`).toContain(`, '${label}')`);
+    // 🔴 #2177 段 1: 編集の主のボタンの見える字は「保存」(2 字・どの幅でも出す)。名前(aria-label)は「編集を保存する」
+    for (const label of ['保存', '編集をやめる']) {
+      expect(detail, `本文まわりから「${label}」が消えた`).toContain(`iconButton('${label === '保存' ? 'commit-edit' : 'cancel-edit'}', '${label}')`);
     }
+    const icons = readFileSync('src/adapter/ui/render/icons.ts', 'utf-8');
+    expect(icons, '「保存」の名前(aria-label)の正本が消えた').toContain("COMMIT_EDIT_NAME = '編集を保存する'");
+    expect(detail, '「保存」に名前(aria-label)を付けていない').toContain("commit.setAttribute('aria-label', COMMIT_EDIT_NAME)");
     // 🔑 #2177 段 0 ── 読むバーの主のボタンは、見える字が「編集」、名前(`aria-label`)が
     //   「ノートを編集する」。⚠ 以前は `, 'ノートを編集する')` の 1 本で見ていたので、
     //   見える字を変えても `setAttribute('aria-label', …)` の行に当たって通っていた
@@ -591,7 +595,7 @@ describe('マニュアルと実装の突合', () => {
     // ⚠ ロックの出口も pin する ── 無くなると「永久に追記できない」が作れる
     // 🔴 字は中央の帯と同じ「保存 / キャンセル」(#716 ── 直す前は「保存して解放 / 編集を破棄」)
     // 🔴 #1982 段 3: 保存 / やめるは中央の帯(題名の隣)の 1 か所だけ ── 追記欄の下の帯には置かない(強制解放だけ残る)
-    for (const label of ['編集を保存する', '編集をやめる']) {
+    for (const label of ['保存', '編集をやめる']) {
       expect(box, `追記欄に「${label}」が戻っている(出口は上の帯の 1 か所)`).not.toContain(`'${label}'`);
       expect(MANUAL, `マニュアルに「${label}」が無い`).toContain(`**${label}**`);
     }
@@ -634,7 +638,7 @@ describe('マニュアルと実装の突合', () => {
     for (const label of ['ゴミ箱へ移す', '履歴を開く']) {
       expect(detail, `「${label}」が本文の上にも残っている`).not.toContain(`, '${label}')`);
     }
-    for (const label of ['ノートを編集する', '編集を保存する', '編集をやめる', '履歴を開く', 'このノートをバックアップ']) {
+    for (const label of ['ノートを編集する', '保存', '編集をやめる', '全文を編集', '履歴を開く', 'このノートをバックアップ']) {
       expect(MANUAL, `マニュアルに「${label}」が無い`).toContain(`**${label}**`);
     }
     // 🔴 「追記」は短い字で、マニュアルのどこにでも出る(付箋の「追記」・操作を探すの一覧)── 全体で見ると
@@ -659,12 +663,10 @@ describe('マニュアルと実装の突合', () => {
     const bar = buildFormatBar();
     // ⚠ 突き合わせ先は **`BAR_FORMAT_OPS`**(#425 段②-a)── 帯に出さない 4 つは
     //    `tests/adapter/format-append.test.ts` の「鍵から引ける」が守る
-    // 🔴 2026-10-18(台帳 #1852、依頼 237 = A): 狭い画面で書式を 1 段にまとめる「…」が帯の末尾に増えた。
-    //    ⚠ これは書式・道具ではなく**開閉の押しボタン**(字を持たない)── 数から外し、在ることを別に pin する
-    const moreToggle = bar.querySelectorAll('button[data-pkc-field="format-more"]');
-    expect(moreToggle.length, '狭い画面用の「…」が帯に無い(1 つだけ在る)').toBe(1);
-    expect(bar.lastElementChild, '「…」は帯の末尾に置く').toBe(moreToggle[0]);
-    const labels = [...bar.querySelectorAll('button:not([data-pkc-field="format-more"])')].map(
+    // 🔴 #2177 段 1: 狭い画面の「…」(開くと帯が折り返す)はやめた ── 幅で「その他」の一覧へ回す。末尾は字数の枠(ボタンではない)
+    expect(bar.querySelector('[data-pkc-field="format-more"]'), '「…」が戻っている').toBeNull();
+    expect(bar.lastElementChild?.getAttribute('data-pkc-field'), '帯の末尾は字数の枠').toBe('edit-stats');
+    const labels = [...bar.querySelectorAll('button')].map(
       (b) => b.querySelector('[data-pkc-field="label"]')?.textContent ?? '',
     );
     /**
@@ -715,7 +717,8 @@ describe('マニュアルと実装の突合', () => {
       ...moreBarItems().map(labelOfItem),
       ...menuBarItems().map(labelOfItem),
     ]);
-    for (const l of ['取り消し線', '下線', 'ハイライト', '文字色 ▾', '配置 ▾', 'ページ設定 ▾', '改ページ', '中央揃え', '字下げを増やす', '色を解除']) {
+    // 🔴 #2177 段 1: ▾ は字ではなくアイコン(器の中の字は名前だけ)。「ページ設定」は「その他」の一覧の末尾(「ページ設定…」)
+    for (const l of ['取り消し線', '下線', 'ハイライト', '文字色', '配置', 'ページ設定…', 'その他', '改ページ', '中央揃え', '字下げを増やす', '色を解除']) {
       expect(labels, `「${l}」が帯(▾ の一覧の元を含む)に無い`).toContain(l);
     }
     // 帯の「図」「日付」「置換」など、これまで直接出していた道具が 1 つも落ちていない(一覧の側へ移っただけ)
@@ -2418,6 +2421,11 @@ describe('お知らせの受け皿(CHANGELOG)', () => {
    *   (`.claude/skills/notice-writing/SKILL.md`)。
    */
   const DROPPED: readonly string[] = [
+    /**
+     * ⚠ **2026-12-05(2177)に、いちばん古い 1 件が枠から出た**。
+     * 🔑 配布済み:CHANGELOG.md の 2026-11-26 の節に原本
+     */
+    'メッセージ履歴でボタン名が読めるようになりました',
     /**
      * ⚠ **2026-12-05(1467)に、いちばん古い 1 件が枠から出た**。
      * 🔑 配布済み:CHANGELOG.md の 2026-11-26 の節に原本

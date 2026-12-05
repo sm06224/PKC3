@@ -103,12 +103,18 @@ export function paintPageSetupPanel(root: HTMLElement, state: AppState): void {
   );
 }
 
-/** ▾ のボタン(帯の物)の開閉の印をそろえる。 */
-function markExpanded(root: HTMLElement, open: boolean): void {
+/**
+ * ▾ のボタン(帯の物)の開閉の印をそろえる。
+ * 🔴 #2177 段 1: 「ページ設定…」は書式バーの「その他」の一覧の項目になった ── 開いている間は、基準にした見えているボタン
+ *   (「その他」)にも開いた印を付ける(押し込んだ見た目で「いま何かが開いている」が分かる)。
+ */
+function markExpanded(root: HTMLElement, open: boolean, anchor: HTMLElement): void {
   for (const b of root.querySelectorAll<HTMLElement>(`[data-pkc-action="${PAGE_SETUP_ACTION}"]`)) {
     if (b.getAttribute('role') !== null) continue; // 一覧の項目は開閉の状態を持たない
     b.setAttribute('aria-expanded', open ? 'true' : 'false');
   }
+  if (anchor.getAttribute('data-pkc-action') !== PAGE_SETUP_ACTION && anchor.getAttribute('role') === null)
+    anchor.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
 /**
@@ -167,7 +173,7 @@ export function togglePageSetupPanel(root: HTMLElement, anchor: HTMLElement, sta
       doc.defaultView?.removeEventListener('resize', onResize);
     },
   });
-  markExpanded(root, true);
+  markExpanded(root, true, anchor);
   for (const b of root.querySelectorAll<HTMLElement>(`[data-pkc-action="${PAGE_SETUP_ACTION}"]`)) b.setAttribute('aria-controls', panel.id);
   paintPageSetupPanel(root, state);
   if (!opened.has(root)) return false; // 塗る段で閉じた(対象のノートでない)
@@ -185,6 +191,6 @@ export function closePageSetupPanel(root: HTMLElement, returnFocus: boolean): vo
   cur.dispose();
   const hadFocus = cur.panel.contains(root.ownerDocument.activeElement);
   cur.panel.remove();
-  markExpanded(root, false);
+  markExpanded(root, false, cur.anchor);
   if ((returnFocus || hadFocus) && cur.anchor.isConnected) cur.anchor.focus();
 }

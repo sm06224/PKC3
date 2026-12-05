@@ -84,7 +84,8 @@ describe('字のあるボタンは、帯の規則で地と枠を消されない(
   });
 
   it('🔴 「その他」の開いた状態は hover より強い(地 + 縁。アクセントを使わない)', () => {
-    const open = blocksFor(css, "[data-pkc-region='format-bar'] [data-pkc-field='format-more'][aria-expanded='true']");
+    // 🔴 #2177 段 1: 開閉の「…」はやめた ── 開いた状態を持つのは「その他」(ページ設定のパネルの基準)
+    const open = blocksFor(css, "[data-pkc-region='format-bar'] > button[data-pkc-action='open-format-more'][aria-expanded='true']");
     expect(open).toHaveLength(1);
     expect(open[0]).toMatch(decl('background', 'var\\(--pkc-mark-bg\\)'));
     expect(open[0]).toMatch(/box-shadow:\s*inset 0 0 0 1px color-mix\(in srgb, var\(--fg\) \d+%, transparent\)/);

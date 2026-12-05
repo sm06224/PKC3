@@ -2665,10 +2665,29 @@ tr[data-pkc-note-label] td:first-child {
  *   通常ノートは 1 段 44px 以下)。⚠ 編集の面・メッセージのバーは同じ field だが折り返す並べ方のまま(印 `data-pkc-bar='read'` で分ける)。
  * ⚠ ボタンの地・枠は書かない(素の `button` と型に任せる ── `button-resting-css.test`)。ここが持つのは並べ方と寸法だけ。
  */
-[data-pkc-field='detail-toolbar'][data-pkc-bar='read'] {
+[data-pkc-field='detail-toolbar'][data-pkc-bar='read'],
+[data-pkc-field='detail-toolbar'][data-pkc-bar='edit'] {
   flex-wrap: nowrap;
   align-items: center;
   min-width: 0;
+}
+/**
+ * 🔴 **編集の操作のバー**(#2177 段 1。標準書 §3・§6)── 「✓ 保存」(主・字つき)/「×」編集をやめる / 「全文を編集」(アイコンだけ)。
+ *   PC は題名の欄のすぐ下の 1 段(44px 以下)、タブレット・スマホは上部のバーの中(置き場所は `detail.ts` の `placeEditBar`)。
+ */
+[data-pkc-field='detail-toolbar'][data-pkc-bar='edit'] {
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+}
+[data-pkc-bar='edit'] [data-pkc-icon-only] {
+  min-width: 28px;
+  padding: 0 var(--s1);
+  gap: 0;
+}
+/* 🔴 「保存」の字は、どの幅でも隠さない(縮めない・省かない ── 標準書 §6) */
+[data-pkc-bar='edit'] > [data-pkc-action='commit-edit'] {
+  flex: none;
+  padding: 0 var(--s3);
 }
 /* 何も出す物が無い器は出さない(空のバーを残さない)。出し入れは `detail.ts` の `placeChrome` */
 [data-pkc-field='detail-bar-slot'][hidden] {
@@ -2680,6 +2699,7 @@ tr[data-pkc-note-label] td:first-child {
  * 対象は標準のバー 3 つ(閲覧画面の操作のバー / 日付ノートの操作 / スマホ・タブレットの上部のバー)。
  */
 [data-pkc-bar='read'] [data-pkc-icon-only] > [data-pkc-field='label'],
+[data-pkc-bar='edit'] [data-pkc-icon-only] > [data-pkc-field='label'],
 [data-pkc-field='detail-day-nav'] [data-pkc-icon-only] > [data-pkc-field='label'],
 [data-pkc-region='phone-bar'] [data-pkc-icon-only] > [data-pkc-field='label'] {
   position: absolute;
@@ -2729,24 +2749,8 @@ tr[data-pkc-note-label] td:first-child {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   box-shadow: inset 0 -2px 0 var(--accent);
 }
-/* 🔴 選んだ範囲の文字数と行数(#1215)。帯の右端に**常設**する枠 ── 選んでいないときは
- * 字が空なだけで枠は残る(高さは `align-self: center` で帯に任せ、出入りで版面が動かない)。
- * ⚠ 折り返す帯の中の 1 つなので、1 行を丸ごと使わない(`flex: none` + `white-space: nowrap`)。 */
-[data-pkc-field='detail-toolbar'] [data-pkc-field='total-chars'],
-[data-pkc-field='detail-toolbar'] [data-pkc-field='selection-stats'] {
-  align-self: center;
-  flex: none;
-  padding: 0 var(--s3);
-  font-size: var(--btn-fs-sm);
-  color: var(--muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-/* 🔴 右端に寄せるのは**本文全体の字数**(#2001 段 4)── 選びの枠はそのすぐ右に続く(2 つで 1 かたまり) */
-[data-pkc-field='detail-toolbar'] [data-pkc-field='total-chars'] {
-  margin-left: auto;
-  padding-right: 0;
-}
+/* 🔴 選んだ範囲の文字数と行数(#1215)・本文全体の字数(#2001 段 4)の枠は、書式の帯の右端へ移した(#2177 段 1 ──
+ *   編集の操作のバーはスマホ・タブレットでは上部のバーの中に入るので、字数を並べる幅が無い)。規則は書式パネルの節 */
 /* 🔴 帯の中のボタンは**素の `button` の見え方**(薄い地 + 薄い枠線。#1982 ①)── ここに `background` / `border` を書かない。
  *   旧い「紙の上の帯はゴースト(地なし・枠なし)」は、「Markdown をコピー」が字(「読了 約 1 分」)と見分けられない不具合だった。
  *   地なしにしてよいのは**図案だけのボタン**と**メニューの行・一覧の行**(下の `ghost` の節) */
@@ -3310,7 +3314,9 @@ button[data-pkc-variant='danger']:hover:not(:disabled),
 /* ── 書式パネル(P8 段⑥)──────────────────────────
  * 🔑 **編集欄のすぐ上**に置く。外枠は編集欄の枠とつながる 1px(入力欄の枠 ── 規則 ⑤)、
  * ボタンの間は `gap`(#1982 段 2 で「境界線を共有してギャップを置かない」作りをやめた)。
- * 14 個入るので狭いときは折り返す ── 畳まない(user 指示「主要な導線を畳まない」)。 */
+ * 🔴 **1 段・折り返さない**(#2177 段 1。正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §2)。
+ *   ボタンはアイコンだけ(名前は器の中の字 ── 見た目だけ隠す)。入り切らない物は `format-bar.ts` の `fitFormatBar` が
+ *   「その他」の一覧へ回す(畳むのではなく回す ── 押せる道は減らない)。⚠ はみ出しは帯の中で切る(横のスクロールを生まない)。 */
 /* ⚠ 並べ方・下地・区切りは本文の帯と共有(`[data-pkc-field='detail-toolbar']` の規則)。
  *    ここは書式パネルだけの枠 ── 下は編集欄の枠が担うので `border-bottom` を持たない */
 [data-pkc-region='format-bar'] {
@@ -3318,22 +3324,80 @@ button[data-pkc-variant='danger']:hover:not(:disabled),
   border-bottom: none;
   margin-bottom: 0;
 }
-/* 🔴 書式の帯は 4 つの塊 + 「その他 ▾」(#1982 段 3)。塊の間は線ではなく**余白**で切る(塊の中は従来の間隔)。
+/* 🔴 書式の帯は 4 つの塊 + 「その他」(#1982 段 3)。塊の間は線ではなく**余白**で切る(塊の中は従来の間隔)。
  * ⚠ 隠した元(`format-more-source`)は `hidden` なので、ここで `display` を書く器(`format-group`)とは別の名前にしてある */
 [data-pkc-region='format-bar'] {
-  column-gap: var(--s5);
+  flex-wrap: nowrap;
+  column-gap: var(--s4);
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  padding: 2px var(--s1);
 }
 [data-pkc-region='format-bar'] [data-pkc-field='format-group'] {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
+  flex: none;
+  flex-wrap: nowrap;
+  gap: var(--s1);
 }
 [data-pkc-region='format-bar'] button {
-  /* 地と枠は素の `button` が持つ(字のあるボタンは字と見分けがつくこと。#1982 ①)── ここでは寸法だけ。
-   * 🔑 枠の 1px × 2 を余白から引く(旧い枠なしの作りと**ボタン 1 つの幅を変えない** = 帯の折り返す位置が動かない) */
+  /* 地と枠は素の `button` が持つ ── ここでは寸法だけ */
+  flex: none;
   padding: 0 calc(var(--s2) - 1px);
   font-size: var(--btn-fs-bar);
+}
+/* 🔴 アイコンだけのボタン(#2177 段 1)── 名前は器の中に残して見た目だけ隠す(閲覧のバーと同じ形) */
+[data-pkc-region='format-bar'] [data-pkc-icon-only] > [data-pkc-field='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-pkc-region='format-bar'] [data-pkc-icon-only] {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 var(--s1);
+  gap: 0;
+}
+/* 🔴 右端の字数の枠(#1215 / #2001 段 4)。全体の字数は縮めない・選んだ範囲の字数は縮む(打つたびに書式のボタンが出入りしない) */
+[data-pkc-region='format-bar'] [data-pkc-field='edit-stats'] {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  align-items: center;
+}
+[data-pkc-region='format-bar'] [data-pkc-field='total-chars'] {
+  flex: none;
+}
+[data-pkc-region='format-bar'] [data-pkc-field='selection-stats'] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-pkc-region='format-bar'] [data-pkc-field='total-chars'],
+[data-pkc-region='format-bar'] [data-pkc-field='selection-stats'] {
+  padding: 0 var(--s2);
+  font-size: var(--btn-fs-sm);
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* 🔴 指で押す画面(スマホ・タブレット・指の端末)は 36px 角以上(標準書 §5)。帯は 1 段 40px 以下 */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'] [data-pkc-icon-only],
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='format-bar'] [data-pkc-icon-only] {
+  min-width: 36px;
+  min-height: 36px;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'],
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='format-bar'] {
+  padding: 0 var(--s1);
+  column-gap: var(--s2);
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'] [data-pkc-field='format-group'] {
+  gap: 0;
 }
 /* ⚠ 編集欄は**残りの高さいっぱい**に伸ばす ── 固定高だと下に死に領域ができる
  * (実測: 1280x800 で textarea が 525px で止まり、下に 260px の空白が残っていた) */
@@ -3609,10 +3673,24 @@ li[data-pkc-row-slot] {
   cursor: text;
 }
 
-/* 🔴 「全文を編集」が予約に回っている間(最初の描き直しを待つ ── #2159 §2)。字は「開いています…」に替わる */
+/* 🔴 「全文を編集」が予約に回っている間(最初の描き直しを待つ ── #2159 §2)。名前は「開いています…」に替わる。
+ * #2177 段 1 でアイコンだけのボタンにしたので、待っていることは地の色と絵の明滅で見せる(動きを減らす設定では明滅しない) */
 [data-pkc-field='edit-all'][aria-busy='true'] {
   cursor: progress;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+[data-pkc-field='edit-all'][aria-busy='true'] > [data-pkc-icon] {
+  animation: pkc-edit-all-busy 0.9s ease-in-out infinite alternate;
+}
+@keyframes pkc-edit-all-busy {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.35;
+  }
+}
+/* ⚠ 動きを減らす設定では明滅させない(下の `prefers-reduced-motion` の共通の節) */
 
 /* お知らせの行(無言で断らない)。⚠ 常に同じ場所に在る = 出ても配置が動かない */
 [data-pkc-field='row-note'] {
@@ -14380,56 +14458,15 @@ li:focus-within > [data-pkc-task-schedule],
 }
 
 /**
- * 🔴 **編集中、書く場所を残す**(台帳 #1852、#1163 依頼 237 = A)。
+ * 🔴 **編集中、書く場所を残す**(台帳 #1852、#1163 依頼 237 = A → #2177 段 1 で作り直した)。
  *
  * 横向き(844×390)で編集を始めると、題名・保存 / やめる・書式のボタン(2〜5 段)・「全文を編集」・下の保存 / やめるが
  * 画面の大半を占め、本文を書く欄が 1 行ぶんしか残らなかった。キーボードが出ると、それも隠れる。
- *   ① 書式のボタンは **1 段**(太字 / 斜体 / 箇条書き / チェック / リンク)にして、残りは「…」で開く。
+ *   ① 書式の帯は**どの幅でも 1 段**(`[data-pkc-region='format-bar']` の規則)。入り切らない物は「その他」の一覧へ回し、
+ *      最後まで残すのは 太字 / 斜体 / 箇条書き / チェック / リンク(`format-bar.ts` の `fitFormatBar`)。
  *   ② 下の保存 / やめる(追記欄の場所に出る組)は出さない ── 上の帯に同じ 2 つが常にある。
- * ⚠ 広い画面は 1 px も変わらない(この節はスマホ用画面のときだけ当たる。「…」は既定で出ない)。
- * ⚠ 「…」を開いたら、帯は折り返して全部を出す(押せる道を減らさない)。閉じると 1 段に戻る。
+ * ⚠ 以前の「…」(押すと帯が折り返して全部を出す)はやめた ── 開くと 2〜5 段に戻り、①の上限を破っていた。
  */
-[data-pkc-field='format-more'] {
-  display: none;
-}
-/* 🔴 「この行を計算する」(#766 D-3)は「その他 ▾」の一覧に入れた(#1982 段 3)── 帯には出さない */
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'] [data-pkc-field='format-more'] {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  min-width: 32px;
-}
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'] {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'] button {
-  flex: 0 0 auto;
-}
-/* 塊は箱を作らない(狭い画面は 1 段に流し、塊の間の空きも詰める) */
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'] [data-pkc-field='format-group'] {
-  display: contents;
-}
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'] {
-  column-gap: var(--s2);
-}
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar']:not([data-pkc-more-open]) [data-pkc-format-more-item] {
-  display: none;
-}
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='format-bar'][data-pkc-more-open] {
-  flex-wrap: wrap;
-  overflow-x: visible;
-}
-/* 開いている間は「…」を押し込んだ見た目にする(`aria-expanded` を色でも言う) */
-[data-pkc-region='format-bar'] [data-pkc-field='format-more'][aria-expanded='true'] {
-  /* 静止の薄い地(6%)・乗せた地(12%)より濃い段(18%)で「開いている」を示す */
-  background: var(--pkc-mark-bg);
-  /* hover(12% の透かし)と区別する押し込みの縁(アクセントは使わない。`--fg` の中間の濃さ)。
-   * 詳細度は `button:hover:not(:disabled)` より高く、開いたまま乗せても見た目が変わらない */
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 40%, transparent);
-  color: var(--fg);
-}
 [data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='append'][data-pkc-lock-editing] {
   display: none;
 }
@@ -17229,6 +17266,10 @@ h6:hover > .pkc-heading-anchor,
   [data-pkc-field='sync-led'] {
     animation: none;
   }
+  /* 🔴 「全文を編集」の処理中(#2159 §2 / #2177 段 1)は絵を明滅させず、地の色だけで示す */
+  [data-pkc-field='edit-all'][aria-busy='true'] > [data-pkc-icon] {
+    animation: none;
+  }
   /* 🔴 連動グラフの縮小 ⇄ 実サイズ(v4.2 PR-1)は動かさずに切り替える */
   .pkc-gpu-chart-viewport,
   .pkc-gpu-chart-viewport > .pkc-gpu-chart-stage {
@@ -18770,8 +18811,8 @@ h6:hover > .pkc-heading-anchor,
   white-space: normal;
   text-align: start;
 }
-/* 「ページ設定 ▾」「文字色 ▾」が開いている間は押し込んだ見た目(「…」と同じ段) */
-[data-pkc-region='format-bar'] [data-pkc-action='open-page-setup'][aria-expanded='true'] {
+/* 「ページ設定」のパネルが開いている間は、基準の「その他」を押し込んだ見た目にする(#2177 段 1。hover より強い段・アクセントを使わない) */
+[data-pkc-region='format-bar'] > button[data-pkc-action='open-format-more'][aria-expanded='true'] {
   background: var(--pkc-mark-bg);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 40%, transparent);
   color: var(--fg);
