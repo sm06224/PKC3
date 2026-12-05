@@ -103,7 +103,7 @@ test('🔴 左上の ‹ › はブラウザのタブでは出さず、アプリ
   await expect(back, 'アプリとして開いたのに ‹ が出ない').toBeVisible();
   const m = await app.evaluate(() => {
     const b = document.querySelector<HTMLElement>('[data-pkc-region="find-bar"] [data-pkc-action="nav-back"]')!;
-    const ref = document.querySelector<HTMLElement>('[data-pkc-region="detail"] [data-pkc-action="copy-note-md"]')!;
+    const ref = document.querySelector<HTMLElement>('[data-pkc-bar="read"] > [data-pkc-action="open-copy-menu"]')!;
     const cs = getComputedStyle(b);
     return { h: b.getBoundingClientRect().height, w: b.getBoundingClientRect().width, refH: ref.getBoundingClientRect().height, border: cs.borderTopWidth, fs: parseFloat(cs.fontSize) };
   });

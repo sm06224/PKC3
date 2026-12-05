@@ -6,6 +6,7 @@
 |---|---|---|
 | 方針・アーキテクチャ・端末間の同期(段 1〜3 は §12.1) | `pkc3-major-upgrade-design-2026-07.md` | `CLAUDE.md` §2 |
 | 画面の規則(業務画面・4 型のボタン・段差) | `ui-refresh-design-2026-11.md`(#1982) | `src/styles/tokens.css`、`tests/adapter/lowq-boundary.test.ts` |
+| バー・アイコン・メニューの置き方(4 段・上部クロームの上限・主のボタンのラベル) | `ui-toolbar-menu-standard-2026-12.md`(#2177) | `tests/smoke/helpers.ts` の `expectReadChrome`、`tests/adapter/read-toolbar-2177.test.ts` |
 | 無人同期(段 4) | `sync-unattended-design-2026-11.md`(#2000) | #2000 の裁定コメント |
 | ノートのタブ | `note-tabs-design-2026-11.md` | |
 | 画面の言葉 | `src/features/ui-terms.ts`(`STANDARD_TERMS` / `BANNED_TERMS`) | `ui-terms-rename-2026-10.md`(旧語の対応表) |

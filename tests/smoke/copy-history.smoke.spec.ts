@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   clickReal,
   collectPageErrors,
@@ -18,6 +18,17 @@ import {
  *    happy-dom では読めない。
  * ③ 🔴 **読み直しても残るか** ── localStorage の往復は実ブラウザにしかない。
  */
+/**
+ * 🔑 #2177 段 0 ── 「Markdown をコピー」は本文の上のバーの「コピー ▾」の一覧の中に在る
+ * (バーには常設しない)。開いて、一覧の中の同じ受け手(`copy-note-md`)を押す。
+ */
+async function copyNoteMd(page: Page): Promise<void> {
+  await clickReal(page, '[data-pkc-bar="read"] > [data-pkc-action="open-copy-menu"]');
+  const row = page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="copy-note-md"]');
+  await expect(row, '「コピー ▾」の一覧に Markdown のコピーが無い').toBeVisible();
+  await clickReal(page, row);
+}
+
 test('🔴 コピーした物が残り、選ぶともう一度コピーされる (#678)', async ({ page, context }) => {
   const errors = collectPageErrors(page);
   // ⚠ 実ブラウザは許可を聞く ── 聞かれる形だと押し所の検査ができないので先に許す
@@ -41,7 +52,7 @@ test('🔴 コピーした物が残り、選ぶともう一度コピーされる
   await page.locator('[data-pkc-field="editor-title"]').fill('コピー元のノート');
   await page.locator('[data-pkc-field="editor-body"]').fill('ひとつめの中身\n\nふたつめの中身');
   await clickReal(page, '[data-pkc-action="commit-edit"]');
-  await clickReal(page, '[data-pkc-action="copy-note-md"]');
+  await copyNoteMd(page);
 
   /**
    * 🔴 **積まれたことを、置き場そのもので待つ**(2026-09-09。フル smoke で 1 度落ちた)。
@@ -110,7 +121,7 @@ test('🔴 コピーした物が残り、選ぶともう一度コピーされる
   await page.locator('[data-pkc-field="editor-title"]').fill('べつのノート');
   await page.locator('[data-pkc-field="editor-body"]').fill('べつのノートの中身');
   await clickReal(page, '[data-pkc-action="commit-edit"]');
-  await clickReal(page, '[data-pkc-action="copy-note-md"]');
+  await copyNoteMd(page);
   await page.waitForFunction(
     () => (localStorage.getItem('pkc3.copy.history') ?? '').includes('べつのノートの中身'),
     undefined,
