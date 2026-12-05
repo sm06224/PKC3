@@ -42,9 +42,12 @@ describe('PNG の大きさを先頭から読む', () => {
 
   it('🔴 PNG でない物・壊れた物は null(呼ぶ側は今までどおり置く)', () => {
     expect(pngSizeOf(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBeNull();
-    const badSig = head(640, 200);
-    badSig[1] = 0x51;
-    expect(pngSizeOf(badSig), '署名が違うのに読んでいる').toBeNull();
+    // ⚠ 署名は 8 バイト全部を見る(頭の数バイトだけ合っている物を通さない)
+    for (let i = 0; i < 8; i++) {
+      const badSig = head(640, 200);
+      badSig[i] = badSig[i]! ^ 0x01;
+      expect(pngSizeOf(badSig), `署名の ${i} バイト目が違うのに読んでいる`).toBeNull();
+    }
     const notIhdr = head(640, 200);
     notIhdr[12] = 0x74; // 'tHDR'
     expect(pngSizeOf(notIhdr), '最初のチャンクが IHDR でないのに読んでいる').toBeNull();
@@ -93,6 +96,14 @@ describe('`<img>` に縦横を持たせる', () => {
     reserveImageBox(img, 123.4, { width: 1000, height: 3 });
     expect(img.getAttribute('width')).toBe('123');
     expect(img.getAttribute('height')).toBe('1');
+    // 切り捨てではなく四捨五入(幅 123.6 → 124、高さ 124 × 3 / 8 = 46.5 → 47)
+    const up = document.createElement('img');
+    reserveImageBox(up, 123.6, { width: 8, height: 3 });
+    expect([up.getAttribute('width'), up.getAttribute('height')]).toEqual(['124', '47']);
+    // 1px に満たない幅でも 0 を書かない(0 は「大きさなし」になり、場所が確保されない)
+    const tiny = document.createElement('img');
+    reserveImageBox(tiny, 0.4, { width: 2, height: 1 });
+    expect([tiny.getAttribute('width'), tiny.getAttribute('height')]).toEqual(['1', '1']);
   });
 
   it('⚠ `style` には触らない(見た目の大きさを決めるのは呼ぶ側)', () => {

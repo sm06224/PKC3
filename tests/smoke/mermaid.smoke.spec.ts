@@ -1041,6 +1041,8 @@ test('🔴 打っている間は画面の外の図を先読みせず、止まる
     .poll(offscreenReady, { timeout: 30000, message: '打つのをやめても画面の外の図が焼き上がらない' })
     .toBeGreaterThan(0);
   // ③ 🔴 絵に差し替えた瞬間に器が縮まない ── 読み込み前でも、読めた後と同じ高さを取っている
+  //    ⚠ ここが見るのは「高さが変わらない」ことだけ。`<img>` に書く値そのもの(置く幅に合わせた整数)は
+  //    単体(`tests/adapter/png-size.test.ts`)が決めている ── 縦横比が同じなら、ここは値の違いを見分けない
   const swapsOf = (): Promise<{ early: boolean; before: number; after: number }[]> =>
     page.evaluate(
       () => (window as unknown as { __pkcSwaps: { early: boolean; before: number; after: number }[] }).__pkcSwaps,
