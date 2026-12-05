@@ -364,7 +364,9 @@ export function installSyncPopover(root: HTMLElement): SyncPopoverController {
     const pop = popOf();
     if (pop === null || anchor === null) return;
     // 🔴 入口が見えていない(PC ↔ スマホ幅の切替で畳まれた)なら、(0,0) へ置かずに閉じる
-    if (!anchor.isConnected || anchor.closest('[hidden]') !== null) {
+    // ⚠ CSS で消えた入口も同じ(タブレットの上部のバーは同期を出さない ── スマホ幅で開いたまま広げたとき)
+    const gone = anchor.ownerDocument.defaultView?.getComputedStyle(anchor).display === 'none';
+    if (!anchor.isConnected || anchor.closest('[hidden]') !== null || gone) {
       close(false);
       return;
     }

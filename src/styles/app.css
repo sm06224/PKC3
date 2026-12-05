@@ -14476,7 +14476,7 @@ li:focus-within > [data-pkc-task-schedule],
 /**
  * 🔴 **上部のバーの 1 段にまとめる**(#2177 段 0。正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。
  *   スマホ = 戻る ｜ 題名 ｜ 編集(主)｜ 情報 ｜ 同期 ｜ メッセージ ｜ その他
- *   タブレット = 題名 ｜ 編集・探す・コピー・表示・その他(+ 日付ノートの操作)｜ 情報 ｜ 同期 ｜ メッセージ
+ *   タブレット = 題名 ｜ 編集・探す・コピー・表示・その他(+ 日付ノートの操作)｜ 情報
  * ⚠ 幅の数字はここに書かない(版面の印 `data-pkc-layout` を読むだけ ── 判定は `phone-layout.ts` の 1 本)。
  */
 [data-pkc-region='phone-bar'] [data-pkc-icon-only] {
@@ -14487,6 +14487,16 @@ li:focus-within > [data-pkc-task-schedule],
 /* 差し込み口は箱を作らない(中のバーがそのまま並ぶ。空のあいだは 1px も取らない) */
 [data-pkc-field='phone-actions'] {
   display: contents;
+}
+/**
+ * 🔴 **タブレットの上部のバーには、同期・メッセージを出さない** ── タブレットでは左のバーが出ていて、同じ 2 つ(+ AI 連携)が
+ *   その最下段に在る(左のバーを畳んでいても、この 2 つは残る)。両方に出すと、同じ物が 1 画面に 2 つ並ぶ
+ *   (#2151「見えている LED は 1 つ」。上部のバーの幅も、ノートの操作に回せる)。スマホは左のバーが無いので上部のバーに出す。
+ * ⚠ `hidden` 属性では隠さない ── AI 連携の LED は `paintSyncIndicators` が `hidden` を出し入れしていて、書き手が 2 人になる。
+ */
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='phone-bar'] > [data-pkc-action='toggle-sync-popover'],
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='phone-bar'] > [data-pkc-action='toggle-message-popover'] {
+  display: none;
 }
 /* ⚠ 縮むのは題名が先(下の規則で縮む割合を桁違いに大きくする)── 題名が下限まで縮んだあとで、印刷レイアウトの表示の名前が縮む。
  *   それでも入らない物は `detail.ts` の `fitChrome` が「その他」の一覧へ回す */

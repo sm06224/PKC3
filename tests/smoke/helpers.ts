@@ -1681,6 +1681,10 @@ export interface ReadChrome {
   readonly iconOnly: number;
   readonly vw: number;
   readonly sw: number;
+  /** 見えている同期の入口(通常の LED)の数。 */
+  readonly syncShown: number;
+  /** 見えているメッセージの入口の数。 */
+  readonly messagesShown: number;
 }
 
 /**
@@ -1755,6 +1759,8 @@ export async function expectReadChrome(page: Page, width: number, kind: 'note' |
       iconOnly: buttons.filter((b) => b.hasAttribute('data-pkc-icon-only')).length,
       vw: innerWidth,
       sw: document.documentElement.scrollWidth,
+      syncShown: Array.from(document.querySelectorAll('[data-pkc-field="sync-indicator"][data-pkc-action="toggle-sync-popover"]')).filter(shown).length,
+      messagesShown: Array.from(document.querySelectorAll('[data-pkc-action="toggle-message-popover"]')).filter(shown).length,
     };
   });
   const at = `${String(width)}px`;
@@ -1765,6 +1771,10 @@ export async function expectReadChrome(page: Page, width: number, kind: 'note' |
   expect(fit.overlap, `${at}: 押す所が重なる`).toEqual([]);
   expect(fit.sw, `${at}: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
   expect(fit.barActions[0], `${at}: 閲覧のバーの先頭が「編集」でない`).toBe('start-edit');
+  // 🔴 同期・メッセージの入口は、どの幅でも見えているのが 1 つずつ(PC・タブレット = 左のバーの最下段 / スマホ = 上部のバー)。
+  //   ⚠ タブレットは左のバーと上部のバーの両方に出ていた(同じ物が 1 画面に 2 つ。#2177 段 0 で上部のバー側を出さない形にした)
+  expect(fit.syncShown, `${at}: 見えている同期の入口が 1 つでない`).toBe(1);
+  expect(fit.messagesShown, `${at}: 見えているメッセージの入口が 1 つでない`).toBe(1);
   if (day) {
     expect(fit.navNames, `${at}: 日付ノートの操作 4 つがアイコンで出ていない`).toEqual([
       '前の日',

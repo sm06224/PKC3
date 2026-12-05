@@ -11,6 +11,7 @@
  *
  * ⚠ 寸法(44px / 80px・折り返さない)は実ブラウザでしか分からない ── `tests/smoke/body-links.smoke.spec.ts` の 5 幅の検査が見る。
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EntryMeta } from '../../src/core/model/entry-meta';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
@@ -23,6 +24,7 @@ import { applyPrintLayout } from '../../src/adapter/ui/render/note-layout';
 import { dayNavModel } from '../../src/adapter/ui/render/day-nav';
 import { OVERFLOW_ATTR } from '../../src/adapter/ui/render/bar-overflow';
 import { PHONE_MIN_PX } from '../../src/features/phone-layout';
+import { blocksFor, stripComments, withoutMedia } from '../helpers/css-blocks';
 
 function meta(lid: string, title: string): EntryMeta {
   return {
@@ -715,5 +717,40 @@ describe('幅が足りないときの収め方(#2177 段 0。後ろから順に�
     ).toBe(true);
     s.d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n', title: '買い物' });
     expect(toc.hasAttribute(OVERFLOW_ATTR), '題名が短く戻ったのに、目次が引っ込んだまま').toBe(false);
+  });
+});
+
+/**
+ * 🔴 **タブレットでは、同期・メッセージの入口を上部のバーに出さない**(#2177 段 0)── 左のバーの最下段に同じ物が在るので、
+ *   両方に出すと 1 画面に 2 つ並ぶ(実ブラウザの検査は `tests/smoke/helpers.ts` の `expectReadChrome`。CI は smoke を回さないので、
+ *   規則が在ることをここでも見る)。
+ * 🔑 上部のバーの中の入口は、この 2 つの `data-pkc-action` を持つ(`shell.ts`)── 規則の選択子と突き合わせる。
+ */
+describe('タブレットの上部のバー: 同期・メッセージは左のバーの 1 か所だけ', () => {
+  const css = withoutMedia(stripComments(readFileSync('src/styles/app.css', 'utf-8')));
+  const TABLET_BAND = "[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='phone-bar'] >";
+
+  it('🔴 上部のバーの中の同期・AI 連携・メッセージのボタンは、規則の選択子が指す action を持つ', () => {
+    document.body.textContent = '';
+    const root = document.createElement('div');
+    document.body.append(root);
+    buildShell(root);
+    const kids = [...root.querySelector('[data-pkc-region="phone-bar"]')!.children];
+    const actions = kids.map((c) => c.getAttribute('data-pkc-action'));
+    expect(actions.filter((a) => a === 'toggle-sync-popover'), '同期・AI 連携の 2 つが上部のバーの直下に無い').toHaveLength(2);
+    expect(actions.filter((a) => a === 'toggle-message-popover'), 'メッセージが上部のバーの直下に無い').toHaveLength(1);
+  });
+
+  it.each(['toggle-sync-popover', 'toggle-message-popover'])('🔴 タブレットでは %s を出さない(幅の @media ではなく版面の印で)', (action) => {
+    const blocks = blocksFor(css, `${TABLET_BAND} [data-pkc-action='${action}']`);
+    expect(blocks, `タブレットの上部のバーの ${action} を隠す規則が無い`).toHaveLength(1);
+    expect(blocks[0]).toMatch(/display:\s*none/);
+  });
+
+  it('対照: スマホには同じ規則を置かない(スマホは左のバーが無いので、上部のバーが唯一の入口)', () => {
+    for (const action of ['toggle-sync-popover', 'toggle-message-popover']) {
+      const sel = `[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] > [data-pkc-action='${action}']`;
+      expect(blocksFor(css, sel), `スマホの上部のバーの ${action} を隠している`).toEqual([]);
+    }
   });
 });
