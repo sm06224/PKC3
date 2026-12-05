@@ -532,10 +532,22 @@ export function cycleReadColumns(
   notify: (text: string) => void,
   doc: Document = document,
 ): void {
-  const cur = currentReadColumns(doc.documentElement);
-  const next = nextReadColumns(cur);
-  chooseReadColumns(doc.documentElement, next);
-  const spec = readColumnsSpec(next);
+  pickReadColumns(root, nextReadColumns(currentReadColumns(doc.documentElement)), notify, doc);
+}
+
+/**
+ * 🔴 **段数を名指しで選び、効き方を言う**(#2177 段 0。閲覧画面の「表示」のメニュー)。
+ * ⚠ 言う字は {@link cycleReadColumns} と同じ 1 本 ── 「幅が足りないので N 段で出ています」を、
+ *   順に回す入口(`Alt+C` / 本文の右クリック)と名指しの入口で言い分けない(CLAUDE.md §6-7)。
+ */
+export function pickReadColumns(
+  root: ParentNode,
+  cols: ReadColumns,
+  notify: (text: string) => void,
+  doc: Document = document,
+): void {
+  chooseReadColumns(doc.documentElement, cols);
+  const spec = readColumnsSpec(cols);
   const host = columnScroller(root);
   // ⚠ 採寸できないなら**数だけ言う**(嘘の「いま N 段」を出さない)
   const width = host?.getBoundingClientRect().width ?? 0;

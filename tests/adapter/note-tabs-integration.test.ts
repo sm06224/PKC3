@@ -153,7 +153,11 @@ describe('スマホ幅: 開いているノート ▾', () => {
   it('ボタンは器にあり、既定は隠れている', () => {
     const t = setup();
     expect(btn().hidden).toBe(true);
-    expect(btn().textContent).toBe('開いているノート ▾');
+    // 🔴 #2177 段 0: アイコンだけのボタン ── 名前は器の中の字と `aria-label`、開く印の ▾ は字ではなく図案
+    expect(btn().textContent).toBe('開いているノート');
+    expect(btn().getAttribute('aria-label')).toBe('開いているノートの一覧を開く');
+    expect(btn().querySelector('[data-pkc-field="menu-caret"]'), '一覧が開く印(▾)が無い').not.toBeNull();
+    expect(btn().hasAttribute('data-pkc-icon-only')).toBe(true);
     expect(btn().getAttribute('data-pkc-action')).toBe('phone-note-tabs');
     void t;
   });

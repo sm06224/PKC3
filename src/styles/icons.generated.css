@@ -510,3 +510,33 @@
 [data-pkc-icon][data-pkc-symbol='rename']::after {
   content: '\e0a7';
 }
+[data-pkc-icon][data-pkc-symbol='back']::before {
+  content: '\e0a8';
+}
+[data-pkc-icon][data-pkc-symbol='back']::after {
+  content: '\e0a9';
+}
+[data-pkc-icon][data-pkc-symbol='more']::before {
+  content: '\e0aa';
+}
+[data-pkc-icon][data-pkc-symbol='more']::after {
+  content: '\e0ab';
+}
+[data-pkc-icon][data-pkc-symbol='info']::before {
+  content: '\e0ac';
+}
+[data-pkc-icon][data-pkc-symbol='info']::after {
+  content: '\e0ad';
+}
+[data-pkc-icon][data-pkc-symbol='columns']::before {
+  content: '\e0ae';
+}
+[data-pkc-icon][data-pkc-symbol='columns']::after {
+  content: '\e0af';
+}
+[data-pkc-icon][data-pkc-symbol='carry']::before {
+  content: '\e0b0';
+}
+[data-pkc-icon][data-pkc-symbol='carry']::after {
+  content: '\e0b1';
+}

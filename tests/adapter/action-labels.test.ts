@@ -58,7 +58,15 @@ function walk(dir: string, out: string[] = []): string[] {
  *   「今日」は「今日を開く」1 種類(メニューの「今日のノートを開く」は「今日のログ / 今日のノート」へ置き換え)。
  *   残る対は「時間を計る」(タイル・長押し)と「タイマー」(合成メニュー。user 指定の字)だけ。
  */
-const KNOWN_DIFFERENT: ReadonlyMap<string, readonly string[]> = new Map([['start-timer', ['時間を計る', 'タイマー']]]);
+/**
+ * ⚠ 2026-12-05(#2177 段 0): スマホの上部のバーの「戻る」と「情報」はアイコンだけのボタンになり、名前を `iconButton` の字で持つ。
+ *   2 つは同じ action(`phone-page`)だが、**行き先(`data-pkc-page`)が違う別の操作**である(一覧 / 情報)── 字が違うのが正しい。
+ *   #716 が止めたいのは「同じ操作が別の字を名乗ること」で、ここは逆(別の操作が同じ字を名乗ると行き先が分からない)。
+ */
+const KNOWN_DIFFERENT: ReadonlyMap<string, readonly string[]> = new Map([
+  ['start-timer', ['時間を計る', 'タイマー']],
+  ['phone-page', ['一覧へ戻る', '情報']],
+]);
 
 describe('同じ action のボタンの字は 1 種類(#716)', () => {
   it('🔴 src の iconButton(action, 字) を全数拾って、action ごとに字が 1 種類', () => {

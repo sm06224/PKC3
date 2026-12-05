@@ -17,9 +17,9 @@ import { CREATE_TOOL_ATTR, installSidebarBarOverflow } from './bar-overflow';
 import { appCreateKind, appTodayKind } from './create-kind';
 import { appSearchHistory } from '@adapter/platform/search-history-store';
 import { missedLabel } from '@features/schedule/schedule-notify';
-import { BROWSE_ICONS, iconButton, iconSpan, markBarTile, markPrimary, markVariant } from './icons';
+import { BROWSE_ICONS, iconButton, iconSpan, markBarTile, markIconOnly, markPrimary, markVariant, menuCaret } from './icons';
 import { COLUMN_PANES, PANE_LABELS } from '@features/pane-visibility';
-import { PHONE_BAR_REGION, PHONE_RETURN_REGION } from './phone-layout';
+import { PHONE_ACTIONS_FIELD, PHONE_BAR_REGION, PHONE_RETURN_REGION } from './phone-layout';
 import { BROWSE_TABS } from './browse';
 // 🔴 タブの名乗りは 2 ペインと同じ関数(#720)── 綴りを 2 か所に書かない
 import { markTab, markTablist } from './tabs-a11y';
@@ -1128,45 +1128,52 @@ export function buildShell(root: HTMLElement): ShellRegions {
   const phoneBar = document.createElement('div');
   phoneBar.setAttribute('data-pkc-region', PHONE_BAR_REGION);
   phoneBar.hidden = true;
-  const phoneBack = document.createElement('button');
-  phoneBack.type = 'button';
-  phoneBack.setAttribute('data-pkc-action', 'phone-page');
+  /**
+   * 🔴 **上部のバーのボタンはアイコン**(#2177 段 0。標準書 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。
+   * ⚠ 名前は器の中に残す(`iconButton` の第 2 引数。見た目だけ CSS が隠す)── 読み上げ・`textContent` を読む検査はそのまま読める。
+   * ⚠ どのボタンにも `aria-label` と `title` を付ける(指の端末では `title` が読めないので、名前は `aria-label` が持つ)。
+   */
+  const phoneBack = markIconOnly(iconButton('phone-page', '一覧へ戻る', 'phone-back'));
   phoneBack.setAttribute('data-pkc-field', 'phone-back');
-  // ⚠ 行き先(`data-pkc-page`)と字は `paintBar` が page ごとに書き換える
+  // ⚠ 行き先(`data-pkc-page`)と名前は `paintBar` が page ごとに書き換える
   phoneBack.setAttribute('data-pkc-page', 'list');
-  phoneBack.textContent = '← 一覧へ戻る';
+  phoneBack.setAttribute('aria-label', '一覧へ戻る');
+  phoneBack.title = '一覧へ戻る: ノートは開いたまま、一覧のページへ戻ります';
   const phoneTitle = document.createElement('span');
   phoneTitle.setAttribute('data-pkc-field', 'phone-title');
-  const phoneInfo = document.createElement('button');
-  phoneInfo.type = 'button';
-  phoneInfo.setAttribute('data-pkc-action', 'phone-page');
+  const phoneInfo = markIconOnly(iconButton('phone-page', '情報', 'phone-info'));
   phoneInfo.setAttribute('data-pkc-field', 'phone-info');
   phoneInfo.setAttribute('data-pkc-page', 'info');
-  phoneInfo.textContent = '情報';
-  phoneInfo.title = 'タグ・目次・つながり・書き出す(← ノートへ戻る で戻ります)';
+  phoneInfo.setAttribute('aria-label', 'ノートの情報を開く');
+  phoneInfo.title = '情報: タグ・目次・つながり・書き出す(左上の「ノートへ戻る」で戻ります)';
+  /**
+   * 🔴 **閲覧画面の操作のバーの差し込み口**(#2177 段 0)。スマホ・タブレットでは、本文の上にあった操作のバー
+   *   (編集・探す・コピー・表示・その他)がここへ入り、上部のバーの 1 段にまとまる。入れるのは `detail.ts` の `placeChrome`。
+   * ⚠ 器は 1 度だけ組み、空のあいだは 1px も取らない(CSS の `display: contents`)。
+   */
+  const phoneActions = document.createElement('div');
+  phoneActions.setAttribute('data-pkc-field', PHONE_ACTIONS_FIELD);
   /**
    * 🔴 **左の列にしか無い操作への入口**(設計 doc §2-7)。⚠ スマホでは
    *   一覧が見えていないので、**右クリックの項目も「操作を探す」もここからしか届かない**
    *   ── iOS Safari は長押しで `contextmenu` を撃たないので、行の右クリックも当てにできない。
    */
-  const phoneMenu = document.createElement('button');
-  phoneMenu.type = 'button';
-  phoneMenu.setAttribute('data-pkc-action', 'phone-menu');
+  const phoneMenu = markIconOnly(iconButton('phone-menu', 'その他', 'phone-menu'));
   phoneMenu.setAttribute('data-pkc-field', 'phone-menu');
-  phoneMenu.textContent = '⋯';
+  phoneMenu.setAttribute('aria-haspopup', 'menu');
   phoneMenu.setAttribute('aria-label', 'このノートの操作を開く');
-  phoneMenu.title = 'このノートにできること・操作を探す';
+  phoneMenu.title = 'その他: このノートにできること・探す・コピー・表示の切り替え・操作を探す';
   /**
    * 🔴 **開いているノート ▾**(#1982 段 5-5。スマホ幅ではタブ列を出さず、題名の横の 1 つのボタンに畳む。高さは増えない)。
    * 出し入れは `paintBar`(開いているタブが 2 枚以上のときだけ。タブレットは列が出るので出さない)。
    */
-  const phoneTabs = document.createElement('button');
-  phoneTabs.type = 'button';
-  phoneTabs.setAttribute('data-pkc-action', 'phone-note-tabs');
+  const phoneTabs = markIconOnly(iconButton('phone-note-tabs', '開いているノート', 'phone-note-tabs'));
   phoneTabs.setAttribute('data-pkc-field', 'phone-note-tabs');
+  phoneTabs.setAttribute('aria-haspopup', 'menu');
+  phoneTabs.append(menuCaret());
+  phoneTabs.setAttribute('aria-label', '開いているノートの一覧を開く');
   phoneTabs.hidden = true;
-  phoneTabs.textContent = '開いているノート ▾';
-  phoneTabs.title = '開いているノートの一覧から切り替える・閉じる';
+  phoneTabs.title = '開いているノート: 一覧から切り替える・閉じる';
   /**
    * 🔴 **メッセージの入口(スマホ幅)**。左の縦のバーが無い幅でも、どの画面からもメッセージの簡易履歴へ届く
    * (`message-entry.ts`。バッジ・説明は `paintMessageEntries` が書く)。「⋯」の隣。
@@ -1176,8 +1183,12 @@ export function buildShell(root: HTMLElement): ShellRegions {
   phoneMessages.setAttribute('data-pkc-action', 'toggle-message-popover');
   phoneMessages.setAttribute('data-pkc-field', 'phone-messages');
   phoneMessages.setAttribute('aria-label', 'メッセージ');
+  // ⚠ 最初の描画(`paintMessageEntries`)が来る前でも名前が出るようにしておく(アイコンだけのボタンは `title` が見える名前)
+  phoneMessages.title = 'メッセージ';
   phoneMessages.append(messageEntryIcon());
   decorateMessageEntry(phoneMessages);
+  // 上部のバーのアイコンは同じ見た目に揃える(地と枠を持たない ── #2177 段 0。標準書 §5)
+  markIconOnly(phoneMessages);
   /**
    * 🔴 **同期の LED(スマホ幅)**(#2160 段 1)。「メッセージ」の隣。状態・件数・説明は `paintSyncIndicators` が書く。
    */
@@ -1186,13 +1197,15 @@ export function buildShell(root: HTMLElement): ShellRegions {
   phoneSync.setAttribute('data-pkc-action', 'toggle-sync-popover');
   decorateSyncIndicator(phoneSync);
   phoneSync.setAttribute('data-pkc-phone', 'sync');
+  markIconOnly(phoneSync);
   // 🔴 AI ピア連携の LED(#2160 段 2)── 使っている間だけ、通常の LED の隣に出る
   const phoneSyncAi = document.createElement('button');
   phoneSyncAi.type = 'button';
   phoneSyncAi.setAttribute('data-pkc-action', 'toggle-sync-popover');
   decorateSyncIndicator(phoneSyncAi, 'ai');
   phoneSyncAi.setAttribute('data-pkc-phone', 'sync-ai');
-  phoneBar.append(phoneBack, phoneTitle, phoneTabs, phoneInfo, phoneSync, phoneSyncAi, phoneMessages, phoneMenu);
+  markIconOnly(phoneSyncAi);
+  phoneBar.append(phoneBack, phoneTitle, phoneTabs, phoneActions, phoneInfo, phoneSync, phoneSyncAi, phoneMessages, phoneMenu);
   // 🔴 ノートのタブ列(#1982 段 5-3)。本文のすぐ上。2 枚以上のときだけ `note-tabs.ts` が中身を出す
   const noteTabs = document.createElement('div');
   noteTabs.setAttribute('data-pkc-region', 'note-tabs');

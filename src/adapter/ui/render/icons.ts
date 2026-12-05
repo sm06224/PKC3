@@ -126,8 +126,6 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   'open-palette': 'search',
   /** このノートの中だけを探す小さな欄(#1163 依頼 163)── 「探す」の虫眼鏡と同じ図案。 */
   'find-in-note': 'search',
-  /** 本文の段組みの切替(#522 の残り。読む面の帯)。段の並びに近い「縦に並ぶ行」の図案。 */
-  'cycle-read-columns': 'list',
   'import-file': 'arrow-in',
   /** 外部の画像を手元へ取り込む(#264 段①)── **入ってくる**向きなので取込と同じ図案。 */
   'adopt-external-images': 'arrow-in',
@@ -185,6 +183,24 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   'open-alarm': 'note',
   'dismiss-alarm': 'close',
   'start-edit': 'pencil',
+  /**
+   * 🔴 **閲覧画面の上部のバーの標準**(#2177 段 0。正本 `docs/development/ui-toolbar-menu-standard-2026-12.md`)。
+   * Tier 2・3 はアイコンのボタン(名前は器の中に残し、見た目だけ隠す)── どれも実際に描く鍵である。
+   */
+  'open-copy-menu': 'copy',
+  'open-view-menu': 'columns',
+  'open-note-menu': 'more',
+  'print-layout-chip': 'printer',
+  // 日付ノートの移動と道具(`render/day-nav.ts`。向きごとに絵が違うので鍵を分ける)
+  'day-prev': 'chevron-left',
+  'day-next': 'chevron-right',
+  'carry-over-tasks': 'carry',
+  'expand-task-set': 'check-box',
+  // スマホ・タブレットの上部のバー(`render/shell.ts` が 1 度だけ組む)
+  'phone-back': 'back',
+  'phone-info': 'info',
+  'phone-menu': 'more',
+  'phone-note-tabs': 'stack',
   'commit-edit': 'check',
   'cancel-edit': 'close',
   'export-entry': 'arrow-out',
@@ -395,6 +411,16 @@ export function iconSpan(name: IconName): HTMLSpanElement {
   span.setAttribute('data-pkc-icon', '');
   span.setAttribute('aria-hidden', 'true');
   setIcon(span, name);
+  return span;
+}
+
+/**
+ * 🔴 **メニューが開くボタンの小さな ▾**(#2177 段 0。標準書 §5)。⚠ 字の「▾」をボタンへ入れない ──
+ *   `textContent` が名前でなくなる。アイコンの器(字を持たない)を末尾へ足す。寸法は CSS(`menu-caret`)。
+ */
+export function menuCaret(): HTMLSpanElement {
+  const span = iconSpan('chevron-down');
+  span.setAttribute('data-pkc-field', 'menu-caret');
   return span;
 }
 

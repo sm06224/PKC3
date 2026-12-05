@@ -256,7 +256,10 @@ describe('読む面のコピー ── 配線と活性', () => {
     await tick(0);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls[0]![0]).toBe(DOC);
-    expect(btn.getAttribute('data-pkc-flash'), '渡ったのに合図が無い').toBe('true');
+    // 🔴 合図は見えるボタン(「コピー」のメニューを開くボタン)に出る ── 実行のボタンは隠した元に在る(#2177 段 0)
+    expect(btn.closest('[hidden]'), '前提: 実行のボタンがバーに見えている').not.toBeNull();
+    expect(q('[data-pkc-bar="read"] > [data-pkc-action="open-copy-menu"]')!.getAttribute('data-pkc-flash'), '渡ったのに合図が無い').toBe('true');
+    expect(btn.getAttribute('data-pkc-flash'), '合図が隠れた元に出ている').toBeNull();
     spy.mockRestore();
   });
 

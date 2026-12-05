@@ -622,27 +622,134 @@ test('🔴 本文の entry: リンクを押すと、そのノートが開く(遷
   await expect(chip, '進捗が出ない').toHaveText('0 / 3');
   await clickReal(page, setLi.locator('input.pkc-task-checkbox'));
   await expect(chip, 'チェックしても進捗が数え直されない').toHaveText('1 / 3');
+  /**
+   * 🔴 **本文の上の操作のバーは、5 つの幅すべてで 1 段(スマホの日付ノートだけ 2 段)に収まる**(#2177 段 0。
+   *   正本 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。⚠ 既存の道中の続き(新しく起動しない)。
+   *   - PC(1920 / 1280): 本文の上のバー 1 段(44px 以下)。日付ノートの操作も同じ段の中
+   *   - タブレット(950): 上部のバー 1 段(44px 以下)。本文の上には何も足さない
+   *   - スマホ(720 / 390): 上部のバー(44px 以下)+ そのすぐ下の日付の段(36px 以下)。合計 80px 以下
+   *   押す所は重ならず、画面の外へ出ない。アイコンだけのボタンは名前(`aria-label`)と説明(`title`)を持つ。
+   *   「引き継ぐ」「タスクセット」は、アイコンと「その他」の一覧の両方から届く。
+   * ⚠ スマホ幅へ縮めると一覧のページが前に出る(上の幅の繰り返しと同じ)──「ノートへ戻る」が出るのを待ってから押す。
+   *   直す前は出ているかを 1 度だけ見ていたので、切り替わりより先に見ると一覧のページのまま測っていた。
+   */
+  const NAMES = ['前の日', '次の日', '前の日の未完了を引き継ぐ', 'タスクセットを展開'];
   for (const width of [1920, 1280, 950, 720, 390]) {
     await page.setViewportSize({ width, height: 800 });
     if (width < 600) {
       const back = page.locator('[data-pkc-field="phone-return"]');
-      if (await back.isVisible()) await clickReal(page, '[data-pkc-field="phone-return"]');
+      await expect(back, `${String(width)}px: スマホ幅で「ノートへ戻る」が出ない`).toBeVisible();
+      await clickReal(page, '[data-pkc-field="phone-return"]');
     }
     await expect(page.locator('[data-pkc-task-set-progress]:visible'), `${String(width)}px: 進捗が見えない`).toHaveCount(1);
     const fit = await page.evaluate(() => {
-      const nav = Array.from(
-        document.querySelectorAll<HTMLElement>('[data-pkc-split-main] [data-pkc-field="detail-day-nav"] button'),
-      ).map((e) => e.getBoundingClientRect());
-      const overlap = nav.some((a, i) =>
-        nav.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom),
+      const shown = (e: Element | null): e is HTMLElement => {
+        if (!(e instanceof HTMLElement)) return false;
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+      };
+      const band = document.querySelector<HTMLElement>('[data-pkc-region="phone-bar"]');
+      const slot = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-field="detail-bar-slot"]');
+      const bar = document.querySelector<HTMLElement>('[data-pkc-field="detail-toolbar"][data-pkc-bar="read"]');
+      const nav = document.querySelector<HTMLElement>('[data-pkc-field="detail-day-nav"]');
+      const bandR = shown(band) ? band.getBoundingClientRect() : null;
+      const slotR = shown(slot) ? slot.getBoundingClientRect() : null;
+      const buttons = [band, slot]
+        .filter(shown)
+        .flatMap((box) => Array.from(box.querySelectorAll<HTMLElement>('button')))
+        .filter(shown);
+      const rects = buttons.map((b) => b.getBoundingClientRect());
+      const overlap = rects.some((a, i) =>
+        rects.some((b, j) => j > i && a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5),
       );
+      const navButtons = nav === null ? [] : Array.from(nav.querySelectorAll<HTMLElement>('button')).filter(shown);
       const c = document.querySelector<HTMLElement>('[data-pkc-split-main] [data-pkc-task-set-progress]')!.getBoundingClientRect();
-      return { navR: Math.max(...nav.map((r) => r.right)), overlap, chipR: c.right, vw: innerWidth, sw: document.documentElement.scrollWidth };
+      // ⚠ ポインタが乗っている 1 つは、説明を自前のツールチップへ渡している(`title` を `data-pkc-tip-title` へ退避する)── 両方を読む
+      const tip = (b: HTMLElement): string => b.getAttribute('data-pkc-tip-title') ?? b.getAttribute('title') ?? '';
+      const name = (b: HTMLElement): string => b.getAttribute('data-pkc-action') ?? b.getAttribute('data-pkc-field') ?? '?';
+      return {
+        layout: document.querySelector('[data-pkc-region="shell"]')?.getAttribute('data-pkc-layout') ?? 'pc',
+        bandH: bandR?.height ?? 0,
+        slotH: slotR?.height ?? 0,
+        gap: bandR !== null && slotR !== null ? Math.abs(slotR.top - bandR.bottom) : 0,
+        total: bandR !== null && slotR !== null ? slotR.bottom - bandR.top : 0,
+        barIn: bar === null ? '' : bar.closest('[data-pkc-region="phone-bar"]') !== null ? 'band' : 'slot',
+        navIn: nav === null ? '' : bar !== null && bar.contains(nav) ? 'bar' : 'strip',
+        navNames: navButtons.map((b) => b.getAttribute('aria-label') ?? ''),
+        navTitles: navButtons.filter((b) => tip(b) !== '').length,
+        right: Math.max(0, ...rects.map((r) => r.right)),
+        overlap,
+        small: buttons
+          .map((b, i) => `${name(b)} ${String(Math.round(rects[i]!.width))}x${String(Math.round(rects[i]!.height))}`)
+          .filter((_, i) => rects[i]!.width < 36 || rects[i]!.height < 36),
+        unnamed: buttons
+          .filter((b) => b.hasAttribute('data-pkc-icon-only'))
+          .filter((b) => (b.getAttribute('aria-label') ?? '') === '' || tip(b) === '')
+          .map(name),
+        iconOnly: buttons.filter((b) => b.hasAttribute('data-pkc-icon-only')).length,
+        chipR: c.right,
+        vw: innerWidth,
+        sw: document.documentElement.scrollWidth,
+      };
     });
-    expect(fit.navR, `${String(width)}px: 日付の並びのボタンが右へはみ出す`).toBeLessThanOrEqual(fit.vw);
-    expect(fit.overlap, `${String(width)}px: 日付の並びのボタンが重なる`).toBe(false);
-    expect(fit.chipR, `${String(width)}px: 進捗が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
-    expect(fit.sw, `${String(width)}px: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
+    const at = `${String(width)}px`;
+    expect(fit.navNames, `${at}: 日付ノートの操作 4 つがアイコンで出ていない(名前を持たない)`).toEqual(NAMES);
+    expect(fit.navTitles, `${at}: 日付ノートの操作に説明(title)が無い`).toBe(4);
+    expect(fit.unnamed, `${at}: アイコンだけのボタンに名前か説明が無い`).toEqual([]);
+    expect(fit.iconOnly, `${at}: アイコンだけのボタンを 1 つも見ていない`).toBeGreaterThanOrEqual(4);
+    expect(fit.right, `${at}: 押す所が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+    expect(fit.overlap, `${at}: 押す所が重なる`).toBe(false);
+    expect(fit.chipR, `${at}: 進捗が右へはみ出す`).toBeLessThanOrEqual(fit.vw);
+    expect(fit.sw, `${at}: 横のスクロールが生まれた`).toBeLessThanOrEqual(fit.vw);
+    if (width > 1100) {
+      expect([fit.layout, fit.barIn, fit.navIn], `${at}: 本文の上の 1 段に並んでいない`).toEqual(['pc', 'slot', 'bar']);
+      expect(fit.bandH, `${at}: PC の幅で上部のバーが出ている`).toBe(0);
+      expect(fit.slotH, `${at}: 本文の上のバーが出ていない`).toBeGreaterThan(20);
+      expect(fit.slotH, `${at}: 本文の上のバーが 44px を超えた(2 段になった)`).toBeLessThanOrEqual(44);
+    } else if (width > 720) {
+      expect([fit.layout, fit.barIn, fit.navIn], `${at}: 上部のバーの 1 段に並んでいない`).toEqual(['tablet', 'band', 'bar']);
+      expect(fit.bandH, `${at}: 上部のバーが出ていない`).toBeGreaterThan(20);
+      expect(fit.bandH, `${at}: 上部のバーが 44px を超えた`).toBeLessThanOrEqual(44);
+      expect(fit.slotH, `${at}: 本文の上に 2 段目が出た`).toBe(0);
+    } else {
+      expect([fit.layout, fit.barIn, fit.navIn], `${at}: 上部のバー + 日付の段になっていない`).toEqual(['phone', 'band', 'strip']);
+      expect(fit.bandH, `${at}: 上部のバーが出ていない`).toBeGreaterThan(20);
+      expect(fit.bandH, `${at}: 上部のバーが 44px を超えた`).toBeLessThanOrEqual(44);
+      expect(fit.slotH, `${at}: 日付の段が出ていない`).toBeGreaterThan(20);
+      expect(fit.slotH, `${at}: 日付の段が 36px を超えた`).toBeLessThanOrEqual(36);
+      expect(fit.gap, `${at}: 日付の段が上部のバーのすぐ下に付いていない`).toBeLessThanOrEqual(1);
+      expect(fit.total, `${at}: 上部の操作が合計 80px を超えた`).toBeLessThanOrEqual(80);
+      expect(fit.small, `${at}: 指で押す所が 36px に足りない`).toEqual([]);
+    }
+    // 「その他」の一覧にも同じ 2 つが在る(アイコンと説明つき)。スマホは上部のバーの右端、ほかは本文の上のバーの右端
+    const more =
+      width > 720 ? '[data-pkc-bar="read"] > [data-pkc-action="open-note-menu"]' : '[data-pkc-region="phone-bar"] [data-pkc-field="phone-menu"]';
+    await clickReal(page, more);
+    const menu = page.locator('[data-pkc-region="context-menu"]');
+    await expect(menu, `${at}: 「その他」の一覧が開かない`).toBeVisible();
+    for (const action of ['carry-over-tasks', 'expand-task-set']) {
+      const row = menu.locator(`[data-pkc-action="${action}"]`);
+      await expect(row, `${at}: 「その他」に ${action} が無い`).toHaveCount(1);
+      await expect(row.locator('[data-pkc-icon]'), `${at}: ${action} の行にアイコンが無い`).toHaveCount(1);
+      expect((await row.getAttribute('data-pkc-hint')) ?? '', `${at}: ${action} の行に説明が無い`).not.toBe('');
+    }
+    if (width === 390) {
+      // スマホ: 「その他」→「タスクセットを展開」で、アイコンと同じ選ぶ画面が開く
+      await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="expand-task-set"]');
+      await expect(dlg, '「その他」から、タスクセットを選ぶ画面が開かない').toBeVisible();
+      await expect(dlg.locator('[data-pkc-field="dialog-title"]')).toHaveText('タスクセットを展開');
+      await clickReal(page, 'dialog[open] [data-pkc-field="dialog-cancel"]');
+      await expect(dlg).toBeHidden();
+    } else if (width === 1280) {
+      // PC: 「その他」→「前の日の未完了を引き継ぐ」は、アイコンと同じ引き継ぎを走らせる(前の日の未完了はもう無い ── そう言う)
+      await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="carry-over-tasks"]');
+      await expect(page.locator('[data-pkc-region="status"]'), '「その他」から引き継ぎが走らない').toContainText(
+        '2026-11-02 に引き継ぐ未完了はありません',
+      );
+    } else {
+      await page.keyboard.press('Escape');
+    }
+    await expect(menu, `${at}: 一覧が閉じない`).toBeHidden();
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 

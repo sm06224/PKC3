@@ -347,12 +347,20 @@ describe('情報ページ(#609 の行き止まりを作らない)', () => {
     s.field('phone-info').click();
     expect(s.page()).toBe('info');
     const back = s.field('phone-back');
-    expect(back.textContent, '情報ページで「← 一覧へ戻る」のまま').toBe('← ノートへ戻る');
+    // 🔴 #2177 段 0: 戻るはアイコンだけのボタン ── 行き先の名前は器の中の字・`aria-label`・`title` の先頭が運ぶ(3 つとも一緒に変わる)
+    expect(back.textContent, '情報ページで「一覧へ戻る」のまま').toBe('ノートへ戻る');
+    expect(back.getAttribute('aria-label'), '読み上げの名前が行き先と食い違う').toBe('ノートへ戻る');
+    expect(back.title).toBe('ノートへ戻る: ノートの本文へ戻ります');
+    expect(back.hasAttribute('data-pkc-icon-only')).toBe(true);
+    expect(back.querySelector('[data-pkc-icon]')?.getAttribute('data-pkc-symbol')).toBe('back');
     expect(back.getAttribute('data-pkc-page')).toBe('note');
     expect(s.field('phone-info').hidden, 'いま居る場所へ行くボタンが出たまま').toBe(true);
     back.click();
     expect(s.page()).toBe('note');
-    expect(s.field('phone-back').textContent).toBe('← 一覧へ戻る');
+    expect(s.field('phone-back').textContent).toBe('一覧へ戻る');
+    expect(s.field('phone-back').getAttribute('aria-label')).toBe('一覧へ戻る');
+    expect(s.field('phone-back').title).toBe('一覧へ戻る: ノートは開いたまま、一覧のページへ戻ります');
+    expect(s.field('phone-back').getAttribute('data-pkc-page')).toBe('list');
   });
 
   /**

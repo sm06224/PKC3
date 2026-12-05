@@ -487,7 +487,7 @@ describe('常設ボタンの並びと、図案を共有しないこと(#1029 / #
   it('常設のアイコンは、意味の違う別の action・種別・タブと同じ図案を共有しない', () => {
     // 同じ意味の仲間として共有してよい相手(ここに無い共有は落ちる ── 増やすなら理由を書く)
     const SAME_MEANING: Record<string, readonly string[]> = {
-      'copy-entry-ref': ['dual-copy'], // 同じ「コピー」
+      'copy-entry-ref': ['dual-copy', 'open-copy-menu'], // 同じ「コピー」(閲覧のバーの「コピー」のメニュー。#2177 段 0)
       'copy-entry-link': ['browse:graph'], // つながり(リンク)の絵
       'open-export-menu': ['export-entry', 'write-back-file'], // 同じ「外へ出す」
       'delete-entry': ['delete-selected', 'discard-capture', 'discard-timer', 'open-trash', 'dual-delete'], // 同じ「ゴミ箱」

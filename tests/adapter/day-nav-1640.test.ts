@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 /**
- * 🔴 **日付ノートの上の「‹ 前の日 / 次の日 ›」**(#1640 項 2)。
+ * 🔴 **日付ノートの「前の日 / 次の日」**(#1640 項 2 → #2177 段 0 でアイコンの並びへ)。
  * 出る条件(題名が日付のときだけ)・押せる条件(その向きに日付ノートがある)・押した先(ノートがある日だけ飛ぶ)を見る。
  */
 import { describe, expect, it } from 'vitest';
@@ -50,17 +50,63 @@ describe('日付ノートの前後へ飛ぶ (#1640 項 2)', () => {
     const nav = await paint('b');
     expect(nav.hidden).toBe(false);
     const [prev, next] = [...nav.querySelectorAll<HTMLButtonElement>('button')] as [HTMLButtonElement, HTMLButtonElement];
-    expect(prev.textContent).toBe('‹ 前の日');
-    expect(next.textContent).toBe('次の日 ›');
+    // 🔴 アイコンだけのボタン(#2177 段 0)── 名前は器の中の字・`aria-label`・`title` の先頭の 3 か所に在る
+    expect(prev.textContent).toBe('前の日');
+    expect(next.textContent).toBe('次の日');
+    expect(prev.getAttribute('aria-label')).toBe('前の日');
+    expect(next.getAttribute('aria-label')).toBe('次の日');
+    expect(prev.hasAttribute('data-pkc-icon-only')).toBe(true);
+    expect(prev.querySelector('[data-pkc-icon]')?.getAttribute('data-pkc-symbol'), '前の日の図案が違う').toBe('chevron-left');
+    expect(next.querySelector('[data-pkc-icon]')?.getAttribute('data-pkc-symbol'), '次の日の図案が違う').toBe('chevron-right');
     expect(prev.disabled).toBe(false);
-    expect(next.title).toContain('2026-10-20');
+    // 押した先の日が `title` で分かる(名前が先、起きることが後)
+    expect(prev.title).toBe('前の日: 2026-10-10 のノートを開きます(ノートがある日だけ飛びます)');
+    expect(next.title).toBe('次の日: 2026-10-20 のノートを開きます(ノートがある日だけ飛びます)');
+    // 受け手は今までと同じ(向きは押したボタンが運ぶ)
+    expect([prev, next].map((b) => [b.getAttribute('data-pkc-action'), b.getAttribute('data-pkc-dir')])).toEqual([
+      ['open-adjacent-day', 'prev'],
+      ['open-adjacent-day', 'next'],
+    ]);
+    // いまの日付(スマホの 2 段目で真ん中に出す字)は「前の日」と「次の日」のあいだに在る
+    const date = nav.querySelector('[data-pkc-field="day-nav-date"]')!;
+    expect(date.textContent).toBe('2026-10-12');
+    expect(date.previousElementSibling).toBe(prev);
+    expect(date.nextElementSibling).toBe(next);
+    expect(nav.getAttribute('role')).toBe('group');
+    expect(nav.getAttribute('aria-label')).toBe('2026-10-12 の日付ノートの操作');
   });
 
-  it('いちばん古い日の「前の日」は押せない(次の日は押せる)', async () => {
+  it('🔴 PC の幅では操作のバーの中に入る(同じ 1 段)── 印刷レイアウトの表示のすぐ後ろ', async () => {
+    const nav = await paint('b');
+    const bar = nav.closest('[data-pkc-field="detail-toolbar"][data-pkc-bar="read"]');
+    expect(bar, '日付ノートの操作が操作のバーの外に在る(段が増える)').not.toBeNull();
+    expect(nav.parentElement).toBe(bar);
+    expect(nav.previousElementSibling?.getAttribute('data-pkc-field')).toBe('print-layout-chip');
+    // バーに見えている押し所は 1 列: 編集 / 探す / コピー / 表示 / その他 + 前の日 / 次の日 / 引き継ぎ / タスクセット(印刷レイアウトの表示は隠れている)
+    const shown = [...bar!.querySelectorAll<HTMLElement>('button')].filter((b) => b.closest('[hidden]') === null);
+    expect(shown.map((b) => b.getAttribute('data-pkc-action'))).toEqual([
+      'start-edit',
+      'find-in-note',
+      'open-copy-menu',
+      'open-view-menu',
+      'open-note-menu',
+      'open-adjacent-day',
+      'open-adjacent-day',
+      'carry-over-tasks',
+      'expand-task-set',
+    ]);
+  });
+
+  it('いちばん古い日の「前の日」は押せない(次の日は押せる)。理由は title に出る', async () => {
     const nav = await paint('a');
     const [prev, next] = [...nav.querySelectorAll<HTMLButtonElement>('button')] as [HTMLButtonElement, HTMLButtonElement];
     expect(prev.disabled).toBe(true);
+    expect(prev.title).toBe('前の日: これより前の日付のノートはありません');
     expect(next.disabled).toBe(false);
+    // 引き継ぐ元も無いので、引き継ぎも押せない(同じ理由)
+    const carry = nav.querySelector<HTMLButtonElement>('[data-pkc-action="carry-over-tasks"]')!;
+    expect(carry.disabled).toBe(true);
+    expect(carry.title).toBe('前の日の未完了を引き継ぐ: これより前の日付のノートはありません');
   });
 
   it('題名が日付でないノートでは何も出ない', async () => {

@@ -13,7 +13,9 @@
  */
 import { appTranscriptFollow } from './transcript-follow';
 import { DAY_NAV_FIELD, paintDayNav } from './day-nav';
-import { buildPrintLayoutSegment } from './note-layout';
+import { PRINT_LAYOUT_CHIP_FIELD, PRINT_LAYOUT_CHOICE_ATTR, isPrintLayoutOn, paintPrintLayoutButton } from './note-layout';
+import { appPhone, PHONE_BAR_REGION } from './phone-layout';
+import { OVERFLOW_ATTR } from './bar-overflow';
 import { renderMarkdown } from '@features/markdown/markdown-render';
 import { isOnePaneEditorMode, isRichEditorMode } from '@features/editor-mode';
 import { flipTaskInDraft } from '@features/markdown/body-rewrite';
@@ -147,7 +149,7 @@ import {
   stepFor,
   undo,
 } from '@features/markdown/edit-journal';
-import { CANCEL_EDIT_HINT, COMMIT_EDIT_HINT, iconButton, markPrimary } from './icons';
+import { CANCEL_EDIT_HINT, COMMIT_EDIT_HINT, iconButton, iconSpan, markIconOnly, markPrimary, menuCaret } from './icons';
 import { canDrawOnImage } from '@features/asset/image-draw';
 // 🔑 目印の表は**共有の 1 本**(2026-09-13)── 絵の一覧・「なし」・いま選んでいる物の
 //    示し方は、この面と小窓で**同じ物**を使う(2 か所に散らさない ── §7)
@@ -218,7 +220,7 @@ import {
   appExtensionGrants,
   type ExtensionGrants,
 } from '@adapter/platform/extension-grants';
-import { HINT_BASE, HINT_COMMAND, hintTitle } from './shortcut-hint';
+import { HINT_BASE, HINT_COMMAND, hintTitle, setBlocked } from './shortcut-hint';
 import { humanBytes } from '@features/human-bytes';
 import { mimeLabel } from '@features/asset/mime-label';
 /**
@@ -610,6 +612,15 @@ export class DetailRenderer {
   private barShape: BarShape | null = null;
   private barButton: HTMLButtonElement | null = null;
   /**
+   * 🔴 **閲覧画面の操作のバー(node は 1 つ)**(#2177 段 0。標準書 `docs/development/ui-toolbar-menu-standard-2026-12.md` §4)。
+   * 置き場所は {@link placeChrome} が決める ── PC は本文の上(`barSlot`)、スマホ・タブレットは上部のバーの中。
+   * ⚠ `barSlot` の外に居ることがあるので、器を作り直すとき・形を変えるときは**この参照から外す**
+   *   (`slot.textContent = ''` では消えない ── 上部のバーに古いボタンが残る)。
+   */
+  private toolbarEl: HTMLElement | null = null;
+  /** 印刷レイアウト表示がオンの間だけ出る、解除できる小さな表示(`toolbarEl` の中。日付ノートの操作はこの後ろへ入れる)。 */
+  private printChip: HTMLButtonElement | null = null;
+  /**
    * 🔴 **直前の描画で編集していたノート**(#1163 依頼 361、推薦 A)。⚠ 編集を抜けた(保存 / やめる)最初の描画で、
    *   キーボードの位置がどこにも無ければ、そのノートの「ノートを編集する」へ戻す ── 戻さないと Tab がページの
    *   先頭から進み、キーボードだけで使う人がさっきのノートまで辿り直すことになる。
@@ -856,7 +867,26 @@ export class DetailRenderer {
      * グラフと同じ評価器(同じキャッシュ・同じ worker の経路)を借りる。⚠ 呼ぶたびに引く(`release()` で入れ替わる)。
      */
     this.offWidgetDataflow = registerWidgetDataflowRoot(region, () => this.sqlEmbeds.dataflowEngine());
+    /**
+     * 🔴 **上部のバーが出た / 隠れた / 版面が変わったら、操作のバーを置き直す**(#2177 段 0)。主の枠だけ
+     *   (留めた枠は操作のバーを持たない)。⚠ 描き直しとどちらが先でも同じ場所へ落ち着く(`placeChrome` は冪等)。
+     */
+    this.offBandChange = pinnedLid === null ? appPhone.onBandChange(() => this.placeChrome()) : null;
   }
+
+  /** 上部のバーの変化の購読の解除(`dispose()`)。 */
+  private readonly offBandChange: (() => void) | null;
+  /**
+   * 🔴 **器の幅やバーの中身が変わったら、操作のバーを収め直す見張り**({@link fitChrome})。
+   * 🔑 寿命は操作のバーと同じ(組んだときに張り、{@link dropToolbar} で切る ── 見張る物が無いあいだは 0 本)。
+   *   見るのは器(幅が変わる)・バー自身・印刷レイアウトの表示(出入りで中身の幅が変わる)。
+   * ⚠ 収め直しは条件の鍵(`fitKey`)が同じなら何もしない ── 自分の変更(引っ込める・戻す)で鳴っても輪にならない。
+   */
+  private chromeWidthWatch: ResizeObserver | null = null;
+  /** 幅が足りず、日付ノートの操作を 2 段目へ出しているか({@link fitChrome} が決める)。 */
+  private navToStrip = false;
+  /** 前回収めたときの条件(同じなら測り直さない ── 焦点を握っているボタンを動かさない)。 */
+  private fitKey = '';
 
   /** Widget Bridge v2 の評価器の登録の解除(`dispose()`)。 */
   private readonly offWidgetDataflow: () => void;
@@ -899,6 +929,7 @@ export class DetailRenderer {
   dispose(): void {
     this.region.ownerDocument.removeEventListener('selectionchange', this.onSelectionChange);
     this.offWidgetDataflow();
+    this.offBandChange?.();
     this.lineage.dispose();
     this.disposeLends();
     this.dropSkeleton();
@@ -1242,6 +1273,133 @@ export class DetailRenderer {
     this.barButton = null;
     this.barCopy = null;
     this.shownPanel = null;
+    this.dropToolbar();
+  }
+
+  /**
+   * 🔴 **操作のバーを外す**(#2177 段 0)。⚠ スマホ・タブレットでは上部のバーへ差し込んであるので、
+   *   `barSlot` を空にしても残る ── 参照から必ず外す。「目次」は中に入れてあるので、先に器へ戻す。
+   */
+  private dropToolbar(): void {
+    const bar = this.toolbarEl;
+    this.toolbarEl = null;
+    this.printChip = null;
+    this.fitKey = '';
+    this.navToStrip = false;
+    this.chromeWidthWatch?.disconnect();
+    this.chromeWidthWatch = null;
+    if (bar === null) return;
+    const toc = this.quickTocHandle;
+    if (toc !== null && bar.contains(toc.element)) {
+      toc.element.removeAttribute(QUICK_TOC_DOCKED_ATTR);
+      this.region.prepend(toc.element);
+    }
+    // 日付ノートの操作は骨組みの持ち物 ── バーと一緒に捨てない
+    if (this.dayNavEl !== null && bar.contains(this.dayNavEl)) this.barSlot?.append(this.dayNavEl);
+    bar.remove();
+  }
+
+  /**
+   * 🔴 **上部のクロームの置き場所を決める唯一の場所**(#2177 段 0。標準書 §4)。
+   *
+   * | 画面 | 操作のバー(`toolbarEl`) | 日付ノートの操作(`dayNavEl`) |
+   * |---|---|---|
+   * | PC | 本文の上(`barSlot`)の 1 段 | バーの中(同じ 1 段) |
+   * | タブレット | 上部のバーの中 | バーの中(同じ 1 段) |
+   * | スマホ | 上部のバーの中 | 上部のバーのすぐ下の細い 2 段目(`barSlot`) |
+   *
+   * ⚠ **node は移すだけで作り直さない** ── 同じ `data-pkc-action="start-edit"` が 2 つ在ると、ショートカットキー・
+   *   操作を探す・主の操作の数え上げが「先頭の 1 つ」を取り違える。⚠ 既に居る場所へは動かさない(動かすと焦点が落ちる)。
+   * ⚠ 何も出す物が無い `barSlot` は隠す(空のバーを残さない ── 通常ノートのスマホ幅は上部のバーの 1 段だけ)。
+   * 🔑 幅の判定は `appPhone` の 1 本(`phone-layout.ts`)── ここは答えを読むだけで、幅を数えない。
+   */
+  private placeChrome(): void {
+    if (this.pinnedLid !== null) return;
+    const slot = this.barSlot;
+    if (slot === null) return;
+    const bar = this.toolbarEl;
+    if (bar !== null) {
+      const host = appPhone.bandActionsHost(this.region) ?? slot;
+      if (bar.parentElement !== host) {
+        if (host === slot) slot.prepend(bar);
+        else host.append(bar);
+      }
+    }
+    this.placeDayNav();
+    this.fitChrome();
+  }
+
+  /** 日付ノートの操作を、バーの中か 2 段目(`barSlot`)へ置く。⚠ 既に居る場所へは動かさない。 */
+  private placeDayNav(): void {
+    const slot = this.barSlot;
+    if (slot === null) return;
+    const bar = this.toolbarEl;
+    const nav = this.dayNavEl;
+    if (nav !== null) {
+      const inBar =
+        bar !== null && this.barShape === 'edit' && appPhone.layoutOf(this.region) !== 'phone' && !this.navToStrip;
+      const after = this.printChip;
+      if (inBar && after !== null) {
+        if (nav.previousElementSibling !== after) after.after(nav);
+      } else if (nav.parentElement !== slot) {
+        slot.append(nav);
+      }
+    }
+    const shown = [...slot.children].some((c) => !(c as HTMLElement).hidden);
+    if (slot.hidden === shown) slot.hidden = !shown;
+  }
+
+  /**
+   * 🔴 **操作のバーを 1 段に収める**(#2177 段 0。標準書 §2「折り返して段を増やさない」)。
+   *
+   * 幅が足りないとき、**後ろの物から順に**引っ込める(どれも「その他」の一覧から同じ操作に届く ──
+   *   `binder.ts` の `noteMenuItems` が、引っ込んだ物を一覧の先頭へ並べる):
+   *   ① 日付ノートの操作を 2 段目へ出す(スマホと同じ形) ② 表示 ③ コピー ④ ノート内を探す。
+   *   「編集」と「その他」は引っ込めない。印刷レイアウトの表示は CSS が先に名前を縮める(消さない)。
+   * 🔑 測るのは「はみ出しているか」だけ(`scrollWidth > clientWidth`)── 幅の数字を持たない。
+   * ⚠ 条件(器の幅・版面・出ている物)が同じなら測り直さない ── 引っ込める / 戻すは焦点を落としうる。
+   * ⚠ 幅 0(出ていない・単体の happy-dom)では何もしない ── 0 で測ると全部引っ込めてしまう。
+   */
+  private fitChrome(): void {
+    if (this.pinnedLid !== null) return;
+    const bar = this.toolbarEl;
+    const slot = this.barSlot;
+    if (bar === null || slot === null || !bar.isConnected) return;
+    const band = bar.closest<HTMLElement>(`[data-pkc-region="${PHONE_BAR_REGION}"]`);
+    const box = band ?? bar;
+    const width = box.clientWidth;
+    if (width === 0) return;
+    const folds = ['open-view-menu', 'open-copy-menu', 'find-in-note']
+      .map((a) => bar.querySelector<HTMLElement>(`:scope > [data-pkc-action="${a}"]`))
+      .filter((b): b is HTMLElement => b !== null);
+    const nav = this.dayNavEl;
+    const key = [
+      width,
+      band === null ? 'slot' : 'band',
+      appPhone.layoutOf(this.region) ?? 'pc',
+      this.barShape,
+      nav === null || nav.hidden ? '' : nav.getAttribute('data-pkc-day-nav-key'),
+      this.printChip === null || this.printChip.hidden ? '' : 'chip',
+      bar.querySelector('.pkc-quick-toc') === null ? '' : 'toc',
+    ].join('|');
+    if (key === this.fitKey) return;
+    this.fitKey = key;
+    const over = (): boolean => box.scrollWidth > box.clientWidth || bar.scrollWidth > bar.clientWidth;
+    for (const b of folds) b.removeAttribute(OVERFLOW_ATTR);
+    if (this.navToStrip) {
+      this.navToStrip = false;
+      this.placeDayNav();
+    }
+    if (!over()) return;
+    if (nav !== null && !nav.hidden && bar.contains(nav)) {
+      this.navToStrip = true;
+      this.placeDayNav();
+      if (!over()) return;
+    }
+    for (const b of folds) {
+      b.setAttribute(OVERFLOW_ATTR, '');
+      if (!over()) return;
+    }
   }
 
   /**
@@ -1543,10 +1701,11 @@ export class DetailRenderer {
   private dockQuickToc(): void {
     const toc = this.quickTocHandle;
     if (toc === null) return;
-    const bar = this.barShape === 'edit' ? (this.barSlot?.querySelector<HTMLElement>('[data-pkc-field="detail-toolbar"]') ?? null) : null;
+    const bar = this.barShape === 'edit' ? this.toolbarEl : null;
     if (bar !== null) {
       if (toc.element.parentElement !== bar) bar.append(toc.element);
       toc.element.setAttribute(QUICK_TOC_DOCKED_ATTR, '');
+      this.fitChrome();
     } else if (toc.element.hasAttribute(QUICK_TOC_DOCKED_ATTR) || !toc.element.isConnected) {
       toc.element.removeAttribute(QUICK_TOC_DOCKED_ATTR);
       this.region.prepend(toc.element);
@@ -1821,7 +1980,9 @@ export class DetailRenderer {
         this.dayNavEl.setAttribute('data-pkc-field', DAY_NAV_FIELD);
         this.dayNavEl.hidden = true;
       }
-      const head = [this.titleEl, ...(this.dayNavEl === null ? [] : [this.dayNavEl]), this.readingTimeEl, this.barSlot, this.panelSlot, this.noticeSlot, this.lineageSlot];
+      // 🔑 日付ノートの操作は操作のバーの器へ入れておく(置き場所の細部は `placeChrome` が決める。#2177 段 0)
+      if (this.dayNavEl !== null) this.barSlot.append(this.dayNavEl);
+      const head = [this.titleEl, this.readingTimeEl, this.barSlot, this.panelSlot, this.noticeSlot, this.lineageSlot];
       // ⚠ 持ち越した器は動かさず、その手前へ差し込む
       if (adopted !== null) this.bodyHost.before(...head);
       else this.region.append(...head, this.bodyHost);
@@ -2441,8 +2602,8 @@ export class DetailRenderer {
    *
    * - 保存すると storage worker の ack が遅れて届き、`REVISION_LIST_LOADED` /
    *   `ENTRY_RESTORED` が非同期に `renderView` を呼ぶ
-   * - その瞬間「ノートを編集する」が**別の node** になる。描いている絵は 1 ドットも変わらない
-   *   (`iconButton('start-edit','ノートを編集する')` は定数)
+   * - その瞬間「編集」のボタンが**別の node** になる。描いている絵は 1 ドットも変わらない
+   *   (ボタンの名前は定数)
    * - binder は `root.contains(el)` を通らない target を黙って捨てるので、
    *   保存直後に押すと **無言の dead click**
    *
@@ -2470,6 +2631,18 @@ export class DetailRenderer {
   }
 
   private renderBar(state: AppState, bodyReady: boolean, lid: string): void {
+    this.paintBar(state, bodyReady, lid);
+    // 🔑 形と中身が決まってから、置き場所を決める(#2177 段 0)── 焦点を戻す `restoreFocusAfterEdit` より前
+    this.placeChrome();
+  }
+
+  /** 操作のバーの器の中身を空にする(日付ノートの操作は骨組みの持ち物なので残す)。 */
+  private clearBarSlot(slot: HTMLElement): void {
+    this.dropToolbar();
+    for (const child of [...slot.children]) if (child !== this.dayNavEl) child.remove();
+  }
+
+  private paintBar(state: AppState, bodyReady: boolean, lid: string): void {
     /**
      * 🔴 **留めた枠には出さない**(#505 段②)。
      *
@@ -2498,8 +2671,8 @@ export class DetailRenderer {
         this.barShape = messageShape;
         this.barButton = null;
         this.barCopy = null;
-        slot.textContent = '';
-        slot.append(buildMessageBar(lid));
+        this.clearBarSlot(slot);
+        slot.prepend(buildMessageBar(lid));
       }
       syncMessageBar(slot, messageKindFilter());
       return;
@@ -2518,29 +2691,48 @@ export class DetailRenderer {
     if (shape !== this.barShape) {
       this.barShape = shape;
       this.barButton = null;
-      slot.textContent = '';
+      this.barCopy = null;
+      this.clearBarSlot(slot);
       if (shape !== 'none') {
         const bar = document.createElement('div');
         bar.setAttribute('data-pkc-field', 'detail-toolbar');
+        // 🔑 閲覧画面の操作のバーの印(1 段・折り返さない。編集の面・メッセージのバーは同じ field だが別の並べ方)
+        bar.setAttribute('data-pkc-bar', 'read');
+        bar.setAttribute('role', 'toolbar');
+        bar.setAttribute('aria-label', 'このノートの操作');
+        /**
+         * 🔴 **コピーの元になるボタン**(2026-08-08。user 裁定「markdown のテキストとしてのコピーと HTML 書式ありのコピーの両方」)。
+         * 受け手は binder(`copy-note-md` / `copy-note-rich` / `copy-note-html` / `copy-selection-md`)。
+         * 🔑 画面に出すのは「コピー」のメニューのボタン 1 つ(#2177 段 0)── 一覧は隠した元(`copy-more-source`)の**同じボタン**から
+         *   読む(押せない状態・説明も元のもの。ショートカットキー・操作を探すも元のボタンを押す)。
+         */
+        const md = iconButton('copy-note-md', 'Markdown をコピー');
+        md.title = '本文の原文(Markdown)をそのままコピーします';
+        const rich = iconButton('copy-note-rich', '書式付きでコピー');
+        rich.title = '見た目(HTML 書式)ごとコピーします。Word などに貼れます';
+        const copyMenu = markIconOnly(iconButton('open-copy-menu', 'コピー'));
+        copyMenu.setAttribute('aria-haspopup', 'menu');
+        copyMenu.append(menuCaret());
+        copyMenu.setAttribute('aria-label', 'コピーの仕方を選ぶ');
+        const copySource = document.createElement('div');
+        copySource.setAttribute('data-pkc-field', 'copy-more-source');
+        // 🔴 ショートカットキー・操作を探すから隠した元を押したときの合図は、メニューのボタンに出す(`flashCopied` が読む)
+        copySource.setAttribute('data-pkc-menu-from', 'open-copy-menu');
+        copySource.hidden = true;
         if (shape === 'edit') {
-          // 🔑 **ここには「編集」とコピーだけ**(P8 / 2026-08-08)。書き出す / 履歴 /
-          // 削除は右の情報ペインが持つ ── 同じボタンを 2 か所に出すと、押す場所が
-          // 定まらない(コピーはここ**だけ**に在る)。
-          // 🔑 **追記もここに無い**(P8 段⑧)── 編集画面を通らない別の器が持つ
-          // 🔑 **読む面の主の操作**(#722 P2-10)── ここから話が進む
-          this.barButton = markPrimary(iconButton('start-edit', 'ノートを編集する'));
           /**
-           * 🔴 **コピーの 2 系統 + 選択範囲**(2026-08-08。user 裁定「markdown の
-           * テキストとしてのコピーと HTML 書式ありのコピーの両方」)。
-           * 受け手は binder(`copy-note-md` / `copy-note-rich` / `copy-selection-md`)。
-           * ⚠ 選択範囲は**選択があるときだけ活性**── 選択は state に無い
-           * (DOM の selection)ので、`selectionchange` が `syncCopySelection` で
-           * 同期する(render の指紋は選択では動かない)。
+           * 🔴 **閲覧画面の操作のバー**(#2177 段 0。標準書 §3 の 4 段の置き方)。
+           *   Tier 1 = 「編集」(主の操作。1 つだけ)/ Tier 2 = 探す・コピー・表示(アイコン)/
+           *   Tier 3 = 日付ノートの操作(アイコンの並び + 「その他」のメニューにも説明つきで並べる)/
+           *   Tier 4 = 段組み・印刷レイアウト表示は「表示」のメニューの中。
+           * 🔑 **書き出す / 履歴 / 削除はここに置かない**(右の情報ペインと「その他」のメニューが持つ)。
+           * ⚠ アイコンだけのボタンも名前を器の中に残す(`iconButton` の第 2 引数。見た目だけ CSS が隠す)──
+           *   読み上げ・`textContent` を読む検査はそのまま読める。`aria-label` と `title` は必ず付ける。
            */
-          const md = iconButton('copy-note-md', 'Markdown をコピー');
-          md.title = '本文の原文(Markdown)をそのままコピーします';
-          const rich = iconButton('copy-note-rich', '書式付きでコピー');
-          rich.title = '見た目(HTML 書式)ごとコピーします。Word などに貼れます';
+          this.barButton = markPrimary(iconButton('start-edit', '編集'));
+          this.barButton.setAttribute('aria-label', 'ノートを編集する');
+          this.barButton.setAttribute(HINT_BASE, 'このノートを編集します');
+          this.barButton.setAttribute(HINT_COMMAND, 'edit-entry');
           const sel = iconButton('copy-selection-md', '選択範囲をコピー');
           sel.title = '本文の中を選択すると押せます(選択した範囲を Markdown の原文でコピー)';
           sel.disabled = true;
@@ -2548,51 +2740,46 @@ export class DetailRenderer {
           const html = iconButton('copy-note-html', 'HTML ソースをコピー');
           html.title = '見た目どおりに描いて掃除した HTML を、ソースの字のままコピーします(ブログやメールの HTML 欄に貼れます)';
           this.barCopy = { md, rich, sel, html };
+          copySource.append(md, rich, html, sel);
+          copyMenu.title = 'コピー: Markdown・書式付き・HTML ソース・選択範囲から選びます';
+          // 🔴 ノートの中だけを探す小さな欄(#1163 依頼 163)。⚠ `Ctrl+F` と同じ受け手(`find-in-note`)
+          const find = markIconOnly(iconButton('find-in-note', 'ノート内を探す'));
+          find.setAttribute('aria-label', 'ノート内を探す');
+          find.setAttribute(HINT_BASE, 'ノート内を探す: このノートの本文の中だけを探す小さな欄を開きます');
+          find.setAttribute(HINT_COMMAND, 'find-in-note');
+          find.title = hintTitle(find.getAttribute(HINT_BASE)!, 'find-in-note', this.keymap);
           /**
-           * 🔴 **「コピー ▾」の分割ボタン**(A2。user 裁定 2026-11-22)── 押すと Markdown、▾ で HTML ソース / 書式付き / 選択範囲。
-           *   帯の幅を 3 つ分詰める。⚠ ▾ の一覧は隠した元(`copy-more-source`)の**同じボタン**から読む(押せない状態・説明も元のもの ──
-           *   「その他 ▾」と同じ作法。キー・操作を探すも元のボタンを押す)。
+           * 🔴 **「表示」のメニュー**(#2177 段 0。Tier 4)── 段組み(1〜4 段)と印刷レイアウト表示を、いまの選択の印つきで選ぶ。
+           *   常設していた「段組みを切り替える」と「通常 | 印刷レイアウト」の 2 択はここへ入れた(受け手は同じ
+           *   `set-read-columns` / `toggle-print-layout`。`Alt+C` と本文の右クリックの切り替えもそのまま)。
            */
-          md.setAttribute('data-pkc-field', 'copy-run');
-          const copyMore = document.createElement('button');
-          copyMore.type = 'button';
-          copyMore.setAttribute('data-pkc-action', 'open-copy-menu');
-          copyMore.setAttribute('data-pkc-field', 'copy-pick');
-          copyMore.setAttribute('aria-haspopup', 'menu');
-          copyMore.setAttribute('aria-label', 'ほかのコピーの仕方');
-          copyMore.title = 'HTML ソース・書式付き・選択範囲のコピーを選びます';
-          copyMore.textContent = '▾';
-          const copySource = document.createElement('div');
-          copySource.setAttribute('data-pkc-field', 'copy-more-source');
-          // 🔴 キー・操作を探すから隠した元を押したときの合図は ▾ に出す(`flashCopied` が読む)
-          copySource.setAttribute('data-pkc-menu-from', 'open-copy-menu');
-          copySource.hidden = true;
-          copySource.append(html, rich, sel);
-          // 🔴 ノートの中だけを探す小さな欄(#1163 依頼 163)。⚠ `Ctrl+F` と同じ口(`find-in-note`)
-          const find = iconButton('find-in-note', 'ノート内を探す');
-          find.title = hintTitle('このノートの本文の中だけを探す小さな欄を開きます', 'find-in-note');
+          const view = markIconOnly(iconButton('open-view-menu', '表示'));
+          view.setAttribute('aria-haspopup', 'menu');
+          view.append(menuCaret());
+          view.setAttribute('aria-label', '表示を切り替える');
+          view.title = '表示: 本文の段組みと印刷レイアウト表示を切り替えます';
           /**
-           * 🔴 **段組みの切替を、読む面の帯にも置く**(#522 の残り。user 指示 2026-08-28「段組み表示を表示変更導線を
-           *   センターペイン…に用意したい」)。⚠ `Alt+C` / 本文の右クリックと同じ受け手(`cycle-read-columns`)の 1 本 ──
-           *   段数の決め方も断り文も `cycleReadColumns` が 1 か所で持つ。
-           * 🔑 本文を退かさない: 帯の右端に 1 つ足すだけ(帯は元からあり、新しい帯を作らない)。押した直後に画面の下へ
-           *   「本文の段組み: N 段」と出るので、いま何段かは押せば分かる。
+           * 🔴 **「その他」のメニュー**(#2177 段 0)── このノートにできること。日付ノートの操作もアイコンと説明つきで並ぶ
+           *   (アイコンの並びと同じ受け手 ── 片道にしない)。⚠ スマホでは上部のバーの「その他」が同じ一覧を開く。
            */
-          const cols = iconButton('cycle-read-columns', '段組みを切り替える');
-          cols.title = hintTitle('本文の段組みを 1 → 2 → 3 → 4 段の順に切り替えます', 'cycle-read-columns');
+          const more = markIconOnly(iconButton('open-note-menu', 'その他'));
+          more.setAttribute('aria-haspopup', 'menu');
+          more.setAttribute('aria-label', 'このノートのその他の操作を開く');
+          more.title = 'その他: このノートにできること・操作を探す';
           /**
-           * 🔴 本体と ▾ は 1 つの器(`copy-split`)に包む ── 帯は折り返すので、別々の項目だと 2 つの間で折れて ▾ が次の行の頭へ割れる。
-           *   器の中に隠した元も置く(`flashCopied` が器の中から ▾ を探す)。
+           * 🔴 **印刷レイアウト表示がオンの間だけ出る、解除できる小さな表示**(#2177 段 0)。常設の 2 択の代わり ──
+           *   オンのときだけ状態が見え、押すと通常の表示へ戻る。出し入れは `paintPrintLayoutButton`(状態を当てる側の 1 か所)。
            */
-          const split = document.createElement('span');
-          split.setAttribute('data-pkc-field', 'copy-split');
-          split.append(md, copyMore, copySource);
-          /**
-           * 🔴 **印刷レイアウト表示の 2 択を帯にも置く**(右の情報ペインが畳まれる 1100px 以下で 1 クリックにするため。
-           *   CSS が 1100px 超では隠す)。⚠ 情報ペインと同じ部品・同じ受け手(`toggle-print-layout`)。
-           */
-          const printSeg = buildPrintLayoutSegment(document, 'bar-print-layout');
-          bar.append(this.barButton, split, find, cols, printSeg);
+          const chip = iconButton('toggle-print-layout', '印刷レイアウト', 'print-layout-chip');
+          chip.setAttribute('data-pkc-field', PRINT_LAYOUT_CHIP_FIELD);
+          chip.setAttribute(PRINT_LAYOUT_CHOICE_ATTR, 'off');
+          chip.setAttribute('aria-label', '印刷レイアウト表示をやめる');
+          const chipClose = iconSpan('close');
+          chipClose.setAttribute('data-pkc-field', 'chip-close');
+          chip.append(chipClose);
+          paintPrintLayoutButton(chip, isPrintLayoutOn(document.documentElement));
+          this.printChip = chip;
+          bar.append(this.barButton, find, copyMenu, copySource, view, more, chip);
         } else {
           // 保存失敗からの復帰導線: baseline ≠ persisted =「disk に未達の commit が
           // ある」証拠(P3-5 の分離の回収点)。黙って死なせず再送を提示する
@@ -2603,22 +2790,29 @@ export class DetailRenderer {
           this.barButton = retry;
           // 🔴 **保存できなかった本文を、外へ持ち出す道を残す**(#1087 D3)── 容量不足で保存し直しが
           //   通らない間も、開いている本文(未保存の commit 済み)をコピーできる。
-          //   ボタンは「edit」の帯と同じ口(`copy-note-md` / `copy-note-rich`)で、受け手も同じ。
-          const md = iconButton('copy-note-md', 'Markdown をコピー');
-          md.title = '本文の原文(Markdown)をそのままコピーします';
-          const rich = iconButton('copy-note-rich', '書式付きでコピー');
-          rich.title = '見た目(HTML 書式)ごとコピーします。Word などに貼れます';
-          this.barCopy = null;
-          bar.append(this.barButton, md, rich);
+          //   「コピー」のメニューは閲覧のバーと同じ形・同じ受け手(`copy-note-md` / `copy-note-rich`)。
+          copySource.append(md, rich);
+          copyMenu.title = 'コピー: Markdown・書式付きから選びます';
+          bar.append(this.barButton, copyMenu, copySource);
         }
-        slot.append(bar);
+        this.toolbarEl = bar;
+        this.chromeWidthWatch?.disconnect();
+        this.chromeWidthWatch = null;
+        if (this.pinnedLid === null && typeof ResizeObserver === 'function') {
+          const watch = new ResizeObserver(() => this.fitChrome());
+          watch.observe(this.region);
+          watch.observe(bar);
+          if (this.printChip !== null) watch.observe(this.printChip);
+          this.chromeWidthWatch = watch;
+        }
+        slot.prepend(bar);
       }
       this.dockQuickToc();
     }
     // ⚠ 形が同じなら node は使い回し、**状態だけ**当てる
     if (this.barShape === 'edit' && this.barButton) {
-      this.barButton.disabled = !bodyReady;
-      this.barButton.title = bodyReady ? '' : '本文を読み込んでいます…';
+      // 🔑 押せない間は理由を説明の末尾に足す(`setBlocked` が `disabled` と説明をそろえる。ショートカットキーの綴りはいまの割当)
+      setBlocked(this.barButton, bodyReady ? null : '本文を読み込んでいます…', this.keymap);
     }
     if (this.barShape === 'edit' && this.barCopy) {
       this.barCopy.md.disabled = !bodyReady;
