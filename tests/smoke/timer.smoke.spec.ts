@@ -1,12 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import {
-  clickReal,
-  collectPageErrors,
-  createEntry,
-  dismissAnnounce,
-  gotoApp,
-  pressCreateTool,
-} from './helpers';
+import { clickReal, collectPageErrors, createEntry, dismissAnnounce, gotoApp, pressCreateTool, EDIT_SAVE } from './helpers';
 import { withStateOnFail } from './state-dump';
 
 /**
@@ -146,7 +139,7 @@ test('🔴 狭い窓でタイマーを 3 本走らせても、画面が横に広
    *   `phone.smoke.spec.ts` が `elementFromPoint` で別に見ている。
    * ⚠ 2 件目を作るには**一覧ページへ戻る**(スマホでは左の列が同時に出ない)。
    */
-  const save = page.locator('[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  const save = page.locator(EDIT_SAVE);
   /**
    * 🔴 **3 本走らせる**(#632 段② の着地前レビュー E)。
    * ⚠ この spec の注記自身が「実測: 1 本 480 → 2 本 571 → **3 本 845px**、
@@ -219,7 +212,7 @@ test('🔴 タブレットの縦(768px)でも、3 本ぶんの止める口が押
   const vw = page.viewportSize()!.width;
   for (let i = 0; i < 3; i += 1) {
     await createEntry(page, 'text');
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, EDIT_SAVE);
     /**
      * 🔴 768px では左の列が細く、「時間を計る」は作る帯の「⋯」の下へ畳まれる(#1621)。
      *   その道(⋯ → 時間を計る)で押す ── 畳んだ物が実際に押せることの確認も兼ねる。

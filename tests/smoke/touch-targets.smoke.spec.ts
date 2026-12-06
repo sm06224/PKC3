@@ -19,14 +19,7 @@
  *   実装が緑のまま通る(CLAUDE.md §1)。
  */
 import { expect, test, type Page } from '@playwright/test';
-import {
-  clickReal,
-  collectPageErrors,
-  createEntry,
-  dismissAnnounce,
-  gotoApp,
-  useSplitEditor,
-} from './helpers';
+import { clickReal, collectPageErrors, createEntry, dismissAnnounce, gotoApp, useSplitEditor, EDIT_SAVE } from './helpers';
 
 /** 9 種類が全部生える本文(チェック / 見出し / 囲み / 目次)。 */
 const BODY =
@@ -38,7 +31,7 @@ async function noteWithTargets(page: Page, title = '買い物リスト'): Promis
   const ta = page.locator('[data-pkc-field="editor-body"]');
   await expect(ta).toBeVisible();
   await ta.fill(BODY);
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await expect(page.locator('li.pkc-task-item').first()).toBeVisible();
 }
 
@@ -259,7 +252,7 @@ test.describe('指で触る端末(#706)', () => {
     await page
       .locator('[data-pkc-field="editor-body"]')
       .fill('```csv\n名前,メモ\na,b\n```\n');
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, EDIT_SAVE);
     /**
      * 🔴 **描かれるのを待つ**(2026-09-06。CI で 1 回だけ「csv の塊が見つからない」で落ちた)。
      *
@@ -331,7 +324,7 @@ test.describe('指で触る端末(#706)', () => {
      */
     await clickReal(page, '[data-pkc-field="phone-back"]');
     await createEntry(page, 'text');
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, EDIT_SAVE);
     await clickReal(page, '[data-pkc-field="phone-back"]');
     await clickReal(
       page,
@@ -352,7 +345,7 @@ test.describe('対照群 ── マウスの端末', () => {
     await gotoApp(page);
     await dismissAnnounce(page);
     await createEntry(page, 'text');
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, EDIT_SAVE);
     const rowH = await page
       .locator('[data-pkc-slot="root"]')
       .evaluate((el) => getComputedStyle(el).getPropertyValue('--row-h').trim());

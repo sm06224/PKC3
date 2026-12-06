@@ -216,6 +216,40 @@ export const PKC_SYMBOLS = {
   info: { icon: 'info', tone: 'neutral' },
   columns: { icon: 'columns', tone: 'neutral' },
   carry: { icon: 'arrow-bend-down-right', tone: 'create' },
+  /**
+   * 🔴 **書式バーと編集のバーの絵**(#2177 段 1。標準書 `docs/development/ui-toolbar-menu-standard-2026-12.md` §5)。
+   *   書式の字を並べるのをやめ、アイコンだけのボタン(名前は器の中に残す)にした。どの書式の絵かは `format-bar.ts` の表。
+   */
+  'fmt-h1': { icon: 'text-h-one', tone: 'neutral' },
+  'fmt-h2': { icon: 'text-h-two', tone: 'neutral' },
+  'fmt-h3': { icon: 'text-h-three', tone: 'neutral' },
+  'fmt-bold': { icon: 'text-b', tone: 'neutral' },
+  'fmt-italic': { icon: 'text-italic', tone: 'neutral' },
+  'fmt-strike': { icon: 'text-strikethrough', tone: 'neutral' },
+  'fmt-underline': { icon: 'text-underline', tone: 'neutral' },
+  'fmt-highlight': { icon: 'highlighter-circle', tone: 'neutral' },
+  'fmt-ul': { icon: 'list-bullets', tone: 'neutral' },
+  'fmt-ol': { icon: 'list-numbers', tone: 'neutral' },
+  'fmt-task': { icon: 'list-checks', tone: 'neutral' },
+  'fmt-quote': { icon: 'quotes', tone: 'neutral' },
+  'fmt-align-left': { icon: 'text-align-left', tone: 'neutral' },
+  'fmt-align-center': { icon: 'text-align-center', tone: 'neutral' },
+  'fmt-align-right': { icon: 'text-align-right', tone: 'neutral' },
+  'fmt-indent-more': { icon: 'text-indent', tone: 'neutral' },
+  'fmt-indent-less': { icon: 'text-outdent', tone: 'neutral' },
+  eraser: { icon: 'eraser', tone: 'neutral' },
+  'note-link': { icon: 'link-simple-horizontal', tone: 'io' },
+  diagram: { icon: 'flow-arrow', tone: 'neutral' },
+  widget: { icon: 'app-window', tone: 'neutral' },
+  'code-block': { icon: 'code-block', tone: 'neutral' },
+  math: { icon: 'function', tone: 'neutral' },
+  callout: { icon: 'warning-circle', tone: 'neutral' },
+  smiley: { icon: 'smiley', tone: 'neutral' },
+  'page-break': { icon: 'scissors', tone: 'neutral' },
+  'sort-tasks': { icon: 'sort-ascending', tone: 'neutral' },
+  replace: { icon: 'arrows-left-right', tone: 'find' },
+  'page-setup': { icon: 'ruler', tone: 'neutral' },
+  'edit-all': { icon: 'article', tone: 'create' },
 } as const satisfies Readonly<Record<string, { readonly icon: string; readonly tone: IconTone }>>;
 
 /**

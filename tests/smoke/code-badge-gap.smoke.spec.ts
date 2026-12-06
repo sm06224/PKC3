@@ -6,7 +6,7 @@
  * 対照群: ボタンが 1 つ以上同じ段に居ること(居なければ「重ならない」は空振りする)。指の端末(`hasTouch` + `isMobile`)でも同じ式。
  */
 import { test, expect, type Page } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, dismissAnnounce, useSplitEditor } from './helpers';
+import { gotoApp, clickReal, createEntry, dismissAnnounce, useSplitEditor, EDIT_SAVE } from './helpers';
 
 const BODY = '[data-pkc-region="detail"] [data-pkc-field="detail-body"]';
 const SRC = ['```mermaid\ngraph TD\n  A-->B\n```', '```ts\nconst a = 1;\n```', '```csv\na,b\n1,2\n```'].join('\n\n');
@@ -62,7 +62,7 @@ for (const touch of [false, true]) {
       await dismissAnnounce(page);
       await createEntry(page, 'text');
       await page.fill('[data-pkc-field="editor-body"]', SRC);
-      await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+      await clickReal(page, EDIT_SAVE);
       await page.waitForSelector('[data-pkc-action="start-edit"]');
       const rows = await measure(page);
       expect(rows.map((r) => r.kind).sort(), '前提: mermaid / コード / csv の 3 つ').toEqual(['code', 'csv', 'mermaid']);

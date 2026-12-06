@@ -158,7 +158,7 @@ describe('reducer: lean aggregate', () => {
     const refused = reduce(s, { type: 'SET_VIEW_MODE', mode: 'query' }).state;
     expect(refused.viewMode, '編集中なのに集計が開いた').toBe('detail');
     expect(refused.error, '黙って捨てている(無言の dead click)').toBe(
-      '編集中は集計を開けません(「編集を保存する」か「編集をやめる」を押すと開けます)',
+      '編集中は集計を開けません(「保存」か「編集をやめる」を押すと開けます)',
     );
     // ⚠ 対照群 ── 開ける面では理由を出さない(常在する断り文を作らない)
     expect(

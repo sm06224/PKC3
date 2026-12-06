@@ -12,7 +12,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
-import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, dismissAnnounce } from './helpers';
+import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, dismissAnnounce, EDIT_SAVE } from './helpers';
 import { NEAR_ATTR, OUT_ATTR } from '../../src/adapter/ui/render/neon-glow';
 
 test.use({ deviceScaleFactor: 2 });
@@ -60,7 +60,7 @@ const FIXTURE = [
 async function openLog(page: Page): Promise<void> {
   await createEntry(page, 'textlog');
   await page.fill('[data-pkc-field="editor-body"]', FIXTURE);
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await page.waitForSelector('[data-pkc-action="start-edit"]');
   await expect(page.locator(`${BODY} > [data-pkc-log-card]`).first()).toBeAttached();
 }
@@ -531,7 +531,7 @@ test('🔴 情報ペイン: 見出しも添付も無いノートは「目次と�
   await dismissAnnounce(page);
   await createEntry(page, 'text');
   await page.fill('[data-pkc-field="editor-body"]', '見出しも添付も無い 1 行だけのノート');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await page.waitForSelector('[data-pkc-action="start-edit"]');
   const cards = page.locator('[data-pkc-region="inspector"] > [data-pkc-card]');
   await expect(cards).toHaveCount(5);
@@ -541,7 +541,7 @@ test('🔴 情報ペイン: 見出しも添付も無いノートは「目次と�
   // 見出しを書くと出る(対照群: 隠す規則が常に効いているのではない)
   await clickReal(page, '[data-pkc-action="start-edit"]');
   await page.fill('[data-pkc-field="editor-body"]', '# 見出し\n\n本文');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await page.waitForSelector('[data-pkc-action="start-edit"]');
   await expect(page.locator('[data-pkc-region="inspector"] > [data-pkc-card="toc"]')).toBeVisible();
   expect(errors, `console エラー: ${errors.join(' / ')}`).toEqual([]);

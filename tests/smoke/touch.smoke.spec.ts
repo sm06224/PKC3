@@ -11,14 +11,7 @@
  *   「いつも 1」「いつも 16px」の実装が緑のまま通る(CLAUDE.md §1)。
  */
 import { expect, test, type Page } from '@playwright/test';
-import {
-  clickReal,
-  createEntry,
-  dismissAnnounce,
-  expectReachable,
-  gotoApp,
-  useSplitEditor,
-} from './helpers';
+import { clickReal, createEntry, dismissAnnounce, expectReachable, gotoApp, useSplitEditor, EDIT_SAVE } from './helpers';
 
 /** 囲みと図を 1 つずつ持つノートを作る(乗せたときだけ出る物が両方生える本文)。 */
 async function noteWithBlocks(page: Page): Promise<void> {
@@ -120,7 +113,7 @@ test.describe('指で触る端末', () => {
     // ⚠ **打つ欄が出る状態を作る** ── 編集の欄・追記の欄まで含めて数える
     await createEntry(page, 'text');
     const seenEditing = await measureFields(page);
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, EDIT_SAVE);
     const seenReady = await measureFields(page);
 
     const all = [...seenEditing, ...seenReady];

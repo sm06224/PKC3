@@ -94,6 +94,17 @@ describe('出る / 消える(#1215)', () => {
     un();
   });
 
+  it('🔴 枠の字は title にも写す(書式バーの右端で「…」に切れても全文が読める ── #2177 段 1)/ 空にしたら title も外す', () => {
+    const { region, slot, ta } = surface();
+    const un = watchSelectionStats(region);
+    expect(slot.hasAttribute('title'), '選ぶ前から title がある').toBe(false);
+    select(ta, 1, 6);
+    expect(slot.title).toBe('選択: 5 文字(2 行)');
+    select(ta, 2, 2);
+    expect(slot.hasAttribute('title'), '空にしたのに title が残った(古い数がマウスで出る)').toBe(false);
+    un();
+  });
+
   it('🔴 数は UTF-16 の長さ(selectionEnd - selectionStart)── 絵文字 1 つは 2', () => {
     const { region, slot, ta } = surface('editor-body', 'a😀b');
     const un = watchSelectionStats(region);
@@ -515,10 +526,11 @@ describe('編集セッションの寿命(#1215)', () => {
     // 帯(wrap-hint と本件)で 2 つ
     expect(added.length - addedBefore, '編集を始めても購読が 2 つ増えていない').toBe(2);
 
-    // 枠は編集の帯の中の最後の要素(右端)
-    const slot = q('[data-pkc-field="detail-toolbar"] [data-pkc-field="selection-stats"]')!;
+    // 枠は書式の帯の右端の字数の器の中の最後の要素(#2177 段 1 で編集の操作のバーから書式の帯の右端へ移した)
+    const slot = q('[data-pkc-region="format-bar"] > [data-pkc-field="edit-stats"] > [data-pkc-field="selection-stats"]')!;
     expect(slot, '帯の中に枠が無い').not.toBeNull();
-    expect(slot.parentElement!.lastElementChild, '枠が帯の右端(最後)にいない').toBe(slot);
+    expect(slot.parentElement!.lastElementChild, '枠が字数の器の右端(最後)にいない').toBe(slot);
+    expect(slot.parentElement!.parentElement!.lastElementChild, '字数の器が書式の帯の右端(最後)にいない').toBe(slot.parentElement);
 
     ta.setSelectionRange(1, 6);
     selectionChanged();

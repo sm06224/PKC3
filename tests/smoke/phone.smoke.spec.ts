@@ -186,7 +186,7 @@ test('🔴 3 ページのどこからでも戻れる(行き止まりが無い)',
   await dismissAnnounce(page);
   await createEntry(page, 'text');
   // ⚠ 作った直後は**編集中**なので、そのままでは ← も 情報 も断られる(それは正しい)
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
   const baseUrl = page.url();
   const histLen = (): Promise<number> => page.evaluate(() => history.length);
   const len0 = await histLen();
@@ -404,7 +404,7 @@ test('🔴 隠れている面も大きさを持ち続ける(display:none で隠�
   await gotoApp(page);
   await dismissAnnounce(page);
   await createEntry(page, 'text');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
 
   // いまは本文ページ ── 一覧と情報は隠れている
   await expect(page.locator(REGION('center'))).toBeVisible();
@@ -453,7 +453,7 @@ test('🔴 本文⇄情報を往復しても、図を焼き直さない', async 
   await page
     .locator('[data-pkc-field="editor-body"]')
     .fill('```mermaid\ngraph TD\n  A-->B\n```\n');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
   await expect(host).toHaveAttribute('data-pkc-mermaid-state', 'ready', { timeout: 30000 });
 
   /** 焼き置き場の鍵を数える。⚠ 幅が鍵に入るので、幅が変われば必ず増える。 */
@@ -528,7 +528,7 @@ test('🔴 お知らせは画面いっぱいに出て、「今後は出さない
    */
   await dismissAnnounce(page);
   await createEntry(page, 'text');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
   await page.evaluate(() => localStorage.setItem('pkc3.notices.seen', '[]'));
   await page.reload();
   await expect(page.locator('[data-pkc-boot="ready"]')).toBeAttached({ timeout: 15_000 });
@@ -650,7 +650,7 @@ test('🔴 ← 一覧 で戻っても、「ノートへ →」で読んでいた
   await gotoApp(page);
   await dismissAnnounce(page);
   await createEntry(page, 'text');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
 
   const back = page.locator('[data-pkc-field="phone-return"]');
   await expect(back, '本文を読んでいる間から「ノートへ →」が出ている').toBeHidden();
@@ -691,7 +691,7 @@ test('🔴 ← 一覧 で戻っても、「ノートへ →」で読んでいた
    */
   await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-action="start-edit"]');
   await page.locator('[data-pkc-field="editor-body"]').fill('@2026-10-15 の件\n');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
   await page.locator('.pkc-date-link').first().click({ button: 'right' });
   await clickReal(page, '[data-pkc-region="context-menu"] [data-pkc-action="show-schedule-day"]');
   await expect(page.locator(REGION('sidebar')), '一覧のページが出ていない').toBeVisible();
@@ -1013,7 +1013,7 @@ test('🔴 横に倒したスマホ(844×390)では追記欄が畳まれて本�
   await gotoApp(page);
   await dismissAnnounce(page);
   await createEntry(page, 'text');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
 
   const detail = page.locator(REGION('detail'));
   const append = page.locator(REGION('append'));
@@ -1058,7 +1058,7 @@ test('⚠ 縦のスマホ(360×640)では追記欄は畳まず、取っ手は 8p
   await gotoApp(page);
   await dismissAnnounce(page);
   await createEntry(page, 'text');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
 
   await expect(page.locator(REGION('append')), '縦の窓なのに追記欄が畳まれた').toBeVisible();
   const hit = await page
@@ -1640,7 +1640,7 @@ test('🔴 本文ページで題名は帯にだけ出る(本文の上には出�
   await gotoApp(page);
   await dismissAnnounce(page);
   await createEntry(page, 'text');
-  await clickReal(page, `${REGION('detail')} [data-pkc-action="commit-edit"]`);
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
   await expect(page.locator(REGION('center'))).toBeVisible();
 
   // ⚠ 題名は情報ペイン(隠れているが DOM には在る)から読む ── 帯と別の口で同じ値を採る
@@ -1665,7 +1665,7 @@ test('🔴 本文ページで題名は帯にだけ出る(本文の上には出�
  *   ⚠ 参照値は同じ画像から採る(ボタンの地 = 紙の地)── 色の綴りを test に貼らない(テーマで変わる)。
  * 🔴 #1982 段 2 で不変条件を替えた: 区切りは「1px の輪」ではなく**隙間**なので、ボタンの間も紙の色。
  */
-test('🔴 書式バーが 2 段以上に折れても、上の段の余りもボタンの間も紙の色 ── 輪を引かない (#705 ② → #1982 段 2)', async ({
+test('🔴 スマホの書式バーは 1 段のまま、入り切らない物は「その他」へ ── ボタンの間も余りも紙の色で輪を引かない (#705 ② → #1982 段 2 → #2177 段 1)', async ({
   page,
 }) => {
   await gotoApp(page);
@@ -1674,21 +1674,18 @@ test('🔴 書式バーが 2 段以上に折れても、上の段の余りもボ
   const bar = page.locator(REGION('format-bar'));
   await expect(bar).toBeVisible();
 
-  // 🔴 #1852 237 A ── スマホ用画面の編集中は、書式のボタンが 1 段(5 つ + 「…」)で、下の保存 / やめるは出ない
-  const more = bar.locator('[data-pkc-field="format-more"]');
-  await expect(more, 'スマホ用画面に「…」が出ていない').toBeVisible();
+  // 🔴 #2177 段 1 ── スマホ用画面の編集中も書式バーは 1 段(開いて折り返す「…」は無い)。入り切らない物は「その他」の一覧へ回り、
+  //   下の保存 / やめるは出ない(保存は上部のバー)
+  await expect(bar.locator('[data-pkc-field="format-more"]'), '1 段に戻したのに「…」が残っている').toHaveCount(0);
+  const more = bar.locator('[data-pkc-action="open-format-more"]');
+  await expect(more, 'スマホ用画面に「その他」が出ていない').toBeVisible();
   const rowTops = async (): Promise<number> =>
     bar.evaluate((el) => new Set([...el.querySelectorAll('button')].filter((b) => b.checkVisibility()).map((b) => Math.round(b.getBoundingClientRect().top))).size);
-  expect(await rowTops(), '閉じているのに書式のボタンが 2 段以上に折れている').toBe(1);
-  expect(
-    await bar.locator('button').evaluateAll((els) => els.filter((e) => e.checkVisibility()).length),
-    '閉じているときに見えるボタンが 5 つ + 「…」でない',
-  ).toBe(6);
+  expect(await rowTops(), '書式のボタンが 2 段以上に折れている').toBe(1);
+  expect(await bar.evaluate((el) => el.scrollWidth - el.clientWidth), '書式バーが横にはみ出している').toBeLessThanOrEqual(1);
+  expect(await bar.evaluate((el) => el.querySelectorAll('[data-pkc-overflow]').length), '390px なのに「その他」へ何も回っていない(1 段に収める仕組みが動いていない)').toBeGreaterThan(0);
   await expect(page.locator('[data-pkc-region="append"][data-pkc-lock-editing]'), '編集中に下の保存 / やめるが出ている').toBeHidden();
-  // 「…」を押すと全部出て、折り返す(以下の画素の検査は、開いた状態の帯で見る)
-  await more.click();
-  await expect(more).toHaveAttribute('aria-expanded', 'true');
-  expect(await rowTops(), '「…」を開いても折り返していない').toBeGreaterThan(1);
+  await expect(page.locator(`${REGION('phone-bar')} [data-pkc-action="commit-edit"]`), 'スマホの編集中に上部のバーに「保存」が無い').toBeVisible();
 
   const geo = await bar.evaluate((el) => {
     const box = el.getBoundingClientRect();
@@ -1707,12 +1704,10 @@ test('🔴 書式バーが 2 段以上に折れても、上の段の余りもボ
       })),
     };
   });
-  // 🔑 前提: 2 段以上に折れている(1 段なら「上の段の余り」が存在しない ── この検査は何も主張しない)
-  expect(geo.rows.length, `書式バーが折れていない(${geo.rows.length} 段)── 前提が崩れている`).toBeGreaterThan(1);
-  // 余りがいちばん広い「最後でない段」を測る(最後の段は直す前も地の色だった)
-  const upper = geo.rows.slice(0, -1).map((r) => ({ ...r, rest: geo.box.x + geo.box.w - r.lastRight }));
-  const row = upper.sort((a, b) => b.rest - a.rest)[0]!;
-  expect(row.rest, `上の段の余りが ${row.rest.toFixed(1)}px しか無い(測れない)`).toBeGreaterThan(6);
+  expect(geo.rows.length, `書式バーが ${geo.rows.length} 段になった`).toBe(1);
+  expect(geo.box.h, `書式バーの高さ ${geo.box.h}px が 40px を超えた(標準書 §4)`).toBeLessThanOrEqual(40);
+  const row = { ...geo.rows[0]!, rest: geo.box.x + geo.box.w - geo.rows[0]!.lastRight };
+  expect(row.rest, `段の余りが ${row.rest.toFixed(1)}px しか無い(測れない)`).toBeGreaterThan(6);
   expect(row.gapX, '段に 2 つ目のボタンが無い(線の対照群が採れない)').not.toBeNull();
 
   const png = await page.screenshot({
@@ -1722,12 +1717,14 @@ test('🔴 書式バーが 2 段以上に折れても、上の段の余りもボ
   const at = (x: number, y: number): string => rgbAt(png, Math.floor(x - geo.box.x), Math.floor(y - geo.box.y)).join(',');
   // 🔴 #1982 段 2: 書式バーの区切りは線(輪)ではなく隙間 ──「ボタンの間 / 段の余り」は**同じ紙の色**でなければならない
   //   (間に線色が出る = 輪が戻った / 余りが違う = 線色のベタ塗りが戻った)
-  // 🔴 #1982 ①(#2028): 文字のボタンは薄い背景を持つ ── ボタンの中は紙の色と**違う**(背景が消えたら押せる物に見えない)
+  // 🔴 #2177 段 1(標準書 §5): 書式バーはアイコンのボタン(ゴースト)── 休んでいるときはボタンの中も紙の色(地は hover で出る)。
+  //   ⚠ #1982 ①(#2028)の「文字のボタンは薄い背景を持つ」は字のボタンの規則 ── アイコンだけのボタンには当てない
+  //   (`primary-action.smoke` が太字のボタンの休みの地が透明であることを計算値で持つ)
   const paper = at(row.lastRight + 4, row.mid); // 段の余り(= 帯の紙)
   const between = at(row.gapX!, row.mid); // ボタンとボタンの間の隙間
   const inside = at(row.firstLeft + 3, row.mid); // ボタンの中(図案に当たらない左の余白)
   expect(between, `ボタンの間(${between})が紙の色(${paper})と違う ── 区切りの輪 / 線色の透かしが戻っている`).toBe(paper);
-  expect(inside, `ボタンの中(${inside})が紙の色(${paper})のまま ── 文字のボタンの背景が消えている`).not.toBe(paper);
+  expect(inside, `アイコンのボタンの中(${inside})が紙の色(${paper})と違う ── 休んでいるときに地や輪が出ている`).toBe(paper);
 });
 
 /**
@@ -1953,7 +1950,7 @@ test('🔴 スマホでは、表の升が押せることが字で出る (#750 I2
     .locator('[data-pkc-field="editor-body"]')
     // ⚠ 見出しは目次の押しを出すため(下の #1966 3-4 の検査)
     .fill('# 見出し\n\n| 品 | 数 |\n|---|---|\n| りんご | 3 |\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-action="commit-edit"]');
 
   const table = page.locator('[data-pkc-field="detail-body"] table').first();
   await expect(table, '読む面に表が出ていない').toBeVisible({ timeout: 15_000 });

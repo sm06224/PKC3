@@ -18,14 +18,7 @@
  *   「変数は書いたが CSS が読んでいない」を素通りする(§4「計器の名前が範囲より広い」)。
  */
 import { test, expect, type Page } from '@playwright/test';
-import {
-  clickReal,
-  collectPageErrors,
-  createEntry,
-  dismissAnnounce,
-  gotoApp,
-  transitionsSettled,
-} from './helpers';
+import { clickReal, collectPageErrors, createEntry, dismissAnnounce, gotoApp, transitionsSettled, EDIT_SAVE } from './helpers';
 
 const SHELL = '[data-pkc-region="shell"]';
 const grip = (pane: string) => `[data-pkc-region="pane-grip"][data-pkc-pane="${pane}"]`;
@@ -370,7 +363,7 @@ test('⚠ 1440×900 では追記欄は出たままで、取っ手は 8px の「�
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await createEntry(page, 'text');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await expect(page.locator('[data-pkc-region="append"]'), '高い窓で追記欄が畳まれた').toBeVisible();
   const g = await page.locator(grip('append')).evaluate((el) => {
     const r = el.getBoundingClientRect();
@@ -410,7 +403,7 @@ test('🔴 追記欄の帯は、ノートを開いたときだけ出る (#497)',
    * ⚠ **作った直後は編集中** ── そのとき追記欄は「自分が編集を握っている」を出す
    * 器に変わり、打つ欄は出ない。保存してから見る(実物の動線と同じ順)。
    */
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await page.waitForSelector('[data-pkc-action="start-edit"]');
   await expect(page.locator('[data-pkc-region="append"]')).toBeVisible();
   await expect(page.locator(grip('append')), 'ノートを開いても帯が出ない').toBeVisible();
@@ -513,7 +506,7 @@ test('🔴 狭い窓でペインを畳んでも、本文は狭くならない (#
   await dismissAnnounce(page);
   await createEntry(page, 'text');
   // ⚠ 作った直後は編集中 ── ← は断られるので、先に保存して閲覧へ出る
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const detail = async (): Promise<number> => widthOf(page, 'center');
 
@@ -634,7 +627,7 @@ test('🔴 追記欄も鍵で畳めて、戻せる (#609)', async ({ page }) => 
   // 🔴 #1982 段 3: 下の帯は理由の 1 行(保存 / やめるのボタンは上の帯の 1 か所。下には置かない)
   await expect(append.locator('[data-pkc-field="append-lock-reason"]'), '畳んだら理由まで消えた').toBeVisible();
   await expect(append.locator('[data-pkc-action="commit-edit"]')).toHaveCount(0);
-  await expect(page.locator('[data-pkc-region="detail"] [data-pkc-action="commit-edit"]'), '上の保存が無い').toBeVisible();
+  await expect(page.locator(EDIT_SAVE), '上の保存が無い').toBeVisible();
 
   // 🔴 **片道の操作を作らない**(2026-08-23)── 同じ鍵で戻る(編集中でも記録は動く。見え方は同じ)
   await page.keyboard.press('Alt+Backslash');
@@ -651,7 +644,7 @@ test('🔴 追記欄も鍵で畳めて、戻せる (#609)', async ({ page }) => 
   await clickReal(page, '[data-pkc-region="editor-live"]');
   await live.locator('[data-pkc-field="row-source"]').fill('本文');
   await page.keyboard.press('Tab');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await expect(page.locator('[data-pkc-region="detail"] [data-pkc-action="start-edit"]'), '編集を終えていない(前提が崩れた)').toBeVisible();
   await expect(append.locator('[data-pkc-field="append-lock"]'), '前提: 編集を終えたのに出口の帯が残っている').toBeHidden();
   await expect(append, '帯が消えたのに出口の印が残る(畳んでも器が消えない)').not.toHaveAttribute('data-pkc-lock-open', '');

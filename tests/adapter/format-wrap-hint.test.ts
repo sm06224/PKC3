@@ -70,6 +70,18 @@ const selectionChanged = (): void => {
   document.dispatchEvent(new Event('selectionchange'));
 };
 
+/**
+ * 🔴 #2177 段 1: 帯に直接出すボタンはアイコンだけになった ── 説明は「名前: 囲みます」(見えない名前を説明の頭に添える)。
+ *   「その他」の一覧の元(字の見えるボタン)は今までどおり「囲みます」だけ。
+ * ⚠ 期待値は実装のヘルパー(`wrapHintFor`)を使わず、ボタンの名前(aria-label)と固定の字から組む。
+ */
+const wrapTitle = (b: HTMLElement): string => {
+  if (!b.hasAttribute('data-pkc-icon-only')) return WRAP_HINT;
+  const name = b.getAttribute('aria-label');
+  expect(name, 'アイコンだけのボタンに名前が無い').toBeTruthy();
+  return `${name}: ${WRAP_HINT}`;
+};
+
 describe('どの 4 つか(#950 ①)', () => {
   it('🔴 集合は 表 / 図 / コードブロック / 数式 の 4 つで、帯の印はその集合そのもの', () => {
     expect(sorted(WRAPS_SELECTION_OPS)).toEqual(['codeblock', 'math', 'mermaid', 'table']);
@@ -121,7 +133,7 @@ describe('説明の切替(#950 ①)', () => {
     const buttons = [...bar.querySelectorAll<HTMLButtonElement>('button')];
     buttons.forEach((b, i) => {
       if (b.hasAttribute(WRAPS_SELECTION_ATTR)) {
-        expect(on[i], `${b.getAttribute('data-pkc-format') ?? b.getAttribute('data-pkc-action')}`).toBe(WRAP_HINT);
+        expect(on[i], `${b.getAttribute('data-pkc-format') ?? b.getAttribute('data-pkc-action')}`).toBe(wrapTitle(b));
       } else {
         expect(on[i], '4 つ以外のボタンの説明まで書き換えた').toBe(before[i]);
       }
@@ -144,7 +156,8 @@ describe('説明の切替(#950 ①)', () => {
       const un = watchWrapHint(region);
       ta.setSelectionRange(0, 3);
       selectionChanged();
-      expect(wrapButtons(bar).map((b) => b.title), field).toEqual([WRAP_HINT, WRAP_HINT, WRAP_HINT, WRAP_HINT]);
+      expect(wrapButtons(bar).map((b) => b.title), field).toEqual(wrapButtons(bar).map(wrapTitle));
+      expect(wrapButtons(bar), field).toHaveLength(4);
       un();
     }
   });
@@ -205,7 +218,7 @@ describe('説明の切替(#950 ①)', () => {
     expect(applyShortcutHints(bar, k), '空振り').toBeGreaterThan(0);
     // 鍵の割当を持つボタン(= 説明の土台を名乗るボタン)も、選んでいる間は「囲みます」のまま
     for (const b of wrapButtons(bar)) {
-      if (b.hasAttribute('data-pkc-hint-command')) expect(b.title).toBe(WRAP_HINT);
+      if (b.hasAttribute('data-pkc-hint-command')) expect(b.title).toBe(wrapTitle(b));
     }
     expect(wrapButtons(bar).filter((b) => b.hasAttribute('data-pkc-hint-command')).length).toBeGreaterThan(0);
     syncWrapHint(bar, false);
@@ -220,7 +233,7 @@ describe('編集セッションの寿命(#950 ①)', () => {
     un();
     ta.setSelectionRange(0, 3);
     selectionChanged();
-    expect(wrapButtons(bar).filter((b) => b.title === WRAP_HINT)).toEqual([]);
+    expect(wrapButtons(bar).filter((b) => b.title.endsWith(WRAP_HINT))).toEqual([]);
   });
 
   it('🔴 編集を始めると 1 つ購読し、保存して抜けると同じ物を外す(実際の編集の流れ)', async () => {
@@ -286,7 +299,7 @@ describe('編集セッションの寿命(#950 ①)', () => {
     expect(wrapButtons(bar).length, '本物の帯で 4 つ拾えていない').toBe(4);
     ta.setSelectionRange(1, 4);
     selectionChanged();
-    expect(wrapButtons(bar).map((b) => b.title)).toEqual([WRAP_HINT, WRAP_HINT, WRAP_HINT, WRAP_HINT]);
+    expect(wrapButtons(bar).map((b) => b.title)).toEqual(wrapButtons(bar).map(wrapTitle));
 
     q('[data-pkc-action="commit-edit"]')!.click();
     await new Promise((r) => setTimeout(r, 20));

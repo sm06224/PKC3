@@ -34,6 +34,7 @@
 import { countGraphemes, formatBodyStatsFor, formatSelectionStats, selectionLineCount } from '@features/stats/body-stats';
 import { createCaretBlockResolver, TABLE_HINT } from '@features/markdown/caret-hint';
 import { formatTarget } from '../actions/format-target';
+import { setTipTitle } from './tooltip';
 
 /**
  * 最後の `selectionchange` からこれだけ静かなら読む(ms)。
@@ -166,6 +167,9 @@ export function syncSelectionStats(region: HTMLElement, cache?: CacheRef): boole
   }
   if (slot.textContent === text) return false;
   slot.textContent = text;
+  // 🔑 枠は縮む側(書式バーの右端。#2177 段 1)── 字が入り切らず「…」で切れたときも、マウスを載せれば全文が読める
+  //    ⚠ マウスが載っている間に字が変わりうる ── ツールチップの退避を通す口で書く(`tooltip-title-survey`)
+  setTipTitle(slot, text);
   return true;
 }
 

@@ -306,12 +306,16 @@ describe('音・動画の添付の説明(#1232 段 b)', () => {
       d.dispatch({ type: 'START_EDIT' });
       await tick(30);
       expect(root.querySelector('[data-pkc-field="detail-bar-slot"]'), '前提: 編集中に帯が残っている').toBeNull();
-      expect(total(), '編集へ入ったのに見張りが生きている(骨組みを捨てても切っていない)').toBe(0);
+      // ⚠ 2026-12-05(#2177 段 1): 編集中は書式の帯を 1 段に収める見張り(`watchFormatBarFit`)が 1 本だけ居る
+      //   (帯と字数の枠を 1 本で見る。この偽物は最後に見た物を覚えるので、字数の枠を指す)。読む面の見張りは 0 本
+      expect(live('edit-stats'), '前提: 書式の帯を収める見張りが無い').toHaveLength(1);
+      expect(total(), '編集へ入ったのに読む面の見張りが生きている(骨組みを捨てても切っていない)').toBe(1);
 
       // ④ 戻る:また 1 本ずつ
       d.dispatch({ type: 'CANCEL_EDIT' });
       await tick(30);
       expect(total(), '編集から戻っても見張りが戻らない / 増えている').toBe(3);
+      expect(live('edit-stats'), '編集を抜けても書式の帯の見張りが生きている').toHaveLength(0);
       const bar2 = root.querySelector<HTMLElement>('[data-pkc-field="detail-bar-slot"]')!;
       const region = bar2.parentElement!;
 

@@ -35,13 +35,12 @@ test('🔴 書式パネルが押せて、寸法が揃っていて、プレビュ
   // ① 🔴 **高さが 1 種類**(user 指示「ボタンサイズ揃えはしてください」)。
   // ⚠ 「同じ CSS 規則を当てた」ではなく**実測の高さ**を見る ── 文字数の違う
   // ボタンが 14 個並ぶので、揃っていなければここで露見する
-  // ⚠ 見えているボタンだけを数える ── 「…」(`format-more`)はスマホ用画面でだけ出る(#1852 237)。
-  //   広い画面では `display: none` で高さ 0 になるので、数に入れると「ばらついている」と誤って落ちる
+  // ⚠ 見えているボタンだけを数える ── 入り切らずに「その他」へ回した物(`data-pkc-overflow`)は高さ 0 になる(#2177 段 1)
   const heights = await bar.locator('button').evaluateAll((els) =>
     els.filter((e) => e.checkVisibility()).map((e) => Math.round(e.getBoundingClientRect().height)),
   );
-  // 🔴 広い画面では「…」が出ない(1 px も変わらない ── 237 の約束)
-  await expect(bar.locator('[data-pkc-field="format-more"]'), '広い画面に「…」が出ている').toBeHidden();
+  // 🔴 #2177 段 1: 開くと帯が折り返す「…」はやめた(どの幅でも 1 段。入り切らない物は「その他」の一覧へ回す)
+  await expect(bar.locator('[data-pkc-field="format-more"]'), '「…」が戻っている').toHaveCount(0);
   expect(heights.length).toBeGreaterThan(10);
   expect([...new Set(heights)], `ボタンの高さがばらついている: ${heights.join(',')}`).toHaveLength(1);
 
@@ -63,19 +62,20 @@ test('🔴 書式パネルが押せて、寸法が揃っていて、プレビュ
       }),
   );
   /**
-   * 🔴 v4.0 Phase 1 / PR-04: 文字装飾(取り消し線・下線・ハイライト・文字色 ▾)・配置 ▾・ページ設定 ▾ を足した。
-   *   1440px(2 ペイン編集で帯は約 900px)では **2 段まで**。⚠ 折り返すのは**塊の間だけ**(塊の途中で切れない)。
+   * 🔴 v4.0 Phase 1 / PR-04: 文字装飾(取り消し線・下線・ハイライト・文字色 ▾)・配置 ▾ を足した。
+   * 🔴 #2177 段 1: ボタンはアイコンだけ(字は器の中に残して見た目だけ隠す)で、帯は **1 段**。「ページ設定」は「その他」の一覧へ移した。
+   *   1440px(2 ペイン編集で帯は約 700px)では全部が帯に収まる(「その他」へ回す物は無い)。
    */
   expect(shown.map((b) => b.label)).toEqual([
     '見出し1', '見出し2', '見出し3',
-    '太字', '斜体', '取り消し線', '下線', 'ハイライト', '文字色 ▾', 'コード', 'リンク',
-    '箇条書き', '番号', 'チェック', '引用', '配置 ▾',
-    '表', 'ノートリンクを挿入', '添付を挿入', 'ページ設定 ▾',
-    'その他 ▾',
+    '太字', '斜体', '取り消し線', '下線', 'ハイライト', '文字色', 'コード', 'リンク',
+    '箇条書き', '番号', 'チェック', '引用', '配置',
+    '表', 'ノートリンクを挿入', '添付を挿入',
+    'その他',
   ]);
   const rowsOf = new Set(shown.map((b) => b.top));
-  expect(rowsOf.size, `1440px で帯が 3 段以上に折り返している: ${shown.map((b) => b.top).join(',')}`).toBeLessThanOrEqual(2);
-  const groupSizes = [3, 8, 5, 4, 1]; // 見出し | 文字 | 段落・リスト | 挿入・ページ | その他 ▾
+  expect(rowsOf.size, `1440px で帯が折り返している: ${shown.map((b) => b.top).join(',')}`).toBe(1);
+  const groupSizes = [3, 8, 5, 3, 1]; // 見出し | 文字 | 段落・リスト | 挿入 | その他
   let at = 0;
   const groupTops: number[] = [];
   for (const n of groupSizes) {
@@ -105,6 +105,7 @@ test('🔴 書式パネルが押せて、寸法が揃っていて、プレビュ
     '図を挿入', '表をグラフにする', 'HTML ツール', 'コードブロック', '数式', '注意書き', '日付を挿入', 'テンプレートを挿入', 'アイコンを挿入', '改ページ',
     '番号を振り直す', '完了項目を末尾へ', 'この行を計算する',
     'ノート内を探す', '置換の欄を開く / 閉じる',
+    'ページ設定…',
   ]);
   await page.keyboard.press('Escape');
   await expect(moreMenu, 'Esc で一覧が閉じない').toBeHidden();
@@ -173,34 +174,50 @@ test('🔴 書式パネルが押せて、寸法が揃っていて、プレビュ
   await expect(wraps, '帯の「囲む 4 つ」が拾えていない').toHaveCount(4);
   const labelsBefore = await wraps.locator('[data-pkc-field="label"]').allTextContents();
   await ta.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(1, 3));
-  await expect.poll(wrapTitles, '選んだのに説明が切り替わらない').toEqual(Array(4).fill('選んだ範囲を囲みます'));
+  // 🔴 #2177 段 1: 帯に直接出すボタン(アイコンだけ)は説明の頭に名前を添える(「表: 選んだ範囲を囲みます」)。一覧の元は字のまま
+  const wrapWant = await wraps.evaluateAll((els) =>
+    els.map((e) => (e.hasAttribute('data-pkc-icon-only') ? `${e.getAttribute('aria-label') ?? ''}: ` : '') + '選んだ範囲を囲みます'),
+  );
+  expect(wrapWant.filter((t) => t.includes(': ')).length, '帯に直接出す「囲む」ボタンを見ていない(空振り)').toBeGreaterThan(0);
+  await expect.poll(wrapTitles, '選んだのに説明が切り替わらない').toEqual(wrapWant);
   const barBoxOn = (await bar.boundingBox())!;
   expect(barBoxOn.height, '選んだら帯の高さが動いた').toBe(barBox.height);
   expect(await wraps.locator('[data-pkc-field="label"]').allTextContents(), '帯の字が変わった').toEqual(labelsBefore);
   await ta.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(2, 2));
   await expect
-    .poll(async () => (await wrapTitles()).some((t) => t === '選んだ範囲を囲みます'), '選びを外しても戻らない')
+    .poll(async () => (await wrapTitles()).some((t) => t.endsWith('選んだ範囲を囲みます')), '選びを外しても戻らない')
     .toBe(false);
   expect((await bar.boundingBox())!.height, '戻したあと帯の高さが動いた').toBe(barBox.height);
 
-  // ④'' 🔴 #1215 ── 選んでいるあいだ、編集の帯(`detail-toolbar`)の右端の**常設の枠**に
+  // ④'' 🔴 #1215 ── 選んでいるあいだ、書式バーの右端の**常設の枠**に(#2177 段 1 で操作のバーから移した ── 操作のバーは
+  //     スマホ・タブレットでは上部のバーへ入るので、本文の真上に残る書式バーに置く)
   //     「選択: N 文字(M 行)」。選びを外すと空(枠は残る)。⚠ 帯の高さは 1px も動かない。
   //     幅が足りないとき(1024)に**折り返して帯が 2 段にならない**ことまで実機で見る(#300)。
-  const toolbar = page.locator('[data-pkc-field="detail-toolbar"]');
+  const toolbar = bar;
   const stats = toolbar.locator('[data-pkc-field="selection-stats"]');
   await expect(stats, '枠が帯の中に常設されていない').toHaveCount(1);
   await expect(stats, '選んでいないのに字が出ている').toHaveText('');
   const toolbarH = (await toolbar.boundingBox())!.height;
+  // 書式バーは枠線 + 内側の余白を持つ ── 「右端に寄る」は内側の余白の内端(content box の右端)で測る
+  const inset = await toolbar.evaluate((e) => {
+    const cs = getComputedStyle(e);
+    return parseFloat(cs.borderRightWidth) + parseFloat(cs.paddingRight);
+  });
   await ta.fill('あ\n'.repeat(1200)); // 2,400 字 = 1,200 行(プレビューを描き直すのは 1 回だけ)
   for (const width of [1440, 1280, 1024]) {
     await page.setViewportSize({ width, height: 900 });
+    // 🔑 比べる高さは同じ幅の「字が出ていない」とき(タブレット幅はボタンが指の大きさ 36px になるので、幅をまたいで比べない)
+    await ta.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(5, 5));
+    await expect(stats).toHaveText('');
+    const hAt = (await toolbar.boundingBox())!.height;
     await ta.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(0, 2400));
     await expect(stats, `${width}: 選んだ範囲の字が出ない`).toHaveText('選択: 2,400 文字(1,200 行)');
     const on = (await stats.boundingBox())!;
     const tb = (await toolbar.boundingBox())!;
-    expect(tb.height, `${width}: 字が出たら帯の高さが動いた`).toBe(toolbarH);
+    expect(tb.height, `${width}: 字が出たら帯の高さが動いた`).toBe(hAt);
     expect(on.y + on.height, `${width}: 枠が帯からはみ出した(折り返した)`).toBeLessThanOrEqual(tb.y + tb.height + 0.5);
-    expect(tb.x + tb.width - (on.x + on.width), `${width}: 枠が右端に寄っていない`).toBeLessThan(2);
+    expect(tb.x + tb.width - inset - (on.x + on.width), `${width}: 枠が右端に寄っていない`).toBeLessThan(2);
+    expect(tb.x + tb.width - inset - (on.x + on.width), `${width}: 枠が書式バーの右からはみ出した(切れて読めない)`).toBeGreaterThanOrEqual(-0.5);
     // 字は読める大きさと、地と区別できる色(色の規則が実際に当たっている)
     const look = await stats.evaluate((e) => {
       const cs = getComputedStyle(e);
@@ -212,8 +229,8 @@ test('🔴 書式パネルが押せて、寸法が揃っていて、プレビュ
     await expect(stats, `${width}: 選びを外しても消えない`).toHaveText('');
     const off = (await stats.boundingBox())!;
     const tbOff = (await toolbar.boundingBox())!;
-    expect(tbOff.x + tbOff.width - (off.x + off.width), `${width}: 空の枠が右端にいない(出入りで動く)`).toBeLessThan(2);
-    expect((await toolbar.boundingBox())!.height, `${width}: 外したら帯の高さが動いた`).toBe(toolbarH);
+    expect(tbOff.x + tbOff.width - inset - (off.x + off.width), `${width}: 空の枠が右端にいない(出入りで動く)`).toBeLessThan(2);
+    expect((await toolbar.boundingBox())!.height, `${width}: 外したら帯の高さが動いた`).toBe(hAt);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 

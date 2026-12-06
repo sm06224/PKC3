@@ -296,7 +296,7 @@ export function reduceBlockOps(state: AppState, action: BlockOpsAction): ReduceR
       /**
        * 🔴 **編集中のそのノートは、下書きの前書きを書き換える**(v4.0 Phase 1 / PR-04。書式の帯の「ページ設定 ▾」)。
        * ⚠ 保存しない ── 「すべて置換」と同じく下書き(`openBody.body`)だけを変え、編集の面が欄へ映す(1 画面編集・2 ペイン編集とも、
-       *   Ctrl+Z で戻せる)。保存は「編集を保存する」のとき。書換の規則は同じ `writeNoteLayout` の 1 本。
+       *   Ctrl+Z で戻せる)。保存は「保存」のとき。書換の規則は同じ `writeNoteLayout` の 1 本。
        */
       if (state.phase === 'editing' && state.openBody?.lid === action.lid) {
         const body = writeNoteLayout(state.openBody.body, action.patch);

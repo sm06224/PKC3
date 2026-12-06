@@ -145,7 +145,8 @@ describe('表の列幅を揃える ── 配線', () => {
     expect(status).toHaveLength(1);
     expect(status[0]).toContain('表の列幅を揃えるには');
     // ⚠ 案内に書いた押し所の字が、画面のボタンの字と同じであること(行き止まりにしない)
-    const label = /editAll\.textContent = '([^']+)'/.exec(
+    // 🔴 #2177 段 1: ボタンはアイコンだけになり、名前は定数 `EDIT_ALL_LABEL`(器の中の字と aria-label)
+    const label = /export const EDIT_ALL_LABEL = '([^']+)'/.exec(
       readFileSync('src/adapter/ui/render/detail.ts', 'utf8'),
     );
     expect(label, '画面のボタンの字を引けなかった').not.toBeNull();

@@ -4,6 +4,8 @@ import {
   modClickReal,
   createEntry,
   collectPageErrors,
+  dismissAnnounce,
+  expectEditChrome,
   gotoApp,
   clickBarMoreItem,
 } from './helpers';
@@ -132,16 +134,21 @@ test('🔴 1 面で、クリックした行だけが原文になる(周りは描
   const barHeight = await bar.evaluate((e) => (e as HTMLElement).offsetHeight);
   const labelsBefore = await wraps.locator('[data-pkc-field="label"]').allTextContents();
   await row.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(0, 3));
-  await expect.poll(wrapTitles, '選んだのに説明が切り替わらない').toEqual(Array(4).fill('選んだ範囲を囲みます'));
+  // 🔴 #2177 段 1: 帯に直接出すボタン(アイコンだけ)は説明の頭に名前を添える(「表: 選んだ範囲を囲みます」)。一覧の元は字のまま
+  const wrapWant = await wraps.evaluateAll((els) =>
+    els.map((e) => (e.hasAttribute('data-pkc-icon-only') ? `${e.getAttribute('aria-label') ?? ''}: ` : '') + '選んだ範囲を囲みます'),
+  );
+  expect(wrapWant.filter((t) => t.includes(': ')).length, '帯に直接出す「囲む」ボタンを見ていない(空振り)').toBeGreaterThan(0);
+  await expect.poll(wrapTitles, '選んだのに説明が切り替わらない').toEqual(wrapWant);
   expect(await bar.evaluate((e) => (e as HTMLElement).offsetHeight), '帯の高さが動いた').toBe(barHeight);
   expect(await wraps.locator('[data-pkc-field="label"]').allTextContents(), '帯の字が変わった').toEqual(labelsBefore);
   // 🔴 #1215 ── 同じ選びで、編集の帯の右端の枠に「選択: 3 文字(1 行)」(1 画面の行の欄でも出る)
-  const stats = page.locator('[data-pkc-field="detail-toolbar"] [data-pkc-field="selection-stats"]');
+  const stats = page.locator('[data-pkc-region="format-bar"] [data-pkc-field="selection-stats"]');
   await expect(stats, '行の欄で選んだのに字が出ない').toHaveText('選択: 3 文字(1 行)');
   await row.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(2, 2));
   await expect(stats, '選びを外しても消えない').toHaveText('');
   await expect
-    .poll(async () => (await wrapTitles()).some((t) => t === '選んだ範囲を囲みます'), '選びを外しても戻らない')
+    .poll(async () => (await wrapTitles()).some((t) => t.endsWith('選んだ範囲を囲みます')), '選びを外しても戻らない')
     .toBe(false);
   expect(await bar.evaluate((e) => (e as HTMLElement).offsetHeight), '戻したあと帯の高さが動いた').toBe(barHeight);
 
@@ -732,7 +739,7 @@ test('🔴 Ctrl+A で全文が 1 つの入力欄になる(S6。今日の編集�
   //    (全文 = 18 字・5 行。最後の行は改行で終わらない)
   await row.evaluate((el) => (el as HTMLTextAreaElement).setSelectionRange(0, (el as HTMLTextAreaElement).value.length));
   await expect(
-    page.locator('[data-pkc-field="detail-toolbar"] [data-pkc-field="selection-stats"]'),
+    page.locator('[data-pkc-region="format-bar"] [data-pkc-field="selection-stats"]'),
     '全文の欄で選んだのに字が出ない',
   ).toHaveText('選択: 18 文字(5 行)');
 
@@ -1695,6 +1702,25 @@ test('🔴 表の行を開いても表は残り、その行だけを直せる (#
   await page.keyboard.press('Escape');
   await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
   await page.evaluate(() => localStorage.removeItem('pkc3.editor-mode'));
+
+  /**
+   * 🔴 **1 画面編集の操作のバー(保存 / やめる / 全文を編集)も、5 つの幅で上限に収まる**(#2177 段 1。標準書 §4.1)。
+   *   ⚠ 既存の道中の続き(新しく起動しない)。2 ペインの編集は `copy-body` の道中が見る ── こちらは「全文を編集」が並ぶ側。
+   *   スマホの上部のバーに 3 つが並んでも「保存」の 2 字は消えず、戻る・情報とも重ならない。
+   */
+  // ⚠ 起動時のお知らせはスマホ幅で上の行に重なる ── user と同じに閉じてから幅を変える
+  await dismissAnnounce(page);
+  for (const width of [1920, 1280, 950, 720, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const chrome = await expectEditChrome(page, width);
+    expect(chrome.barActions, `${String(width)}px: 1 画面編集の操作のバーの並びが違う`).toEqual(['commit-edit', 'cancel-edit', 'edit-all']);
+  }
+  // 版面をまたいでも同じボタンで「全文を編集」が開く(上部のバーへ移した後も受け手は同じ)
+  await clickReal(page, '[data-pkc-region="phone-bar"] [data-pkc-field="edit-all"]');
+  await expect(wholeRow, 'スマホの上部のバーの「全文を編集」で開かない').toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(live.locator('[data-pkc-field="row-source"]')).toHaveCount(0);
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });

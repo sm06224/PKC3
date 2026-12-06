@@ -83,7 +83,9 @@ describe('「文字色 ▾」', () => {
     const { ta, menu, opener } = editing();
     select(ta, '字');
     const btn = opener('color');
-    expect(btn.textContent).toBe('文字色 ▾');
+    // 🔴 #2177 段 1: ▾ は字ではなくアイコン(器の中の字は名前だけ)
+    expect(btn.textContent).toBe('文字色');
+    expect(btn.querySelector('[data-pkc-field="menu-caret"]')).not.toBeNull();
     expect(btn.getAttribute('aria-haspopup')).toBe('menu');
     btn.click();
     const items = [...menu()!.querySelectorAll<HTMLElement>('button[data-pkc-action="apply-text-color"]')];
@@ -138,7 +140,8 @@ describe('「配置 ▾」', () => {
       expect(item, `${op} が一覧に無い`).not.toBeNull();
       item!.click();
     };
-    expect(opener('align').textContent).toBe('配置 ▾');
+    expect(opener('align').textContent).toBe('配置');
+    expect(opener('align').querySelector('[data-pkc-field="menu-caret"]')).not.toBeNull();
     pickOp('align-center');
     expect(ta.value).toBe(':::format{align=center}\n段落\n:::');
     pickOp('align-right');
@@ -166,7 +169,16 @@ describe('「配置 ▾」', () => {
   });
 });
 
-describe('「ページ設定 ▾」', () => {
+describe('「ページ設定」(#2177 段 1 で書式の帯から「その他」の一覧の末尾へ)', () => {
+  /** 本物の道で開く: 帯の「その他」→ 一覧の「ページ設定…」。返すのは見えている「その他」(パネルの基準・焦点の戻り先)。 */
+  const openFromMore = (root: HTMLElement, bar: HTMLElement): HTMLElement => {
+    const more = bar.querySelector<HTMLElement>(':scope > button[data-pkc-action="open-format-more"]')!;
+    more.click();
+    const item = root.querySelector<HTMLElement>('[data-pkc-region="context-menu"] [data-pkc-action="open-page-setup"]');
+    expect(item, '「その他」の一覧に「ページ設定…」が無い').not.toBeNull();
+    item!.click();
+    return more;
+  };
   const panel = (root: HTMLElement): HTMLElement | null => root.querySelector('[data-pkc-region="page-setup-panel"]');
   const panelSelect = (root: HTMLElement, f: string): HTMLSelectElement =>
     panel(root)!.querySelector<HTMLSelectElement>(`select[data-pkc-note-layout-field="${f}"]`)!;
@@ -180,11 +192,15 @@ describe('「ページ設定 ▾」', () => {
   it('🔴 開くと情報ペインと同じ部品が並び、編集中でも選べる。焦点はポップオーバーの中', () => {
     const { root, bar } = editing();
     const btn = bar.querySelector<HTMLElement>('button[data-pkc-action="open-page-setup"]')!;
-    expect(btn.textContent).toBe('ページ設定 ▾');
+    expect(btn.textContent).toBe('ページ設定…');
+    // 帯に常設しない(隠した「その他」の一覧の元に在る)
+    expect(btn.closest('[data-pkc-field="format-more-source"]'), '「ページ設定」が帯に直接出ている').not.toBeNull();
     expect(btn.getAttribute('aria-expanded')).toBe('false');
-    btn.click();
+    openFromMore(root, bar);
     const p = panel(root);
     expect(p, 'ポップオーバーが出ない').not.toBeNull();
+    // 開いている間は、見えている「その他」に開いた印(押し込んだ見た目)
+    expect(bar.querySelector(':scope > [data-pkc-action="open-format-more"]')!.getAttribute('aria-expanded')).toBe('true');
     expect(p!.getAttribute('role')).toBe('dialog');
     expect(btn.getAttribute('aria-expanded')).toBe('true');
     expect(btn.getAttribute('aria-controls')).toBe(p!.id);
@@ -199,7 +215,7 @@ describe('「ページ設定 ▾」', () => {
 
   it('🔴 ポップオーバーで変える → 下書きの前書き・編集欄・情報ペインがそろう / 情報ペインで変える → ポップオーバーもそろう', () => {
     const { root, d, ta, bar } = editing('本文');
-    bar.querySelector<HTMLElement>('button[data-pkc-action="open-page-setup"]')!.click();
+    openFromMore(root, bar);
     const fmt = panelSelect(root, 'pageFormat');
     fmt.focus();
     choose(fmt, 'a4-landscape');
@@ -221,7 +237,7 @@ describe('「ページ設定 ▾」', () => {
 
   it('🔴 印刷レイアウト表示の切替は情報ペインのボタンとそろう(知らせの口が無くても切り替わる)', () => {
     const { root, bar } = editing();
-    bar.querySelector<HTMLElement>('button[data-pkc-action="open-page-setup"]')!.click();
+    openFromMore(root, bar);
     const choice = (c: 'on' | 'off'): HTMLElement =>
       panel(root)!.querySelector<HTMLElement>(`[data-pkc-action="toggle-print-layout"][data-pkc-print-layout-choice="${c}"]`)!;
     // 対照群: 通常が押された状態
@@ -239,10 +255,10 @@ describe('「ページ設定 ▾」', () => {
     expect(document.documentElement.hasAttribute('data-pkc-print-layout')).toBe(false);
   });
 
-  it('🔴 Esc で閉じ、編集は終わらない。焦点は ▾ へ戻る', () => {
+  it('🔴 Esc で閉じ、編集は終わらない。焦点は見えている「その他」へ戻る(隠した元へ戻さない)', () => {
     const { root, d, bar } = editing();
-    const btn = bar.querySelector<HTMLElement>('button[data-pkc-action="open-page-setup"]')!;
-    btn.click();
+    const src = bar.querySelector<HTMLElement>('button[data-pkc-action="open-page-setup"]')!;
+    const btn = openFromMore(root, bar);
     const sel = panelSelect(root, 'pageFont');
     sel.focus();
     // ⚠ 同じ Escape が画面のほかの受け手(編集をやめる・選択を外す・一覧を閉じる)へ流れないこと(伝播を止める)
@@ -255,26 +271,29 @@ describe('「ページ設定 ▾」', () => {
     expect(panel(root), 'Esc で閉じない').toBeNull();
     expect(d.getState().phase, 'Esc で編集が終わった').toBe('editing');
     expect(document.activeElement).toBe(btn);
+    expect(src.getAttribute('aria-expanded')).toBe('false');
+    // 閉じたら「その他」の開いた印も外れる
     expect(btn.getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('▾ をもう一度押す・× を押す・外を押すと閉じる(片づけ後は聞き耳を残さない)', () => {
+  it('一覧の「ページ設定…」をもう一度押す・× を押す・外を押すと閉じる(片づけ後は聞き耳を残さない)', () => {
     const { root, ta, bar } = editing();
-    const btn = bar.querySelector<HTMLElement>('button[data-pkc-action="open-page-setup"]')!;
-    btn.click();
-    btn.click();
+    openFromMore(root, bar);
+    expect(panel(root)).not.toBeNull();
+    openFromMore(root, bar);
     expect(panel(root)).toBeNull();
-    btn.click();
+    openFromMore(root, bar);
     panel(root)!.querySelector<HTMLElement>('[data-pkc-action="close-page-setup"]')!.click();
     expect(panel(root)).toBeNull();
-    btn.click();
+    openFromMore(root, bar);
+    expect(panel(root)).not.toBeNull();
     ta.dispatchEvent(new Event('pointerdown', { bubbles: true }));
     expect(panel(root), '外を押しても閉じない').toBeNull();
   });
 
   it('編集を終えると閉じる(押す先の無いポップオーバーを残さない)', () => {
     const { root, d, bar } = editing();
-    bar.querySelector<HTMLElement>('button[data-pkc-action="open-page-setup"]')!.click();
+    openFromMore(root, bar);
     expect(panel(root)).not.toBeNull();
     d.dispatch({ type: 'CANCEL_EDIT' });
     expect(panel(root)).toBeNull();

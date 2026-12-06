@@ -723,7 +723,7 @@ export const KEY_COMMANDS: readonly KeyCommand[] = [
     contexts: ['global'],
     defaults: ['Alt+2', 'Mod+Alt+2'],
     whileTyping: true,
-    note: `${QUERY_ENTRY_NOTE}。` + '文字を打っている間に効くのは Ctrl+Alt+2(Mac は ⌘+Alt+2)のほうです(本文を編集している間は、「編集を保存する」か「編集をやめる」を押すと開けます)',
+    note: `${QUERY_ENTRY_NOTE}。` + '文字を打っている間に効くのは Ctrl+Alt+2(Mac は ⌘+Alt+2)のほうです(本文を編集している間は、「保存」か「編集をやめる」を押すと開けます)',
   },
   {
     /**

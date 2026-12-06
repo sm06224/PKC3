@@ -1,3 +1,4 @@
+import { FORMAT_BAR_FOLD_ORDER } from '../../src/features/markdown/format-bar-layout';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, dismissAnnounce } from './helpers';
 
@@ -131,7 +132,7 @@ test.describe('2 ペイン編集', () => {
       groups.map((g) => [...g.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().top))),
     );
     for (const [i, g] of tops.entries()) expect(new Set(g).size, `塊 ${i} の途中で折り返している`).toBe(1);
-    expect(new Set(tops.flat()).size, `1440px で帯が 3 段以上になった: ${JSON.stringify(tops)}`).toBeLessThanOrEqual(2);
+    expect(new Set(tops.flat()).size, `1440px で書式バーが 2 段以上になった(#2177 段 1 で 1 段に固定): ${JSON.stringify(tops)}`).toBe(1);
     await page.locator(BAR).screenshot({ path: test.info().outputPath('bar-1440.png') });
 
     // ── ⑤ 「ページ設定 ▾」と改ページ(同じ起動の続き。保存して新しいノートで)
@@ -146,17 +147,20 @@ test.describe('2 ペイン編集', () => {
     await expect(ta).toHaveValue('前の段落\n\n+++\n\n後の段落');
     await expect(preview.locator('hr.pkc-section-break')).toHaveCount(1);
 
-    // ポップオーバーを開く
-    const opener = page.locator(`${BAR} [data-pkc-action="open-page-setup"]`);
+    // ポップオーバーを開く(#2177 段 1: 書式バーには置かず「その他」の末尾の「ページ設定…」から。基準と焦点の戻り先は「その他」)
+    const opener = page.locator(`${BAR} [data-pkc-action="open-format-more"]`);
     await clickReal(page, opener);
+    await expect(page.locator(MENU)).toBeVisible();
+    await clickReal(page, `${MENU} [data-pkc-action="open-page-setup"]`);
+    await expect(page.locator(MENU)).toBeHidden();
     const panel = page.locator(PANEL);
     await expect(panel).toBeVisible();
     await expect(opener).toHaveAttribute('aria-expanded', 'true');
     await inViewport(page, PANEL);
     const pb = (await panel.boundingBox())!;
     const ob = (await opener.boundingBox())!;
-    expect(pb.y, 'ポップオーバーが ▾ の下に出ていない').toBeGreaterThanOrEqual(ob.y + ob.height - 1);
-    expect(Math.abs(pb.x - ob.x), `ポップオーバーの左端が ▾ の左端から離れている(${pb.x} / ${ob.x})`).toBeLessThanOrEqual(2);
+    expect(pb.y, 'ポップオーバーが「その他」の下に出ていない').toBeGreaterThanOrEqual(ob.y + ob.height - 1);
+    expect(Math.abs(pb.x - ob.x), `ポップオーバーの左端が「その他」の左端から離れている(${pb.x} / ${ob.x})`).toBeLessThanOrEqual(2);
     await page.screenshot({ path: test.info().outputPath('page-setup-panel.png') });
 
     // 用紙・余白 → 下書きの前書き・情報ペインと一致(編集中でも選べる)
@@ -194,24 +198,39 @@ test.describe('2 ペイン編集', () => {
     // ── ⑥ スマホ幅(同じ起動の続き。編集に入り直す)
     await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
     await expect(page.locator(BAR)).toBeVisible();
-    // スマホ幅: 1 段のまま(残りは「…」の中)
+    // スマホ幅: 1 段のまま(入り切らない物は「その他」の一覧の先頭へ回る ── #2177 段 1)
     await page.setViewportSize({ width: 390, height: 800 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const phone = await page.locator(`${BAR} button`).evaluateAll((els) =>
       els.filter((e) => e.checkVisibility()).map((e) => ({
-        label: e.querySelector('[data-pkc-field="label"]')?.textContent ?? '',
+        item: e.getAttribute('data-pkc-bar-item') ?? e.getAttribute('data-pkc-action') ?? '',
         top: Math.round(e.getBoundingClientRect().top),
       })),
     );
-    expect(phone.map((b) => b.label), 'スマホ幅で 1 段に残すボタンが変わった').toEqual(['太字', '斜体', 'リンク', '箇条書き', 'チェック', '…']);
+    const items = phone.map((b) => b.item);
+    expect(items.at(-1), 'スマホ幅で「その他」が右端に無い').toBe('open-format-more');
+    expect(items, 'スマホ幅で太字(最後まで残す物)まで回してしまった').toContain('op:bold');
+    // 🔴 残るのは回す順(`FORMAT_BAR_FOLD_ORDER`)の**後ろの連続した区間**だけ ── 回した物より後ろの物は必ず残っている
+    //   (幅で何個残るかは決めない。最後の 5 つ = 太字・斜体・リンク・箇条書き・チェックは必ず残る)
+    const shown = items.slice(0, -1);
+    const firstShown = Math.min(...shown.map((it) => FORMAT_BAR_FOLD_ORDER.indexOf(it)));
+    expect(firstShown, `スマホ幅で回す順に無い物が残っている: ${shown.join(' / ')}`).toBeGreaterThanOrEqual(0);
+    expect([...shown].sort(), 'スマホ幅で残す物が回す順の後ろの区間になっていない(回す順が崩れた)').toEqual([...FORMAT_BAR_FOLD_ORDER.slice(firstShown)].sort());
+    expect(FORMAT_BAR_FOLD_ORDER.length - firstShown, '390px で 1 つも回していない(1 段に収める仕組みが動いていない)').toBeLessThan(FORMAT_BAR_FOLD_ORDER.length);
+    for (const it of ['op:bold', 'op:italic', 'op:link', 'op:ul', 'op:task']) expect(shown, `スマホ幅で ${it} まで回した`).toContain(it);
     expect(new Set(phone.map((b) => b.top)).size, 'スマホ幅で帯が 2 段になった').toBe(1);
     await page.locator(BAR).screenshot({ path: test.info().outputPath('bar-phone.png') });
-    // 「…」で全部出したとき、▾ のボタンも押せて一覧が画面に収まる
-    await clickReal(page, `${BAR} [data-pkc-field="format-more"]`);
-    await clickReal(page, `${BAR} [data-pkc-action="open-format-menu"][data-pkc-format-menu="align"]`);
+    // 「その他」を開くと、回した「配置」の中身がそのまま並び、一覧が画面に収まり、押すと効く
+    await clickReal(page, `${BAR} [data-pkc-action="open-format-more"]`);
     await expect(page.locator(MENU)).toBeVisible();
     await inViewport(page, MENU);
+    await expect(page.locator(`${MENU} [data-pkc-group="tucked-align"] [data-pkc-format="align-center"]`)).toBeVisible();
+    await expect(page.locator(`${MENU} [data-pkc-group="tucked-color"] [data-pkc-color="red"]`)).toBeVisible();
     await page.keyboard.press('Escape');
-    await clickReal(page, `${BAR} [data-pkc-action="open-page-setup"]`);
+    await expect(page.locator(MENU)).toBeHidden();
+    // 「ページ設定…」も同じ一覧の末尾から開けて、画面に収まる
+    await clickReal(page, `${BAR} [data-pkc-action="open-format-more"]`);
+    await clickReal(page, `${MENU} [data-pkc-action="open-page-setup"]`);
     await expect(page.locator(PANEL)).toBeVisible();
     await inViewport(page, PANEL);
     await page.screenshot({ path: test.info().outputPath('page-setup-phone.png') });
@@ -265,8 +284,9 @@ test('🔴 1 画面編集(ライブ)でも、行の欄に居たまま文字色�
   await expect(live.locator('span.pkc-inline-mark')).toHaveCount(0);
   await expect(live).toContainText('色を付ける字');
 
-  // ページ設定 ▾ はライブでも開けて、選ぶと前書きに入る
-  await clickReal(page, `${BAR} [data-pkc-action="open-page-setup"]`);
+  // ページ設定(「その他」の末尾)はライブでも開けて、選ぶと前書きに入る
+  await clickReal(page, `${BAR} [data-pkc-action="open-format-more"]`);
+  await clickReal(page, `${MENU} [data-pkc-action="open-page-setup"]`);
   await expect(page.locator(PANEL)).toBeVisible();
   await page.locator(PANEL).locator('select[data-pkc-note-layout-field="pageColumns"]').selectOption('2');
   await expect(page.locator('[data-pkc-field="inspector-page-layout"] select[data-pkc-note-layout-field="pageColumns"]')).toHaveValue('2');

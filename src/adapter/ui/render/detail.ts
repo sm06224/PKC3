@@ -149,7 +149,19 @@ import {
   stepFor,
   undo,
 } from '@features/markdown/edit-journal';
-import { CANCEL_EDIT_HINT, COMMIT_EDIT_HINT, iconButton, iconSpan, markIconOnly, markPrimary, menuCaret } from './icons';
+import {
+  CANCEL_EDIT_HINT,
+  CANCEL_EDIT_NAME,
+  COMMIT_EDIT_HINT,
+  COMMIT_EDIT_LABEL,
+  COMMIT_EDIT_NAME,
+  iconButton,
+  iconSpan,
+  markIconOnly,
+  markPrimary,
+  markVariant,
+  menuCaret,
+} from './icons';
 import { canDrawOnImage } from '@features/asset/image-draw';
 // 🔑 目印の表は**共有の 1 本**(2026-09-13)── 絵の一覧・「なし」・いま選んでいる物の
 //    示し方は、この面と小窓で**同じ物**を使う(2 か所に散らさない ── §7)
@@ -158,7 +170,7 @@ import { canDrawOnImage } from '@features/asset/image-draw';
 //    数だけを受け取る(門は `tests/adapter/icon-palette.test.ts`)
 import { buildIconPalette, ICON_CHOICE_COUNT } from './icon-palette';
 import { markTargetLid } from './target-lid';
-import { buildFormatBar, syncWholeNoteTools } from './format-bar';
+import { buildFormatBar, EDIT_STATS_FIELD, syncWholeNoteTools, watchFormatBarFit } from './format-bar';
 import { watchWrapHint } from './format-wrap-hint';
 import { SELECTION_STATS_FIELD, TOTAL_CHARS_FIELD, watchSelectionStats } from './selection-stats';
 import { hasSourceSelection } from '../actions/copy-source';
@@ -394,8 +406,11 @@ export const PAINTED_ATTR = 'data-pkc-painted';
  *   スタイルが動かない。
  */
 export const HELD_ATTR = 'data-pkc-held';
-/** 🔴 「全文を編集」が予約に回っている間のボタンの字(#2159 §2)。 */
+/** 🔴 「全文を編集」が予約に回っている間のボタンの名前(#2159 §2)。⚠ アイコンだけのボタンなので、見た目は CSS(`aria-busy`)が言う。 */
 export const EDIT_ALL_OPENING = '開いています…';
+/** 「全文を編集」の名前(画面の案内の字 ──「「全文を編集」に切り替えてください」── と同じ)。 */
+export const EDIT_ALL_LABEL = '全文を編集';
+const EDIT_ALL_HINT = `${EDIT_ALL_LABEL}: 本文全体を 1 つの入力欄で編集します`;
 /**
  * 🔴 **読む面の本文の器を探す選択子**(持ち越して隠している器を除く)。⚠ 探す所は**これを引く**(綴りを写さない ── §7)。
  * 編集中は読む面の本文の器は無い、が今までの前提 ── 持ち越した器を掴むと「編集中なのに読む面がある」ことになる。
@@ -618,6 +633,14 @@ export class DetailRenderer {
    *   (`slot.textContent = ''` では消えない ── 上部のバーに古いボタンが残る)。
    */
   private toolbarEl: HTMLElement | null = null;
+  /**
+   * 🔴 **編集の操作のバー(保存・やめる・全文を編集)**(#2177 段 1)。置き場所は {@link placeEditBar} が決める ──
+   *   PC は題名の欄のすぐ下、タブレット・スマホは上部のバーの中(閲覧の「編集」と同じ場所)。
+   * ⚠ 上部のバーに居ることがあるので、器を空にしても消えない ── 編集の面を捨てるとき({@link disposeLends})に必ず外す。
+   */
+  private editBarEl: HTMLElement | null = null;
+  /** 書式の帯を 1 段に保つ見張りの解除(#2177 段 1)。 */
+  private unwatchFormatFit: (() => void) | null = null;
   /** 印刷レイアウト表示がオンの間だけ出る、解除できる小さな表示(`toolbarEl` の中。日付ノートの操作はこの後ろへ入れる)。 */
   private printChip: HTMLButtonElement | null = null;
   /**
@@ -930,6 +953,7 @@ export class DetailRenderer {
     this.offBandChange?.();
     this.lineage.dispose();
     this.disposeLends();
+    this.flushBandBars();
     this.dropSkeleton();
   }
 
@@ -1033,6 +1057,10 @@ export class DetailRenderer {
     this.unwatchWrapHint = null;
     this.unwatchSelectionStats?.();
     this.unwatchSelectionStats = null;
+    this.unwatchFormatFit?.();
+    this.unwatchFormatFit = null;
+    // 🔴 編集の操作のバーは上部のバーの中に居ることがある(#2177 段 1)── 器を空にしても残るので、ここで必ず外す
+    this.dropEditBar();
     this.disposeMermaid?.();
     this.disposeMermaid = null;
     if (!keepView) {
@@ -1179,6 +1207,29 @@ export class DetailRenderer {
       else c.remove();
     }
     for (const c of rest) c.remove();
+    // 🔴 上部のバーへ移した編集の操作のバー(#2177 段 1)も同じ ── 重い編集の面が外れたあとで外す
+    this.flushBandBars();
+  }
+
+  /** 後へ回した編集の操作のバーを外す(器を片づけた直後に呼ぶ)。 */
+  private flushBandBars(): void {
+    for (const c of this.bandBarsToDrop.splice(0)) c.remove();
+  }
+
+  /** 上部のバー(器の外)に居て、編集の面を外したあとで外す編集の操作のバー(`removeEditorFace` が片づける)。 */
+  private readonly bandBarsToDrop: HTMLElement[] = [];
+
+  /**
+   * 編集の操作のバーを外す(#2177 段 1)。⚠ 器の中に居るなら器の片づけ(`removeEditorFace` / 器を空にする)に任せる ──
+   *   焦点を持つ節点を最後に外す順(#1467 段 6)を崩さない。器の外(上部のバー)に居て焦点を持つなら、編集の面を外したあとへ回す。
+   */
+  private dropEditBar(): void {
+    this.flushBandBars();
+    const bar = this.editBarEl;
+    this.editBarEl = null;
+    if (bar === null || this.region.contains(bar)) return;
+    if (bar.contains(document.activeElement)) this.bandBarsToDrop.push(bar);
+    else bar.remove();
   }
 
   /** 持ち越しを捨てる(節点だけ。借りた物の返却は呼び側の `disposeLends` / `pruneLends`)。 */
@@ -1312,6 +1363,7 @@ export class DetailRenderer {
    */
   private placeChrome(): void {
     if (this.pinnedLid !== null) return;
+    this.placeEditBar();
     const slot = this.barSlot;
     if (slot === null) return;
     const bar = this.toolbarEl;
@@ -1324,6 +1376,31 @@ export class DetailRenderer {
     }
     this.placeDayNav();
     this.fitChrome();
+  }
+
+  /**
+   * 🔴 **編集の操作のバーの置き場所を決める唯一の場所**(#2177 段 1。標準書 §4 と同じ置き方)。
+   *
+   * | 画面 | 置き場所 |
+   * |---|---|
+   * | PC | 題名の欄のすぐ下の 1 段(その下が書式の帯) |
+   * | タブレット・スマホ | 上部のバーの中(閲覧の「編集」が居た場所に「保存」が来る。その下が題名の欄と書式の帯) |
+   *
+   * ⚠ node は移すだけ(同じ `commit-edit` を 2 つ作らない ── ショートカットキーの受け手・保存の受け手が先頭の 1 つを取り違える)。
+   * ⚠ 既に居る場所へは動かさない(焦点が落ちる)。上部のバーに差し込めない間(スマホの情報のページ・設定などの画面)は器へ戻す。
+   */
+  private placeEditBar(): void {
+    const bar = this.editBarEl;
+    if (bar === null || this.pinnedLid !== null) return;
+    const host = appPhone.bandActionsHost(this.region);
+    if (host !== null) {
+      if (bar.parentElement !== host) host.append(bar);
+      return;
+    }
+    const title = this.region.querySelector<HTMLElement>(':scope > [data-pkc-field="editor-title"]');
+    if (title === null) {
+      if (bar.parentElement !== this.region) this.region.prepend(bar);
+    } else if (bar.previousElementSibling !== title) title.after(bar);
   }
 
   /** 日付ノートの操作を、バーの中か 2 段目(`barSlot`)へ置く。⚠ 既に居る場所へは動かさない。 */
@@ -1899,6 +1976,7 @@ export class DetailRenderer {
       if (this.skeletonLid !== null) this.rememberReadPosition(this.skeletonLid);
       this.disposeLends();
       this.region.textContent = '';
+      this.flushBandBars();
       this.dropSkeleton();
       this.mode = 'empty';
       /**
@@ -1938,6 +2016,7 @@ export class DetailRenderer {
       if (adopted === null) {
         this.disposeLends(); // 前の表示が借りた URL はここで寿命終端
         this.region.textContent = '';
+        this.flushBandBars();
       } else {
         // 編集の面だけ外す(持ち越した本文の器は**その場に残す** ── 動かすと配置を作り直す)。借りた物は返さない
         this.disposeLends(true);
@@ -3001,6 +3080,7 @@ export class DetailRenderer {
       this.disposeLends();
       this.region.textContent = '';
     }
+    this.flushBandBars();
     this.dropSkeleton();
     // title は uncontrolled input(commit 時に binder が RENAME を先行 dispatch)
     const titleInput = document.createElement('input');
@@ -3054,30 +3134,50 @@ export class DetailRenderer {
       titleInput.select();
     };
 
+    /**
+     * 🔴 **編集の操作のバー**(#2177 段 1。標準書 `docs/development/ui-toolbar-menu-standard-2026-12.md` §3・§6)。
+     *   Tier 1 = 「✓ 保存」(主・アイコン + 2 字。**どの幅でも字を落とさない** ── 打った字を残す出口なので、見て分かることを最優先)/
+     *   Tier 2 = 「×」編集をやめる(ゴースト・アイコンだけ)・「全文を編集」(1 画面編集のときだけ。アイコンだけ)。
+     * 🔑 置き場所は閲覧のバーと同じ規則(`placeEditBar`)── PC は題名の欄のすぐ下、タブレット・スマホは上部のバーの中
+     *   (閲覧の「編集」と同じ場所に「保存」が来る)。字数の枠は書式の帯の右端(上部のバーには並べる幅が無い)。
+     * ⚠ 未保存の字があるときに聞く等の安全の仕組みは受け手(`binder.ts` の `cancel-edit` / `commit-edit`)のまま ── ここは見た目だけ。
+     */
     const bar = document.createElement('div');
     bar.setAttribute('data-pkc-field', 'detail-toolbar');
-    // 🔑 **編集中の主の操作**(#722 P2-10)── 打った字を残す出口
-    const commit = markPrimary(iconButton('commit-edit', '編集を保存する'));
-    const cancel = iconButton('cancel-edit', '編集をやめる');
-    // ⚠ 説明は追記欄の同じ出口と**同じ字**(#716)── 正本は `icons.ts` の 2 定数
-    commit.title = COMMIT_EDIT_HINT;
-    cancel.title = CANCEL_EDIT_HINT;
+    bar.setAttribute('data-pkc-bar', 'edit');
+    bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', '編集の操作');
+    // ⚠ 字は綴りのまま書く(`iconButton(action, 字)` の全数検査 #716 が綴りで拾う)。= `COMMIT_EDIT_LABEL` / `CANCEL_EDIT_NAME`
+    const commit = markPrimary(iconButton('commit-edit', '保存'));
+    commit.setAttribute('aria-label', COMMIT_EDIT_NAME);
+    // ⚠ 説明は追記欄の同じ出口と**同じ字**(#716)── 正本は `icons.ts` の 2 定数。ショートカットキーは割当から併記する
+    commit.setAttribute(HINT_BASE, `${COMMIT_EDIT_LABEL}: ${COMMIT_EDIT_HINT}`);
+    commit.setAttribute(HINT_COMMAND, 'commit-edit');
+    commit.title = hintTitle(`${COMMIT_EDIT_LABEL}: ${COMMIT_EDIT_HINT}`, 'commit-edit', this.keymap);
+    const cancel = markVariant(markIconOnly(iconButton('cancel-edit', '編集をやめる')), 'ghost');
+    cancel.setAttribute('aria-label', CANCEL_EDIT_NAME);
+    cancel.setAttribute(HINT_BASE, `${CANCEL_EDIT_NAME}: ${CANCEL_EDIT_HINT}`);
+    cancel.setAttribute(HINT_COMMAND, 'cancel-edit');
+    cancel.title = hintTitle(`${CANCEL_EDIT_NAME}: ${CANCEL_EDIT_HINT}`, 'cancel-edit', this.keymap);
     bar.append(commit, cancel);
+    this.editBarEl = bar;
+    this.region.append(bar);
+    // 🔑 **書式パネル**(P8 段⑥)。編集欄のすぐ上 ── 押す物と効く先を離さない
+    const formatBar = buildFormatBar();
     /**
-     * 🔴 **選んだ範囲の文字数と行数の枠**(#1215)。帯の右端に**常設**(選んでいないときは空 ──
-     * 枠が出入りして帯が動かない)。書くのは `selection-stats.ts`。
+     * 🔴 **選んだ範囲の文字数と行数の枠**(#1215)と**本文全体の字数**(#2001 段 4)。書式の帯の右端に**常設**
+     *   (選んでいないときは空 ── 枠が出入りして帯が動かない)。書くのは `selection-stats.ts`。
      * ⚠ 置き場に「画面下の状態の行」(既定で隠れる)も「右の列」(選択では描き直されない)も使わない。
      */
     const stats = document.createElement('span');
     stats.setAttribute('data-pkc-field', SELECTION_STATS_FIELD);
-    // 🔴 本文全体の字数(#2001 段 4)── 選びの枠の左に常設(空のときも枠は残り、帯は動かない)
     const total = document.createElement('span');
     total.setAttribute('data-pkc-field', TOTAL_CHARS_FIELD);
-    bar.append(total, stats);
-    this.region.append(bar);
-    // 🔑 **書式パネル**(P8 段⑥)。編集欄のすぐ上 ── 押す物と効く先を離さない
-    const formatBar = buildFormatBar();
+    formatBar.querySelector(`[data-pkc-field="${EDIT_STATS_FIELD}"]`)?.append(total, stats);
     this.region.append(formatBar);
+    // 🔴 1 段に収める見張り(#2177 段 1)。⚠ 外すのは `disposeLends`
+    this.unwatchFormatFit = watchFormatBarFit(formatBar);
+    this.placeEditBar();
     // 🔴 1 行ずつ打つ編集のあいだ、本文全体に効く 2 つは灰色(台帳 #1852 I2 / 依頼 78-4)。⚠ 退避(`fallBack`)で全文の欄になったら戻す
     syncWholeNoteTools(formatBar, liveEditorEnabled());
     // 🔴 選んでいるあいだだけ、帯の 4 つの説明を「選んだ範囲を囲みます」にする(#950 ①)。
@@ -3448,20 +3548,29 @@ export class DetailRenderer {
      */
     const tools = document.createElement('div');
     tools.setAttribute('data-pkc-field', 'live-tools');
-    const editAll = document.createElement('button');
+    /**
+     * 🔴 **アイコンだけのボタン**(#2177 段 1。標準書 §3 の Tier 2)── 名前は器の中の字と `aria-label`、説明は `title`。
+     * ⚠ `data-pkc-action` は持たない(この面の中の口を直に呼ぶ ── 上の注記)。印は `data-pkc-field="edit-all"` のまま。
+     */
+    const editAll = markIconOnly(document.createElement('button'));
     editAll.type = 'button';
     editAll.setAttribute('data-pkc-field', 'edit-all');
-    editAll.textContent = '全文を編集';
-    editAll.setAttribute(HINT_BASE, '本文全体を 1 つの入力欄で編集します');
+    editAll.setAttribute('aria-label', EDIT_ALL_LABEL);
+    const editAllText = document.createElement('span');
+    editAllText.setAttribute('data-pkc-field', 'label');
+    editAllText.textContent = EDIT_ALL_LABEL;
+    editAll.append(iconSpan('edit-all'), editAllText);
+    editAll.setAttribute(HINT_BASE, EDIT_ALL_HINT);
     editAll.setAttribute(HINT_COMMAND, 'edit-all');
-    editAll.title = hintTitle('本文全体を 1 つの入力欄で編集します', 'edit-all');
+    editAll.title = hintTitle(EDIT_ALL_HINT, 'edit-all');
     /**
-     * 🔴 **「全文を編集」は 1 段目の編集の帯(「編集をやめる」の隣)に置く**(縦の場所を空ける。リッチ編集の改善)。
-     * ⚠ 帯が無い経路(退避など)だけ、従来どおり別の 1 段に置く。
+     * 🔴 **「全文を編集」は編集の操作のバー(「編集をやめる」の隣)に置く**(縦の場所を空ける。リッチ編集の改善)。
+     * ⚠ バーが無い経路(退避など)だけ、従来どおり別の 1 段に置く。
+     * ⚠ バーは上部のバーの中に居ることがある(タブレット・スマホ)── 器(`region`)から探さず、参照で持つ
      */
-    const toolbar = this.region.querySelector<HTMLElement>("[data-pkc-field='detail-toolbar']");
+    const toolbar = this.editBarEl;
     if (toolbar !== null) {
-      toolbar.insertBefore(editAll, toolbar.querySelector(`[data-pkc-field='${TOTAL_CHARS_FIELD}']`));
+      toolbar.append(editAll);
     } else {
       tools.append(editAll);
     }
@@ -3754,10 +3863,11 @@ export class DetailRenderer {
       notify: (message) => {
         note.textContent = message;
       },
-      // 🔴 行の中の Ctrl+S / Ctrl+Enter(#1632)── 帯の「編集を保存する」を押すのと同じ 1 本
+      // 🔴 行の中の Ctrl+S / Ctrl+Enter(#1632)── 帯の「保存」を押すのと同じ 1 本
       saveNote: () => {
-        const save = this.region?.querySelector<HTMLElement>('[data-pkc-action="commit-edit"]');
-        if (save !== null && save !== undefined && save.isConnected) save.click();
+        // ⚠ 編集の操作のバーは上部のバーの中に居ることがある(#2177 段 1)── 器から探さず参照で持つ
+        const save = this.editBarEl?.querySelector<HTMLElement>('[data-pkc-action="commit-edit"]') ?? null;
+        if (save !== null && save.isConnected) save.click();
       },
       // 🔴 行の開閉で作り直された塊の面倒をみる(#250)── ここを渡さないと、
       //    画像の塊を押して閉じたときに `<img>` が空の枠になる(実測)
@@ -3794,17 +3904,15 @@ export class DetailRenderer {
      *   行数の変わる確定の直後には**予約に回って**、描き直しが届いてから開く。その間ボタンを「開いています…」(`aria-busy`)に
      *   して、押せたのか空振りしたのかを画面で分かるようにする。開いた(または予約が外れた)ら元に戻す(`wholeWatch`)。
      */
-    const editAllLabel = editAll.textContent;
+    // ⚠ 名前の字(器の中の `label`)と `aria-label` を一緒に替える(読み上げと `textContent` を読む検査が同じ字を読む)。絵は残す
     const syncEditAllBusy = (): void => {
       const busy = swap.pendingAll;
       if (busy === (editAll.getAttribute('aria-busy') === 'true')) return;
-      if (busy) {
-        editAll.setAttribute('aria-busy', 'true');
-        editAll.textContent = EDIT_ALL_OPENING;
-      } else {
-        editAll.removeAttribute('aria-busy');
-        editAll.textContent = editAllLabel;
-      }
+      const name = busy ? EDIT_ALL_OPENING : EDIT_ALL_LABEL;
+      if (busy) editAll.setAttribute('aria-busy', 'true');
+      else editAll.removeAttribute('aria-busy');
+      editAllText.textContent = name;
+      editAll.setAttribute('aria-label', name);
     };
     const runEditAll = (): void => {
       if (!swap.activateAll()) {

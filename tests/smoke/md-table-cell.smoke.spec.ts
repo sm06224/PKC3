@@ -10,7 +10,7 @@
  * 3. **確定した字が disk まで届き、開き直しても残るか**
  */
 import { test, expect } from '@playwright/test';
-import { gotoApp, collectPageErrors, clickReal, createEntry, useSplitEditor } from './helpers';
+import { gotoApp, collectPageErrors, clickReal, createEntry, useSplitEditor, EDIT_SAVE } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await useSplitEditor(page);
@@ -33,7 +33,7 @@ test('🔴 markdown の表の升を押して打つと、本文に残る (#708 �
   await createEntry(page, 'text');
   await page.locator('[data-pkc-field="editor-title"]').fill('買い物');
   await page.locator('[data-pkc-field="editor-body"]').fill(`${BODY}\n`);
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const cells = page.locator(CELL);
   await expect(cells.first(), '升が押せる形で出ていない').toBeVisible({ timeout: 15_000 });
@@ -96,7 +96,7 @@ test('🔴 markdown の表の升を押して打つと、本文に残る (#708 �
   await createEntry(page, 'text');
   await page.locator('[data-pkc-field="editor-title"]').fill('先頭の棒なし');
   await page.locator('[data-pkc-field="editor-body"]').fill('a | b\n--|--\nc | d\ne | f\n\n以上。\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
   await expect(page.locator(CELL), '先頭の | が無い表の升が押せない').toHaveCount(6, { timeout: 15_000 });
   await page.locator(CELL).nth(2).click();
   await page.keyboard.press('Control+a');
@@ -137,7 +137,7 @@ test('🔴 升を打った直後に隣の升を押しても、欄が消えない
   await page
     .locator('[data-pkc-field="editor-body"]')
     .fill('| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const cells = page.locator(CELL);
   await expect(cells, '押せる升の数が違う').toHaveCount(6, { timeout: 15_000 });
@@ -235,7 +235,7 @@ test('🔴 打っている途中で書き戻しが届いても、Escape で消�
   await page
     .locator('[data-pkc-field="editor-body"]')
     .fill('| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const cells = page.locator(CELL);
   await expect(cells, '押せる升の数が違う').toHaveCount(6, { timeout: 15_000 });
@@ -299,7 +299,7 @@ test('🔴 Tab で右、Enter で下へ、押し直さずに続けて打てる (
   await page
     .locator('[data-pkc-field="editor-body"]')
     .fill('# 在庫\n\n| 品名 | 数 |\n|---|---|\n| a | b |\n| c | d |\n\n以上。\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const cells = page.locator(CELL);
   await expect(cells, '押せる升の数が違う(前提が崩れた)').toHaveCount(6, { timeout: 15_000 });
@@ -404,7 +404,7 @@ test.describe('指で触る端末(#750 I2)', () => {
     await page
       .locator('[data-pkc-field="editor-body"]')
       .fill('| 品 | 数 |\n|---|---|\n| りんご | 3 |\n');
-    await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+    await clickReal(page, EDIT_SAVE);
 
     const cell = page.locator(CELL).first();
     await expect(cell, '押せる升が出ていない(空振り)').toBeVisible({ timeout: 15_000 });
@@ -447,7 +447,7 @@ test('🔴 マウスのある端末には、升の印を出さない (#750 I2 �
   await page
     .locator('[data-pkc-field="editor-body"]')
     .fill('| 品 | 数 |\n|---|---|\n| りんご | 3 |\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const cell = page.locator(CELL).first();
   await expect(cell, '押せる升が出ていない(空振り)').toBeVisible({ timeout: 15_000 });
@@ -475,7 +475,7 @@ test('🔴 引用の中の表の升を押して打つと、`>` を動かさず�
   await page
     .locator('[data-pkc-field="editor-body"]')
     .fill('> | 品名 | 数 |\n> |---|---|\n> | りんご | 3 |\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const cells = page.locator(CELL);
   await expect(cells.first(), '引用の中の升が押せる形で出ていない').toBeVisible({
@@ -518,7 +518,7 @@ test('🔴 升が足りない行の空いているセルに打つと、区切り
   await page
     .locator('[data-pkc-field="editor-body"]')
     .fill('```csv\nしなもの,かず,ねだん\nりんご\nみかん,2,300\n```\n');
-  await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
+  await clickReal(page, EDIT_SAVE);
 
   const cells = page.locator(CELL);
   await expect(cells.first(), '押せる升が出ていない').toBeVisible({ timeout: 15_000 });

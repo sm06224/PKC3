@@ -5,7 +5,8 @@
  * - 182 = A  「ノートを作る」の既定を `Alt+N` へ(`Ctrl+N` はブラウザが取る)。mac の `Option+N`(Dead キー)でも効く
  * - 261 / 310 = A  記号のキーは**刻印**で読む(日本語配列の `]` の刻印のキーで「字下げ Ctrl+]」)。
  *                  変える前に自分で割り当てた記号のキー(位置で保存)は、同じキーで効き続ける
- * - 237 = A  スマホ用画面の編集中: 書式のボタンは 1 段 + 「…」/ 下の保存・やめるは出さない
+ * - 237 = A  スマホ用画面の編集中: 書式のボタンは 1 段 / 下の保存・やめるは出さない
+ *            (#2177 段 1 で「…」の開閉をやめ、幅で「その他」の一覧へ回す方式に揃えた。最後まで残すのは同じ 5 つ)
  *
  * ⚠ 守っていない物:実ブラウザ・実機の日本語配列での打鍵(合成 event で、刻印と位置の食い違いを再現する)。
  */
@@ -25,13 +26,8 @@ import {
   defaultBindings,
   type KeyContext,
 } from '../../src/features/keymap';
-import {
-  COMPACT_BAR_OPS,
-  FORMAT_MORE_FIELD,
-  FORMAT_MORE_ITEM_ATTR,
-  FORMAT_MORE_OPEN_ATTR,
-  buildFormatBar,
-} from '../../src/adapter/ui/render/format-bar';
+import { COMPACT_BAR_OPS, buildFormatBar } from '../../src/adapter/ui/render/format-bar';
+import { FORMAT_BAR_FOLD_ORDER } from '../../src/features/markdown/format-bar-layout';
 
 type Init = { key: string; code: string; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean; shiftKey?: boolean };
 const ev = (i: Init) => ({
@@ -182,77 +178,36 @@ describe('261 / 310 の互換: 変える前に自分で割り当てた記号の�
 
 describe('237 = A: 狭い画面の編集で、書式のボタンを 1 段にまとめる', () => {
   const bar = buildFormatBar();
-  const buttons = [...bar.querySelectorAll<HTMLElement>('button')];
-  const more = bar.querySelector<HTMLButtonElement>(`button[data-pkc-field="${FORMAT_MORE_FIELD}"]`);
+  const more = bar.querySelector<HTMLButtonElement>(':scope > button[data-pkc-action="open-format-more"]');
 
-  it('🔴 「…」が 1 つ在り、帯の末尾にある。開閉の状態を aria-expanded で持つ', () => {
-    expect(more, '「…」が無い').not.toBeNull();
-    expect(more!.textContent).toBe('…');
-    expect(bar.lastElementChild).toBe(more);
-    expect(more!.getAttribute('aria-expanded')).toBe('false');
+  it('🔴 「その他」が 1 つ在り、書式のボタンの後ろ(字数の枠の手前)にある。押すと一覧(aria-haspopup)', () => {
+    expect(more, '「その他」が無い').not.toBeNull();
+    expect(more!.nextElementSibling?.getAttribute('data-pkc-field')).toBe('format-more-source');
+    expect(bar.lastElementChild?.getAttribute('data-pkc-field')).toBe('edit-stats');
+    expect(more!.getAttribute('aria-haspopup')).toBe('menu');
     expect(more!.getAttribute('aria-label') ?? '', '読み上げで名前が無い').not.toBe('');
+    // 開閉の「…」はもう無い(2 つの道を並べない)
+    expect(bar.querySelector('[data-pkc-field="format-more"]')).toBeNull();
   });
 
-  it('🔴 1 段に残すのは太字 / 斜体 / 箇条書き / チェック / リンクの 5 つ。ほかの全部は「しまう」印を持つ', () => {
+  it('🔴 幅が足りないとき最後まで残すのは太字 / 斜体 / 箇条書き / チェック / リンクの 5 つ(回す順の末尾)', () => {
     expect([...COMPACT_BAR_OPS].sort()).toEqual(['bold', 'italic', 'link', 'task', 'ul']);
-    // 🔴 #1982 段 3: 隠した元(「その他 ▾」の一覧の項目)は帯に並ばない ── 数えるのは直接出すボタンだけ
-    // 🔴 v4.0 Phase 1 / PR-04: 「文字色 ▾」「配置 ▾」の一覧の元(`format-menu-source`)も帯に並ばない
-    const inSource = (b: Element): boolean =>
-      b.closest('[data-pkc-field="format-more-source"], [data-pkc-field="format-menu-source"]') !== null;
-    const shown = buttons.filter((b) => b !== more && !inSource(b));
-    const kept = shown.filter((b) => !b.hasAttribute(FORMAT_MORE_ITEM_ATTR));
-    expect(kept.map((b) => b.getAttribute('data-pkc-format')).sort()).toEqual(['bold', 'italic', 'link', 'task', 'ul']);
-    // 道を減らしていない: しまうボタン(「その他 ▾」を含む)も「…」を開けば出る
-    const stowed = shown.filter((b) => b.hasAttribute(FORMAT_MORE_ITEM_ATTR));
-    expect(stowed.length + kept.length).toBe(shown.length);
-    expect(stowed.length, '何もしまっていない(空振り)').toBeGreaterThanOrEqual(9);
-    expect(bar.querySelector('[data-pkc-action="open-format-more"]')?.hasAttribute(FORMAT_MORE_ITEM_ATTR)).toBe(true);
-    // 日付・テンプレート・置換など、先に聞く道具は「その他 ▾」の一覧の元にある(消えていない。スマホも「…」→「その他 ▾」で届く)
+    expect(FORMAT_BAR_FOLD_ORDER.slice(-5).sort()).toEqual(['op:bold', 'op:italic', 'op:link', 'op:task', 'op:ul']);
+    // 日付・テンプレート・置換など、先に聞く道具は「その他」の一覧の元にある(消えていない。スマホも「その他」で届く)
+    const inSource = (b: Element): boolean => b.closest('[data-pkc-field="format-more-source"]') !== null;
     for (const a of ['insert-date', 'insert-snippet', 'toggle-replace', 'insert-diagram']) {
-      expect(inSource(bar.querySelector(`[data-pkc-action="${a}"]`)!), `${a} が「その他 ▾」の元に無い`).toBe(true);
+      expect(inSource(bar.querySelector(`[data-pkc-action="${a}"]`)!), `${a} が「その他」の元に無い`).toBe(true);
     }
-  });
-
-  it('🔴 「…」を押すと開き、もう一度押すと閉じる(印と aria-expanded が揃う)', () => {
-    const b = buildFormatBar();
-    const m = b.querySelector<HTMLButtonElement>(`button[data-pkc-field="${FORMAT_MORE_FIELD}"]`)!;
-    m.click();
-    expect(b.hasAttribute(FORMAT_MORE_OPEN_ATTR)).toBe(true);
-    expect(m.getAttribute('aria-expanded')).toBe('true');
-    m.click();
-    expect(b.hasAttribute(FORMAT_MORE_OPEN_ATTR)).toBe(false);
-    expect(m.getAttribute('aria-expanded')).toBe('false');
-  });
-
-  it('🔴 押しても本文の欄から焦点を奪わない(mousedown を止める)', () => {
-    const e = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-    more!.dispatchEvent(e);
-    expect(e.defaultPrevented).toBe(true);
   });
 
   describe('見た目(CSS)── スマホ用画面のときだけ当たる', () => {
     const css = stripComments(readFileSync('src/styles/app.css', 'utf-8'));
     const SHELL = `[data-pkc-region='shell'][data-pkc-layout='phone']`;
 
-    it('「…」は既定で出ない(広い画面は 1px も変わらない)/ スマホ用画面でだけ出る', () => {
-      const base = blocksFor(css, `[data-pkc-field='format-more']`).join(' ');
-      expect(base, '広い画面で「…」が出てしまう').toMatch(decl('display', 'none'));
-      const phone = blocksFor(css, `${SHELL} [data-pkc-region='format-bar'] [data-pkc-field='format-more']`).join(' ');
-      expect(phone, 'スマホ用画面で「…」が出ない').toMatch(decl('display', 'inline-flex'));
-    });
-
-    it('スマホ用画面では帯は 1 段(折り返さない)で、しまうボタンは「…」を開くまで出ない。開くと折り返して全部出る', () => {
-      expect(blocksFor(css, `${SHELL} [data-pkc-region='format-bar']`).join(' ')).toMatch(decl('flex-wrap', 'nowrap'));
-      expect(
-        blocksFor(css, `${SHELL} [data-pkc-region='format-bar']:not([data-pkc-more-open]) [data-pkc-format-more-item]`).join(' '),
-      ).toMatch(decl('display', 'none'));
-      expect(blocksFor(css, `${SHELL} [data-pkc-region='format-bar'][data-pkc-more-open]`).join(' ')).toMatch(decl('flex-wrap', 'wrap'));
-    });
-
-    it('🔴 「…」を開いている間は、押し込んだ見た目(aria-expanded を色でも言う)', () => {
-      expect(
-        blocksFor(css, `[data-pkc-region='format-bar'] [data-pkc-field='format-more'][aria-expanded='true']`).join(' '),
-      ).toMatch(decl('background', 'var\\(--pkc-mark-bg\\)')); // 静止の地(6%)・乗せた地(12%)が付いたので(#1982 ①)、押し込みは 18% の段で示す
+    it('🔴 帯はどの幅でも 1 段(折り返さない)。開いて折り返す古い規則は無い', () => {
+      expect(blocksFor(css, `[data-pkc-region='format-bar']`).join(' ')).toMatch(decl('flex-wrap', 'nowrap'));
+      expect(css).not.toMatch(/data-pkc-more-open/);
+      expect(css).not.toMatch(/data-pkc-format-more-item/);
     });
 
     it('🔴 編集中は、下(追記欄の場所)の保存 / やめるの帯を出さない(スマホ用画面だけ)', () => {
