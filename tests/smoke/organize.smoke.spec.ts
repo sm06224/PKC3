@@ -264,7 +264,7 @@ test('🔴 まとめて選んで、まとめてゴミ箱へ入る', async ({ pag
    */
   const bulkMove = bulk.locator('[data-pkc-field="bulk-move"]');
   await expect(bulkMove, '2 件で「移す…」が出ない').toBeVisible();
-  await expect(bulkMove).toHaveText('移す…');
+  await expect(bulkMove).toHaveText('フォルダへ移す…'); // #2177 段 2: 右クリック・パンくずと同じ名前
   await clickReal(page, '[data-pkc-field="bulk-move"]');
   const moveDialog = page.locator('[data-pkc-region="app-dialog"][open]');
   await expect(moveDialog, '小さな画面が開かない').toBeVisible();

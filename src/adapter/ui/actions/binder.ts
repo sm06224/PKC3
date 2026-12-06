@@ -22149,7 +22149,7 @@ const PALETTE_FIELD_FIRST: Readonly<
   'schedule-quick-add': { field: '[data-pkc-field="schedule-quick-text"]', pane: null, say: '予定の字をここに書いてから、「予定を追加」を押してください' },
   // 第 2 群(#582 段③)── 欄はボタンと同じ親の中に居る
   'replace-all': { field: '[data-pkc-field="replace-find"]', pane: null, say: '探す語をここに入れてから、「すべて置換」を押してください' },
-  'contacts-quick-add': { field: '[data-pkc-field="contacts-quick-name"]', pane: null, say: '追加する連絡先の名前をここに入れてから、「追加」を押してください' },
+  'contacts-quick-add': { field: '[data-pkc-field="contacts-quick-name"]', pane: null, say: '連絡先を追加するには、名前をここに入れてから「追加」を押してください' },
   // 🔴 欄は「+ リンクを追加」で畳んでいる(#1442 S3-2)── 閉じていたら開いてから移る(`opener`)
   'add-url-tile': { field: '[data-pkc-field="launcher-add-url"]', pane: null, say: '追加するリンクのアドレスをここに入れてから、「リンクを追加」を押してください', opener: '[data-pkc-action="launcher-add-toggle"]' },
 };

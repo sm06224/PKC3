@@ -514,6 +514,7 @@ describe('常設ボタンの並びと、図案を共有しないこと(#1029 / #
       'open-inspector-more': ['open-note-menu', 'phone-menu', 'open-collection-more'], // 同じ「その他」(⋯)
       'copy-entry-link': ['browse:graph'], // つながり(リンク)の絵
       'open-export-menu': ['export-entry', 'write-back-file', 'export-sync-diff', 'export-sync-diff-all'], // 同じ「外へ出す」(差分を書き出す #2177 段 2)
+      'show-history': ['open-recent', 'sql-history-menu'], // 同じ「履歴」(さかのぼる絵。ノートの版・最近開いたノート・前に実行した SQL。#2177 段 2)
       'delete-entry': ['delete-selected', 'discard-capture', 'discard-timer', 'open-trash', 'dual-delete'], // 同じ「ゴミ箱」
     };
     const users = (glyph: string, self: string): string[] => [
@@ -524,8 +525,9 @@ describe('常設ボタンの並びと、図案を共有しないこと(#1029 / #
     let checked = 0;
     for (const a of SHARED_CHECKED) {
       const glyph = ACTION_ICONS[a]!;
-      // 2 つの「書き出す ▾」は同じ絵(同じ意味)── 数える相手から外す
-      const others = users(glyph, a).filter((k) => k !== 'open-collection-export-menu' && k !== 'open-export-menu');
+      // 3 つの「書き出す ▾」(ノート・全体・選んだ N 件 = #2177 段 2 で複数選択のバーもアイコンに)は同じ絵(同じ意味)── 数える相手から外す
+      const EXPORT_MENUS = ['open-collection-export-menu', 'open-export-menu', 'open-selection-export'];
+      const others = users(glyph, a).filter((k) => !EXPORT_MENUS.includes(k));
       expect(others.sort(), `${a}(${glyph})が、許した相手以外とも図案を共有している`).toEqual(
         [...(SAME_MEANING[a] ?? [])].sort(),
       );

@@ -834,9 +834,10 @@ export class FilerRenderer {
        * ⚠ 印の 1 件目を `data-pkc-entry` に持たせる(帯は行の中に居ないので、持たせないと開いているノートへ落ちる)。
        */
       const move = compact(
-        iconButton('move-to-folder', '移す…', 'dual-move'),
-        '移す…',
-        `移す…: 選んでいる ${marks.length} 件を、別のフォルダへ移します(探して選ぶ小さな画面が開きます)`,
+        // 🔴 名前はパンくず・右クリックと同じ「フォルダへ移す…」(#716: 同じ操作は同じ名前。アイコンだけなので幅は増えない)
+        iconButton('move-to-folder', 'フォルダへ移す…'),
+        'フォルダへ移す…',
+        `フォルダへ移す…: 選んでいる ${marks.length} 件を、別のフォルダへ移します(探して選ぶ小さな画面が開きます)`,
       );
       move.setAttribute('data-pkc-field', 'bulk-move');
       move.setAttribute('data-pkc-entry', marks[0] ?? '');

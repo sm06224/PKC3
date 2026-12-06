@@ -107,7 +107,11 @@ test('🔴 選んだ N 件の書き出し / 保存した検索 / 件数 / 案内
   await gamma.click({ modifiers: ['ControlOrMeta'] });
   const bulk = page.locator('[data-pkc-field="filer-bulk"]');
   await expect(bulk).toContainText('2 件');
-  await expect(bulk.locator('[data-pkc-field="bulk-export-menu"]')).toHaveText('書き出す ▾');
+  // 🔴 #2177 段 2: 複数選択のバーの「書き出す」はアイコン + 小さな ▾(字の ▾ は書かない。名前は器の中の字と aria-label)
+  const exportMenu = bulk.locator('[data-pkc-field="bulk-export-menu"]');
+  await expect(exportMenu).toHaveText('書き出す');
+  await expect(exportMenu).toHaveAttribute('aria-haspopup', 'menu');
+  await expect(exportMenu.locator('[data-pkc-field="menu-caret"]'), '書き出すに ▾ の印が無い').toHaveCount(1);
   await clickReal(page, '[data-pkc-field="bulk-export-menu"]');
   await expect(page.locator('[data-pkc-action="export-selection-html"]')).toContainText('閲覧用 HTML(選んだ 2 件)');
   const [htmlDl] = await Promise.all([
