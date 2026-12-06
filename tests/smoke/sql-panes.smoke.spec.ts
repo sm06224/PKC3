@@ -10,7 +10,7 @@
  * ⚠ 新しい起動は増やさない(#820)── 1 つの test の道中に足す。別ウィンドウは同じ context の 2 つ目の page。
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { gotoApp, clickReal, collectPageErrors, openBrowse, openTile, useSplitEditor, createEntry, writesLanded } from './helpers';
+import { gotoApp, clickReal, collectPageErrors, openBrowse, openTile, useSplitEditor, createEntry, writesLanded, expectStdBar } from './helpers';
 
 const heightOf = async (l: Locator): Promise<number> => (await l.boundingBox())!.height;
 
@@ -44,6 +44,8 @@ test('🔴 SQL 画面: 左の木が自動で並び、押す・ダブルクリッ
   await expect(tree).toBeVisible();
   const entries = tree.locator('[data-pkc-field="sql-tree-table"][data-pkc-name="entries"]');
   await expect(entries, '図を開かなくても木に表が出る(自動で採る)').toHaveCount(1, { timeout: 15_000 });
+  // 🔴 バーは標準形(#2177 段 2)── 主は「実行」1 つ。5 つの幅で 1 段・44px 以下・はみ出し / 重なり 0
+  await expectStdBar(page, '[data-pkc-view-pane="sql"] [data-pkc-field="sql-bar"]', 'SQL のバー', { minIconOnly: 2 });
   await expect(pane.locator('[data-pkc-region="sql-er"]'), '図は閉じたまま').toBeHidden();
   await expect(entries.locator('[data-pkc-field="sql-tree-rows"]'), '行数が出ない').toHaveText(/\d/);
   // 3 ペインの寸法: 木は左・欄は右上・結果は右下(0px の箱は「出ている」と言えない)

@@ -2779,6 +2779,10 @@ tr[data-pkc-note-label] td:first-child {
 [data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-std] [data-pkc-icon-only] {
   min-width: 36px;
 }
+/* 「⋯」も隣のボタンと同じ 36px 角(左の列の帯の 44px 角は標準のバーには持ち込まない ── バーが 44px を超える) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-std] > [data-pkc-field='bar-more'] {
+  height: 36px;
+}
 /**
  * 🔴 **印刷レイアウト表示がオンの間だけ出る、解除できる小さな表示**と、「表示」のボタンのオンの見た目(#2177 段 0)。
  * 常設していた「通常 | 印刷レイアウト」の 2 択の代わり。色は 2 択の選ばれている側と同じ(アクセントの薄い地)。
@@ -5227,6 +5231,10 @@ dd[data-pkc-field='inspector-toc'] {
 }
 .pkc-3d-btn {
   white-space: nowrap;
+}
+/* スマホ幅はボタンが 36px になるので、バーの上下の余白を詰めて 44px 以下の 1 段に収める(#2177 段 2) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] .pkc-3d-toolbar {
+  padding-block: 2px;
 }
 .pkc-3d-btn {
   font-size: var(--btn-fs-sm);

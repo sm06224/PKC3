@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { openExportMenu, clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, answerAppDialog, transitionsSettled } from './helpers';
+import { openExportMenu, clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, answerAppDialog, transitionsSettled, expectStdBar } from './helpers';
 
 /**
  * 何も無い所を押して欄を離れる(blur / change を確定する)。
@@ -109,6 +109,8 @@ test('🔴 最初はフォルダの面で開き、2 クリックで中へ入る'
    *   assert を置く。⚠ unit(`tests/adapter/inspector-action-groups.test.ts`)は
    *   happy-dom で同じ主張を見るが、**実際に両方が見えて押せる**ことは見ていない。
    */
+  // 🔴 情報ペインの常用は 1 段のバー(#2177 段 2)── 編集 / リンクをコピー / 別のウィンドウで開く / ⋯。5 つの幅で 1 段・44px 以下
+  await expectStdBar(page, '[data-pkc-region="inspector"] [data-pkc-field="inspector-action-group"]', '情報ペインのバー', { minIconOnly: 3 });
   // 🔴 2026-11-03(#1029 / #501): 書き出し系は「書き出す ▾」1 つに畳んだ ── 実マウスで開き、一覧の項目で見る
   // 🔴 2026-11-19(#1982 段 1): 「書き出す ▾」は「その他 ▾」の中 ── `openExportMenu` が「その他 ▾」→「書き出す ▾」の順に実マウスで開く
   await openExportMenu(page);
@@ -356,6 +358,8 @@ test('🔴 まとめて選んで、まとめてゴミ箱へ入る', async ({ pag
   const two = await rowLines();
   expect(two.n, `2 件の行に見えている物が少ない: ${JSON.stringify(two)}`).toBeGreaterThanOrEqual(5);
   expect(two.lines, `2 件の選択操作が ${two.lines} 段になっている`).toBe(1);
+  // 🔴 #2177 段 2: 2 件を選んだ「いちばん混む」選択操作の行を、5 つの幅で 1 段・44px 以下・はみ出し / 重なり 0
+  await expectStdBar(page, '[data-pkc-field="filer-action-row"]', '一覧の選択操作のバー');
   await clickReal(page, '[data-pkc-action="delete-selected"]');
   await expect(page.locator('[data-pkc-region="app-dialog"][open]'), '確認が出ている').toHaveCount(0);
   await expect(rows, 'まとめて消えていない').toHaveCount(1);

@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, collectPageErrors, openTile, transitionsSettled, openBrowse, pressCreateTool, openMessagePopover, writesLanded, openBarMenu } from './helpers';
+import { gotoApp, clickReal, createEntry, collectPageErrors, openTile, transitionsSettled, openBrowse, pressCreateTool, openMessagePopover, writesLanded, openBarMenu, expectStdBar, clickStdBarMoreItem } from './helpers';
 
 /**
  * 🔴 **組み込みアプリ 3 つを、実ブラウザで押す**(#281 ① 関係グラフ / #277 カンバン / #683 ① 計った時間)。
@@ -91,6 +91,14 @@ test('🔴 関係グラフ: 本文のリンクが図になり、節点を押す�
       message: '節点を押しても選択が移らない',
     })
     .not.toBe(before);
+  // ④ 🔴 バーは標準形(#2177 段 2)── 5 つの幅で 1 段・44px 以下・はみ出し / 重なり 0・アイコンだけのボタンは名前と説明を持つ
+  //   ⚠ 左のタブ(狭い列)では図の道具が「⋯」へ回る ── 「⋯ → 広い画面で開く」(user と同じ動線)で中央の面も測る
+  const leftBar = '[data-pkc-browse-pane="graph"] [data-pkc-field="graph-bar"]';
+  await expectStdBar(page, leftBar, '関係グラフのバー(左のタブ)');
+  await clickStdBarMoreItem(page, leftBar, '広い画面で開く');
+  const wideBar = '[data-pkc-view-pane="graph"] [data-pkc-field="graph-bar"]';
+  await expect(page.locator(wideBar), '「⋯ → 広い画面で開く」で中央の関係グラフが開かない').toBeVisible();
+  await expectStdBar(page, wideBar, '関係グラフのバー(中央)', { minIconOnly: 3 });
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 

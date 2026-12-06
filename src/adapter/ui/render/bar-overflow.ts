@@ -168,7 +168,26 @@ export function fitBar(bar: HTMLElement, more: HTMLButtonElement, opts: BarOverf
   //   入りきらない高さは群の中で縦に送る(`app.css` の `[data-pkc-region='rail']`)
   if (bar.closest('[data-pkc-region="rail"]') !== null) return;
   if (bar.getBoundingClientRect().width === 0) return;
-  const track = (): HTMLElement[] => [...cands.filter((c) => !c.hasAttribute(OVERFLOW_ATTR)), more];
+  /**
+   * 🔴 **標準のバーは子を全部数える**(#2177 段 2。smoke の `expectStdBar` で見つけた)── 候補だけを数えると、
+   *   引っ込めない物(関係グラフの範囲・ボードの選択と手書き・3D の情報)が 2 段目へ落ちても「1 段」と読んで止まっていた。
+   *   ⚠ 浮いた物(バーの中に置く整列のメニュー等。`position: absolute`)は数えない。
+   *   ⚠ 左の列の帯(標準のバーの印が無い)は従来どおり候補だけ(帯の外側の飾りで段を数えない)。
+   */
+  const std = bar.hasAttribute(BAR_STD_ATTR);
+  const track = (): HTMLElement[] =>
+    std
+      ? [
+          ...[...bar.children].filter(
+            (c): c is HTMLElement =>
+              c instanceof HTMLElement &&
+              c !== more &&
+              !c.hasAttribute(OVERFLOW_ATTR) &&
+              getComputedStyle(c).position !== 'absolute',
+          ),
+          more,
+        ]
+      : [...cands.filter((c) => !c.hasAttribute(OVERFLOW_ATTR)), more];
   // 🔴 先に「回す物」を回す(幅が余っていても)── 「⋯」はその間 DOM に居る
   let forcedAny = false;
   for (const el of cands) {

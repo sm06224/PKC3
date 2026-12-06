@@ -57,7 +57,7 @@ import { bodyLinkTargets } from '@features/entry-ref/body-links';
 import { BODY_LINK_KIND } from './relation-map';
 import { buildPressedButton } from './choice-buttons';
 import { iconButton, iconSpan, markIconOnly } from './icons';
-import { APP_MORE, BAR_STD_ATTR, installBarOverflow, refitBar } from './bar-overflow';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow, MENU_LABEL_ATTR, refitBar } from './bar-overflow';
 import { GraphGpuView } from './graph-gpu';
 
 /** 図の器の比(高さ / 幅)。 */
@@ -162,11 +162,15 @@ export class GraphRenderer {
     this.note = note;
     this.box = box;
     this.wire(bar, box);
+    /**
+     * ⚠ 引っ込める順は後ろから: 図の道具(ボードで開く・拡大・倍率・縮小・広い画面で開く)→ 描き方 → 段階。
+     *   範囲(選んだノートから / 全体)だけは残す ── 左のタブ(狭い列)では描き方も「⋯」へ回る(選んでいる物に印)。
+     */
     installBarOverflow(bar, {
       candidates: (b) => [
-        ...b.querySelectorAll<HTMLElement>(
-          ':scope > [data-pkc-field="graph-depth-select"], [data-pkc-field="graph-tools"] > *',
-        ),
+        ...b.querySelectorAll<HTMLElement>(':scope > [data-pkc-field="graph-depth-select"]'),
+        ...b.querySelectorAll<HTMLElement>(':scope > [data-pkc-field="graph-modes"]'),
+        ...b.querySelectorAll<HTMLElement>('[data-pkc-field="graph-tools"] > *'),
       ],
       more: APP_MORE,
     });
@@ -586,6 +590,8 @@ export class GraphRenderer {
       b.setAttribute('aria-pressed', String(m.mode === this.mode));
       b.textContent = m.label;
       b.title = m.title;
+      // 🔑 「⋯」へ回ったときの名前(どの切り替えの選択肢かを言う)
+      b.setAttribute(MENU_LABEL_ATTR, `表示モード: ${m.label}`);
       g.append(b);
     }
     return g;

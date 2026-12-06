@@ -46,7 +46,7 @@ import { passesOwnerFilter } from '@features/schedule/owner';
 import { ScheduleBoard } from './schedule-board';
 import { buildPressedButton } from './choice-buttons';
 import { iconButton, markIconOnly } from './icons';
-import { APP_MORE, BAR_STD_ATTR, installBarOverflow } from './bar-overflow';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow, MENU_LABEL_ATTR } from './bar-overflow';
 import { ScheduleDay } from './schedule-day';
 import { ScheduleWeek } from './schedule-week';
 import { ScheduleMonth } from './schedule-month';
@@ -1054,16 +1054,18 @@ export class ScheduleRenderer {
     ownerSel.setAttribute('aria-label', '担当で絞る');
     ownerSel.title = '担当で絞ります(ノートの前書きの owner: か、チェック項目の「担当:名前」)';
     ownerSel.hidden = true;
+    // 🔑 「⋯」へ回ったときの名前(どの切り替えの選択肢かを言う)
+    for (const b of modes) b.setAttribute(MENU_LABEL_ATTR, `予定の見せ方: ${b.textContent ?? ''}`);
     modeRow.append(...modes);
     // 🔑 1 段に並べる(並びは左から 送り・月・送り・今月 / 見せ方 / 印刷・週の始まり・担当)。引っ込める順は後ろから
     bar.append(nav(-1), month, nav(1), todayBtn, modeRow, printBtn, weekStartSel, ownerSel);
     /**
-     * ⚠ 見せ方の切り替え(核の切り替え ── 標準書 §4.4)は、スマホ幅のほかでは引っ込めない。月の字は縮めない(「2026…」にしない)。
-     *   スマホ幅は送り・月・送り・今月で幅を使い切るので、切り替えも「その他」の一覧へ回す(いまの見せ方に印が付く)。
+     * ⚠ 見せ方の切り替え(核の切り替え ── 標準書 §4.4)は、幅が足りる間は引っ込めない(引っ込める順の最後から 2 番目)。
+     *   月の字は縮めない(「2026…」にしない)。スマホ幅と左のタブ(狭い列)は送り・月・送りで幅を使い切るので、
+     *   切り替えも「⋯」の一覧へ回す(いまの見せ方に印が付く)。
      */
     installBarOverflow(bar, {
       candidates: () => [todayBtn, modeRow, printBtn, weekStartSel, ownerSel],
-      protect: (el) => el === modeRow && el.closest('[data-pkc-layout="phone"]') === null,
       more: APP_MORE,
     });
     /**
