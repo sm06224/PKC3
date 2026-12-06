@@ -12,8 +12,13 @@
  *
  * ## 🔴 2026-11-03(#1029 / #501 の user 裁定)で、常設の代表ボタンにだけ絵を戻した
  *
- * 毎日使う 7 つ(コピー 3 / 別のウィンドウ / 書き出す ▾ ×2 面 / 履歴 / ゴミ箱。`INSPECTOR_ICON_ACTIONS`)だけが絵を持つ。
- * ⚠ **それ以外**(関係・タグ・整理案・日付・一覧の中の各形式)は字だけのまま ── 下の検査は「絵を持つ要素が、この表の action のボタンの中に居ること」を見る。
+ * 毎日使う 7 つ(コピー 3 / 別のウィンドウ / 書き出す ▾ ×2 面 / 履歴 / ゴミ箱)だけが絵を持つ。
+ *
+ * ## 🔴 2026-12-06(#2177 段 2)で、操作のカードとコレクションの操作は全部が絵を持つ
+ *
+ * 常用は 1 段のアイコンのバーになり、一覧の項目は「アイコン + 名前」(標準書 §7)── 一覧は隠した元のボタンの絵を写すので、
+ * 元のボタンもすべて絵を持つ。⚠ **それ以外**(関係・タグ・整理案の提出・日付)は字だけのまま ──
+ * 下の検査は「絵を持つ要素が、操作のカード(`ICON_CARDS`)のボタンの中に居ること」を見る。
  * 絵の重なりの検査は `inspector-export-menu.test.ts`。
  *
  * ## ⚠ 守る範囲は「右の列」だけ
@@ -33,7 +38,13 @@ import type { EntryMeta } from '../../src/core/model/entry-meta';
 import { initialState, reduce, type AppState } from '../../src/adapter/state/app-state';
 import { buildShell, paintCaptureBar } from '../../src/adapter/ui/render/shell';
 import { InspectorRenderer } from '../../src/adapter/ui/render/inspector';
-import { INSPECTOR_ICON_ACTIONS } from '../../src/adapter/ui/render/icons';
+
+/**
+ * 🔴 **絵を持ってよい器**(#2177 段 2。標準書 §5・§7)── 操作のカード(常用の 1 段のバー + 一覧の元)と、
+ *   コレクションの操作(書き出す / バックアップ / その他 + 一覧の元)。一覧の項目は「アイコン + 名前」なので、元のボタンは絵を持つ。
+ * ⚠ それ以外(関係・タグ・日付・整理案の提出 …)は字だけのまま(#1029 段 D-2)。
+ */
+const ICON_CARDS = '[data-pkc-field="inspector-actions"], [data-pkc-field="collection-commands"]';
 
 const meta = (lid: string, title: string, archetype: EntryMeta['archetype']): EntryMeta => ({
   lid,
@@ -93,7 +104,7 @@ function folderState(): AppState {
 const strayIcons = (root: HTMLElement): string[] =>
   [...root.querySelectorAll('[data-pkc-region="inspector"] *')]
     .filter((el) => ICON_ATTRS.some((a) => el.hasAttribute(a)))
-    .filter((el) => !INSPECTOR_ICON_ACTIONS.has(el.closest('button[data-pkc-action]')?.getAttribute('data-pkc-action') ?? ''))
+    .filter((el) => el.closest('button[data-pkc-action]') === null || el.closest(ICON_CARDS) === null)
     .map((el) => `${el.tagName}:${el.closest('button')?.getAttribute('data-pkc-action') ?? '(ボタンの外)'}`);
 
 const buttonsOf = (root: HTMLElement): HTMLButtonElement[] => [

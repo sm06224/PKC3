@@ -44,7 +44,9 @@ import { hasTranscriptCues } from '@features/asr/srt';
 import { archetypeLabel } from '@features/flavor/archetype-label';
 import { candidateText, countTitles } from '@features/relation/target-label';
 import { formatEntryLink } from '@features/entry-ref/entry-ref-format';
-import { iconButton, INSPECTOR_ICON_ACTIONS, markVariant } from './icons';
+import { ACTION_ICONS, iconButton, markIconOnly, markVariant, menuCaret } from './icons';
+import { BAR_STD_ATTR, installBarOverflow, MENU_LABEL_ATTR } from './bar-overflow';
+import { hintTitle } from './shortcut-hint';
 import { setTagKey, tagColorControls } from './tag-color';
 import { COLLECTION_COMMANDS, COLLECTION_PANE_COMMANDS } from './commands';
 import { appSyncEnabled } from './sync-enabled';
@@ -168,21 +170,29 @@ const SCAN_DEBOUNCE_MS = 250;
  * 🔴 **「書き出す ▾」の字と説明**(#1029 / #501)。⚠ 字は filer の選択バーの「書き出す ▾」と同じ形。
  * 説明は押す前に「何が入っているか」を言う(一覧の中身は選んだノートで変わる)。
  */
-export const EXPORT_MENU_LABEL = '書き出す ▾';
-/** 🔴 右の列の常用 4 つ目「その他 ▾」(#1982 段 1)。残りの操作を 1 つの一覧に畳む。 */
-export const INSPECTOR_MORE_LABEL = 'その他 ▾';
+export const EXPORT_MENU_LABEL = '書き出す';
+/** 🔴 右の列の常用 4 つ目「その他」(#1982 段 1)。残りの操作を 1 つの一覧に畳む。#2177 段 2 でアイコン(⋯)だけにした。 */
+export const INSPECTOR_MORE_LABEL = 'その他';
+/**
+ * 🔴 **右の列の常用ボタンの名前**(#2177 段 2。標準書 §4.3)── 「編集」は見える字(2 字)、ほかはアイコンだけで名前は `aria-label`。
+ *   説明(`title`)は「名前: 起きること」。⚠ 字の正本(`ENTRY_ACTION_LABELS`)は右クリックと共有のまま ── ここは名前を引くだけ。
+ */
+const INSPECTOR_EDIT_LABEL = '編集';
+/** 一覧の中での名前(次の一覧が開く物は「…」。標準書 §4)。 */
+const EXPORT_MENU_ITEM_LABEL = '書き出す…';
+const APP_MENU_ITEM_LABEL = 'アプリで開く…';
 /** 根(何も選んでいないとき)の「その他 ▾」に入る元のボタン(書き出す ▾ には入れない。#2001 段 1)。 */
 const COLLECTION_MORE_ACTIONS: ReadonlySet<string> = new Set(['export-structure']);
-const COLLECTION_MORE_HINT = '整理案を AI に頼むための操作(構成をコピー / 整理案を適用)の一覧を出します';
-const INSPECTOR_MORE_HINT = 'このノートのそのほかの操作(参照のコピー・書き出し・履歴・名前の変更・フォルダへ移す・複製・ゴミ箱へ移すなど)を選ぶ一覧を出します';
+const COLLECTION_MORE_HINT = 'その他: 整理案を AI に頼むための操作(構成をコピー / 整理案を適用)の一覧を出します';
+const INSPECTOR_MORE_HINT = 'その他: このノートのそのほかの操作(参照のコピー・書き出し・履歴・名前の変更・フォルダへ移す・複製・ゴミ箱へ移すなど)を選ぶ一覧を出します';
 /**
  * 🔴 **「アプリで開く ▾」**(#1966 3-3。🟣 Gemini の裁定 = 案 B)── 開いているノートを、組み込みのアプリへ渡して開く一覧。
  * 中身は「差分マージで履歴と比べる」と、表データの添付のときだけ「SQL で開く」(組むのは binder の `open-app-menu`)。
  */
-export const APP_MENU_LABEL = 'アプリで開く ▾';
+export const APP_MENU_LABEL = 'アプリで開く';
 export const APP_MENU_HINT = 'このノートを、差分マージや SQL などのアプリで開きます';
 const COLLECTION_EXPORT_MENU_HINT =
-  'コレクション全体の書き出し方(閲覧用 HTML / PKC3 入り HTML / PKC2 の HTML / Markdown / Markdown を PC のフォルダに書き出す(Chrome / Edge のみ))を選ぶ一覧を出します';
+  '書き出す: コレクション全体の書き出し方(閲覧用 HTML / PKC3 入り HTML / PKC2 の HTML / Markdown / Markdown を PC のフォルダに書き出す(Chrome / Edge のみ))を選ぶ一覧を出します';
 const EXPORT_MENU_HINT = 'このノートの書き出し方(バックアップ / 閲覧用 HTML / Word / PowerPoint / PDF / Markdown など)を選ぶ一覧を出します';
 
 export class InspectorRenderer {
@@ -229,6 +239,8 @@ export class InspectorRenderer {
   private shape: Shape | null = null;
   private rows: Rows = new Map();
   private buttons: Buttons = new Map();
+  /** 画面に出す常用(`visible`)── 説明を「名前: 起きること」で書く(#2177 段 2)。 */
+  private readonly namedActions = new Set<string>();
   /** 「書き出す ▾」(#1029 / #501)。⚠ 一覧の項目の元(`buttons` の書き出し系)は隠した器に残し、押したときに binder が読む。 */
   private exportMenuBtn: HTMLButtonElement | null = null;
   /** 「アプリで開く ▾」(#1966 3-3)。 */
@@ -1529,7 +1541,13 @@ export class InspectorRenderer {
       // 🔴 フォルダのときの書き出し 5 つは押せない(中のノートは入らない。理由は `title` に先に出す ── #1163 依頼 53-1)
       const folderBlocked = meta.archetype === 'folder' && FOLDER_EXPORT_BLOCKED_ACTIONS.has(action);
       if (b.disabled !== (editing || folderBlocked)) b.disabled = editing || folderBlocked;
-      const shown = editing ? withBlockedNote(title, blockedNote) : title;
+      // 🔴 画面に出す常用(#2177 段 2)は「名前: 起きること」+ ショートカットキー(標準書 §5)。一覧の元(隠したボタン)は名前を繰り返さない
+      const named = this.namedActions.has(action)
+        ? action === 'start-edit'
+          ? hintTitle(`${ENTRY_ACTION_LABELS[action]!}: ${title}`, 'edit-entry')
+          : `${ENTRY_ACTION_LABELS[action]!}: ${title}`
+        : title;
+      const shown = editing ? withBlockedNote(named, blockedNote) : named;
       if (b.title !== shown) b.title = shown;
     }
     /**
@@ -1549,7 +1567,7 @@ export class InspectorRenderer {
     const editBtn = this.buttons.get('start-edit');
     if (editBtn && !editing && state.openBody?.lid !== meta.lid) {
       editBtn.disabled = true;
-      editBtn.title = '本文を読み込んでいます…';
+      editBtn.title = `${ENTRY_ACTION_LABELS['start-edit']!}: 本文を読み込んでいます…`;
     }
     const moreMenu = this.moreMenuBtn;
     if (moreMenu) {
@@ -2287,17 +2305,26 @@ export class InspectorRenderer {
     const primaryGroup = document.createElement('div');
     primaryGroup.setAttribute('data-pkc-field', 'inspector-action-group');
     primaryGroup.setAttribute('data-pkc-group', 'primary');
+    /**
+     * 🔴 **常用は 1 段のバー**(#2177 段 2。標準書 §4.3)── 「編集」(アイコン + 2 字)と、アイコンだけの
+     *   「リンクをコピー」「別のウィンドウで開く」「その他」(⋯)。⚠ 縦に積まない(名前の長さで幅がでこぼこになり、狭い列で 4 段になっていた)。
+     */
+    primaryGroup.setAttribute(BAR_STD_ATTR, '');
     actions.append(primaryGroup);
     const moreSource = document.createElement('div');
     moreSource.setAttribute('data-pkc-field', 'inspector-more-source');
     moreSource.hidden = true;
     /** 常用の 4 つ(画面に出す)を作る。⚠ 元のボタンと同じく `this.buttons` に入れる(`render` が 1 か所で書く) */
     const visible = (action: string): void => {
-      const label = ENTRY_ACTION_LABELS[action]!;
-      const b = iconButton(action, label, INSPECTOR_ICON_ACTIONS.has(action) ? action : null);
-      b.setAttribute(ENTRY_ACTION_WIDTH_ATTR, entryActionWidthTier(label));
+      // 🔑 名前(`aria-label`)は右クリックと同じ字の正本。見える字は「編集」だけ(ほかはアイコンだけ ── 名前は器の中に残して見た目だけ隠す)
+      const name = ENTRY_ACTION_LABELS[action]!;
+      const edit = action === 'start-edit';
+      const b = iconButton(action, edit ? INSPECTOR_EDIT_LABEL : name);
+      b.setAttribute('aria-label', name);
+      if (!edit) markIconOnly(b);
       primaryGroup.append(b);
       this.buttons.set(action, b);
+      this.namedActions.add(action);
     };
     let bucket: HTMLElement | null = null;
     let bucketGroup: string | undefined;
@@ -2342,8 +2369,8 @@ export class InspectorRenderer {
       const g = ENTRY_ACTION_GROUPS[action];
       if (!inMenu && g !== undefined && g !== bucketGroup) group(g);
       const label = ENTRY_ACTION_LABELS[action]!;
-      // 🔴 常設の代表ボタンにだけ図案を戻す(#1029 / #501)── 表は `INSPECTOR_ICON_ACTIONS`(`icons.ts`)
-      btn(action, label, INSPECTOR_ICON_ACTIONS.has(action) ? action : null);
+      // 🔴 一覧の項目は「アイコン + 名前」(#2177 段 2。標準書 §7)── 元のボタンは絵を持つ(一覧が写す)。絵の表は `ACTION_ICONS`
+      btn(action, label, ACTION_ICONS[action] !== undefined ? action : null);
       /**
        * 🔴 **幅は「段」で受ける**(#1029 段 C 手 2)── 段の値そのものは CSS が持つ
        *   (`min-width: max(<段>, max-content)`)。ここは**どちらの段か**だけを書く。
@@ -2408,7 +2435,7 @@ export class InspectorRenderer {
      *   押す前に規模が分かる形にする(#264 の棄却理由②)。
      */
     group('take-in');
-    btn('adopt-external-images', ADOPT_IMAGES_LABEL);
+    btn('adopt-external-images', ADOPT_IMAGES_LABEL, 'adopt-external-images');
     /**
      * 🔴 **「書き出す ▾」**(#1029 / #501。user 裁定 2026-11-03)── 書き出し系 10 件(下の `entryBtn`)を 1 つに畳む。
      * ⚠ 位置は畳む前の `export-entry` と同じ(参照・リンク・開くの次)。押すと一覧(`open-export-menu` → `openContextMenu`)。
@@ -2416,12 +2443,15 @@ export class InspectorRenderer {
     group('export');
     const exportMenu = iconButton('open-export-menu', EXPORT_MENU_LABEL, 'open-export-menu');
     exportMenu.setAttribute('aria-haspopup', 'menu');
+    // 🔑 「その他」の一覧の中では「書き出す…」(次の一覧が開く印。標準書 §4)
+    exportMenu.setAttribute(MENU_LABEL_ATTR, EXPORT_MENU_ITEM_LABEL);
     exportMenu.title = EXPORT_MENU_HINT;
     (bucket ?? moreSource).append(exportMenu);
     this.exportMenuBtn = exportMenu;
     // 🔴 「アプリで開く ▾」(#1966 3-3)── 「書き出す ▾」の隣(渡す系の並び)。押すと一覧(`open-app-menu` → `openContextMenu`)
-    const appMenu = iconButton('open-app-menu', APP_MENU_LABEL, null);
+    const appMenu = iconButton('open-app-menu', APP_MENU_LABEL, 'open-app-menu');
     appMenu.setAttribute('aria-haspopup', 'menu');
+    appMenu.setAttribute(MENU_LABEL_ATTR, APP_MENU_ITEM_LABEL);
     appMenu.title = APP_MENU_HINT;
     (bucket ?? moreSource).append(appMenu);
     this.appMenuBtn = appMenu;
@@ -2502,8 +2532,9 @@ export class InspectorRenderer {
      * 🔴 **「その他 ▾」**(常用の 4 つ目)。押すと一覧(`open-inspector-more` → `openContextMenu`)。
      * ⚠ 元の並びを動かさない ── 一覧の並びは `moreSource` の DOM 順そのもの。
      */
-    const moreMenu = iconButton('open-inspector-more', INSPECTOR_MORE_LABEL, null);
+    const moreMenu = markIconOnly(iconButton('open-inspector-more', INSPECTOR_MORE_LABEL));
     moreMenu.setAttribute('aria-haspopup', 'menu');
+    moreMenu.setAttribute('aria-label', INSPECTOR_MORE_LABEL);
     moreMenu.title = INSPECTOR_MORE_HINT;
     primaryGroup.append(moreMenu);
     this.moreMenuBtn = moreMenu;
@@ -2549,6 +2580,8 @@ export class InspectorRenderer {
 
     const cmds = document.createElement('div');
     cmds.setAttribute('data-pkc-field', 'collection-commands');
+    // 🔴 「書き出す ▾」「バックアップ」「その他」(⋯)を 1 段のバーに並べる(#2177 段 2。標準書 §4.3 ── 直す前は縦に 3 段)
+    cmds.setAttribute(BAR_STD_ATTR, '');
     const canWriteFolder = windowFolderWritePicker() !== null;
     /**
      * 🔴 **書き出し系は「書き出す ▾」1 つに畳む**(#1029 / #501。user 裁定 2026-11-03)。
@@ -2557,6 +2590,8 @@ export class InspectorRenderer {
      */
     const menuBtn = iconButton('open-collection-export-menu', EXPORT_MENU_LABEL, 'open-collection-export-menu');
     menuBtn.setAttribute('aria-haspopup', 'menu');
+    menuBtn.setAttribute('aria-label', EXPORT_MENU_LABEL);
+    menuBtn.append(menuCaret());
     menuBtn.title = COLLECTION_EXPORT_MENU_HINT;
     const menuItem = document.createElement('div');
     menuItem.setAttribute('data-pkc-field', 'collection-command-item');
@@ -2579,7 +2614,8 @@ export class InspectorRenderer {
       if (needs === 'folder-write' && !canWriteFolder) continue;
       const item = document.createElement('div');
       item.setAttribute('data-pkc-field', 'collection-command-item');
-      const btn = iconButton(action, label, null);
+      // 🔑 一覧の項目は「アイコン + 名前」(#2177 段 2。標準書 §7)── 元のボタンが絵を持つ
+      const btn = iconButton(action, label, ACTION_ICONS[action] !== undefined ? action : null);
       /**
        * 🔴 **PKC3 入り HTML の中では、押せない見た目にして、理由をいつも書く**(台帳 #1852 束 L2。依頼 84-4 B)。
        * ⚠ 直す前は押すと「ここからは作れません」と断られるだけだった。指で触る端末はマウスを載せた説明が読めず、
@@ -2617,17 +2653,27 @@ export class InspectorRenderer {
     const backup = COLLECTION_COMMANDS.find((c) => c.action === 'export-archive')!;
     const backupItem = document.createElement('div');
     backupItem.setAttribute('data-pkc-field', 'collection-command-item');
-    const backupBtn = iconButton(backup.action, backup.label, null);
-    backupBtn.title = backup.title;
+    const backupBtn = iconButton(backup.action, backup.label);
+    backupBtn.setAttribute('aria-label', backup.label);
+    backupBtn.title = `${backup.label}: ${backup.title}`;
     backupItem.append(backupBtn);
     cmds.append(backupItem);
-    const moreBtn = iconButton('open-collection-more', INSPECTOR_MORE_LABEL, null);
+    const moreBtn = markIconOnly(iconButton('open-collection-more', INSPECTOR_MORE_LABEL));
     moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.setAttribute('aria-label', INSPECTOR_MORE_LABEL);
     moreBtn.title = COLLECTION_MORE_HINT;
-    const moreItem = document.createElement('div');
-    moreItem.setAttribute('data-pkc-field', 'collection-command-item');
-    moreItem.append(moreBtn);
-    cmds.append(moreItem);
+    // ⚠ 「その他」は帯の直下(`installBarOverflow` の `moreButton` は置き直さない)
+    cmds.append(moreBtn);
+    /**
+     * 🔴 **狭い列では「バックアップ」を「その他」の一覧の先頭へ引っ込める**(#2177 段 2。標準書 §2.1 = 実測で決める)。
+     *   ⚠ 「書き出す ▾」は引っ込めない(コレクションの主の用事)。引っ込めた物は binder の `open-collection-more` が先頭に並べる。
+     */
+    installBarOverflow(cmds, {
+      candidates: () => [menuItem, backupItem],
+      protect: (el) => el === menuItem,
+      always: true,
+      moreButton: moreBtn,
+    });
     wrap.append(cmds, plan.box);
     return wrap;
   }
@@ -2654,7 +2700,7 @@ export class InspectorRenderer {
     const item = document.createElement('div');
     item.setAttribute('data-pkc-field', 'collection-command-item');
 
-    const btn = iconButton('toggle-plan-apply', '整理案を適用', null);
+    const btn = iconButton('toggle-plan-apply', '整理案を適用');
     btn.title = 'AI から返ってきた整理案(mv / mkdir / rename)を貼ると、何が起きるかを先に見せます';
     btn.setAttribute('aria-expanded', 'false');
     item.append(btn);

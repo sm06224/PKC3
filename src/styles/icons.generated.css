@@ -720,3 +720,105 @@
 [data-pkc-icon][data-pkc-symbol='edit-all']::after {
   content: '\e0ed';
 }
+[data-pkc-icon][data-pkc-symbol='expand-all']::before {
+  content: '\e0ee';
+}
+[data-pkc-icon][data-pkc-symbol='expand-all']::after {
+  content: '\e0ef';
+}
+[data-pkc-icon][data-pkc-symbol='sort']::before {
+  content: '\e0f0';
+}
+[data-pkc-icon][data-pkc-symbol='sort']::after {
+  content: '\e0f1';
+}
+[data-pkc-icon][data-pkc-symbol='minus']::before {
+  content: '\e0f2';
+}
+[data-pkc-icon][data-pkc-symbol='minus']::after {
+  content: '\e0f3';
+}
+[data-pkc-icon][data-pkc-symbol='zoom-fit']::before {
+  content: '\e0f4';
+}
+[data-pkc-icon][data-pkc-symbol='zoom-fit']::after {
+  content: '\e0f5';
+}
+[data-pkc-icon][data-pkc-symbol='select-area']::before {
+  content: '\e0f6';
+}
+[data-pkc-icon][data-pkc-symbol='select-area']::after {
+  content: '\e0f7';
+}
+[data-pkc-icon][data-pkc-symbol='pen']::before {
+  content: '\e0f8';
+}
+[data-pkc-icon][data-pkc-symbol='pen']::after {
+  content: '\e0f9';
+}
+[data-pkc-icon][data-pkc-symbol='align']::before {
+  content: '\e0fa';
+}
+[data-pkc-icon][data-pkc-symbol='align']::after {
+  content: '\e0fb';
+}
+[data-pkc-icon][data-pkc-symbol='group']::before {
+  content: '\e0fc';
+}
+[data-pkc-icon][data-pkc-symbol='group']::after {
+  content: '\e0fd';
+}
+[data-pkc-icon][data-pkc-symbol='canvas']::before {
+  content: '\e0fe';
+}
+[data-pkc-icon][data-pkc-symbol='canvas']::after {
+  content: '\e0ff';
+}
+[data-pkc-icon][data-pkc-symbol='pin']::before {
+  content: '\e100';
+}
+[data-pkc-icon][data-pkc-symbol='pin']::after {
+  content: '\e101';
+}
+[data-pkc-icon][data-pkc-symbol='today']::before {
+  content: '\e102';
+}
+[data-pkc-icon][data-pkc-symbol='today']::after {
+  content: '\e103';
+}
+[data-pkc-icon][data-pkc-symbol='reset-view']::before {
+  content: '\e104';
+}
+[data-pkc-icon][data-pkc-symbol='reset-view']::after {
+  content: '\e105';
+}
+[data-pkc-icon][data-pkc-symbol='tag']::before {
+  content: '\e106';
+}
+[data-pkc-icon][data-pkc-symbol='tag']::after {
+  content: '\e107';
+}
+[data-pkc-icon][data-pkc-symbol='history']::before {
+  content: '\e108';
+}
+[data-pkc-icon][data-pkc-symbol='history']::after {
+  content: '\e109';
+}
+[data-pkc-icon][data-pkc-symbol='board']::before {
+  content: '\e10a';
+}
+[data-pkc-icon][data-pkc-symbol='board']::after {
+  content: '\e10b';
+}
+[data-pkc-icon][data-pkc-symbol='open-wide']::before {
+  content: '\e10c';
+}
+[data-pkc-icon][data-pkc-symbol='open-wide']::after {
+  content: '\e10d';
+}
+[data-pkc-icon][data-pkc-symbol='contact-card']::before {
+  content: '\e10e';
+}
+[data-pkc-icon][data-pkc-symbol='contact-card']::after {
+  content: '\e10f';
+}

@@ -13,7 +13,7 @@
  * 🔑 観測点は **data-pkc-x(本文から描き直された値)** と、編集の画面に出る本文そのもの。
  */
 import { test, expect } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor } from './helpers';
+import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, expectStdBar, clickStdBarMoreItem } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await useSplitEditor(page);
@@ -242,6 +242,9 @@ async function multiSelectAndAlign(page: import('@playwright/test').Page): Promi
   const b1 = (await c1.boundingBox())!;
   const b2 = (await c2.boundingBox())!;
   expect(Math.round(b1.x), '見た目の左端が揃っていない').toBe(Math.round(b2.x));
+  // 🔴 バーは標準形(#2177 段 2)── 2 枚選んで整列・グループまで出た「いちばん混む」顔で、5 つの幅を 1 段・44px 以下・はみ出し / 重なり 0
+  await expect(align).toBeVisible();
+  await expectStdBar(page, '[data-pkc-region="detail"] [data-pkc-field="canvas-bar"]', 'ボードのバー', { minIconOnly: 6 });
   // 選択は描き直しの後も残る / Esc で外れる
   await expect(c2).toHaveAttribute('data-pkc-canvas-selected', '1');
   await detail.locator('[data-pkc-field="canvas-viewport"]').focus();
@@ -449,7 +452,9 @@ async function graphToBoard(page: import('@playwright/test').Page): Promise<void
 
   // ズーム(+ で 125%)── 図が大きくなる
   const before = (await nodes.first().boundingBox())!;
-  await clickReal(page, pane.locator('[data-pkc-graph-zoom="in"]'));
+  // ⚠ 左のタブ(狭い列)では図の道具は「⋯」の中(#2177 段 2)── user と同じく「⋯ → 拡大」で押す
+  const graphBar = '[data-pkc-browse-pane="graph"] [data-pkc-field="graph-bar"]';
+  await clickStdBarMoreItem(page, graphBar, '拡大');
   await expect(pane.locator('[data-pkc-graph-zoom="reset"]')).toHaveText('125%');
   const after = (await nodes.first().boundingBox())!;
   expect(after.width / before.width, 'ズームが図に効いていない').toBeGreaterThan(1.2);
@@ -478,7 +483,7 @@ async function graphToBoard(page: import('@playwright/test').Page): Promise<void
   // 🔴 ボードで開く
   const open = pane.locator('[data-pkc-action="graph-open-board"]');
   await expect(open).toBeEnabled();
-  await clickReal(page, open);
+  await clickStdBarMoreItem(page, graphBar, 'ボードで開く');
   const detail = page.locator('[data-pkc-region="detail"]');
   await expect(detail.locator('[data-pkc-field="canvas-viewport"]'), 'ボードが無限キャンバスで開かない').toBeVisible({ timeout: 10000 });
   await expect(detail.locator('.pkc-format-block.pkc-place')).toHaveCount(2);

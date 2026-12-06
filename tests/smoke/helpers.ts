@@ -1951,3 +1951,207 @@ export async function expectEditChrome(page: Page, width: number): Promise<EditC
   }
   return fit;
 }
+
+/**
+ * 🔴 **標準のバーの「⋯」(その他)を実マウスで開き、名前の項目を押す**(#2177 段 2)。
+ * ⚠ 入り切らずに引っ込めた物は、元のボタンを直に押さずにここを通す(user と同じ動線。一覧の項目 = 元のボタンを押す)。
+ * @param bar バーの選択子
+ * @param name 項目の名前(元のボタンの名前。`aria-label` か字)
+ */
+export async function clickStdBarMoreItem(page: Page, bar: string, name: string): Promise<void> {
+  await clickReal(page, `${bar} [data-pkc-action="open-bar-more"]`);
+  const menu = page.locator('[data-pkc-region="context-menu"]');
+  await expect(menu, `${bar} の「⋯」を押しても一覧が出ない`).toBeVisible();
+  const item = menu.locator('[data-pkc-action="click-bar-item"]').filter({ hasText: name }).first();
+  await expect(item, `「${name}」が「⋯」の一覧に無い`).toBeVisible();
+  await clickReal(page, item);
+}
+
+/**
+ * 🔴 **標準のバーのボタンを、user と同じ道で押す**(#2177 段 2)── 出ていれば直に押し、「⋯」へ回っていれば
+ *   「⋯」の一覧から同じ名前の項目を押す。⚠ どちらでも無い(描かれていない)は落とす。
+ * @param bar バーの選択子(「⋯」を探す範囲)
+ * @param target 押したいボタン
+ * @param name 「⋯」の一覧での名前(`data-pkc-menu-label` / 字 / aria-label)
+ */
+export async function clickStdBarButton(page: Page, bar: string, target: Locator, name: string): Promise<void> {
+  await expect(target, `${bar} に「${name}」が無い`).toHaveCount(1);
+  const tucked = await target.evaluate((e) => e.closest('[data-pkc-overflow]') !== null);
+  if (!tucked) {
+    await clickReal(page, target);
+    return;
+  }
+  await clickStdBarMoreItem(page, bar, name);
+}
+
+/**
+ * 🔴 **標準のバーの選択欄で選ぶ**(#2177 段 2)── 出ていれば欄で直に選び、「⋯」へ回っていれば
+ *   「⋯」の一覧から「欄の名前: 選択肢」の項目を押す(`barMoreProxyItems` の選択欄の項目)。
+ */
+export async function selectStdBarOption(page: Page, bar: string, select: Locator, label: string): Promise<void> {
+  await expect(select, `${bar} に選択欄が無い`).toHaveCount(1);
+  const tucked = await select.evaluate((e) => e.closest('[data-pkc-overflow]') !== null);
+  if (!tucked) {
+    await select.selectOption({ label });
+    return;
+  }
+  const group = (await select.getAttribute('aria-label')) ?? '';
+  await clickStdBarMoreItem(page, bar, `${group}: ${label}`);
+}
+
+/** 予定表の見せ方の名前(`schedule.ts` の切り替えの字)。 */
+const SCHEDULE_MODE_LABEL: Readonly<Record<string, string>> = { list: '一覧', day: '日', week: '週', month: '月', board: 'カンバン' };
+
+/**
+ * 🔴 **予定表の見せ方(一覧 / 日 / 週 / 月)を、user と同じ道で押す**(#2177 段 2)。
+ * ⚠ 左のタブ(狭い列)とスマホ幅では、見せ方の切り替えは「⋯」の一覧の中(「予定の見せ方: 日」)── 出ていれば直に押す。
+ * @param pane 予定表の面の選択子(左のタブ / 中央の面)
+ */
+export async function clickScheduleMode(page: Page, mode: string, pane = '[data-pkc-browse-pane="schedule"]'): Promise<void> {
+  const btn = page.locator(`${pane} [data-pkc-action="schedule-mode"][data-pkc-mode="${mode}"]`).first();
+  await expect(btn, `予定表に「${mode}」の見せ方が無い`).toHaveCount(1);
+  const tucked = await btn.evaluate((e) => e.closest('[data-pkc-overflow]') !== null);
+  if (!tucked) {
+    await clickReal(page, btn);
+    return;
+  }
+  await clickStdBarMoreItem(page, `${pane} [data-pkc-field="schedule-toolbar"]`, `予定の見せ方: ${SCHEDULE_MODE_LABEL[mode] ?? mode}`);
+}
+
+/** 標準のバーを測る 5 つの幅(#2177 段 2。標準書 §8)── PC 広 / PC / タブレット / スマホの境 / スマホ。 */
+export const STD_BAR_WIDTHS = [1920, 1280, 950, 720, 390] as const;
+
+/** 標準のバー 1 本の実測(`expectStdBar` が幅ごとに返す)。 */
+export interface StdBarFit {
+  /** バーが見えていたか(スマホ幅で一覧の裏へ回る面は見えない) */
+  shown: boolean;
+  layout: string;
+  height: number;
+  rows: number;
+  overflowX: number;
+  outside: string[];
+  overlap: string[];
+  unnamed: string[];
+  small: string[];
+  iconOnly: number;
+  tucked: number;
+  /** 落ちたときの手がかり(子の名前と大きさ・バーの上下の余白) */
+  boxes: string;
+}
+
+/**
+ * 🔴 **標準のバー(`data-pkc-bar-std`)を 5 つの幅で測る**(#2177 段 2。標準書 §2・§5・§8)。
+ *
+ * 幅ごとに見ること:
+ * - 1 段(押す所が縦に重ならない行は 1 つだけ)で、高さ 44px 以下。⚠ 下限(16px を超える)も見る ── 消えたバーを通さない
+ * - 横にはみ出さない(バー自身の横スクロール 0・子がバーの右端を越えない)・押す所どうしが重ならない
+ * - アイコンだけのボタンは名前(`aria-label`)と説明(`title`)を持つ
+ * - スマホ(`data-pkc-layout="phone"`)は押す所が 36px 以上(アイコンだけのボタンは幅も)
+ *
+ * ⚠ 新しい起動はしない(呼ぶ側の spec が開いた画面の上で、幅だけを替えて測る)。最後に元の大きさへ戻す。
+ * ⚠ スマホ幅で面ごと裏へ回るバーは「見えない」と記録して飛ばす ── 1 つの幅も測れなければ落とす(空振り防止)。
+ * @param minIconOnly アイコンだけのボタンを、見えた幅のどこかで最低これだけ見る(空振り防止)
+ */
+export async function expectStdBar(
+  page: Page,
+  selector: string,
+  label: string,
+  opts: { widths?: readonly number[]; minIconOnly?: number; settle?: () => Promise<void> } = {},
+): Promise<StdBarFit[]> {
+  const original = page.viewportSize();
+  const fits: StdBarFit[] = [];
+  try {
+    for (const w of opts.widths ?? STD_BAR_WIDTHS) {
+      await page.setViewportSize({ width: w, height: original?.height ?? 820 });
+      // 🔑 測り直し(ResizeObserver → 引っ込め)が済むまで 2 コマ待つ
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await opts.settle?.();
+      const fit = await page.evaluate((sel): StdBarFit => {
+        const shown = (e: Element): e is HTMLElement => {
+          if (!(e instanceof HTMLElement)) return false;
+          const r = e.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return false;
+          for (let n: Element | null = e; n !== null; n = n.parentElement) {
+            const cs = getComputedStyle(n);
+            if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+          }
+          return true;
+        };
+        const layout = document.querySelector('[data-pkc-region="shell"]')?.getAttribute('data-pkc-layout') ?? 'pc';
+        const bar = [...document.querySelectorAll(sel)].find(shown);
+        const empty: StdBarFit = { shown: false, layout, height: 0, rows: 0, overflowX: 0, outside: [], overlap: [], unnamed: [], small: [], iconOnly: 0, tucked: 0, boxes: '' };
+        if (bar === undefined) return empty;
+        const br = bar.getBoundingClientRect();
+        const name = (e: Element): string =>
+          e.getAttribute('aria-label') ?? e.getAttribute('data-pkc-action') ?? e.getAttribute('data-pkc-field') ?? (e.textContent ?? '').trim();
+        // ⚠ 開いているメニューの中身(バーの中に置かれる浮いた一覧)は数えない
+        const inMenu = (e: Element): boolean =>
+          e.closest('[role="menu"], [data-pkc-bar-menu-list], [data-pkc-field="canvas-align-menu"]') !== null && e.closest('[role="menu"]') !== bar;
+        // ⚠ 器だけの子(`display: contents`)は中身を並びの 1 つずつとして数える(一覧の選択操作の行)
+        const flat = (els: Element[]): Element[] =>
+          els.flatMap((c) => (getComputedStyle(c).display === 'contents' ? flat([...c.children]) : [c]));
+        const kids = flat([...bar.children]).filter((c) => shown(c) && getComputedStyle(c).position !== 'absolute' && !inMenu(c));
+        const rects = kids.map((c) => c.getBoundingClientRect());
+        // 行 = 縦に重なる物の塊(高さの違う物が並んでも 1 行と数える)
+        const spans = rects.map((r) => [r.top, r.bottom] as const).sort((a, b) => a[0] - b[0]);
+        let rows = 0;
+        let bottom = -Infinity;
+        for (const [t, b] of spans) {
+          if (t >= bottom - 1) rows += 1;
+          bottom = t >= bottom - 1 ? b : Math.max(bottom, b);
+        }
+        const outside = kids.filter((_, i) => rects[i]!.right > br.right + 0.5 || rects[i]!.left < br.left - 0.5).map(name);
+        const overlap: string[] = [];
+        for (let i = 0; i < rects.length; i++)
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i]!;
+            const b = rects[j]!;
+            const x = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (x > 1 && y > 1) overlap.push(`${name(kids[i]!)} × ${name(kids[j]!)}`);
+          }
+        const hits = [...bar.querySelectorAll<HTMLElement>('button, summary, select, input')].filter((e) => shown(e) && !inMenu(e));
+        const iconOnly = hits.filter((e) => e.hasAttribute('data-pkc-icon-only'));
+        return {
+          shown: true,
+          layout,
+          height: br.height,
+          rows,
+          overflowX: bar.scrollWidth - bar.clientWidth,
+          outside,
+          overlap,
+          unnamed: iconOnly.filter((e) => (e.getAttribute('aria-label') ?? '') === '' || (e.getAttribute('data-pkc-tip-title') ?? e.getAttribute('title') ?? '') === '').map(name),
+          small: layout !== 'phone'
+            ? []
+            : hits
+                .filter((e) => {
+                  const r = e.getBoundingClientRect();
+                  return r.height < 35.5 || (e.hasAttribute('data-pkc-icon-only') && r.width < 35.5);
+                })
+                .map((e) => `${name(e)} ${String(Math.round(e.getBoundingClientRect().width))}x${String(Math.round(e.getBoundingClientRect().height))}`),
+          iconOnly: iconOnly.length,
+          tucked: bar.querySelectorAll('[data-pkc-overflow]').length,
+          boxes: `pad ${getComputedStyle(bar).paddingTop}/${getComputedStyle(bar).paddingBottom} :: ${kids
+            .map((c, i) => `${name(c)} ${String(Math.round(rects[i]!.width))}x${String(Math.round(rects[i]!.height))}@${String(Math.round(rects[i]!.top - br.top))}`)
+            .join(' | ')}`,
+        };
+      }, selector);
+      fits.push(fit);
+      if (!fit.shown) continue;
+      const at = `${label} ${String(w)}px`;
+      expect(fit.rows, `${at}: 1 段でない(折り返した) ${fit.boxes}`).toBe(1);
+      expect(fit.height, `${at}: バーが出ていない`).toBeGreaterThan(16);
+      expect(fit.height, `${at}: 44px を超えた ${fit.boxes}`).toBeLessThanOrEqual(44);
+      expect(fit.overflowX, `${at}: 横にはみ出す(バーの横スクロール)`).toBeLessThanOrEqual(1);
+      expect(fit.outside, `${at}: 押す所がバーの外へ出る`).toEqual([]);
+      expect(fit.overlap, `${at}: 押す所が重なる`).toEqual([]);
+      expect(fit.unnamed, `${at}: アイコンだけのボタンに名前か説明が無い`).toEqual([]);
+      expect(fit.small, `${at}: 指で押す所が 36px に足りない`).toEqual([]);
+    }
+  } finally {
+    if (original !== null) await page.setViewportSize(original);
+  }
+  expect(fits.some((f) => f.shown), `${label}: どの幅でもバーが見えない(この検査は空振り)`).toBe(true);
+  expect(Math.max(...fits.map((f) => f.iconOnly)), `${label}: アイコンだけのボタンを見ていない(空振り)`).toBeGreaterThanOrEqual(opts.minIconOnly ?? 1);
+  return fits;
+}

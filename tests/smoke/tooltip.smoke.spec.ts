@@ -7,7 +7,7 @@
  * ④ `showModal()` のダイアログ(top layer)の中の対象でも、吹き出しが最前面に出る(`elementFromPoint` で取れる)
  */
 import { test, expect, type Page } from '@playwright/test';
-import { gotoApp, collectPageErrors, dismissAnnounce } from './helpers';
+import { gotoApp, collectPageErrors, createEntry, dismissAnnounce } from './helpers';
 
 const TIP = '[data-pkc-region="tooltip"]';
 /** 観測した値(下の ④ で前提として pin する)。 */
@@ -33,6 +33,12 @@ test('🔴 画面の中ほどのボタンでは、対象とポインタの両方
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await dismissAnnounce(page);
+  /**
+   * ⚠ ノートを 1 件作ってから探す(#2177 段 2)── 空の起動では、中ほどに在ったのは情報ペインの「バックアップ」「その他」が
+   *   **3 段に折り返した**結果だった(段 2 で 1 段にそろえると上端 128px に並び、中ほどのボタンが無くなる)。
+   *   折り返しという不具合に寄りかからず、ノートを開いた情報ペインの操作(中ほどに在るのが正しい物)で測る。
+   */
+  await createEntry(page, 'text');
   // 中ほどに在る、title を持つボタン(上端が 150px より下のもの)を探す
   const sel = await page.evaluate(() => {
     const cands = [...document.querySelectorAll<HTMLElement>('button[title]')];

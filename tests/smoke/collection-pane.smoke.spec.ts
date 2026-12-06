@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { clickInspectorMoreItem, clickReal, collectPageErrors, createEntry, gotoApp, openExportMenu, clickExportMenuItem, openCollectionMore } from './helpers';
+import { clickInspectorMoreItem, clickReal, collectPageErrors, createEntry, gotoApp, openExportMenu, clickExportMenuItem, openCollectionMore, expectStdBar } from './helpers';
 
 /**
  * 🔴 **何も選んでいない = コレクションを選んでいる**(#1017 段④a)。
@@ -40,6 +40,8 @@ test('🔴 何も選んでいないときの右の列に、コレクションの
 
   const pane = page.locator('[data-pkc-field="collection-pane"]');
   await expect(pane, '何も選んでいないときの面が無い').toBeVisible();
+  // 🔴 「書き出す ▾」「バックアップ」「⋯」は 1 段のバー(#2177 段 2。直す前は縦に 3 段)── 狭いときはバックアップから「⋯」へ
+  await expectStdBar(page, '[data-pkc-field="collection-commands"]', 'コレクションのバー');
 
   // ① 件数(0 件から始まる ── entryMetas を worker を叩かずに数えるだけ)
   const info = pane.locator('[data-pkc-field="collection-info"]');
@@ -80,11 +82,20 @@ test('🔴 何も選んでいないときの右の列に、コレクションの
    *   **実ブラウザでしか確かめられない層**(`hidden` の付け外しが実際に効くか /
    *   `<details>` を使っていないか)だけを見る。
    */
-  // 🔴 #2001 段 1: 根に見えるのは「書き出す ▾」「バックアップ」「その他 ▾」。整理の 2 つは「その他 ▾」の一覧の中
-  await expect(pane.locator('[data-pkc-action="export-archive"]'), '「バックアップ」が根に見えていない').toBeVisible();
-  await expect(pane.locator('[data-pkc-action="open-collection-more"]'), '「その他 ▾」が見えていない').toBeVisible();
+  // 🔴 #2001 段 1: 根に見えるのは「書き出す ▾」「バックアップ」「その他」(⋯)。整理の 2 つは「その他」の一覧の中
+  // 🔴 #2177 段 2: 3 つは 1 段のバー ── 右の列が狭い幅では「バックアップ」が「その他」の一覧の先頭へ回る(押すと元のボタン)。
+  //   ⚠ どちらの形でも「根から 1 回で届く」ことを見る(見えていない + 一覧にも無い、は落ちる)
+  const backup = pane.locator('[data-pkc-action="export-archive"]');
+  const backupTucked = await backup.evaluate((e) => e.closest('[data-pkc-overflow]') !== null);
+  if (!backupTucked) await expect(backup, '「バックアップ」が根に見えていない').toBeVisible();
+  await expect(pane.locator('[data-pkc-action="open-collection-more"]'), '「その他」が見えていない').toBeVisible();
   await expect(pane.locator('[data-pkc-action="toggle-plan-apply"]'), '整理案を適用が一覧に入らず平置きのまま').toBeHidden();
   const moreMenu = await openCollectionMore(page);
+  if (backupTucked)
+    await expect(
+      moreMenu.locator('[data-pkc-action="click-bar-item"]').filter({ hasText: 'バックアップ' }),
+      '引っ込めた「バックアップ」が「その他」の一覧に無い',
+    ).toBeVisible();
   await expect(moreMenu.locator('[data-pkc-action="toggle-plan-apply"]'), '「整理案を適用」が一覧に無い').toBeVisible();
   await expect(moreMenu.locator('[data-pkc-action="export-structure"]'), '「構成をコピー」が一覧に無い').toBeVisible();
   await page.keyboard.press('Escape');

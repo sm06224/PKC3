@@ -9,6 +9,9 @@ import {
   writesLanded,
   transitionsSettled,
   openBrowse,
+  expectStdBar,
+  clickScheduleMode,
+  clickStdBarMoreItem,
 } from './helpers';
 import { peek, withStateOnFail } from './state-dump';
 
@@ -915,7 +918,7 @@ test('🔴 毎週の予定が先の日にも出て、押すとその日ぶんの
    */
   const holidayDate = (await holiday.getAttribute('data-pkc-drop-date'))!;
   const holidayTitle = (await holiday.getAttribute('title'))!;
-  await clickReal(page, '[data-pkc-action="schedule-mode"][data-pkc-mode="day"]');
+  await clickScheduleMode(page, 'day');
   await clickReal(page, `[data-pkc-browse-pane="schedule"] [data-pkc-field="schedule-grid"] button[data-pkc-drop-date="${holidayDate}"]`);
   const dayName = pane.locator('[data-pkc-field="schedule-day-holiday"]');
   await expect(dayName, '「日」の見出しに祝日の名前が字で出ていない').toHaveText(holidayTitle);
@@ -987,7 +990,7 @@ test('🔴 毎週の予定が先の日にも出て、押すとその日ぶんの
    * 属性ではなく**計算後の影**で見る(CSS に受け皿が無いと、付けた印が画面で見分けられない)。
    * ノートの一覧は 2 ノート以上のときだけ出るので、2 つ目のノートを足してから見る。
    */
-  await clickReal(page, '[data-pkc-action="schedule-mode"][data-pkc-mode="list"]');
+  await clickScheduleMode(page, 'list');
   const todayCard = cardsOn(today).first();
   await expect(todayCard, '縦線の確認に使う札が無い').toHaveCount(1);
   const shadowOf = (loc: Locator) => loc.evaluate((e) => getComputedStyle(e).boxShadow);
@@ -1175,6 +1178,8 @@ test('🔴 予定の面で「足す」を押すと、今日の束に出る (#499
   await openBrowse(page, 'schedule');
   const pane = page.locator('[data-pkc-browse-pane="schedule"]');
   await expect(pane, '予定の面が出ていない').toBeVisible();
+  // 🔴 ツールバーは標準形(#2177 段 2)── 5 つの幅で 1 段・44px 以下・はみ出し / 重なり 0(日 / 週 / 月は短い字のまま、入り切らない物は「⋯」へ)
+  await expectStdBar(page, '[data-pkc-browse-pane="schedule"] [data-pkc-field="schedule-toolbar"]', '予定表のバー', { minIconOnly: 2 });
 
   const date = pane.locator('[data-pkc-field="schedule-quick-date"]');
   const value = await date.inputValue();
@@ -1311,7 +1316,7 @@ test('🔴 予定の面で「足す」を押すと、今日の束に出る (#499
   // 🔴 夜勤 = 日をまたぐ幅(束 E2 の C)/ 題名の無い札 = 「(題名なし)」(E)── 起動を増やさず同じ本文に載せる
   await ta.fill(`- [ ] 会議 @${value} 14:00..15:00\n- [ ] 夜勤 @${value} 22:00..02:00\n- [ ] @${value} 05:15`);
   await clickReal(page, '[data-pkc-action="commit-edit"]');
-  await clickReal(page, '[data-pkc-action="schedule-mode"][data-pkc-mode="day"]');
+  await clickScheduleMode(page, 'day');
   const dayCard = pane
     .locator('[data-pkc-field="schedule-day-lane"] > [data-pkc-entry]')
     .filter({ hasText: '会議' });
@@ -1333,8 +1338,18 @@ test('🔴 予定の面で「足す」を押すと、今日の束に出る (#499
   const modeBtn = (mode: string) => pane.locator(`[data-pkc-action="schedule-mode"][data-pkc-mode="${mode}"]`);
   const bg = (mode: string) => modeBtn(mode).evaluate((e) => getComputedStyle(e).backgroundColor);
   await page.mouse.move(0, 0);
-  await transitionsSettled(modeBtn('day'), modeBtn('list'));
-  expect(await bg('day'), '押している「日」が「一覧」と同じ色').not.toBe(await bg('list'));
+  if (await modeBtn('day').evaluate((e) => e.closest('[data-pkc-overflow]') !== null)) {
+    // 🔴 #2177 段 2: 左の列(狭い)では見せ方は「⋯」の一覧 ── いまの見せ方に印(✓)が付き、ほかには付かない
+    await clickReal(page, '[data-pkc-browse-pane="schedule"] [data-pkc-field="schedule-toolbar"] [data-pkc-action="open-bar-more"]');
+    const item = (label: string) =>
+      page.locator('[data-pkc-region="context-menu"] [data-pkc-action="click-bar-item"]').filter({ hasText: `予定の見せ方: ${label}` });
+    await expect(item('日'), '「⋯」の一覧で、押している「日」に印が無い').toHaveAttribute('aria-checked', 'true');
+    await expect(item('一覧'), '「⋯」の一覧で、押していない「一覧」に印が付いている').toHaveAttribute('aria-checked', 'false');
+    await page.keyboard.press('Escape');
+  } else {
+    await transitionsSettled(modeBtn('day'), modeBtn('list'));
+    expect(await bg('day'), '押している「日」が「一覧」と同じ色').not.toBe(await bg('list'));
+  }
   /**
    * 🔴 **小さな月で、いま「日」で見ている日の升目に印が付き、見た目の規則(縁取り)が実際に効く**
    * (#855。Gemini 裁定 = #1163 のコメント 6104130726 の 1)。⚠ 属性が付いただけでは「付けた」しか言えない ──
@@ -1585,7 +1600,7 @@ test('🔴 予定の面で「足す」を押すと、今日の束に出る (#499
    * 🔑 位置は目盛り(`schedule-weekview-grid`)の上端からの差で見る(「日」と同じ)。
    */
   const weekPopup = context.waitForEvent('page');
-  await clickReal(page, '[data-pkc-action="schedule-mode"][data-pkc-mode="week"]');
+  await clickScheduleMode(page, 'week');
   const week = await weekPopup;
   const weekErrors = collectPageErrors(week);
   await expect(week.locator('[data-pkc-boot="ready"]')).toBeAttached({ timeout: 20_000 });
@@ -1708,7 +1723,7 @@ test('🔴 予定の面で「足す」を押すと、今日の束に出る (#499
    */
   const pagesBefore = context.pages().length;
   await page.bringToFront();
-  await clickReal(page, '[data-pkc-action="schedule-mode"][data-pkc-mode="week"]');
+  await clickScheduleMode(page, 'week');
   await expect(
     page.locator('[data-pkc-region="status"]'),
     '同じ週の窓を開き直そうとしたのに、理由が出ていない(押しても何も起きないに見える)',
@@ -1718,7 +1733,7 @@ test('🔴 予定の面で「足す」を押すと、今日の束に出る (#499
    * 🔴 **見つからないとき、もう一度押すと新しく開く**(行き止まりを作らない。10 秒以内の 2 度目)。
    */
   const secondPopup = context.waitForEvent('page');
-  await clickReal(page, '[data-pkc-action="schedule-mode"][data-pkc-mode="week"]');
+  await clickScheduleMode(page, 'week');
   const second = await secondPopup;
   await expect(second.locator('[data-pkc-boot="ready"]')).toBeAttached({ timeout: 20_000 });
   expect(context.pages().length, '2 度目の押下で新しい窓が開いていない').toBe(pagesBefore + 1);
@@ -1729,9 +1744,12 @@ test('🔴 予定の面で「足す」を押すと、今日の束に出る (#499
    */
   const heads = (w: Page) => w.locator('[data-pkc-view-pane="schedule"] [data-pkc-field="schedule-week"]:not(:has(button))').first().locator('span');
   const weekStartSel = centre.locator('[data-pkc-field="schedule-week-start"]');
-  await expect(weekStartSel, '週の始まりの選択が見えない').toBeVisible();
+  await expect(weekStartSel, '週の始まりの選択が無い').toHaveCount(1);
   await expect(heads(week).first(), '既定は日曜始まりのはず(対照群)').toHaveText('日');
-  await weekStartSel.selectOption('1');
+  // 🔴 #2177 段 2: 入り切らない幅では「⋯」の一覧に「週の始まり: 月曜始まり」として並ぶ(押すと元の欄が替わる)── user と同じ道で替える
+  if (await weekStartSel.evaluate((e) => e.closest('[data-pkc-overflow]') !== null))
+    await clickStdBarMoreItem(week, '[data-pkc-view-pane="schedule"] [data-pkc-field="schedule-toolbar"]', '週の始まり: 月曜始まり');
+  else await weekStartSel.selectOption('1');
   await expect(heads(week), '月曜始まりにしたのに、見出しが月から始まらない').toHaveText(['月', '火', '水', '木', '金', '土', '日']);
   const headColor = (w: Page, i: number) => heads(w).nth(i).evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(await headColor(week, 5), '土の見出しが平日(月)と同じ濃さ(薄くない)').not.toBe(await headColor(week, 0));
@@ -1913,13 +1931,14 @@ test('🔴 予定の「月」: 左の列から別ウィンドウで開き、題�
   await clickReal(page, '[data-pkc-action="commit-edit"]');
   await openBrowse(page, 'schedule');
   const pane = page.locator('[data-pkc-browse-pane="schedule"]');
+  // ⚠ 左の列(狭い)では見せ方は「⋯」の中にもなる(#2177 段 2)── 在ることを見て、押すのは user と同じ道(`clickScheduleMode`)
   await expect(
     pane.locator('[data-pkc-action="schedule-mode"][data-pkc-mode="month"]'),
     '左の列に「月」が無い',
-  ).toBeVisible();
+  ).toHaveCount(1);
 
   const popupP = context.waitForEvent('page');
-  await clickReal(page, '[data-pkc-browse-pane="schedule"] [data-pkc-action="schedule-mode"][data-pkc-mode="month"]');
+  await clickScheduleMode(page, 'month');
   const win = await popupP;
   const winErrors = collectPageErrors(win);
   await expect(win.locator('[data-pkc-boot="ready"]')).toBeAttached({ timeout: 20_000 });

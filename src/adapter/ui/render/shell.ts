@@ -442,20 +442,21 @@ export function buildShell(root: HTMLElement): ShellRegions {
     * `Alt` ではなく `⌥` であり、user が割当を変えれば説明だけが嘘になる。
     * 説明の**土台**と**命令 id** だけ持たせ、`applyShortcutHints` が組み立てる。
     */
-  for (const [action, glyph, label, title, cmd] of [
-    ['nav-back', '‹', '前のノートへ戻る', '前に見ていたノートへ戻ります', 'nav-back'],
-    ['nav-forward', '›', '次のノートへ進む', '戻る前のノートへ進みます', 'nav-forward'],
-    ['open-recent', '◷', '最近開いたノートへ移る', '最近開いたノートの一覧を出してジャンプします', 'open-recent'],
+  /**
+   * 🔴 **字の記号(‹ › ◷)ではなくアイコン**(#2177 段 2。標準書 §5「字の記号をボタンに書かない」)。名前は器の中に残して見た目だけ隠す
+   *   (`markIconOnly` + `[data-pkc-glyph]` の地の無い見た目)。説明は「名前: 起きること(ショートカットキー)」。
+   */
+  for (const [action, label, title, cmd] of [
+    ['nav-back', '前のノートへ戻る', '前に見ていたノートへ戻ります', 'nav-back'],
+    ['nav-forward', '次のノートへ進む', '戻る前のノートへ進みます', 'nav-forward'],
+    ['open-recent', '最近開いたノートへ移る', '最近開いたノートの一覧を出してジャンプします', 'open-recent'],
   ] as const) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.setAttribute('data-pkc-action', action);
+    const btn = markIconOnly(iconButton(action, label));
     btn.setAttribute('data-pkc-glyph', '');
     btn.setAttribute('aria-label', label);
-    btn.setAttribute(HINT_BASE, title);
+    btn.setAttribute(HINT_BASE, `${label}: ${title}`);
     btn.setAttribute(HINT_COMMAND, cmd);
-    btn.title = hintTitle(title, cmd);
-    btn.textContent = glyph;
+    btn.title = hintTitle(`${label}: ${title}`, cmd);
     if (action !== 'open-recent') {
       btn.disabled = true; // 履歴が無い間は押せない(renderer が起こす)
     }
@@ -546,14 +547,12 @@ export function buildShell(root: HTMLElement): ShellRegions {
    * 2 ペインは列見出しを押すと逆になる ── 左の列には見出しが無いので、並び順の欄の隣に置く。
    * ⚠ 「自分で並べた順」には向きが無い ── そのときは押せない(`browse.ts` が state に合わせる)。
    */
-  const reverse = document.createElement('button');
-  reverse.type = 'button';
-  reverse.setAttribute('data-pkc-action', 'toggle-entry-sort-desc');
+  // 🔴 字の記号(⇅)ではなくアイコン(#2177 段 2)── 名前は器の中に残す
+  const reverse = markIconOnly(iconButton('toggle-entry-sort-desc', '並びの向きを逆にする'));
   reverse.setAttribute('data-pkc-glyph', '');
   reverse.setAttribute('data-pkc-field', 'entry-sort-reverse');
   reverse.setAttribute('aria-label', '並びの向きを逆にする');
-  reverse.title = '並びの向きを逆にします(新しい順と古い順など)。「自分で並べた順」では使えません';
-  reverse.textContent = '⇅';
+  reverse.title = '並びの向きを逆にする: 新しい順と古い順などを入れ替えます。「自分で並べた順」では使えません';
   reverse.disabled = true;
   findBar.append(reverse);
 

@@ -34,7 +34,8 @@ import { chordLabel } from '@features/keymap';
 import { erArrowTarget, paintSqlEr, type ErSizeMemory } from './sql-er';
 import { createSqlTree, treeViewOf, type SqlTreeHandle } from './sql-tree';
 import { appSqlLayout } from './sql-layout';
-import { markPrimary, markVariant } from './icons';
+import { iconButton, markIconOnly, markPrimary, markVariant } from './icons';
+import { BAR_STD_ATTR } from './bar-overflow';
 import { makeBarMenu } from './bar-menu';
 import {
   clampSqlSplit,
@@ -248,27 +249,25 @@ export class SqlRenderer {
     box.spellcheck = false;
     const bar = document.createElement('div');
     bar.setAttribute('data-pkc-field', 'sql-bar');
-    const run = document.createElement('button');
-    run.type = 'button';
-    run.setAttribute('data-pkc-action', 'run-sql');
+    // 🔴 標準のバー(#2177 段 2。標準書 §4.4)── 主は「実行」(アイコン + 2 字)、履歴はアイコンだけ、書き出す ▾ / その他(⋯)は 1 段奥
+    bar.setAttribute(BAR_STD_ATTR, '');
+    const run = iconButton('run-sql', '実行');
     run.setAttribute('data-pkc-field', 'sql-run');
-    run.textContent = '実行';
+    run.setAttribute('aria-label', 'SQL を実行');
     // 🔴 面の主の操作は 1 つだけ(#1982。実行)
     markPrimary(run);
     // 🔑 近道も出す(打ち終わって手を動かさずに走らせられる)
     // ⚠ 綴りは `chordLabel` ── Mac では ⌘ と言う(固定の字だと Mac で効かない Ctrl を案内する。#1087 K5)
-    run.title = `SQL を実行します(${chordLabel('Mod+Enter')} でも実行できます)`;
+    run.title = `実行: SQL を実行します(${chordLabel('Mod+Enter')})`;
     /**
      * 🔴 **答えをノートへ書き出す**(#681 段③ の 3 つ目)。
      * ⚠ 窓を閉じれば答えは消えるので、**残す道が要る** ── 無いと
      *   「調べられるが、持ち帰れない」で終わる。
      * ⚠ 答えが無いうちは**押せない**(押せるのに何も起きない口を作らない)。
      */
-    const save = document.createElement('button');
-    save.type = 'button';
-    save.setAttribute('data-pkc-action', 'sql-to-note');
+    // 🔑 一覧の項目は「アイコン + 名前」(#2177 段 2。標準書 §7)
+    const save = iconButton('sql-to-note', 'ノートへ書き出す');
     save.setAttribute('data-pkc-field', 'sql-to-note');
-    save.textContent = 'ノートへ書き出す';
     save.title = 'いま出ている結果を、新しいノートに書き出します';
     /**
      * 🔴 **調べる相手**(#681 段③ の 2 つ目)。既定は「この PKC のノート」。
@@ -307,11 +306,8 @@ export class SqlRenderer {
      * ⚠ **答えが無くても押せる**(「ノートへ書き出す」との違い)── 構造は**打つ前**に要る物だから。
      * 🔑 字で「構造」と言い切る ── 「ノートへ書き出す」が 2 つ並ぶと、どちらが何か読めない。
      */
-    const schema = document.createElement('button');
-    schema.type = 'button';
-    schema.setAttribute('data-pkc-action', 'sql-schema-to-note');
+    const schema = iconButton('sql-schema-to-note', '構造をノートへ書き出す');
     schema.setAttribute('data-pkc-field', 'sql-schema-to-note');
-    schema.textContent = '構造をノートへ書き出す';
     schema.title =
       'いま調べている対象の表・列・型・キー・つながり・行数を、ノート 1 枚にします(中身は入りません)。AI に貼るのに使えます。';
     /**
@@ -360,12 +356,11 @@ export class SqlRenderer {
       to.focus();
     });
 
-    const history = document.createElement('button');
-    history.type = 'button';
-    history.setAttribute('data-pkc-action', 'sql-history-menu');
+    // 🔴 アイコンだけ(#2177 段 2)── 名前「履歴」は器の中に残す
+    const history = markIconOnly(iconButton('sql-history-menu', '履歴'));
     history.setAttribute('data-pkc-field', 'sql-history');
-    history.textContent = '履歴';
-    history.title = '前に実行した SQL を一覧から選びます(↑ ↓ でも戻せます)';
+    history.setAttribute('aria-label', '履歴');
+    history.title = '履歴: 前に実行した SQL を一覧から選びます(↑ ↓ でも戻せます)';
     /**
      * 🔴 **答えを file へ書き出す**(#918 段④。user 要望 2026-09-14「`copy to` 使えないし」)。
      *
@@ -375,11 +370,8 @@ export class SqlRenderer {
      *   帯にボタンを 3 つ並べると、いちばんよく使う「SQL を走らせる」が押しにくくなる。
      * ⚠ **答えが無いうちは押せない**(「ノートへ書き出す」と同じ ── 押せるのに何も起きない口を作らない)。
      */
-    const toFile = document.createElement('button');
-    toFile.type = 'button';
-    toFile.setAttribute('data-pkc-action', 'sql-export-menu');
+    const toFile = iconButton('sql-export-menu', 'ファイルへ書き出す');
     toFile.setAttribute('data-pkc-field', 'sql-to-file');
-    toFile.textContent = 'ファイルへ書き出す';
     toFile.title = 'いま出ている結果を、ファイルに書き出します(CSV / TSV / JSON。DuckDB で引いた結果は Parquet も)';
     /**
      * 🔴 **選び所を帯の先頭へ**(#992 ④。Gemini の裁定 2026-10-01 = 答え A)。

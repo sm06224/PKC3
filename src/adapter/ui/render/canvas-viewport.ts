@@ -73,6 +73,8 @@ import type { SnapGuide } from '@features/canvas/snap-guides';
 import { OVERLAY_ATTR } from './apply-blocks';
 import { liveRectOf, rectOf } from './place-board';
 import { openFreehand, type FreehandSession } from './canvas-draw';
+import { iconSpan, markIconOnly, menuCaret, type IconName } from './icons';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow, MENU_LABEL_ATTR, refitBar } from './bar-overflow';
 
 const PLACE_SELECTOR = '.pkc-format-block.pkc-place';
 
@@ -175,6 +177,8 @@ interface BoardView {
   body: string;
   bar: HTMLElement;
   canvas: Canvas | null;
+  /** バーの測り直しを止める(`installBarOverflow` の返り値)。⚠ 片付けで必ず呼ぶ(監視を残さない) */
+  stopFit: () => void;
 }
 
 const views = new WeakMap<HTMLElement, BoardView>();
@@ -262,20 +266,49 @@ export function canvasDrawSession(host: Element | null): FreehandSession | null 
   return views.get(host)?.canvas?.draw ?? null;
 }
 
-function button(doc: Document, cmd: CanvasCommand, text: string, title: string): HTMLButtonElement {
+/**
+ * 🔴 **バーのボタン**(#2177 段 2。標準書 §4.4)── 名前は `aria-label`、ポインタを置くと「名前: 起きること」。
+ * ⚠ 図案は字を持たない器(CSS の `::before`)なので、`textContent` は名前のまま。
+ * @param icon `null` は字だけ(倍率 = いまの倍率が名前)
+ * @param iconOnly 字を隠して図案だけにする(名前は器の中に残す)
+ */
+function button(
+  doc: Document,
+  cmd: CanvasCommand,
+  icon: IconName | null,
+  name: string,
+  hint: string,
+  iconOnly = true,
+): HTMLButtonElement {
   const b = doc.createElement('button');
   b.type = 'button';
   b.setAttribute(CMD_ATTR, cmd);
-  b.textContent = text;
-  b.title = title;
-  b.setAttribute('aria-label', title);
+  if (icon !== null) b.append(iconSpan(icon));
+  const label = doc.createElement('span');
+  label.setAttribute('data-pkc-field', 'label');
+  label.textContent = name;
+  b.append(label);
+  if (icon !== null) {
+    b.setAttribute('aria-label', name);
+    if (iconOnly) markIconOnly(b);
+  }
+  b.title = `${name}: ${hint}`;
   return b;
 }
 
-/** バー(通常表示でもキャンバスでも、器の手前の同じ場所)。中身は `syncBar` が当てる。 */
+/** 「手書き」の題(押せるとき)。⚠ `syncBar` が押せない理由と入れ替える ── 文言を 2 か所に書かない */
+const DRAW_TITLE = '手書き: ボードに直接手書きします。描いた線は画像にして付箋として置きます';
+
+/**
+ * バー(通常表示でもキャンバスでも、器の手前の同じ場所)。中身は `syncBar` が当てる。
+ * 🔴 **1 段の標準のバー**(#2177 段 2)── 並びは「切り替え → 常に出る道具(選択・手書き)→ 複数選択の道具(整列・グループ)
+ *   → 見え方(縮小・倍率・拡大・全体・ミニマップ)→ 設定(いつもキャンバスで開く)」。入り切らない物は後ろから「⋯」へ。
+ * ⚠ 選択・手書きは複数選択で整列が現れても横に動かない(前に置き、引っ込めない)。整列はメニューを開く物なので引っ込めない。
+ */
 function makeBar(doc: Document): HTMLElement {
   const bar = doc.createElement('div');
   bar.setAttribute('data-pkc-field', BAR_FIELD);
+  bar.setAttribute(BAR_STD_ATTR, '');
   bar.setAttribute('role', 'toolbar');
   bar.setAttribute('aria-label', 'ボードの表示');
   // 🔑 整列のメニューを Esc で閉じる(開いているノートの Esc へは渡さない)
@@ -286,21 +319,37 @@ function makeBar(doc: Document): HTMLElement {
     closeAlignMenu(bar);
     cmdButton(bar, 'align')?.focus();
   });
+  const align = button(doc, 'align', 'align', '整列', '選んだ付箋を揃えます');
+  align.setAttribute('aria-haspopup', 'menu');
+  align.append(menuCaret());
+  const reset = button(doc, 'zoom-reset', null, '100%', '');
+  reset.title = '倍率: いまの倍率です。押すと 100% に戻します';
+  // 🔑 「⋯」へ回ったときは字(いまの倍率)ではなく、押すと起きることを名前にする(#2177 段 2)
+  reset.setAttribute(MENU_LABEL_ATTR, '倍率を 100% に戻す');
   bar.append(
-    button(doc, 'mode', '無限キャンバス', '付箋のボードを無限キャンバスで表示します。もう一度押すと通常表示に戻ります'),
-    button(doc, 'zoom-out', '−', '縮小します(Ctrl + ホイールでも変えられます)'),
-    button(doc, 'zoom-reset', '100%', '押すと 100% に戻します'),
-    button(doc, 'zoom-in', '+', '拡大します(Ctrl + ホイールでも変えられます)'),
-    button(doc, 'fit', '全体を表示', 'すべての付箋が収まるように表示します'),
-    button(doc, 'minimap', 'ミニマップ', '右下にミニマップを表示します。押した位置へ移動できます'),
-    button(doc, 'select', '選択', '背景のドラッグで範囲を選びます(Shift を押しながらのドラッグでも選べます。Shift + クリックで 1 枚ずつ選べます)'),
-    button(doc, 'draw', '手書き', 'ボードに直接手書きします。描いた線は画像にして付箋として置きます'),
+    button(doc, 'mode', 'canvas', '無限キャンバス', '付箋のボードを無限キャンバスで表示します。もう一度押すと通常表示に戻ります', false),
+    button(doc, 'select', 'select-area', '範囲選択', '背景のドラッグで範囲を選びます(Shift を押しながらのドラッグでも選べます。Shift + クリックで 1 枚ずつ選べます)'),
+    button(doc, 'draw', 'pen', '手書き', DRAW_TITLE.slice('手書き: '.length)),
     separator(doc),
-    button(doc, 'align', '整列 ▾', '選んだ付箋を揃えます'),
-    button(doc, 'group', 'グループにする', '選んだ付箋をグループにします(どれか 1 枚を動かすと全員が動きます)'),
-    button(doc, 'default', 'いつもキャンバスで開く', 'このノートを開いたとき、最初から無限キャンバスで表示します(前書き(frontmatter) に layout: canvas と書きます)'),
+    align,
+    button(doc, 'group', 'group', 'グループにする', '選んだ付箋をグループにします(どれか 1 枚を動かすと全員が動きます)'),
+    button(doc, 'zoom-out', 'minus', '縮小', '縮小します(Ctrl + ホイールでも変えられます)'),
+    reset,
+    button(doc, 'zoom-in', 'plus', '拡大', '拡大します(Ctrl + ホイールでも変えられます)'),
+    button(doc, 'fit', 'zoom-fit', '全体を表示', 'すべての付箋が収まるように表示します'),
+    button(doc, 'minimap', 'map', 'ミニマップ', '右下にミニマップを表示します。押した位置へ移動できます'),
+    button(doc, 'default', 'pin', 'いつもキャンバスで開く', 'このノートを開いたとき、最初から無限キャンバスで表示します(前書き(frontmatter) に layout: canvas と書きます)'),
   );
   return bar;
+}
+
+/** バーを 1 段に保つ(#2177 段 2)。⚠ 引っ込めるのは見え方・設定・グループだけ(切り替え・選択・手書き・整列は残す) */
+function installBoardBarFit(bar: HTMLElement): () => void {
+  const tuck: readonly CanvasCommand[] = ['group', 'zoom-out', 'zoom-reset', 'zoom-in', 'fit', 'minimap', 'default'];
+  return installBarOverflow(bar, {
+    candidates: (b) => tuck.map((c) => cmdButton(b, c)).filter((x): x is HTMLButtonElement => x !== null),
+    more: APP_MORE,
+  });
 }
 
 /** 常に出る道具(選択・手書き)と、複数選択のときだけ出る道具(整列・グループ)の間の仕切り。 */
@@ -348,15 +397,29 @@ function syncBar(view: BoardView): void {
     draw.disabled = why !== null && c?.draw == null;
     draw.title = why !== null && why !== '' && c?.draw == null
       ? `手書きできません: ${why}`
-      : 'ボードに直接手書きします。描いた線は画像にして付箋として置きます';
+      : DRAW_TITLE;
   }
   if (c !== null) syncZoomLabel(c, bar);
+  /**
+   * 🔴 出す物が替わったときだけ、いま測り直す(幅が変わらないと ResizeObserver は鳴らない)。
+   * ⚠ 範囲選択のドラッグ中は選択が動くたびにここを通る ── 顔ぶれが同じなら測らない(読みの往復を作らない)
+   */
+  const face = [...bar.querySelectorAll<HTMLElement>(`[${CMD_ATTR}]`)].map((b) => (b.hidden ? '0' : '1')).join('');
+  if (barFaces.get(bar) !== face) {
+    barFaces.set(bar, face);
+    refitBar(bar);
+  }
 }
+
+/** バーごとの「いま出している物」の顔ぶれ(`syncBar` が測り直すかを決める)。 */
+const barFaces = new WeakMap<HTMLElement, string>();
 
 function syncZoomLabel(c: Canvas, bar: HTMLElement): void {
   const b = cmdButton(bar, 'zoom-reset');
   const text = zoomLabel(c.cam.zoom);
-  if (b !== null && b.textContent !== text) b.textContent = text;
+  // ⚠ 字は名前の器(`label`)へ書く ── ボタンへ直に書くと器ごと消える
+  const label = b?.querySelector(':scope > [data-pkc-field="label"]') ?? b;
+  if (label != null && label.textContent !== text) label.textContent = text;
 }
 
 /** 回した付箋は回した外接四角で見る(カリングとミニマップ)。 */
@@ -1023,6 +1086,7 @@ function clearNormalShift(host: HTMLElement): void {
 function teardown(host: HTMLElement, view: BoardView): void {
   if (view.canvas !== null) closeCanvas(view.canvas);
   view.canvas = null;
+  view.stopFit();
   view.bar.remove();
   clearNormalShift(host);
   views.delete(host);
@@ -1042,7 +1106,8 @@ export function syncBoardView(host: HTMLElement, lid: string, body: string): boo
     return false;
   }
   if (view === undefined) {
-    view = { lid, body, bar: makeBar(host.ownerDocument), canvas: null };
+    const bar = makeBar(host.ownerDocument);
+    view = { lid, body, bar, canvas: null, stopFit: installBoardBarFit(bar) };
     views.set(host, view);
   }
   // 🔑 器が別のノートへ使い回されたら、前のノートのカメラを持ち越さない

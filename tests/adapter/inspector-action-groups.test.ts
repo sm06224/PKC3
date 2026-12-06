@@ -301,6 +301,14 @@ describe('情報ペインの塊は正本(entry-actions.ts)から来る(#1029 段
     for (const a of ENTRY_MENU_ACTIONS.filter((a) => a.menuOnly !== true)) {
       const btn = root.querySelector(`[data-pkc-action="${a.action}"]`);
       expect(btn, `${a.action} のボタンが描かれていない`).not.toBeNull();
+      /**
+       * 🔴 #2177 段 2: 画面に出す常用(1 段のバー。`data-pkc-group="primary"`)は幅の段を持たない ──
+       *   「編集」は 2 字、ほかはアイコンだけ(名前の長さで幅を揃える必要が無い)。段は一覧の元のボタンだけが持つ。
+       */
+      if (btn!.closest('[data-pkc-group="primary"]') !== null) {
+        expect(btn!.getAttribute(ENTRY_ACTION_WIDTH_ATTR), `${a.action}(常用のバー)に幅の段が残っている`).toBeNull();
+        continue;
+      }
       expect(
         btn!.getAttribute(ENTRY_ACTION_WIDTH_ATTR),
         `${a.action} の幅の段が正本と食い違っている`,
