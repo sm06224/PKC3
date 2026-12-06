@@ -530,7 +530,8 @@ describe('マニュアルと実装の突合', () => {
     // ⚠ **等値**で見る(包含だと足したものが素通りする)
     expect(labels).toEqual([
       // 🔴 書き出し系は「書き出す ▾」1 つに畳んだ(#1029 / #501。2026-11-03)── 以下の 5 つは一覧の項目の元(隠した器に残る)
-      '書き出す ▾',
+      // 🔴 #2177 段 2: ▾ は字ではなくアイコン(`menuCaret`)── 器の中の字は名前だけ
+      '書き出す',
       '閲覧用 HTML で書き出す',
       // 🔴 配布パッケージ(#2098 後半)── 閲覧用 HTML の隣(どちらも読むだけの形。こちらは複数のノートとツールを zip に)
       '配布パッケージで書き出す',
@@ -553,7 +554,8 @@ describe('マニュアルと実装の突合', () => {
        */
       '整理案を適用',
       'バックアップ',
-      'その他 ▾',
+      // 🔴 #2177 段 2: 「その他」はアイコン(⋯)だけ(名前は器の中に残して見た目だけ隠す)
+      'その他',
       'この整理案を適用',
     ]);
     // ⚠ 畳んでいないこと(user 指示 2026-08-03「主要な導線を畳まない」)。
@@ -561,8 +563,16 @@ describe('マニュアルと実装の突合', () => {
     //   この検査には当たらない ── `tests/adapter/plan-apply.test.ts` /
     //   `tests/smoke/collection-pane.smoke.spec.ts` が「押すと開く」を見る
     expect(pane.querySelectorAll('details')).toHaveLength(0);
+    // 🔴 #2177 段 2: 一覧が開くボタン(小さな ▾ のアイコン `menu-caret` を持つ)は、マニュアルでは「名前 ▾」と書く(段 0 の「コピー ▾」と同じ書き方)
+    const caret = new Set(
+      [...pane.querySelectorAll('button')]
+        .filter((b) => b.querySelector('[data-pkc-field="menu-caret"]') !== null)
+        .map((b) => b.querySelector('[data-pkc-field="label"]')?.textContent ?? ''),
+    );
+    expect([...caret], '一覧が開く「書き出す」に ▾ のアイコンが無い').toEqual(['書き出す']);
     for (const label of labels) {
-      expect(MANUAL, `マニュアルに「${label}」の説明が無い`).toContain(`**${label}**`);
+      const written = caret.has(label) ? `${label} ▾` : label;
+      expect(MANUAL, `マニュアルに「${written}」の説明が無い`).toContain(`**${written}**`);
     }
   });
 

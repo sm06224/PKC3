@@ -18,7 +18,12 @@ import { InspectorRenderer } from '../../src/adapter/ui/render/inspector';
 import { bindActions, runGlobalCommand } from '../../src/adapter/ui/actions/binder';
 import { KeymapStore } from '../../src/adapter/ui/render/keymap';
 import { openContextMenu, scrollClosesMenu, noteMenuUserInput } from '../../src/adapter/ui/render/context-menu';
-import { ACTION_ICONS, INSPECTOR_ICON_ACTIONS } from '../../src/adapter/ui/render/icons';
+import { ACTION_ICONS } from '../../src/adapter/ui/render/icons';
+
+/** 🔴 右の列の常用の 1 段のバー(#2177 段 2。標準書 §4.3)── 左から並ぶ順。 */
+const INSPECTOR_BAR = ['start-edit', 'copy-entry-link', 'open-note-window', 'open-inspector-more'] as const;
+/** 絵の共有を見る相手(常用 + 毎日使う一覧の代表)。 */
+const SHARED_CHECKED = [...INSPECTOR_BAR, 'copy-entry-ref', 'copy-plain-markdown', 'open-export-menu', 'show-history', 'delete-entry'];
 import { ARCHETYPE_ICONS, BROWSE_ICONS } from '../../src/adapter/ui/render/icons';
 import {
   ENTRY_MENU_ACTIONS,
@@ -101,7 +106,7 @@ describe('右の列の「書き出す ▾」(#1029 / #501)', () => {
     }
   });
 
-  it('押すと一覧が開き、並びは右クリックの書き出し群と同じ。項目に図案は付かない', () => {
+  it('押すと一覧が開き、並びは右クリックの書き出し群と同じ。項目は「アイコン + 名前」(#2177 段 2)', () => {
     const s = mounted();
     s.q('[data-pkc-action="open-export-menu"]').click();
     const m = s.menu();
@@ -116,7 +121,11 @@ describe('右の列の「書き出す ▾」(#1029 / #501)', () => {
     // 右クリックの定義順と同じ順
     const order = ENTRY_MENU_ACTIONS.map((a) => a.action);
     expect(shown).toEqual([...shown].sort((a, b) => order.indexOf(a) - order.indexOf(b)));
-    expect(m!.querySelectorAll('[data-pkc-icon]').length, '一覧の中は字だけ').toBe(0);
+    // 🔴 #2177 段 2(標準書 §7): 一覧の項目は「アイコン + 名前」── どの項目も絵を 1 つ持つ(元のボタンの絵を写す)
+    const items = [...m!.querySelectorAll('button[data-pkc-action]')];
+    expect(items.length, '一覧が空(空振り)').toBeGreaterThan(5);
+    for (const it of items)
+      expect(it.querySelectorAll('[data-pkc-icon]').length, `${it.getAttribute('data-pkc-action')} に絵が無い`).toBe(1);
     expect(s.q<HTMLButtonElement>('[data-pkc-action="open-export-menu"]').getAttribute('aria-haspopup')).toBe('menu');
   });
 
@@ -180,24 +189,37 @@ describe('右の列の「書き出す ▾」(#1029 / #501)', () => {
     expect(btn.disabled).toBe(false);
   });
 
-  it('常設の代表ボタンには図案が付き、互いに別の絵である', () => {
+  /**
+   * 🔴 **常用の 1 段のバーは図案を持ち、互いに別の絵**(#2177 段 2。標準書 §4.3・§5)。
+   *   ⚠ 一覧の元のボタンも、すべて図案を持つ(一覧の項目は「アイコン + 名前」── 元の絵を写す。標準書 §7)。
+   */
+  it('常用のバーのボタンには図案が付き、互いに別の絵である。一覧の元のボタンも全部が絵を持つ', () => {
     const s = mounted();
     const names: string[] = [];
-    for (const a of INSPECTOR_ICON_ACTIONS) {
-      if (a === 'open-collection-export-menu') continue;
-      const b = s.q(`[data-pkc-field="inspector-actions"] [data-pkc-action="${a}"]`);
-      expect(b, `${a} が描かれていない`).not.toBeNull();
+    for (const a of INSPECTOR_BAR) {
+      const b = s.q(`[data-pkc-field="inspector-actions"] [data-pkc-group="primary"] [data-pkc-action="${a}"]`);
+      expect(b, `${a} が常用のバーに描かれていない`).not.toBeNull();
       const sym = b.querySelector('[data-pkc-icon]')?.getAttribute('data-pkc-symbol');
       expect(sym, `${a} に図案が無い`).toBe(ACTION_ICONS[a]);
       names.push(sym!);
-      // 字は変わらない(図案は textContent に混ざらない)
+      // 字は変わらない(図案は textContent に混ざらない)── 名前(`aria-label`)を必ず持つ
       expect(b.textContent).toBe(b.querySelector('[data-pkc-field="label"]')!.textContent);
+      expect(b.getAttribute('aria-label'), `${a} に名前が無い`).toBeTruthy();
+      expect(b.getAttribute('title')?.startsWith(`${b.getAttribute('aria-label')}: `), `${a} の説明が「名前: 起きること」でない`).toBe(true);
     }
-    expect(names.length).toBe(7);
+    expect(names.length).toBe(4);
     expect(new Set(names).size, `図案が重なっている: ${names.join(',')}`).toBe(names.length);
-    expect(names).not.toContain('sunny');
-    // 図案を付けないボタンは字だけ(平置きの残り)
-    expect(s.q('[data-pkc-action="rename-entry-begin"]').querySelector('[data-pkc-icon]')).toBeNull();
+    // 見える字は「編集」だけ(ほかはアイコンだけ)
+    expect(s.q('[data-pkc-group="primary"] [data-pkc-action="start-edit"]').hasAttribute('data-pkc-icon-only')).toBe(false);
+    for (const a of INSPECTOR_BAR.filter((x) => x !== 'start-edit'))
+      expect(s.q(`[data-pkc-group="primary"] [data-pkc-action="${a}"]`).hasAttribute('data-pkc-icon-only'), `${a} がアイコンだけでない`).toBe(true);
+    // 一覧の元(その他 / 書き出す)はどれも絵を 1 つ持つ
+    const sources = s.root.querySelectorAll<HTMLButtonElement>(
+      '[data-pkc-field="inspector-more-source"] button[data-pkc-action], [data-pkc-field="inspector-export-source"] button[data-pkc-action]',
+    );
+    expect(sources.length, '一覧の元が描かれていない(空振り)').toBeGreaterThan(15);
+    for (const b of sources)
+      expect(b.querySelectorAll(':scope > [data-pkc-icon]').length, `${b.getAttribute('data-pkc-action')} に絵が無い`).toBe(1);
   });
 });
 
@@ -487,9 +509,11 @@ describe('常設ボタンの並びと、図案を共有しないこと(#1029 / #
   it('常設のアイコンは、意味の違う別の action・種別・タブと同じ図案を共有しない', () => {
     // 同じ意味の仲間として共有してよい相手(ここに無い共有は落ちる ── 増やすなら理由を書く)
     const SAME_MEANING: Record<string, readonly string[]> = {
-      'copy-entry-ref': ['dual-copy', 'open-copy-menu'], // 同じ「コピー」(閲覧のバーの「コピー」のメニュー。#2177 段 0)
+      'copy-entry-ref': ['dual-copy', 'open-copy-menu', 'copy-entry-image'], // 同じ「コピー」(閲覧のバーの「コピー」のメニュー。#2177 段 0。画像としてコピー #2177 段 2)
+      'start-edit': ['toggle-replace'], // 同じ「書き換える」の鉛筆
+      'open-inspector-more': ['open-note-menu', 'phone-menu', 'open-collection-more'], // 同じ「その他」(⋯)
       'copy-entry-link': ['browse:graph'], // つながり(リンク)の絵
-      'open-export-menu': ['export-entry', 'write-back-file'], // 同じ「外へ出す」
+      'open-export-menu': ['export-entry', 'write-back-file', 'export-sync-diff', 'export-sync-diff-all'], // 同じ「外へ出す」(差分を書き出す #2177 段 2)
       'delete-entry': ['delete-selected', 'discard-capture', 'discard-timer', 'open-trash', 'dual-delete'], // 同じ「ゴミ箱」
     };
     const users = (glyph: string, self: string): string[] => [
@@ -498,8 +522,7 @@ describe('常設ボタンの並びと、図案を共有しないこと(#1029 / #
       ...Object.entries(BROWSE_ICONS).filter(([, v]) => v === glyph).map(([k]) => `browse:${k}`),
     ];
     let checked = 0;
-    for (const a of INSPECTOR_ICON_ACTIONS) {
-      if (a === 'open-collection-export-menu') continue;
+    for (const a of SHARED_CHECKED) {
       const glyph = ACTION_ICONS[a]!;
       // 2 つの「書き出す ▾」は同じ絵(同じ意味)── 数える相手から外す
       const others = users(glyph, a).filter((k) => k !== 'open-collection-export-menu' && k !== 'open-export-menu');
@@ -508,7 +531,7 @@ describe('常設ボタンの並びと、図案を共有しないこと(#1029 / #
       );
       checked += 1;
     }
-    expect(checked).toBe(7);
+    expect(checked).toBe(SHARED_CHECKED.length);
     // 取り違えが指摘された組(別のウィンドウ ↔ 2 ペインの「移す」)は、はっきり別の絵
     expect(ACTION_ICONS['open-note-window']).not.toBe(ACTION_ICONS['dual-move']);
   });

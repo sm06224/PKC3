@@ -42,7 +42,7 @@ import { normalizeQuery } from '@features/filter/title-filter';
 // ⚠ 日付の切り方は `features/datetime/stored-date` が正本(情報列・一覧の行と共有)。
 //    ここに 3 つ目の parse を置いていたので寄せた(規則は 1 つ ── CLAUDE.md)
 import { formatListUpdated, listDayStamp, formatStoredDate, formatStoredStamp } from '@features/datetime/stored-date';
-import { ARCHETYPE_ICONS, iconButton, iconSpan, markIconOnly, markVariant } from './icons';
+import { ARCHETYPE_ICONS, iconButton, iconSpan, markIconOnly, markVariant, menuCaret } from './icons';
 // 🔑 空のときの「次の一手」の部品(#722 P2-13。かつては一覧タブと 2 か所で組まない形で共有していた)
 import { emptyStartActions } from './empty-start';
 import { paintRowMark } from './selection-mark';
@@ -355,13 +355,13 @@ export class FilerRenderer {
   }
 
   /**
-   * 🔴 **「最近開いたノートへは <鍵>(または ◷)」の字**(#1254 §3 改善 B)。⚠ 鍵の綴りは**割当の表から引く**
+   * 🔴 **「最近開いたノートへは <鍵>(または探す欄の左の時計のボタン)」の字**(#1254 §3 改善 B)。⚠ 鍵の綴りは**割当の表から引く**
    *   (`chordHint`。直書きすると、user が鍵を変えた日に嘘になる)。割当が 1 つも無ければ `null`
    *   ── 呼び手は**一言ごと出さない**(嘘の鍵を書かない)。
    */
   private recentHintText(): string | null {
     const chord = chordHint('open-recent', this.keymap);
-    return chord === null ? null : `最近開いたノートへは ${chord}(または ◷)`;
+    return chord === null ? null : `最近開いたノートへは ${chord}(または探す欄の左の時計のボタン)`;
   }
 
   /** いま出ている一言の鍵を、いまの割当へ書き直す(無ければ一言ごと外す)。 */
@@ -811,19 +811,21 @@ export class FilerRenderer {
       add.title = `選んでいる ${marks.length} 件の本文に、入力したタグを追加します(井桁を付けて空白で並べると、まとめて追加できます)`;
       const off = iconButton('bulk-tag-remove', '外す');
       off.title = `選んでいる ${marks.length} 件の本文から、入力したタグを消します(井桁を付けて空白で並べると、まとめて外せます)`;
-      const tagToggle = document.createElement('button');
-      tagToggle.type = 'button';
-      tagToggle.setAttribute('data-pkc-action', 'toggle-bulk-tag');
+      /**
+       * 🔴 **「タグ」「書き出す」はアイコン + 小さな ▾**(#2177 段 2。標準書 §4.2・§5)── 字の「▾」をボタンに書かない。
+       *   名前は器の中に残し(`textContent` は「タグ」「書き出す」)、見た目はアイコンと ▾ だけにして行を 1 段に収める。
+       */
+      const tagToggle = compact(
+        iconButton('toggle-bulk-tag', 'タグ'),
+        'タグ',
+        `タグ: 選んでいる ${marks.length} 件に、タグをまとめて付ける / 外す欄を出します`,
+      );
       tagToggle.setAttribute('data-pkc-field', 'bulk-tag-toggle');
       tagToggle.setAttribute('aria-expanded', this.bulkTagMode ? 'true' : 'false');
-      tagToggle.textContent = 'タグ ▾';
-      tagToggle.title = `選んでいる ${marks.length} 件に、タグをまとめて付ける / 外す欄を出します`;
-      const back = document.createElement('button');
-      back.type = 'button';
-      back.setAttribute('data-pkc-action', 'toggle-bulk-tag');
+      tagToggle.append(menuCaret());
+      const back = iconButton('toggle-bulk-tag', '戻る', 'phone-back');
       back.setAttribute('data-pkc-field', 'bulk-tag-back');
-      back.textContent = '戻る';
-      back.title = 'タグの欄を閉じて、選択操作に戻ります';
+      back.title = '戻る: タグの欄を閉じて、選択操作に戻ります';
       const tagGroup = document.createElement('span');
       tagGroup.setAttribute('data-pkc-field', 'bulk-tag-group');
       tagGroup.append(tag, add, off, back);
@@ -839,13 +841,14 @@ export class FilerRenderer {
       move.setAttribute('data-pkc-field', 'bulk-move');
       move.setAttribute('data-pkc-entry', marks[0] ?? '');
       /** 🔴 **選んだ N 件だけを書き出す**(#1038 A1)── ボタンは「書き出す ▾」1 つ。字は全件の書き出しと別にする。 */
-      const exportMenu = document.createElement('button');
-      exportMenu.type = 'button';
+      const exportMenu = compact(
+        iconButton('open-selection-export', '書き出す'),
+        '書き出す',
+        `書き出す: 選んでいる ${marks.length} 件だけの書き出し方(閲覧用 HTML / バックアップ / PKC3 入り HTML)を選ぶ一覧を出します`,
+      );
       exportMenu.setAttribute('data-pkc-field', 'bulk-export-menu');
-      exportMenu.setAttribute('data-pkc-action', 'open-selection-export');
       exportMenu.setAttribute('aria-haspopup', 'menu');
-      exportMenu.textContent = '書き出す ▾';
-      exportMenu.title = `選んでいる ${marks.length} 件だけの書き出し方(閲覧用 HTML / バックアップ / PKC3 入り HTML)を選ぶ一覧を出します`;
+      exportMenu.append(menuCaret());
       if (multi) bulk.append(count, exportMenu, del, move, tagToggle, clear, tagGroup);
       else bulk.append(count, exportMenu, tagToggle, clear, tagGroup);
       row.append(bulk);
@@ -1794,13 +1797,12 @@ export class FilerRenderer {
        */
       const here = chain[chain.length - 1];
       if (here !== undefined) {
-        const move = document.createElement('button');
-        move.type = 'button';
+        // 🔴 アイコンだけ(#2177 段 2。標準書 §4.2)── 名前「フォルダへ移す…」は器の中に残す
+        const move = markIconOnly(iconButton('move-to-folder', 'フォルダへ移す…'));
         move.setAttribute('data-pkc-field', 'crumb-move');
-        move.setAttribute('data-pkc-action', 'move-to-folder');
         move.setAttribute('data-pkc-entry', here.lid);
-        move.textContent = 'フォルダへ移す…';
-        move.title = `いま開いている「${here.title}」を、別のフォルダへ移します`;
+        move.setAttribute('aria-label', 'フォルダへ移す…');
+        move.title = `フォルダへ移す…: いま開いている「${here.title}」を、別のフォルダへ移します`;
         crumb.append(move);
       }
     }
@@ -1834,9 +1836,19 @@ export class FilerRenderer {
         label: '中まで全部出す',
         pressed: state.filerFlatten,
         title: state.filerFlatten
-          ? 'いま、下の階層まで平らに出しています。押すと、直下だけに戻します'
-          : '押すと、いまいる場所の下の階層まで、全部を平らに並べます',
+          ? '中まで全部出す: いま、下の階層まで平らに出しています。押すと、直下だけに戻します'
+          : '中まで全部出す: 押すと、いまいる場所の下の階層まで、全部を平らに並べます',
       });
+      /**
+       * 🔴 **アイコンだけの入り切り**(#2177 段 2。標準書 §4.2)── 押した状態は `aria-pressed` と形(地)で示す。
+       *   名前は器の中に残す(読み上げ・`textContent` の検査はそのまま「中まで全部出す」を読む)。
+       */
+      const flatLabel = document.createElement('span');
+      flatLabel.setAttribute('data-pkc-field', 'label');
+      flatLabel.textContent = '中まで全部出す';
+      flat.replaceChildren(iconSpan('expand-all'), flatLabel);
+      flat.setAttribute('aria-label', '中まで全部出す');
+      markIconOnly(flat);
       if (state.filerFlatten) {
         const group = document.createElement('span');
         group.setAttribute('data-pkc-field', 'filer-flatten-group');

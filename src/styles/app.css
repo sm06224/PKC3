@@ -670,6 +670,13 @@ button[data-pkc-glyph]:focus-visible {
 button[data-pkc-glyph]:disabled {
   opacity: 0.35;
 }
+/* 🔴 #2177 段 2: 記号の字をアイコンに替えた ── 名前は器の中に残して見た目だけ隠す(読み上げ・`textContent` の検査は名前を読む) */
+button[data-pkc-glyph][data-pkc-icon-only] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /**
  * 🔴 **左上の「‹ ›」(ノートの戻る・進む)はアプリとして開いたときだけ出す**(A1。user 裁定 2026-11-22)── ブラウザのタブでは
  *   ブラウザ自身の戻る・進むとマウスの戻る・進むボタンが同じ働きをする(`nav-history.ts`)。印は `standalone.ts` が `<html>` に付ける。
@@ -1481,8 +1488,18 @@ img[data-pkc-action='view-big']:focus-visible {
   border-radius: 0;
   justify-content: center;
 }
-/* 🔴 作るボタンの行の「その他 ▾」(#1982 ③-b)は**字のあるボタン** ── 標準と同じ薄い地 + 薄い枠線(#1982 ①)。語を折らない */
+/* 🔴 「その他」はアイコン(⋯)だけ(#2177 段 2。標準書 §5)── 名前は器の中に残して見た目だけ隠す */
+[data-pkc-field='bar-more'] > [data-pkc-field='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* 🔴 作るボタンの行の「その他」(#1982 ③-b)は隣のタイルと同じ四角 ── 標準と同じ薄い地 + 薄い枠線(#1982 ①) */
 [data-pkc-region='create-bar'] [data-pkc-field='bar-more'] {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
   border: 1px solid var(--hairline);
   border-radius: var(--radius);
   white-space: nowrap;
@@ -2722,6 +2739,47 @@ tr[data-pkc-note-label] td:first-child {
   font-size: var(--fs-xs);
 }
 /**
+ * 🔴 **標準のバー**(#2177 段 2。`data-pkc-bar-std`。一覧・情報ペイン・組み込みアプリのバー。標準書 §2・§4.2〜§4.4・§5)。
+ *   1 段に並べる ── 入り切らない物は `bar-overflow.ts` が「その他」へ引っ込める(折り返して 2 段目を作らない。
+ *   折り返しは引っ込める前の 1 コマの測りにだけ使う)。アイコンだけのボタンは名前を器の中に残して見た目だけ隠す。
+ * ⚠ 幅の数字は書かない(スマホは版面の印 `data-pkc-layout` を読む)。
+ */
+[data-pkc-bar-std] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1);
+  min-width: 0;
+}
+[data-pkc-bar-std] [data-pkc-icon-only] {
+  min-width: 28px;
+  padding: 0 var(--s1);
+  gap: 0;
+  justify-content: center;
+}
+[data-pkc-bar-std] [data-pkc-icon-only] > [data-pkc-field='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* 字のあるボタン(主の 2 字・▾ の付いたメニュー)は語を折らない */
+[data-pkc-bar-std] button {
+  white-space: nowrap;
+}
+/* スマホ幅は指で押す ── 押す所は 36px 角以上(標準書 §5) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-std] button,
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-std] summary,
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-std] select {
+  min-height: 36px;
+  max-height: none;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-std] [data-pkc-icon-only] {
+  min-width: 36px;
+}
+/**
  * 🔴 **印刷レイアウト表示がオンの間だけ出る、解除できる小さな表示**と、「表示」のボタンのオンの見た目(#2177 段 0)。
  * 常設していた「通常 | 印刷レイアウト」の 2 択の代わり。色は 2 択の選ばれている側と同じ(アクセントの薄い地)。
  */
@@ -2893,6 +2951,16 @@ button[data-pkc-variant='primary'] [data-pkc-icon] {
 :where(button)[data-pkc-icon-only] {
   background: transparent;
   border-color: transparent;
+}
+/* 🔴 **アイコンだけのボタンの名前は、器の中に残して見た目だけ隠す**(#2177 段 2。標準書 §5)── どの面でも同じ 1 本。
+ *   ⚠ `:where` で詳細度を 0 に留める(面ごとの規則が上書きできる)。読み上げ・`textContent` の検査は名前を読む。 */
+:where(button[data-pkc-icon-only]) > :where([data-pkc-field='label']) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 button[data-pkc-variant='ghost']:hover:not(:disabled) {
   background: color-mix(in srgb, var(--fg) 12%, transparent);
@@ -3967,6 +4035,15 @@ li[data-pkc-row-slot] {
   flex: 1 0 100%;
   flex-direction: column;
   align-items: stretch;
+}
+/**
+ * 🔴 **常用は 1 段のバー**(#2177 段 2。標準書 §4.3)── 「編集」(アイコン + 2 字)とアイコンだけの 3 つを横に並べる。
+ * ⚠ 縦に積む上の規則(隠した元の塊)は残す ── 画面に出るのはこの 1 段だけ。
+ */
+[data-pkc-region='inspector'] [data-pkc-field='inspector-action-group'][data-pkc-bar-std] {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
 }
 /* ボタンの見た目は標準(薄い地。段 1)── hover は共通の `button:hover`(#1982 段 2) */
 /* ⚠ 消す操作の赤は `data-pkc-variant='danger'`(その他 ▾ の中の「ゴミ箱へ移す」)が持つ(#1982 段 1) */
@@ -5128,7 +5205,7 @@ dd[data-pkc-field='inspector-toc'] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s1) var(--s2);
+  gap: var(--s1);
   padding: var(--s1) var(--s2);
   background: var(--surface-2);
   font-size: var(--fs-sm);
@@ -5140,8 +5217,16 @@ dd[data-pkc-field='inspector-toc'] {
   color: var(--fg);
   font-weight: 600;
 }
-.pkc-3d-spacer {
-  flex: 1 1 auto;
+/* 🔴 情報は 1 つの器で残りの幅を取り、入り切らなければ省略記号で縮む(#2177 段 2)── バーを 2 段にしない */
+.pkc-3d-infos {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pkc-3d-btn {
+  white-space: nowrap;
 }
 .pkc-3d-btn {
   font-size: var(--btn-fs-sm);
@@ -6520,9 +6605,20 @@ dd[data-pkc-field='inspector-toc'] {
 [data-pkc-field='canvas-bar'] {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s2);
+  gap: var(--s1);
   align-items: center;
   margin: 0 0 var(--s2);
+}
+/* 🔴 図案だけのボタン(#2177 段 2)は地も枠も持たない(押している物は下の形の規則で示す) */
+[data-pkc-field='canvas-bar'] button[data-pkc-icon-only]:not([aria-pressed='true']) {
+  background: transparent;
+  border-color: transparent;
+}
+[data-pkc-field='canvas-bar'] button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  white-space: nowrap;
 }
 [data-pkc-field='canvas-bar'] button {
   font: inherit;
@@ -6569,10 +6665,8 @@ dd[data-pkc-field='inspector-toc'] {
   background: transparent;
   border-color: transparent;
 }
-/* スマホ幅 ── バーは 1 行(横に送る)・ミニマップは小さく枠の内側に収める */
+/* スマホ幅 ── バーは 1 段(入り切らない物は「⋯」へ。#2177 段 2)・ミニマップは小さく枠の内側に収める */
 [data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='canvas-bar'] {
-  flex-wrap: nowrap;
-  overflow-x: auto;
   gap: var(--s1);
 }
 [data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='canvas-bar'] button {
@@ -8389,6 +8483,14 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
   flex: 1 1 6em;
   min-width: 0;
 }
+/* 主の「追加」(#2177 段 2)── 語を折らない。スマホ幅は指で押すので欄もボタンも 36px 以上(標準書 §5) */
+[data-pkc-field='contacts-quick'] > button {
+  flex: none;
+  white-space: nowrap;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='contacts-quick'] > :is(input, button) {
+  min-height: 36px;
+}
 /* 一覧を描き直す器 ── 親(面)の縦積みと同じ間隔を中で持つ(欄と分けたぶんの器) */
 [data-pkc-field='contacts-body'] {
   display: flex;
@@ -8964,15 +9066,15 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
 [data-pkc-field='sql-bar-spacer'] {
   flex: 1 1 0;
 }
-[data-pkc-field='sql-run']::before {
-  content: '\25b6';
-  font-size: 0.8em;
-}
 [data-pkc-bar-menu] {
   position: relative;
+  flex: none;
 }
 [data-pkc-bar-menu] > summary {
   list-style: none;
+  /* 🔴 #2177 段 2: 語を折らない・縮めない(狭い帯で「書き出す」が 3 段に折れていた) */
+  white-space: nowrap;
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -8987,8 +9089,34 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
 [data-pkc-bar-menu] > summary::-webkit-details-marker {
   display: none;
 }
-[data-pkc-bar-menu] > summary::after {
-  content: '\25be';
+/* 🔴 #2177 段 2: ▾ は字(`::after`)ではなくアイコン(`menu-caret`)。「その他」はアイコン(⋯)だけ ── 名前は器の中に残して見た目だけ隠す */
+[data-pkc-bar-menu] > summary[data-pkc-icon-only] {
+  min-width: 28px;
+  padding: 0 var(--s1);
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+}
+[data-pkc-bar-menu] > summary[data-pkc-icon-only] > [data-pkc-field='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-menu] > summary {
+  min-height: 36px;
+  min-width: 36px;
+}
+/* スマホ幅は「書き出す ▾」もアイコン + ▾ だけ(標準書 §6 と同じ考え ── 幅が足りないので字を名前と説明へ回す) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-bar-menu] > summary > [data-pkc-field='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 [data-pkc-bar-menu] > summary:hover {
   background: color-mix(in srgb, var(--fg) 12%, transparent);
@@ -9316,12 +9444,13 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
 [data-pkc-field='sql-input-wrap'][data-pkc-composing] [data-pkc-field='sql-input'] {
   color: var(--fg);
 }
+/* 🔴 **1 段に固定**(#2177 段 2。標準書 §4.4)── 折り返さず、選び所が縮んで収める(折り返すと 1280px でも 2 段になっていた) */
 [data-pkc-field='sql-bar'] {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: var(--s2);
-  row-gap: var(--s1);
+  gap: var(--s1);
+  min-width: 0;
 }
 /**
  * 🔴 **選び所は内容の幅を取りすぎない**(折り返しを足した #1087 の後始末)。
@@ -9332,7 +9461,7 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
 [data-pkc-field='sql-bar'] select {
   /* 🔴 1 行に収める(#1442 段②)── 選び所は縮められる(幅が足りなければ「…」で切る)。広いときは 14em まで */
   flex: 0 1 14em;
-  min-width: 6em;
+  min-width: 4em;
   max-width: min(14em, 100%);
   text-overflow: ellipsis;
 }
@@ -9689,8 +9818,31 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
 [data-pkc-field='schedule-toolbar'] button:hover:not(:disabled) {
   color: var(--fg);
 }
+/* 🔴 #2177 段 2: アイコンだけのボタン(送り・今月・印刷)は地も枠も持たない(標準書 §5)。見せ方の切り替えは 1 段に並べる(折り返さない) */
+[data-pkc-field='schedule-toolbar'] button[data-pkc-icon-only] {
+  border-color: transparent;
+  min-width: 28px;
+  justify-content: center;
+}
+[data-pkc-field='schedule-toolbar'] > [data-pkc-field='schedule-modes'] {
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+[data-pkc-field='schedule-toolbar'] > [data-pkc-field='schedule-modes'] button {
+  padding: 0 var(--s2);
+  white-space: nowrap;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='schedule-toolbar'] > [data-pkc-field='schedule-modes'] button {
+  min-width: 36px;
+}
+[data-pkc-field='schedule-toolbar'] > select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 [data-pkc-field='schedule-month'] {
-  flex: 1;
+  /* 🔴 #2177 段 2: 月の字は縮めない(入り切らない物はバーが「その他」へ回す) */
+  flex: 1 0 auto;
+  white-space: nowrap;
   font-size: var(--fs-sm);
   font-weight: 600;
 }
@@ -11370,6 +11522,17 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
   padding: 0;
   justify-content: center;
 }
+/* 🔴 「書き出す ▾」「タグ ▾」(#2177 段 2)── アイコン + 小さな ▾ なので 24px 角に押し込めない */
+[data-pkc-field='filer-action-row'] [data-pkc-icon-only]:has(> [data-pkc-field='menu-caret']) {
+  width: auto;
+  padding: 0 var(--s1);
+  gap: 0;
+}
+/* スマホ幅は指で押す ── 押す所は 36px 角以上(標準書 §5) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='filer-action-row'] button {
+  min-height: 36px;
+  min-width: 36px;
+}
 /* 名前は見えない字(読み上げには残る ── `[data-pkc-bar-tile]` と同じ作法) */
 [data-pkc-field='filer-action-row'] [data-pkc-icon-only] [data-pkc-field='label'],
 [data-pkc-field='filer-action-row'] [data-pkc-hint-only] {
@@ -11447,9 +11610,20 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
   gap: var(--s1);
   margin-top: var(--s1);
 }
+/* 🔴 **入力の欄は決まった 2 段**(#2177 段 2。標準書 §4.4 ── 欄はバーではなく入力の form)。1 段目 = 予定の字(幅いっぱい)、
+ *   2 段目 = 日付・時刻・追加。⚠ 幅で段の割れ方を変えない(直す前は幅ごとに「予定を追加」だけが次の段へ落ちていた) */
 [data-pkc-field='schedule-quick-text'] {
-  flex: 1 1 10em;
+  flex: 1 1 100%;
   min-width: 0;
+}
+[data-pkc-field='schedule-quick-date'],
+[data-pkc-field='schedule-quick-time'] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+[data-pkc-field='schedule-quick'] > [data-pkc-action='schedule-quick-add'] {
+  flex: none;
+  white-space: nowrap;
 }
 
 /* ── 履歴: 版のちがい(#398)───────────────────────────
@@ -17370,7 +17544,8 @@ h6:hover > .pkc-heading-anchor,
 }
 [data-pkc-field='graph-tools'] {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: var(--s1);
   margin-left: auto;
 }
@@ -17668,7 +17843,8 @@ h6:hover > .pkc-heading-anchor,
  *   本体の窓の中央(一覧・情報を出したまま = 約 900px)はこれを下回るので、従来どおり縦 1 列のまま(カンバンの 4 列が 3 列に折れない)。 */
 @container pkc-wide (min-width: 60rem) {
   [data-pkc-view-pane='schedule'] > [data-pkc-field='schedule-rail'] {
-    flex: 0 0 21rem;
+    /* 🔴 #2177 段 2: 送り・月・今月・見せ方の切り替えを 1 段に並べる幅(21rem では月の字が「2…」まで縮んだ) */
+    flex: 0 0 27rem;
     height: 100%;
     overflow: auto;
     /* 操作の列と見る所の境は、背景の段差ではなく細い線 1 本(どちらも白地で続くため) */

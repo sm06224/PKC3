@@ -50,7 +50,7 @@ describe('③-b 作るボタンの行は 3 点', () => {
     }
   });
 
-  it('🔴 回す物があれば幅に関係なく畳み、「その他 ▾」を出す(幅が十分でも)', () => {
+  it('🔴 回す物があれば幅に関係なく畳み、「その他」を出す(幅が十分でも)', () => {
     const bar = document.createElement('div');
     document.body.append(bar);
     const mk = (tool: boolean) => {
@@ -73,8 +73,12 @@ describe('③-b 作るボタンの行は 3 点', () => {
     expect(tools.every((b) => b.hasAttribute('data-pkc-overflow')), '道具が回っていない').toBe(true);
     expect(keep.some((b) => b.hasAttribute('data-pkc-overflow')), '回さない物まで畳んだ').toBe(false);
     expect(more.isConnected, '「その他 ▾」が出ていない').toBe(true);
-    expect(more.textContent).toBe('その他 ▾');
-    expect(more.getAttribute('aria-label')).not.toBe('');
+    // 🔴 #2177 段 2: 「その他」はアイコン(⋯)だけ ── 名前は器の中(見えない字)、字の記号(▾)は書かない
+    expect(more.textContent).toBe('その他');
+    expect(more.hasAttribute('data-pkc-icon-only'), 'アイコンだけの印が無い').toBe(true);
+    expect(more.querySelector('[data-pkc-icon]')?.getAttribute('data-pkc-symbol')).toBe('more');
+    expect(more.getAttribute('aria-label')).toBe('その他の作る操作を開く');
+    expect(more.title).toMatch(/^その他: /);
   });
 
   it('🔴 絞り込みの札・保存した検索・ピン留めは、下の線ではなく余白で区切る', () => {

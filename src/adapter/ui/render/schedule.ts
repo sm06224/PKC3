@@ -45,6 +45,8 @@ import { scheduleItemsOf } from './schedule-items';
 import { passesOwnerFilter } from '@features/schedule/owner';
 import { ScheduleBoard } from './schedule-board';
 import { buildPressedButton } from './choice-buttons';
+import { iconButton, markIconOnly } from './icons';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow } from './bar-overflow';
 import { ScheduleDay } from './schedule-day';
 import { ScheduleWeek } from './schedule-week';
 import { ScheduleMonth } from './schedule-month';
@@ -949,35 +951,35 @@ export class ScheduleRenderer {
     if (this.frame) return this.frame;
     const bar = document.createElement('div');
     bar.setAttribute('data-pkc-field', 'schedule-toolbar');
-    const nav = (label: string, step: -1 | 1): HTMLButtonElement => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.setAttribute('data-pkc-action', 'schedule-nav');
+    /**
+     * 🔴 **標準のバー 1 段**(#2177 段 2。標準書 §4.4)── 月の送り(‹ › のアイコン)・今月・見せ方(短い字の切り替え)・印刷・
+     *   週の始まり・担当を 1 段に並べ、入り切らない物は後ろから「その他」へ引っ込める(選択欄は選択肢を項目にする)。
+     */
+    bar.setAttribute(BAR_STD_ATTR, '');
+    const nav = (step: -1 | 1): HTMLButtonElement => {
+      // 見えている字は無い(‹ › のアイコン)。この送りは月単位(`schedule-month.ts` の大きな月の送りと同じ向き)
+      const name = step === -1 ? '前の月' : '次の月';
+      const b = markIconOnly(iconButton('schedule-nav', name, step === -1 ? 'day-prev' : 'day-next'));
       b.setAttribute('data-pkc-nav-step', String(step));
-      b.textContent = label;
-      // 見えている字は ‹ › だけ。この送りは月単位(`schedule-month.ts` の大きな月の送りと同じ字)
-      b.setAttribute('aria-label', step === -1 ? '前の月' : '次の月');
+      b.setAttribute('aria-label', name);
+      b.title = `${name}: ${step === -1 ? '1 か月前' : '1 か月後'}を出します`;
       return b;
     };
     const month = document.createElement('span');
     month.setAttribute('data-pkc-field', 'schedule-month');
-    const todayBtn = document.createElement('button');
-    todayBtn.type = 'button';
-    todayBtn.setAttribute('data-pkc-action', 'schedule-today');
-    todayBtn.textContent = '今月に戻る';
+    const todayBtn = markIconOnly(iconButton('schedule-today', '今月に戻る'));
+    todayBtn.setAttribute('aria-label', '今月に戻る');
+    todayBtn.title = '今月に戻る: 今日のある月(週・日のときは今日)を出します';
     /**
      * 🔴 **いま見ている範囲を紙に出す**(#855。Gemini 裁定 = #1163 の依頼 30 の Q2)。
      * 出るのは見せ方ごとの範囲だけ(月 = 大きな升目 / 週 = 1 週間の目盛り / 日 = その日 / 一覧 = 日ごとの一覧)。
      * 何を残すかは押した時に `binder.ts` が決め、紙の組みは `app.css` 末尾の `@media print` にある。
      * ⚠ 字は「印刷」(ノートの「PDF」と同じ、ブラウザの印刷画面を開くだけ)。
      */
-    const printBtn = document.createElement('button');
-    printBtn.type = 'button';
-    printBtn.setAttribute('data-pkc-action', 'schedule-print');
+    const printBtn = markIconOnly(iconButton('schedule-print', '印刷'));
     printBtn.setAttribute('data-pkc-field', 'schedule-print');
-    printBtn.textContent = '印刷';
-    printBtn.title = 'いま見ている範囲(月・週・日・一覧)だけを、白い紙 1 枚に収めて印刷します';
-    bar.append(nav('‹', -1), month, nav('›', 1), todayBtn, printBtn);
+    printBtn.setAttribute('aria-label', '印刷');
+    printBtn.title = '印刷: いま見ている範囲(月・週・日・一覧)だけを、白い紙 1 枚に収めて印刷します';
     /**
      * 🔴 **見せ方 2 つ ── 一覧 / 日**(#855 段 A-1)。既定は一覧(いままでの見え方)。
      * ⚠ 押している側は `aria-pressed` + 濃さ(`data-pkc-choice-btn` の規則)で示す。
@@ -1052,7 +1054,18 @@ export class ScheduleRenderer {
     ownerSel.setAttribute('aria-label', '担当で絞る');
     ownerSel.title = '担当で絞ります(ノートの前書きの owner: か、チェック項目の「担当:名前」)';
     ownerSel.hidden = true;
-    modeRow.append(...modes, weekStartSel, ownerSel);
+    modeRow.append(...modes);
+    // 🔑 1 段に並べる(並びは左から 送り・月・送り・今月 / 見せ方 / 印刷・週の始まり・担当)。引っ込める順は後ろから
+    bar.append(nav(-1), month, nav(1), todayBtn, modeRow, printBtn, weekStartSel, ownerSel);
+    /**
+     * ⚠ 見せ方の切り替え(核の切り替え ── 標準書 §4.4)は、スマホ幅のほかでは引っ込めない。月の字は縮めない(「2026…」にしない)。
+     *   スマホ幅は送り・月・送り・今月で幅を使い切るので、切り替えも「その他」の一覧へ回す(いまの見せ方に印が付く)。
+     */
+    installBarOverflow(bar, {
+      candidates: () => [todayBtn, modeRow, printBtn, weekStartSel, ownerSel],
+      protect: (el) => el === modeRow && el.closest('[data-pkc-layout="phone"]') === null,
+      more: APP_MORE,
+    });
     /**
      * 🔴 **予定の面から、その場でやることを足す**(#402 ②)。
      *
@@ -1110,10 +1123,8 @@ export class ScheduleRenderer {
     qTime.setAttribute('data-pkc-field', 'schedule-quick-time');
     qTime.setAttribute('aria-label', '予定の時刻(空なら終日)');
     qTime.title = '時刻を選ぶと、その時刻の予定になります(空のままなら終日です。日付も選んでください)';
-    const qAdd = document.createElement('button');
-    qAdd.type = 'button';
-    qAdd.setAttribute('data-pkc-action', 'schedule-quick-add');
-    qAdd.textContent = '予定を追加';
+    // 🔑 アイコン(+)と字(#2177 段 2)── 字は今までどおり「予定を追加」(押す物が何をするかを字で言う ── 入力の form の送信)
+    const qAdd = iconButton('schedule-quick-add', '予定を追加', 'add-relation');
     // ⚠ **どこへ書くか**と**どの日に出るか**を両方言う(#499)── 日付の欄が
     //    何を決めているのかが読めないと、「足したのに出てこない」になる
     qAdd.title =
@@ -1274,11 +1285,11 @@ export class ScheduleRenderer {
      * ⚠ 狭い面(左の列のタブ)は**箱を作らない**(見え方は変えない)。部品の並びは両方とも元の順のまま。
      */
     if (this.region.hasAttribute('data-pkc-browse-pane')) {
-      this.region.append(bar, modeRow, quick, grid, note, clearFilter, toggles, exportIcs, notify, this.day.el, this.week.el, this.monthView.el, this.board.el, groups);
+      this.region.append(bar, quick, grid, note, clearFilter, toggles, exportIcs, notify, this.day.el, this.week.el, this.monthView.el, this.board.el, groups);
     } else {
       const rail = document.createElement('div');
       rail.setAttribute('data-pkc-field', 'schedule-rail');
-      rail.append(bar, modeRow, quick, grid, note, clearFilter, toggles, exportIcs, notify);
+      rail.append(bar, quick, grid, note, clearFilter, toggles, exportIcs, notify);
       const main = document.createElement('div');
       main.setAttribute('data-pkc-field', 'schedule-main');
       main.append(this.day.el, this.week.el, this.monthView.el, this.board.el, groups);

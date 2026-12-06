@@ -236,7 +236,7 @@ const STYLED_ELSEWHERE: Readonly<Record<string, string>> = {
   'pkc-3d-viewer': 'src/adapter/ui/render/viewer-3d.ts',
   'pkc-3d-toolbar': 'src/adapter/ui/render/viewer-3d.ts',
   'pkc-3d-info': 'src/adapter/ui/render/viewer-3d.ts',
-  'pkc-3d-spacer': 'src/adapter/ui/render/viewer-3d.ts',
+  'pkc-3d-infos': 'src/adapter/ui/render/viewer-3d.ts',
   'pkc-3d-btn': 'src/adapter/ui/render/viewer-3d.ts',
   'pkc-3d-stage': 'src/adapter/ui/render/viewer-3d.ts',
   'pkc-3d-labels': 'src/adapter/ui/render/viewer-3d.ts',

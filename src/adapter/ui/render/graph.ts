@@ -56,6 +56,8 @@ import { STRUCTURAL, relationLabel } from '@features/relation/kinds';
 import { bodyLinkTargets } from '@features/entry-ref/body-links';
 import { BODY_LINK_KIND } from './relation-map';
 import { buildPressedButton } from './choice-buttons';
+import { iconButton, iconSpan, markIconOnly } from './icons';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow, refitBar } from './bar-overflow';
 import { GraphGpuView } from './graph-gpu';
 
 /** 図の器の比(高さ / 幅)。 */
@@ -148,6 +150,9 @@ export class GraphRenderer {
     if (this.box !== null) return;
     const bar = document.createElement('div');
     bar.setAttribute('data-pkc-field', 'graph-bar');
+    // 🔴 標準のバー(#2177 段 2。標準書 §4.4)── 1 段 44px 以下。入り切らない物は後ろから「⋯」へ引っ込める。
+    //   ⚠ 範囲(選んだノートから / 全体)と描き方(通常 / 大規模 / 3D)は中心の切り替えなので引っ込めない
+    bar.setAttribute(BAR_STD_ATTR, '');
     const note = document.createElement('p');
     note.setAttribute('data-pkc-field', 'graph-note');
     const box = document.createElement('div');
@@ -157,6 +162,14 @@ export class GraphRenderer {
     this.note = note;
     this.box = box;
     this.wire(bar, box);
+    installBarOverflow(bar, {
+      candidates: (b) => [
+        ...b.querySelectorAll<HTMLElement>(
+          ':scope > [data-pkc-field="graph-depth-select"], [data-pkc-field="graph-tools"] > *',
+        ),
+      ],
+      more: APP_MORE,
+    });
   }
 
   /** 図のカメラ(test 用)。 */
@@ -523,9 +536,9 @@ export class GraphRenderer {
         action: 'graph-scope',
         dataAttr: 'data-pkc-graph-scope',
         value: 'selected',
-        label: '選んだノートから',
+        label: '選択から',
         pressed: !all,
-        title: '選んだノートから指定した段階までつながりをたどって表示します',
+        title: '選んだノートから: 選んだノートから指定した段階までつながりをたどって表示します',
       }),
       buildPressedButton({
         action: 'graph-scope',
@@ -533,9 +546,11 @@ export class GraphRenderer {
         value: 'all',
         label: '全体',
         pressed: all,
-        title: 'つながり(関係)を持つノートを、つながりの多い順に上限まで描きます',
+        title: '全体: つながり(関係)を持つノートを、つながりの多い順に上限まで描きます',
       }),
     );
+    // ⚠ 短い字のボタンの名前は aria-label で全部言う(読み上げと「⋯」の一覧が同じ名前を使う)
+    bar.querySelector('[data-pkc-graph-scope="selected"]')?.setAttribute('aria-label', '選んだノートから');
     if (!all) {
       // 🔴 段階は <select> にする(狭い左の列でボタンが折り返して「1 段階」だけ 1 行に残らないように)
       const sel = document.createElement('select');
@@ -554,6 +569,8 @@ export class GraphRenderer {
       bar.append(sel);
     }
     bar.append(this.modes(), this.tools(nodeCount));
+    // 🔴 中身を組み直したので、いま測り直す(幅が変わらないと ResizeObserver は鳴らない)
+    refitBar(bar);
   }
 
   /** 描き方(通常 / 大規模 / 3D)── 描画器が自分で受ける(state を変えない)。 */
@@ -581,34 +598,50 @@ export class GraphRenderer {
   private tools(nodeCount: number): HTMLElement {
     const g = document.createElement('span');
     g.setAttribute('data-pkc-field', 'graph-tools');
-    const zoom = (kind: 'out' | 'reset' | 'in', text: string, title: string): HTMLButtonElement => {
-      const b = document.createElement('button');
+    // ⚠ 倍率のボタンは字(いまの倍率)が名前 ── 拡大・縮小のたびに字が替わる(aria-label で上書きしない)
+    const reset = document.createElement('button');
+    reset.type = 'button';
+    reset.setAttribute(GRAPH_ZOOM_ATTR, 'reset');
+    reset.textContent = zoomLabel(this.cam.zoom);
+    reset.title = '倍率: いまの倍率です。押すと 100% に戻します';
+    /**
+     * 🔴 縮小・拡大はアイコンだけ(#2177 段 2)。⚠ 字の「−」「+」は使わない ── 名前(縮小 / 拡大)を
+     *   aria-label と title で言い、「⋯」へ引っ込めたときも同じ名前で並ぶ。
+     */
+    const zoomIcon = (kind: 'out' | 'in', name: string, hint: string): HTMLButtonElement => {
+      const b = markIconOnly(document.createElement('button'));
       b.type = 'button';
       b.setAttribute(GRAPH_ZOOM_ATTR, kind);
-      b.textContent = text;
-      b.title = title;
-      b.setAttribute('aria-label', title);
+      const label = document.createElement('span');
+      label.setAttribute('data-pkc-field', 'label');
+      label.textContent = name;
+      b.append(iconSpan(kind === 'out' ? 'minus' : 'plus'), label);
+      b.setAttribute('aria-label', name);
+      b.title = `${name}: ${hint}`;
       return b;
     };
-    const open = document.createElement('button');
-    open.type = 'button';
-    open.setAttribute('data-pkc-action', 'graph-open-board');
-    open.textContent = 'ボードで開く';
-    open.title = 'いまの図を、並べ替えや書き足しができるボード(無限キャンバス)の新しいノートにして開きます';
+    const named = (b: HTMLButtonElement, name: string, hint: string): HTMLButtonElement => {
+      markIconOnly(b);
+      b.setAttribute('aria-label', name);
+      b.title = `${name}: ${hint}`;
+      return b;
+    };
+    const open = named(
+      iconButton('graph-open-board', 'ボードで開く'),
+      'ボードで開く',
+      'いまの図を、並べ替えや書き足しができるボード(無限キャンバス)の新しいノートにして開きます',
+    );
     open.disabled = nodeCount === 0;
     if (this.wideButton) {
       // 🔴 左のタブの図を、中央の広い画面(関係グラフの面)で 1 回で開く。中央の面では出さない
-      const wide = document.createElement('button');
-      wide.type = 'button';
-      wide.setAttribute('data-pkc-action', 'graph-open-wide');
-      wide.textContent = '広い画面で開く';
-      wide.title = 'この関係グラフを、中央の広い画面で開きます';
-      g.append(wide);
+      g.append(
+        named(iconButton('graph-open-wide', '広い画面で開く'), '広い画面で開く', 'この関係グラフを、中央の広い画面で開きます'),
+      );
     }
     g.append(
-      zoom('out', '−', '図を縮小します(Ctrl + ホイールでも変えられます)'),
-      zoom('reset', zoomLabel(this.cam.zoom), '押すと 100% に戻します'),
-      zoom('in', '+', '図を拡大します(Ctrl + ホイールでも変えられます)'),
+      zoomIcon('out', '縮小', '図を縮小します(Ctrl + ホイールでも変えられます)'),
+      reset,
+      zoomIcon('in', '拡大', '図を拡大します(Ctrl + ホイールでも変えられます)'),
       open,
     );
     return g;

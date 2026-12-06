@@ -16,6 +16,8 @@
  * - 項目のボタンは**元の `data-pkc-action` / `data-pkc-field` のまま**入れる(受け手・押せない状態・鍵はそのまま届く)。
  */
 
+import { iconSpan, menuCaret } from './icons';
+
 /** 聞き手を張った文書(別ウィンドウの文書にも 1 本ずつ)。 */
 const listened = new WeakSet<Document>();
 
@@ -76,8 +78,20 @@ export function makeBarMenu(
   // 🔴 共通の見た目(app.css)はこの印を読む。⚠ field 名の列挙は増やさない
   d.setAttribute('data-pkc-bar-menu', '');
   const sum = doc.createElement('summary');
-  sum.textContent = label;
-  sum.title = hint;
+  /**
+   * 🔴 **字の「▾」ではなくアイコン**(#2177 段 2。標準書 §5)── 「その他」はアイコン(⋯)だけ、「書き出す」はアイコン + 字 + 小さな ▾。
+   *   名前は器の中に残して見た目だけ隠す(`textContent` は名前のまま)。説明は「名前: 中身」。
+   */
+  const more = label === 'その他';
+  const name = doc.createElement('span');
+  name.setAttribute('data-pkc-field', 'label');
+  name.textContent = label;
+  sum.append(iconSpan(more ? 'more' : 'arrow-out'), name);
+  if (more) sum.setAttribute('data-pkc-icon-only', '');
+  else sum.append(menuCaret());
+  sum.setAttribute('aria-label', label);
+  sum.setAttribute('aria-haspopup', 'menu');
+  sum.title = `${label}: ${hint}`;
   const list = doc.createElement('div');
   list.setAttribute('data-pkc-field', opts.listField ?? 'bar-menu-list');
   list.setAttribute('data-pkc-bar-menu-list', opts.up === true ? 'up' : 'down');
