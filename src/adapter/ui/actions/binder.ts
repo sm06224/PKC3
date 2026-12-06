@@ -312,6 +312,14 @@ import { dayNavModel } from '@adapter/ui/render/day-nav';
 import { choosePrintLayout, isPrintLayoutOn, refreshNoteLayout, togglePrintLayout } from '@adapter/ui/render/note-layout';
 import { CLEAR_NOTE_LAYOUT, noteLayoutPatchFor, printLayoutToggledText } from '@features/page-layout';
 import { appendModeOf } from '@adapter/ui/render/append-box';
+import {
+  APPEND_FILE_INPUT,
+  APPEND_IMAGE_INPUT,
+  APPEND_STAMP_COMMAND,
+  appendMenuItems,
+  appendOpOf,
+} from '@adapter/ui/render/append-menu';
+import { startDictation, type DictationSession } from '@adapter/platform/dictation';
 import { bodyBelowFrontmatter, extractVars, frontmatterLineCount } from '@features/markdown/frontmatter';
 import { isCheckedValue, joinGroupValue, normalizeDatetime, parseGroupValue } from '@features/markdown/form-def';
 import { formRowCells, loadFormRow, planFormRow, type FormColumn } from '@features/markdown/form-table';
@@ -589,6 +597,7 @@ import {
   menuNavItems,
   nextMenuIndex,
   MENU_NAV_KEYS,
+  safeInsetsOf,
 } from '../render/context-menu';
 import {
   FORMAT_MENU_ATTR,
@@ -672,7 +681,7 @@ import { scheduleItemsOf } from '@adapter/ui/render/schedule-items';
 import { appScheduleNotify } from '@adapter/ui/render/schedule-notify';
 import { appScheduleWeekStart } from '@adapter/ui/render/schedule-week-start';
 import { normalizeWeekStart } from '@features/schedule/week-start';
-import { copyMarkdownAndHtml, copyPlainText } from '@adapter/platform/clipboard';
+import { copyMarkdownAndHtml, copyPlainText, readClipboardImages } from '@adapter/platform/clipboard';
 import { appCopyHistory } from '@adapter/platform/copy-history-store';
 // 🔑 メッセージの口・字は 1 か所から引く(設計 doc §7、段②a。CLAUDE.md §7)
 import { appMessagePost, setMessageCap } from '@adapter/platform/message-post';
@@ -854,6 +863,18 @@ function readBarMenuAnchor(target: HTMLElement, root: HTMLElement): HTMLElement 
 const MENU_OWNER_ATTR = 'data-pkc-menu-owner';
 
 /**
+ * 出ているメニューが `owner` のボタンから開いた物なら閉じて `true`(同じボタンの 2 度目 = 閉じる、の判定の 1 か所)。
+ * ⚠ 別のボタン・右クリックの一覧が出ているときは `false`(呼び手が差し替えて開く)。
+ */
+function closeMenuOwnedBy(root: HTMLElement, owner: string): boolean {
+  if (!contextMenuOpen(root)) return false;
+  const open = [...root.children].find((c) => c.getAttribute('data-pkc-region') === 'context-menu');
+  if (open?.getAttribute(MENU_OWNER_ATTR) !== owner) return false;
+  closeContextMenu(root);
+  return true;
+}
+
+/**
  * 🔴 **操作のバーのメニューを開く。同じボタンの 2 度目は閉じる**(片道の操作を作らない。user 指示 2026-08-23)。
  * ⚠ 別のメニュー(右クリック・ほかのボタン)が出ているときは、閉じずに差し替える(2 回押させない)。
  * ⚠ 一覧の項目から来たとき(スマホの「その他」→「表示…」)は、いつも開く(その 1 回で親の一覧は差し替わる)。
@@ -866,13 +887,7 @@ function openReadBarMenu(
   carry: Readonly<Record<string, string>> = {},
 ): void {
   const fromItem = target.closest('[data-pkc-region="context-menu"]') !== null;
-  if (!fromItem && contextMenuOpen(root)) {
-    const open = [...root.children].find((c) => c.getAttribute('data-pkc-region') === 'context-menu');
-    if (open?.getAttribute(MENU_OWNER_ATTR) === owner) {
-      closeContextMenu(root);
-      return;
-    }
-  }
+  if (!fromItem && closeMenuOwnedBy(root, owner)) return;
   if (items.length === 0) return;
   const anchor = readBarMenuAnchor(target, root);
   const r = anchor.getBoundingClientRect();
@@ -6137,6 +6152,43 @@ const DUAL_MENU_SELECT_FIRST: ReadonlySet<string> = new Set([
  * その受け手は**押しても無反応**になる(同じクリックで片づけ役が閉じる)。
  * ⚠ 右クリック(`contextmenu`)で開く経路はここに載らない ── あちらは別の event。
  */
+/** 追記欄の打つ欄(root にスコープする)。 */
+function appendInputOf(root: HTMLElement): HTMLTextAreaElement | null {
+  return root.querySelector<HTMLTextAreaElement>('[data-pkc-field="append-input"]');
+}
+
+/**
+ * 🔴 **追記欄へファイルを入れる口**(#2170 段 1)── `bindActions` が root ごとに置く。中身は貼り付けと同じ差し込み
+ *   (`insertPasted`。資産に置いて参照の行を打っていた所へ差す)。差し込む口が無い環境は添付(`attachFiles`)へ倒す。
+ * ⚠ 受け手(`ACTIONS`)は `bindActions` の外に在るので、閉包の差し込みを引くためにここを通す。
+ */
+const APPEND_FILE_SINK = new WeakMap<HTMLElement, (files: File[]) => void>();
+
+/** 聞いている音声入力(root ごとに 1 つ)。 */
+const DICTATIONS = new WeakMap<HTMLElement, DictationSession>();
+
+/**
+ * 🔴 **クリップボードの画像を追記欄へ貼る**(#2170 段 1。`＋` の一覧から)。
+ * ⚠ ブラウザが読ませない(許可が無い・`clipboard.read` が無い)ときは、理由と代わりの道(欄で貼り付け)を言う。
+ */
+async function pasteClipboardImagesIntoAppend(dispatcher: Dispatcher, root: HTMLElement): Promise<void> {
+  const fallback = '追記欄で貼り付け(Ctrl + V / ⌘ + V)を押すと、同じように画像を入れられます';
+  const files = await readClipboardImages();
+  if (files === 'unsupported') {
+    dispatcher.dispatch({ type: 'OP_FAILED', error: `このブラウザではここから画像を読めません。${fallback}` });
+    return;
+  }
+  if (files === 'denied') {
+    dispatcher.dispatch({ type: 'OP_FAILED', error: `クリップボードを読めませんでした(ブラウザが許可していません)。${fallback}` });
+    return;
+  }
+  if (files.length === 0) {
+    dispatcher.dispatch({ type: 'OP_FAILED', error: 'クリップボードに画像がありません' });
+    return;
+  }
+  APPEND_FILE_SINK.get(root)?.(files);
+}
+
 /**
  * 🔴 **押すとメニューが開くボタン**の一覧。
  *
@@ -6158,6 +6210,8 @@ const MENU_OPENERS: ReadonlySet<string> = new Set([
   // 🔑 #2177 段 0 ── 閲覧画面の操作のバーの「表示」と「その他」(スマホの「その他」の一覧の項目からも 2 枚目として開く)
   'open-view-menu',
   'open-note-menu',
+  // 🔑 #2170 段 1 ── 追記欄の `＋`(添付・挿入の一覧)
+  'open-append-menu',
   'open-repeat-menu',
   // 🔑 台帳 #1852 束 S1(依頼 128-2)── 予定の札の「⋯」(右クリックのメニューと同じ物を開く)
   'open-task-menu',
@@ -12621,6 +12675,141 @@ const ACTIONS: Record<string, ActionHandler> = {
         },
       );
     })();
+  },
+  /**
+   * 🔴 **追記欄の `＋`(添付・挿入の一覧)を開く**(#2170 段 1)。同じボタンの 2 度目は閉じる(片道にしない)。
+   * 🔑 項目の表は `append-menu.ts` の 1 本。器は既存の `context-menu`(2 枚目を作らない)。
+   * 🔑 閉じたら焦点は**打つ欄**へ返す(開いたボタンではなく ── 選んだ物が入った欄で続けて打てる)。
+   * ⚠ 追記欄は画面の下端に在るので、一覧は**ボタンの上へ**開く(下へ開くと画面の端で折り返され、ボタンを覆う)。
+   * ⚠ `MENU_OPENERS` に載せてある(載せないと同じクリックで閉じて何も出ない)。
+   */
+  'open-append-menu': (_dispatcher, target, _services, root) => {
+    if (closeMenuOwnedBy(root, 'open-append-menu')) return;
+    const input = appendInputOf(root);
+    const r = target.getBoundingClientRect();
+    const opened = openContextMenu(root, { x: r.left, y: r.bottom }, appendMenuItems(), input ?? target);
+    if (opened === null) return;
+    opened.el.setAttribute(MENU_OWNER_ATTR, 'open-append-menu');
+    const h = opened.el.getBoundingClientRect().height;
+    const top = r.top - h - 4;
+    if (h > 0 && top >= safeInsetsOf(root).top) opened.el.style.top = `${String(top)}px`;
+  },
+  /**
+   * 🔴 **`＋` の一覧の項目(打つ欄へ入れる物)**(#2170 段 1)。種類は押したボタンの `data-pkc-append-op`。
+   * 🔑 受け手は既にある物へ繋ぐ(2 本目の規則を書かない):
+   *   - ファイル・画像 … 常設の選ぶ欄を開く → 選んだ後は `change` が貼り付けと同じ差し込み(`APPEND_FILE_SINK`)へ渡す
+   *   - クリップボードの画像 … 読めたら同じ差し込みへ。読めない(許可が無い・古いブラウザ)ときは理由と代わりの道を言う
+   *   - 日付・時刻 … ショートカットキーと同じ `EDITOR_RUN`(`NOW_STAMP_COMMANDS`)
+   *   - チェック項目 … 書式の「チェック」と同じ `applyFormatSaying(…, 'task')`
+   * ⚠ 打つ欄が出ていない(編集中・書込中)ときは黙らない。
+   */
+  'append-insert': (dispatcher, target, services, root) => {
+    const op = appendOpOf(target);
+    const ta = appendInputOf(root);
+    if (op === null) return;
+    if (ta === null || ta.closest('[hidden]') !== null) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: '追記欄が出ているときに使ってください' });
+      return;
+    }
+    const say = (t: string): void => services.showStatus?.(t);
+    if (op === 'file' || op === 'image') {
+      root
+        .querySelector<HTMLInputElement>(`[data-pkc-field="${op === 'file' ? APPEND_FILE_INPUT : APPEND_IMAGE_INPUT}"]`)
+        ?.click();
+      return;
+    }
+    if (op === 'paste-image') {
+      void pasteClipboardImagesIntoAppend(dispatcher, root);
+      return;
+    }
+    // ⚠ 焦点を戻してから入れる(`insertText` は焦点のある欄に効く。選択の位置は欄が覚えている)
+    ta.focus();
+    const stamp = APPEND_STAMP_COMMAND[op];
+    if (stamp !== undefined) {
+      EDITOR_RUN[stamp]?.(ta, say);
+      return;
+    }
+    writeBack(ta, applyFormatSaying({ text: ta.value, start: ta.selectionStart, end: ta.selectionEnd }, 'task', say));
+  },
+  /**
+   * 🔴 **音声入力**(#2170 段 1)── 押すと聞き始め、もう一度押すと止める(`aria-pressed`)。
+   * 🔑 確定した字だけを打つ欄のカーソルの位置へ入れる(`insertText` ── `Ctrl + Z` で戻せる)。
+   * ⚠ 聞いている間にノートを移った・追記欄が消えた(編集を始めた等)ら止める(別のノートの欄へ字を入れない)。
+   * ⚠ 断られた理由(マイクの許可など)は黙らずに出す(`dictationErrorMessage`)。
+   */
+  'append-voice': (dispatcher, _target, _services, root) => {
+    const setOn = (on: boolean): void => {
+      for (const b of root.querySelectorAll<HTMLElement>('[data-pkc-action="append-voice"]'))
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    const live = DICTATIONS.get(root);
+    if (live !== undefined) {
+      // 🔑 押して止める ── 止めた直後に届く最後の一言を待ってから終える(`stop`。すぐ捨てる `abort` にしない)
+      // ⚠ 枠はすぐ空ける(待っている間にもう一度押せば、新しく聞き始める)
+      DICTATIONS.delete(root);
+      setOn(false);
+      live.stop();
+      return;
+    }
+    // 🔑 聞く先は追記欄が出ているノート(判定は `appendModeOf` の 1 か所)
+    const lidOf = (st: AppState): string | null => {
+      const m = appendModeOf(st);
+      return m.kind === 'ready' ? m.lid : null;
+    };
+    const lid = lidOf(dispatcher.getState());
+    if (lid === null) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: '追記欄が出ているときに使ってください' });
+      return;
+    }
+    let unsubscribe: (() => void) | null = null;
+    // ⚠ 先に宣言する ── 聞き始めに断られると、`startDictation` の中から同期で `onEnd` が呼ばれる
+    let session: DictationSession | null = null;
+    const doc = root.ownerDocument;
+    session = startDictation(doc.defaultView, doc.documentElement.lang || 'ja-JP', {
+      onText: (text) => {
+        const ta = appendInputOf(root);
+        // ⚠ 聞き始めたノートの追記欄が出ている間だけ入れる(別のノートの欄・編集中の欄へ字を入れない)
+        if (ta === null || ta.closest('[hidden]') !== null || lidOf(dispatcher.getState()) !== lid) {
+          session?.abort();
+          return;
+        }
+        const active = doc.activeElement;
+        const typingElsewhere =
+          active !== ta &&
+          active instanceof HTMLElement &&
+          (active.isContentEditable || active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement);
+        if (typingElsewhere) {
+          // ⚠ 別の欄(探す欄など)で打っている間は焦点を奪わない ── 追記欄のカーソルの位置へ字だけ入れる
+          const at = ta.selectionStart;
+          ta.setRangeText(text, at, ta.selectionEnd, 'end');
+          ta.dispatchEvent(new Event('input', { bubbles: true }));
+          return;
+        }
+        ta.focus();
+        insertText(ta, text);
+      },
+      onEnd: () => {
+        unsubscribe?.();
+        unsubscribe = null;
+        // ⚠ 自分が枠に居るときだけ空ける・印を消す(止める途中に聞き始めた次の回を巻き込まない)
+        if (session !== null && DICTATIONS.get(root) === session) {
+          DICTATIONS.delete(root);
+          setOn(false);
+        }
+      },
+      onError: (message) => dispatcher.dispatch({ type: 'OP_FAILED', error: message }),
+    });
+    if (session === null) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: 'このブラウザでは音声入力を使えません' });
+      return;
+    }
+    const own = session;
+    DICTATIONS.set(root, own);
+    setOn(true);
+    // 🔴 聞いている間に、ノートを移った・編集を始めた・送って書込中になった ら、すぐ止める(最後の一言も入れない)
+    unsubscribe = dispatcher.onState((st) => {
+      if (lidOf(st) !== lid) own.abort();
+    });
   },
   /**
    * 🔴 **「今日」で作る種類を選んで開く**(#1640 項 1。推薦 B =「▼ に『今日をログで開く』+ 選んだ種類を覚える」)。
@@ -23570,6 +23759,13 @@ export function bindActions(
       );
       return;
     }
+    // 🔴 追記欄の `＋` から選んだファイル・画像(#2170 段 1)── 貼り付けと同じ差し込みで、打っていた所へ入れる
+    if (field === APPEND_FILE_INPUT || field === APPEND_IMAGE_INPUT) {
+      const files = el.files ? [...el.files] : [];
+      el.value = ''; // 同じファイルの再選択でも change が発火するように
+      if (files.length > 0) APPEND_FILE_SINK.get(root)?.(files);
+      return;
+    }
     if (field === 'attach-input') {
       const files = el.files ? [...el.files] : [];
       el.value = ''; // 同じファイルの再選択でも change が発火するように
@@ -24530,6 +24726,13 @@ export function bindActions(
       for (const ref of refs) insertText(into, `${ref}\n`);
     });
   };
+
+  // 🔴 追記欄の `＋` から入れるファイル(#2170 段 1)── 貼り付けと同じ差し込み。差し込む口が無い環境は添付へ倒す(無反応にしない)
+  APPEND_FILE_SINK.set(root, (files) => {
+    const ta = appendInputOf(root);
+    if (ta !== null && services.pasteImages) insertPasted(files, ta);
+    else services.attachFiles?.(files);
+  });
 
   /**
    * 🔴 **貼付 / 落とした file の行き先を決める**(#250)。

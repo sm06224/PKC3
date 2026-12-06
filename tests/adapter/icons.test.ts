@@ -143,9 +143,10 @@ describe('図案は書体の 1 文字である(#770 段①)', () => {
     ).toBe('trash');
     expect(btn.querySelector('[data-pkc-field="label"]')?.textContent).toBe('削除');
     // ⚠ 図案の無い action は**器ごと出さない**(空の枠を置かない)
-    const plain = iconButton('append-entry', '追記');
+    // (追記の送信は #2170 段 1 で円形の上向きの矢印を持った ── 図案の無い例は「書き込みを打ち切る」)
+    const plain = iconButton('force-release', '書き込みを打ち切る');
     expect(plain.querySelector('[data-pkc-icon]')).toBeNull();
-    expect(plain.querySelector('[data-pkc-field="label"]')?.textContent).toBe('追記');
+    expect(plain.querySelector('[data-pkc-field="label"]')?.textContent).toBe('書き込みを打ち切る');
   });
 
   /**

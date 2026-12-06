@@ -20,11 +20,13 @@ import type { EntryMeta } from '@core/model/entry-meta';
 import { bodyLockOf, isCodeDraft } from '@adapter/state/app-state';
 import { isAppendable } from '@features/flavor/append-spec';
 import { listAppendTargets } from '@features/markdown/append-target';
-import { iconButton } from './icons';
+import { iconButton, markIconOnly, markPrimary } from './icons';
+import { APPEND_FILE_INPUT, APPEND_IMAGE_INPUT, APPEND_MENU_NAME, APPEND_MENU_TITLE } from './append-menu';
+import { DICTATION_NAME, DICTATION_TITLE, dictationSupported } from '@adapter/platform/dictation';
 import { takeAppendFocus } from './focus-request';
 import { refoldPeeked } from './pane-visibility';
 import { sizeTextareaToContent } from './row-swap';
-import { hintTitle } from './shortcut-hint';
+import { HINT_BASE, HINT_COMMAND, hintTitle } from './shortcut-hint';
 import { EDITING_STATE_WORD } from './status-line';
 // 🔑 指で触るだけの端末かの判定は 1 か所(#722 P2-12)── 各面で `matchMedia` を書かない
 import { isTouchOnly } from './touch-device';
@@ -103,8 +105,14 @@ export class AppendBoxRenderer {
   private readonly target: HTMLSelectElement;
   /** 直前の追記を外す(#395 段①)。⚠ 追記が通ったときだけ出す。 */
   private readonly undo: HTMLButtonElement;
-  /** 枠の下段(#1890)。左に追記先の `<select>`、右に「元に戻す」「追記」。 */
+  /** カードの下段の 1 段のバー(#2170)。左に `＋`・元に戻す、右に音声入力・送信。 */
   private readonly bar: HTMLElement;
+  /** カードの上段(#2170)── 追記先のチップ。見出しが無いノートでは畳む。 */
+  private readonly strip: HTMLElement;
+  /** 円形の送信ボタン(#2170)。空のときは見た目だけ控えめ(`data-pkc-empty`)。 */
+  private readonly send: HTMLButtonElement;
+  /** 音声入力(#2170)。使えないブラウザでは出さない。 */
+  private readonly voice: HTMLButtonElement;
   /** いま並べている追記先の指紋。⚠ 同じなら触らない(選んだ物が飛ばない)。 */
   private targetSig: string | null = null;
   /** 前回見出しを拾った本文(同じ字なら拾い直さない)。 */
@@ -144,7 +152,10 @@ export class AppendBoxRenderer {
      *   `sizeTextareaToContent` **1 本**(2 つ目を作らない)。手で高さを決めていれば
      *   `fitToContent` が何もしない。
      */
-    this.input.addEventListener('input', () => this.fitToContent());
+    this.input.addEventListener('input', () => {
+      this.fitToContent();
+      this.markEmpty();
+    });
     // ⚠ placeholder は `title` ではないので、`applyShortcutHints` の対象外 ──
     //    ここは組み立てた字をそのまま入れる(割当を変えたら次の描画で追いつく)
     /**
@@ -204,13 +215,79 @@ export class AppendBoxRenderer {
      * ⚠ **`<select>` を器で包まない** ── 見出しが無いノートでは `hidden` になる。下段には押す物が
      *   常にあるので空の行は残らない(`margin-left: auto` で押す物は右に寄ったまま)。
      */
+    /**
+     * 🔴 **コンポーザーカード**(#2170 段 1。標準書 `ui-toolbar-menu-standard-2026-12.md` に沿う)。
+     *   上段: 追記先のチップ(見出しがあるときだけ)/ 中段: 枠の無い打つ欄 / 下段: 1 段のバー
+     *   (左 `＋` 添付・挿入の一覧・元に戻す ｜ 右 音声入力・円形の送信)。
+     * ⚠ 追記先は**打つ欄の上**(#496 の user の要望「テキストボックスの上に置いて」へ戻した。#1890 の「枠 1 つの中」は守る)。
+     *   見出しが無いノートでは上段ごと畳む(押す物の無い段を残さない)。
+     * ⚠ 下段は**どの幅でも 1 段**(#2177 標準書 §2「折り返して段を増やさない」)── 追記先を上段へ出したので、下段はアイコンのボタンだけになり、
+     *   390px でも入り切る(5 幅は smoke の `expectStdBar` が測る)。
+     * 🔑 カード(`append-form`)は `position: relative` の 1 枚の境界(段 2 の季節の飾りを上端に重ねる土台)。
+     */
+    this.strip = document.createElement('div');
+    this.strip.setAttribute('data-pkc-field', 'append-strip');
+    this.strip.append(this.target);
+    // 本文が届いて見出しを拾うまでは畳んでおく(`paintTargets` が開ける)
+    this.target.hidden = true;
+    this.strip.hidden = true;
     this.bar = document.createElement('div');
     this.bar.setAttribute('data-pkc-field', 'append-bar');
+    this.bar.setAttribute('role', 'group');
+    this.bar.setAttribute('aria-label', '追記の操作');
+    const tools = document.createElement('span');
+    tools.setAttribute('data-pkc-field', 'append-tools');
+    /**
+     * 🔴 **`＋` 1 つに、添付・挿入をまとめる**(#2170)── 押すと既存の一覧の器(`context-menu`)が開く。
+     *   項目の表は `append-menu.ts` の 1 本。
+     */
+    const plus = markIconOnly(iconButton('open-append-menu', APPEND_MENU_NAME));
+    plus.setAttribute('aria-label', APPEND_MENU_NAME);
+    plus.setAttribute('aria-haspopup', 'menu');
+    plus.title = APPEND_MENU_TITLE;
+    markIconOnly(this.undo);
+    this.undo.setAttribute('aria-label', '元に戻す');
+    this.undo.title = `元に戻す: ${this.undo.title}`;
+    tools.append(plus, this.undo);
     const actions = document.createElement('span');
     actions.setAttribute('data-pkc-field', 'append-actions');
-    actions.append(this.undo, iconButton('append-entry', '追記'));
-    this.bar.append(this.target, actions);
-    this.form.append(this.input, this.bar);
+    /**
+     * 🔴 **音声入力**(#2170)── 使えないブラウザでは出さない(`dictationSupported` の 1 か所)。
+     *   押している間は `aria-pressed="true"`(binder の `append-voice` が書く)。
+     */
+    this.voice = markIconOnly(iconButton('append-voice', DICTATION_NAME));
+    this.voice.setAttribute('aria-label', DICTATION_NAME);
+    this.voice.setAttribute('aria-pressed', 'false');
+    this.voice.title = DICTATION_TITLE;
+    this.voice.hidden = !dictationSupported(region.ownerDocument.defaultView);
+    /**
+     * 🔴 **円形の主の送信ボタン**(#2170)── 主の型(`--accent` の塗り)+ 上向きの矢印。
+     * ⚠ 空のときも押せる(見た目だけ控えめにする ── `data-pkc-empty`)。押せば「追記する字をここに書いてから」の案内と
+     *   欄への移動が働く(binder の `FIELD_FIRST`)── `disabled` にするとその案内が届かない。
+     */
+    this.send = markPrimary(markIconOnly(iconButton('append-entry', '追記')));
+    this.send.setAttribute('aria-label', '追記を送信');
+    this.send.setAttribute(HINT_BASE, '追記を送信: 打った内容をノートに追記します');
+    if (!isTouchOnly()) this.send.setAttribute(HINT_COMMAND, 'append-send');
+    this.send.title = isTouchOnly()
+      ? '追記を送信: 打った内容をノートに追記します'
+      : hintTitle('追記を送信: 打った内容をノートに追記します', 'append-send');
+    actions.append(this.voice, this.send);
+    this.bar.append(tools, actions);
+    // 🔑 ファイル・画像を選ぶ常設の欄(動的に作らない ── `attach-input` と同じ作法。選んだ後は binder の `change` が受ける)
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.multiple = true;
+    fileInput.hidden = true;
+    fileInput.setAttribute('data-pkc-field', APPEND_FILE_INPUT);
+    const imageInput = document.createElement('input');
+    imageInput.type = 'file';
+    imageInput.multiple = true;
+    imageInput.accept = 'image/*';
+    imageInput.hidden = true;
+    imageInput.setAttribute('data-pkc-field', APPEND_IMAGE_INPUT);
+    this.form.append(this.strip, this.input, this.bar, fileInput, imageInput);
+    this.markEmpty();
 
     this.lockBar = document.createElement('div');
     this.lockBar.setAttribute('data-pkc-field', 'append-lock');
@@ -267,6 +344,16 @@ export class AppendBoxRenderer {
     else this.target.setAttribute('data-pkc-target-chosen', '');
   }
 
+  /**
+   * 🔴 **送信ボタンの「空」の見た目**(#2170)── 打つ欄が空(空白だけを含む)なら控えめ、字があれば鮮やか。
+   * ⚠ 見た目の印だけ(`disabled` にしない ── 空で押したときの案内を殺さない)。カードにも同じ印を立てる(CSS が読む)。
+   */
+  private markEmpty(): void {
+    const empty = this.input.value.trim() === '';
+    this.send.toggleAttribute('data-pkc-empty', empty);
+    this.form.toggleAttribute('data-pkc-empty', empty);
+  }
+
   /** 打った行数に合わせて高さを揃える。手で決めた高さがあれば何もしない。 */
   private fitToContent(): void {
     if (this.isHandSized()) return;
@@ -314,6 +401,7 @@ export class AppendBoxRenderer {
       if (this.lastLid !== null) this.keepDraft(this.lastLid, this.input.value);
       this.input.value = this.drafts.get(mode.lid) ?? '';
       this.fitToContent();
+      this.markEmpty();
       if (this.lastLid !== null) {
         if (this.target.value === '') this.targets.delete(this.lastLid);
         else this.targets.set(this.lastLid, this.target.value);
@@ -530,6 +618,8 @@ export class AppendBoxRenderer {
      *   押せるのに選ぶ物が無い(業務画面の作法「押しても何も起きないを作らない」)。
      */
     this.target.hidden = heads.length === 0;
+    // 🔑 上段(#2170)は追記先だけを持つ ── 畳むときは段ごと(空の段を残さない)
+    this.strip.hidden = this.target.hidden;
   }
 
   /**
@@ -547,6 +637,7 @@ export class AppendBoxRenderer {
     // 通った(または空にした)ノートの預かりは要らない ── 戻ってきて古い字が出ない
     if (this.lastLid !== null) this.drafts.delete(this.lastLid);
     this.fitToContent();
+    this.markEmpty();
     if (!refoldPeeked(this.region)) this.input.focus();
   }
 }

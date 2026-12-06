@@ -117,37 +117,50 @@ describe('#395 段① 追記先の選択が画面に出る', () => {
   });
 
   /**
-   * 🔴 **3 つの部品は枠(`append-form`)の中、追記先は下段の左・押す物は下段の右**(#1890。#496 の再発防止の器側)。
+   * 🔴 **部品はカード(`append-form`)の中**(#1890 → #2170 段 1 のコンポーザーカード)。
+   *   上段 = 追記先(#496 の user の要望「テキストボックスの上」)/ 中段 = 打つ欄 / 下段 = 1 段のバー
+   *   (左 `＋`・元に戻す ｜ 右 音声入力・送信)。
    *
    * ⚠ 幅と位置は CSS の話なので unit では測れない(happy-dom は全部 0)── ここで守れるのは
-   *   **器の組み立て**だけ。幅の固定は `tests/smoke/append-ui.smoke.spec.ts` が実ブラウザで見る。
+   *   **器の組み立て**だけ。幅の固定と 5 幅の 1 段は `tests/smoke/append-ui.smoke.spec.ts` が実ブラウザで見る。
    */
-  it('🔴 追記先・元に戻す・追記が枠の中の下段に在る(追記先は左、押す物は右)', async () => {
+  it('🔴 追記先は上段、`＋`・元に戻す は下段の左、音声入力・送信は下段の右(カードの中)', async () => {
     const s = setup();
     await open(s);
     const form = s.q('[data-pkc-field="append-form"]')!;
+    const strip = s.q('[data-pkc-field="append-strip"]')!;
     const bar = s.q('[data-pkc-field="append-bar"]')!;
+    const tools = s.q('[data-pkc-field="append-tools"]')!;
     const actions = s.q('[data-pkc-field="append-actions"]')!;
     const target = sel(s);
     const input = s.q('[data-pkc-field="append-input"]')!;
     const send = s.q('[data-pkc-action="append-entry"]')!;
     const undo = s.q('[data-pkc-action="undo-append"]')!;
-    // 枠の直下は「打つ欄」「下段」の 2 つだけ
-    expect([...form.children]).toEqual([input, bar]);
-    expect(bar.firstElementChild, '追記先が下段の左に居ない').toBe(target);
-    expect(bar.lastElementChild).toBe(actions);
-    // 押す物は右の組。⚠ 「元に戻す」が「追記」の左
-    expect([...actions.children]).toEqual([undo, send]);
-    // 空振り防止 ── 3 つとも枠の中にある
-    for (const el of [target, undo, send]) expect(form.contains(el)).toBe(true);
-    // 打つ欄は下段の外(横幅を奪わない)
+    const plus = s.q('[data-pkc-action="open-append-menu"]')!;
+    const voice = s.q('[data-pkc-action="append-voice"]')!;
+    const fileIn = s.q('[data-pkc-field="append-file-input"]')!;
+    const imageIn = s.q('[data-pkc-field="append-image-input"]')!;
+    // カードの直下は「上段」「打つ欄」「下段」の順(+ 見えない、ファイルを選ぶ常設の欄 2 つ)
+    expect([...form.children]).toEqual([strip, input, bar, fileIn, imageIn]);
+    expect(strip.hidden, '見出しがあるのに上段が畳まれている').toBe(false);
+    expect([...strip.children], '追記先が上段に居ない').toEqual([target]);
+    expect([...bar.children]).toEqual([tools, actions]);
+    // 左の組: `＋` が先頭、その右に「元に戻す」/ 右の組: 音声入力の右が送信(いちばん右)
+    expect([...tools.children]).toEqual([plus, undo]);
+    expect([...actions.children]).toEqual([voice, send]);
+    // 空振り防止 ── どれもカードの中にある
+    for (const el of [target, undo, send, plus, voice]) expect(form.contains(el)).toBe(true);
+    // 打つ欄は下段の外(横幅を奪わない)、追記先も下段の外(下段を 1 段に保つ)
     expect(bar.contains(input)).toBe(false);
+    expect(bar.contains(target)).toBe(false);
   });
 
   it('⚠ 見出しが 1 つも無いノートでは畳む(選ぶ物が無い口を出さない)', async () => {
     const s = setup('ただの本文です。\n');
     await open(s);
     expect(sel(s).hidden).toBe(true);
+    // 🔴 #2170: 上段は追記先だけを持つので、段ごと畳む(押す物の無い段を残さない)
+    expect(s.q('[data-pkc-field="append-strip"]')!.hidden).toBe(true);
   });
 
   it('🔴 本文が変わったら一覧も変わる(見出しを足しても出てこない、を作らない)', async () => {

@@ -1088,11 +1088,17 @@ describe('CSS(原文): 本文のブロック・入力欄・フォーカス', () 
       "[data-pkc-field='sql-input-wrap']",
     ])
       expect(list, `${t} が共通の線に無い`).toContain(t);
-    // 追記欄の枠は疑似要素でなく背景 3 層(`position: relative` を足すと取っ手の押し所を覆う)
+    // 追記欄の枠は疑似要素でなく背景 3 層(疑似要素の線は段 2 の季節の飾りと場所を取り合う)
     expect(list).not.toContain('append-form');
     const form = decls("[data-pkc-field='append-form']:is([data-pkc-glow-near][data-pkc-glow-near], [data-pkc-glow-out][data-pkc-glow-out]):not(:focus-within)");
     expect(form).toMatch(/background-clip:\s*padding-box,\s*border-box,\s*border-box/);
-    expect(decls("[data-pkc-field='append-form']"), '追記欄の枠が位置づけ(取っ手の押し所を覆う)になった').not.toMatch(/position:\s*relative/);
+    /**
+     * 🔴 #2170 段 1: カードは季節の飾りの土台として `position: relative` を持つ。その代わり、指の端末の取っ手(下へ 8px 広げた押し所)は
+     *   カードより上の段(`z-index`)に重ねる ── 覆われないことの実測は smoke(`pane-resize` / `phone` の `elementFromPoint`)。
+     */
+    expect(decls("[data-pkc-field='append-form']"), '追記欄のカードが季節の飾りの土台(位置づけ)になっていない').toMatch(/position:\s*relative/);
+    const grip = css.match(/\[data-pkc-region='pane-grip'\]\[data-pkc-axis='y'\]\s*\{[^}]*position:\s*relative;[^}]*\}/g) ?? [];
+    expect(grip.some((b) => /z-index:\s*[1-9]/.test(b)), '取っ手の押し所がカードより上に重なっていない(カードが覆う)').toBe(true);
   });
 
   it('🔴 横スクロールの表は透明な 2px の枠 + 器自身の背景(内側の地 → 光の放射)。疑似要素にしない・版面は動かさない', () => {
