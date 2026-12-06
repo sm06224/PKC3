@@ -794,9 +794,9 @@ export class FilerRenderer {
       const del = compact(
         iconButton('delete-selected', 'まとめてゴミ箱へ移す'),
         'まとめてゴミ箱へ移す',
-        `選んでいる ${marks.length} 件をゴミ箱へ入れます(左端の縦のバーのゴミ箱・フォルダの一覧の下のゴミ箱から戻せます)`,
+        `まとめてゴミ箱へ移す: 選んでいる ${marks.length} 件をゴミ箱へ入れます(左端の縦のバーのゴミ箱・フォルダの一覧の下のゴミ箱から戻せます)`,
       );
-      const clear = compact(iconButton('clear-selection', '選択を解除', 'cancel-edit'), '選択を解除', '選んでいるものを全部外します(選択を解除します)');
+      const clear = compact(iconButton('clear-selection', '選択を解除', 'cancel-edit'), '選択を解除', '選択を解除: 選んでいるものを全部外します');
       /**
        * 🔴 **まとめてタグを付ける / 外す**(#402 ①)。双方向にする(user 指示 2026-08-23「置けるなら外せる」)。
        * 🔑 候補は情報ペインと同じ 1 本(`pkc-tag-candidates`。#494 段②)。
@@ -836,7 +836,7 @@ export class FilerRenderer {
       const move = compact(
         iconButton('move-to-folder', '移す…', 'dual-move'),
         '移す…',
-        `選んでいる ${marks.length} 件を、別のフォルダへ移します(探して選ぶ小さな画面が開きます)`,
+        `移す…: 選んでいる ${marks.length} 件を、別のフォルダへ移します(探して選ぶ小さな画面が開きます)`,
       );
       move.setAttribute('data-pkc-field', 'bulk-move');
       move.setAttribute('data-pkc-entry', marks[0] ?? '');

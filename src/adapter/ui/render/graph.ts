@@ -610,6 +610,8 @@ export class GraphRenderer {
     reset.setAttribute(GRAPH_ZOOM_ATTR, 'reset');
     reset.textContent = zoomLabel(this.cam.zoom);
     reset.title = '倍率: いまの倍率です。押すと 100% に戻します';
+    // 🔑 「⋯」へ回ったときは字(いまの倍率)ではなく、押すと起きることを名前にする(#2177 段 2)
+    reset.setAttribute(MENU_LABEL_ATTR, '倍率を 100% に戻す');
     /**
      * 🔴 縮小・拡大はアイコンだけ(#2177 段 2)。⚠ 字の「−」「+」は使わない ── 名前(縮小 / 拡大)を
      *   aria-label と title で言い、「⋯」へ引っ込めたときも同じ名前で並ぶ。

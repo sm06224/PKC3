@@ -74,7 +74,7 @@ import { OVERLAY_ATTR } from './apply-blocks';
 import { liveRectOf, rectOf } from './place-board';
 import { openFreehand, type FreehandSession } from './canvas-draw';
 import { iconSpan, markIconOnly, menuCaret, type IconName } from './icons';
-import { APP_MORE, BAR_STD_ATTR, installBarOverflow, refitBar } from './bar-overflow';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow, MENU_LABEL_ATTR, refitBar } from './bar-overflow';
 
 const PLACE_SELECTOR = '.pkc-format-block.pkc-place';
 
@@ -324,6 +324,8 @@ function makeBar(doc: Document): HTMLElement {
   align.append(menuCaret());
   const reset = button(doc, 'zoom-reset', null, '100%', '');
   reset.title = '倍率: いまの倍率です。押すと 100% に戻します';
+  // 🔑 「⋯」へ回ったときは字(いまの倍率)ではなく、押すと起きることを名前にする(#2177 段 2)
+  reset.setAttribute(MENU_LABEL_ATTR, '倍率を 100% に戻す');
   bar.append(
     button(doc, 'mode', 'canvas', '無限キャンバス', '付箋のボードを無限キャンバスで表示します。もう一度押すと通常表示に戻ります', false),
     button(doc, 'select', 'select-area', '範囲選択', '背景のドラッグで範囲を選びます(Shift を押しながらのドラッグでも選べます。Shift + クリックで 1 枚ずつ選べます)'),

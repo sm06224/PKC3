@@ -1967,6 +1967,38 @@ export async function clickStdBarMoreItem(page: Page, bar: string, name: string)
   await clickReal(page, item);
 }
 
+/**
+ * 🔴 **標準のバーのボタンを、user と同じ道で押す**(#2177 段 2)── 出ていれば直に押し、「⋯」へ回っていれば
+ *   「⋯」の一覧から同じ名前の項目を押す。⚠ どちらでも無い(描かれていない)は落とす。
+ * @param bar バーの選択子(「⋯」を探す範囲)
+ * @param target 押したいボタン
+ * @param name 「⋯」の一覧での名前(`data-pkc-menu-label` / 字 / aria-label)
+ */
+export async function clickStdBarButton(page: Page, bar: string, target: Locator, name: string): Promise<void> {
+  await expect(target, `${bar} に「${name}」が無い`).toHaveCount(1);
+  const tucked = await target.evaluate((e) => e.closest('[data-pkc-overflow]') !== null);
+  if (!tucked) {
+    await clickReal(page, target);
+    return;
+  }
+  await clickStdBarMoreItem(page, bar, name);
+}
+
+/**
+ * 🔴 **標準のバーの選択欄で選ぶ**(#2177 段 2)── 出ていれば欄で直に選び、「⋯」へ回っていれば
+ *   「⋯」の一覧から「欄の名前: 選択肢」の項目を押す(`barMoreProxyItems` の選択欄の項目)。
+ */
+export async function selectStdBarOption(page: Page, bar: string, select: Locator, label: string): Promise<void> {
+  await expect(select, `${bar} に選択欄が無い`).toHaveCount(1);
+  const tucked = await select.evaluate((e) => e.closest('[data-pkc-overflow]') !== null);
+  if (!tucked) {
+    await select.selectOption({ label });
+    return;
+  }
+  const group = (await select.getAttribute('aria-label')) ?? '';
+  await clickStdBarMoreItem(page, bar, `${group}: ${label}`);
+}
+
 /** 予定表の見せ方の名前(`schedule.ts` の切り替えの字)。 */
 const SCHEDULE_MODE_LABEL: Readonly<Record<string, string>> = { list: '一覧', day: '日', week: '週', month: '月', board: 'カンバン' };
 
