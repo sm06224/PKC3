@@ -141,7 +141,8 @@ describe('ショートカットの説明', () => {
     const create = root.querySelector<HTMLElement>('[data-pkc-field="create-run"]');
     expect(create?.title).toBe('ノートを新しく作ります(Alt + N)');
     const back = root.querySelector<HTMLElement>('[data-pkc-action="nav-back"]');
-    expect(back?.title).toBe('前に見ていたノートへ戻ります(Alt + ←)');
+    // #2177 段 2: 説明は「名前: 起きること」(標準書 §5)
+    expect(back?.title).toBe('前のノートへ戻る: 前に見ていたノートへ戻ります(Alt + ←)');
   });
 
   /**

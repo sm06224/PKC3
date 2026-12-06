@@ -1015,8 +1015,15 @@ test('🔴 どの幅でも探し方のタブの語が隣に重ならない', asy
         const pane = page.locator(`[data-pkc-browse-pane="${mode}"]`);
         await expect(pane, `w=${w}: 「${mode}」のペインが開かない`).toBeVisible();
         // ⚠ 中身が描かれる前に測らない(空のペインは「はみ出し 0」で緑になる)── 予定表は直す前にはみ出していた欄そのものを待つ
-        if (mode === 'schedule')
-          await expect(pane.locator('[data-pkc-field="schedule-week-start"]'), `w=${w}: 週の始まりの欄が描かれていない`).toBeVisible();
+        // 🔴 #2177 段 2: 左のタブの予定表は標準のバー(1 段)── 週の始まりの欄は狭い幅では「⋯」へ回る(DOM には在り、印が付く)。
+        //   バーが描かれたのを待ち、欄が「出ている」か「⋯ へ回っている」かのどちらかであることを見る(描かれていないを通さない)
+        if (mode === 'schedule') {
+          await expect(pane.locator('[data-pkc-field="schedule-toolbar"]'), `w=${w}: 予定表のバーが描かれていない`).toBeVisible();
+          const ws = pane.locator('[data-pkc-field="schedule-week-start"]');
+          await expect(ws, `w=${w}: 週の始まりの欄が描かれていない`).toHaveCount(1);
+          const state = await ws.evaluate((e) => (e.getBoundingClientRect().width > 0 ? 'shown' : e.closest('[data-pkc-overflow]') !== null ? 'tucked' : 'lost'));
+          expect(state, `w=${w}: 週の始まりの欄が出てもいないし「⋯」にも無い`).not.toBe('lost');
+        }
         const m8 = await pane.evaluate((el) => {
           const box = (el.closest('[data-pkc-region="browse-host"]') ?? el).getBoundingClientRect();
           const out: string[] = [];

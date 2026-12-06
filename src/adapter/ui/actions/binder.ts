@@ -241,7 +241,15 @@ import { buildVcf, countUnwritableBirthdays, isVcfFileName, vcfNoteOf } from '@f
 import { isIcsFileName } from '@features/schedule/ics-import';
 import { isMarkdownFileName, isPlainTextFileName } from '@features/import/plain-markdown';
 import { ACTION_ICONS, ARCHETYPE_ICONS, BAR_TILE_ATTR, setActionIcon, VARIANT_ATTR } from '@adapter/ui/render/icons';
-import { OVERFLOW_ATTR } from '@adapter/ui/render/bar-overflow';
+import {
+  BAR_ITEM_CLICK_ACTION,
+  BAR_ITEM_KEY_ATTR,
+  BAR_ITEM_OPTION_ATTR,
+  BAR_MORE_SOURCE_FIELD,
+  BAR_STD_ATTR,
+  MENU_LABEL_ATTR,
+  OVERFLOW_ATTR,
+} from '@adapter/ui/render/bar-overflow';
 import { setContainerRepairToggle } from '@adapter/ui/render/commands';
 import { isIconName } from '@features/icon/symbols';
 import {
@@ -755,14 +763,12 @@ function menuItemFromButton(b: HTMLButtonElement, opener: string, grouped: boole
     ENTRY_ACTION_GROUPS[el.getAttribute('data-pkc-action') ?? ''] ??
     el.parentElement?.getAttribute('data-pkc-group') ??
     undefined;
-  const label = b.querySelector('[data-pkc-field="label"]')?.textContent ?? b.textContent ?? '';
+  // 🔑 一覧の中での名前(`data-pkc-menu-label`。次の一覧が開く物は「書き出す…」── 標準書 §4)が在ればそれ
+  const label = b.getAttribute(MENU_LABEL_ATTR) ?? b.querySelector('[data-pkc-field="label"]')?.textContent ?? b.textContent ?? '';
   if (label === '') return null;
-  // 🔴 書式の帯(#2177 段 1)の項目は「アイコン + 名前」(標準書 §7)── 元のボタンの絵を写す。説明は名前を繰り返さない字(`MENU_HINT_ATTR`)
-  //   ⚠ 書式の帯の物だけ(右の列の一覧は段 2 で揃える ── ここで黙って変えない)
-  const symbol =
-    b.closest('[data-pkc-region="format-bar"]') === null
-      ? null
-      : (b.querySelector(':scope > [data-pkc-icon]')?.getAttribute('data-pkc-symbol') ?? null);
+  // 🔴 項目は「アイコン + 名前」(標準書 §7)── 元のボタンの絵を写す。説明は名前を繰り返さない字(`MENU_HINT_ATTR`)
+  //   ⚠ 段 1 は書式の帯の物だけだった。段 2(#2177)で右の列の「その他」「書き出す」「アプリで開く」とコピーの一覧にも広げた
+  const symbol = b.querySelector(':scope > [data-pkc-icon]')?.getAttribute('data-pkc-symbol') ?? null;
   return {
     action: b.getAttribute('data-pkc-action') ?? '',
     label,
@@ -2482,6 +2488,91 @@ function barTileMenuItems(bar: Element, selector = `[${BAR_TILE_ATTR}]`): MenuIt
       ...(Object.keys(attrs).length > 0 ? { attrs } : {}),
     });
   }
+  return items;
+}
+
+/** 標準のバーの元のボタンに振る身元の通し番号(一覧を開くたびに、まだ持たない物にだけ振る)。 */
+let barItemSeq = 0;
+
+/**
+ * 🔴 **標準のバーの「その他」の項目**(#2177 段 2。標準書 §7)── ① バーから引っ込めた物(`data-pkc-overflow`)、
+ *   ② バーに常設しない物(隠した元 `bar-more-source`)の順に、「アイコン + 名前」で並べる。
+ * 🔑 項目は**元のボタンを押す**(`click-bar-item`)── 受け手・押せない状態・押した状態(`aria-pressed` → 選択の印)は
+ *   元のボタンが持つ 1 か所のまま(一覧専用の受け手・判定を作らない。§7)。元のボタンの置かれた文脈
+ *   (どの予定表か・どのボードか)も、元のボタンを押すのでそのまま届く。
+ * ⚠ 説明は「名前: 起きること」の名前を繰り返さない(一覧は名前を項目に出す)。
+ */
+function barMoreProxyItems(bar: Element, withSource = true): MenuItem[] {
+  const items: MenuItem[] = [];
+  const push = (b: HTMLButtonElement, group: string): void => {
+    if (b.hidden) return;
+    const label = (
+      b.getAttribute(MENU_LABEL_ATTR) ??
+      b.querySelector(':scope > [data-pkc-field="label"]')?.textContent ??
+      b.getAttribute('aria-label') ??
+      b.textContent ??
+      ''
+    ).trim();
+    if (label === '') return;
+    let key = b.getAttribute(BAR_ITEM_KEY_ATTR);
+    if (key === null) {
+      barItemSeq += 1;
+      key = `bar-item-${String(barItemSeq)}`;
+      b.setAttribute(BAR_ITEM_KEY_ATTR, key);
+    }
+    const symbol = b.querySelector(':scope > [data-pkc-icon]')?.getAttribute('data-pkc-symbol') ?? null;
+    const tip = b.getAttribute(MENU_HINT_ATTR) ?? b.getAttribute(TIP_STASH_ATTR) ?? b.title;
+    const hint = tip.startsWith(`${label}: `) ? tip.slice(label.length + 2) : tip;
+    const pressed = b.getAttribute('aria-pressed');
+    items.push({
+      action: BAR_ITEM_CLICK_ACTION,
+      label,
+      ...(symbol !== null && isIconName(symbol) ? { icon: symbol } : {}),
+      ...(hint !== '' ? { hint } : {}),
+      ...(b.disabled ? { disabled: true } : {}),
+      ...(pressed === null ? {} : { checked: pressed === 'true' }),
+      group,
+      attrs: {
+        [BAR_ITEM_KEY_ATTR]: key,
+        ...(b.getAttribute(VARIANT_ATTR) === 'danger' ? { [VARIANT_ATTR]: 'danger' } : {}),
+      },
+    });
+  };
+  /**
+   * 🔴 **引っ込めた選択欄は、選択肢を 1 つずつ項目にする**(#2177 段 2。予定表の「週の始まり」「担当」)── いまの値に印(`checked`)。
+   *   押すと元の欄の値を替えて `change` を送る(受け手は欄の `data-pkc-action` のまま ── 一覧専用の受け手を作らない)。
+   */
+  const pushSelect = (sel: HTMLSelectElement): void => {
+    if (sel.hidden || sel.disabled) return;
+    let key = sel.getAttribute(BAR_ITEM_KEY_ATTR);
+    if (key === null) {
+      barItemSeq += 1;
+      key = `bar-item-${String(barItemSeq)}`;
+      sel.setAttribute(BAR_ITEM_KEY_ATTR, key);
+    }
+    const group = sel.getAttribute('aria-label') ?? 'select';
+    for (const o of sel.options) {
+      if (o.disabled || o.hidden) continue;
+      items.push({
+        action: BAR_ITEM_CLICK_ACTION,
+        label: `${group}: ${o.text}`,
+        checked: o.selected,
+        group,
+        attrs: { [BAR_ITEM_KEY_ATTR]: key, [BAR_ITEM_OPTION_ATTR]: o.value },
+      });
+    }
+  };
+  for (const el of bar.querySelectorAll<HTMLElement>(`[${OVERFLOW_ATTR}]`)) {
+    if (el.closest(`[${BAR_STD_ATTR}]`) !== bar) continue;
+    if (el instanceof HTMLButtonElement) push(el, 'tucked');
+    else if (el instanceof HTMLSelectElement) pushSelect(el);
+    else
+      for (const b of el.querySelectorAll<HTMLElement>('button, select'))
+        if (b instanceof HTMLSelectElement) pushSelect(b);
+        else push(b as HTMLButtonElement, 'tucked');
+  }
+  const src = withSource ? bar.querySelector(`:scope > [data-pkc-field="${BAR_MORE_SOURCE_FIELD}"]`) : null;
+  for (const b of src?.querySelectorAll<HTMLButtonElement>('button') ?? []) push(b, b.parentElement?.getAttribute('data-pkc-group') ?? 'more');
   return items;
 }
 
@@ -20949,6 +21040,15 @@ const ACTIONS: Record<string, ActionHandler> = {
    *   そのまま読める。
    */
   'open-bar-more': (_dispatcher, target, _services, root) => {
+    // 🔴 標準のバー(#2177 段 2。一覧・情報ペイン・組み込みアプリ)── 引っ込めた物 + 常設しない物を、元のボタンを押す項目で
+    const std = target.closest(`[${BAR_STD_ATTR}]`);
+    if (std !== null) {
+      const stdItems = barMoreProxyItems(std);
+      if (stdItems.length === 0) return;
+      const r = target.getBoundingClientRect();
+      openContextMenu(root, { x: r.left, y: r.bottom }, stdItems, target);
+      return;
+    }
     const bar = target.closest('[data-pkc-region]');
     if (bar === null) return;
     const items = barTileMenuItems(bar, `button[${OVERFLOW_ATTR}]`);
@@ -20962,6 +21062,28 @@ const ACTIONS: Record<string, ActionHandler> = {
    *   同じ項目・同じ「先に選んでから出す」門を通る(項目の一覧を 2 か所に書かない。§7)。
    *   ⚠ 合成した `contextmenu` は、スマホの長押しのメニュー抑止(`suppressTouchTaskMenu`)を通さない印を立てて送る。
    */
+  /**
+   * 🔴 **標準のバーの「その他」の項目を押した = 元のボタンを押す**(#2177 段 2)。⚠ 同じ押しの中で `click()` する
+   *   (ファイルを選ぶ窓・コピーなど、押した直後にしか許されない動きもそのまま通る)。一覧の項目自身は除く。
+   */
+  [BAR_ITEM_CLICK_ACTION]: (_dispatcher, target, _services, root) => {
+    const key = target.getAttribute(BAR_ITEM_KEY_ATTR);
+    if (key === null) return;
+    const doc = root.ownerDocument;
+    const orig = [...doc.querySelectorAll<HTMLElement>(`[${BAR_ITEM_KEY_ATTR}="${key}"]`)].find(
+      (el) => el !== target && el.closest('[data-pkc-region="context-menu"]') === null,
+    );
+    if (orig === undefined || (orig instanceof HTMLButtonElement && orig.disabled)) return;
+    // 🔴 引っ込めた選択欄(#2177 段 2)── 値を替えて `change` を送る(欄の受け手がそのまま動く)
+    if (orig instanceof HTMLSelectElement) {
+      const v = target.getAttribute(BAR_ITEM_OPTION_ATTR);
+      if (v === null || orig.disabled) return;
+      orig.value = v;
+      orig.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+    orig.click();
+  },
   'open-task-menu': (_dispatcher, target) => {
     const card = target.closest<HTMLElement>('article[data-pkc-entry]');
     if (card === null) return;
@@ -21168,8 +21290,10 @@ const ACTIONS: Record<string, ActionHandler> = {
    *   (`toggle-plan-apply` は貼り付け欄を開いて欄へ focus)。⚠ `MENU_OPENERS` に載せてある。
    */
   'open-collection-more': (_dispatcher, target, _services, root) => {
-    const src = target.closest('[data-pkc-field="collection-commands"]')?.querySelector('[data-pkc-field="collection-more-source"]');
-    const items = exportMenuItemsFrom(src ?? null, 'open-collection-more');
+    const bar = target.closest('[data-pkc-field="collection-commands"]');
+    const src = bar?.querySelector('[data-pkc-field="collection-more-source"]');
+    // 🔴 #2177 段 2: 狭い列で引っ込めた「バックアップ」を先頭に(標準書 §7 ①)── 押すと元のボタンをそのまま押す
+    const items = [...(bar === null || bar === undefined ? [] : barMoreProxyItems(bar, false)), ...exportMenuItemsFrom(src ?? null, 'open-collection-more')];
     if (items.length === 0) return;
     const r = target.getBoundingClientRect();
     openContextMenu(root, { x: r.left, y: r.bottom }, items, target);
@@ -22025,7 +22149,7 @@ const PALETTE_FIELD_FIRST: Readonly<
   'schedule-quick-add': { field: '[data-pkc-field="schedule-quick-text"]', pane: null, say: '予定の字をここに書いてから、「予定を追加」を押してください' },
   // 第 2 群(#582 段③)── 欄はボタンと同じ親の中に居る
   'replace-all': { field: '[data-pkc-field="replace-find"]', pane: null, say: '探す語をここに入れてから、「すべて置換」を押してください' },
-  'contacts-quick-add': { field: '[data-pkc-field="contacts-quick-name"]', pane: null, say: '追加する連絡先の名前をここに入れてから、「連絡先を追加」を押してください' },
+  'contacts-quick-add': { field: '[data-pkc-field="contacts-quick-name"]', pane: null, say: '連絡先を追加するには、名前をここに入れてから「追加」を押してください' },
   // 🔴 欄は「+ リンクを追加」で畳んでいる(#1442 S3-2)── 閉じていたら開いてから移る(`opener`)
   'add-url-tile': { field: '[data-pkc-field="launcher-add-url"]', pane: null, say: '追加するリンクのアドレスをここに入れてから、「リンクを追加」を押してください', opener: '[data-pkc-action="launcher-add-toggle"]' },
 };

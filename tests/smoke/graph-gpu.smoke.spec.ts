@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Request } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, collectPageErrors } from './helpers';
+import { gotoApp, clickReal, clickStdBarButton, createEntry, collectPageErrors } from './helpers';
 
 /**
  * 🔴 関係グラフの大規模表示(GPU)と 3D(v4.0 Phase 3 / PR-13、ビジョン 1-C)── 実ブラウザで確かめる 3 つ。
@@ -101,7 +101,7 @@ test('🔴 関係グラフ: 通常では Three.js 0 件 → 大規模 → 3D(回
   await expect(pane.locator('[data-pkc-field="graph-gpu"]')).toHaveCount(0);
 
   // ② 大規模(2D)── 遅延で読み込まれて描かれる
-  await clickReal(page, pane.locator('[data-pkc-graph-mode="gpu2d"]'));
+  await clickStdBarButton(page, `${PANE} [data-pkc-field="graph-bar"]`, pane.locator('[data-pkc-graph-mode="gpu2d"]'), '表示モード: 大規模');
   const gpu = pane.locator('[data-pkc-field="graph-gpu"]');
   await expect(gpu).toHaveAttribute('data-pkc-graph-gpu-state', /^(ready|fallback)$/, { timeout: 20_000 });
   await expect(pane.locator('[data-pkc-field="graph-map"]')).toHaveCount(0);
@@ -113,7 +113,7 @@ test('🔴 関係グラフ: 通常では Three.js 0 件 → 大規模 → 3D(回
   }
 
   // ③ 3D ── 回転・ズーム・リセット
-  await clickReal(page, pane.locator('[data-pkc-graph-mode="gpu3d"]'));
+  await clickStdBarButton(page, `${PANE} [data-pkc-field="graph-bar"]`, pane.locator('[data-pkc-graph-mode="gpu3d"]'), '表示モード: 3D');
   await expect(gpu).toHaveAttribute('data-pkc-graph-gpu-mode', 'gpu3d');
   await expect(gpu).toHaveAttribute('data-pkc-graph-gpu-state', /^(ready|fallback)$/, { timeout: 20_000 });
   await expect(pane.locator('[data-pkc-field="graph-gpu"]'), '前の大規模の図が残っている').toHaveCount(1);
@@ -138,7 +138,8 @@ test('🔴 関係グラフ: 通常では Three.js 0 件 → 大規模 → 3D(回
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.wheel(0, -400);
   await expect(reset).not.toHaveText('100%');
-  await clickReal(page, reset);
+  // 🔴 #2177 段 2: 左のタブ(狭い列)では倍率は「⋯」の一覧の中(「倍率を 100% に戻す」)
+  await clickStdBarButton(page, `${PANE} [data-pkc-field="graph-bar"]`, reset, '倍率を 100% に戻す');
   await expect(reset).toHaveText('100%');
   // キーボード(フォーカスして + / 0)
   await stage.focus();
@@ -160,12 +161,12 @@ test('🔴 関係グラフ: 通常では Three.js 0 件 → 大規模 → 3D(回
   await expect(pane.locator('[data-pkc-field="graph-gpu"]')).toHaveCount(1);
 
   // ④ 通常へ戻す ── GPU の図が外れて DOM の図へ
-  await clickReal(page, pane.locator('[data-pkc-graph-mode="dom"]'));
+  await clickStdBarButton(page, `${PANE} [data-pkc-field="graph-bar"]`, pane.locator('[data-pkc-graph-mode="dom"]'), '表示モード: 通常');
   await expect(pane.locator('[data-pkc-field="graph-gpu"]')).toHaveCount(0);
   await expect(pane.locator('[data-pkc-gpu-canvas]')).toHaveCount(0);
   await expect(pane.locator('[data-pkc-field="graph-map"] [data-pkc-action="select-entry"]')).toHaveCount(2);
   // もう一度 大規模 へ(双方向)
-  await clickReal(page, pane.locator('[data-pkc-graph-mode="gpu2d"]'));
+  await clickStdBarButton(page, `${PANE} [data-pkc-field="graph-bar"]`, pane.locator('[data-pkc-graph-mode="gpu2d"]'), '表示モード: 大規模');
   await expect(pane.locator('[data-pkc-field="graph-gpu"]')).toHaveAttribute('data-pkc-graph-gpu-state', /^(ready|fallback)$/, {
     timeout: 20_000,
   });

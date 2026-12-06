@@ -215,6 +215,15 @@ describe('情報ペインの操作の帯の説明(2026-08-29)', () => {
     expect(shared.length, '両方の面に在る操作が拾えていない(台の空振り)').toBeGreaterThanOrEqual(8);
     for (const b of shared) {
       const a = b.getAttribute('data-pkc-action') ?? '';
+      /**
+       * 🔴 #2177 段 2: 画面に出す常用(1 段のバー)の説明は「名前: 起きること」(標準書 §5)── 起きることの字は右クリックと同じ 1 本。
+       *   名前は右クリックの字(`aria-label`)。「編集」だけはショートカットキーを末尾に添える(`hintTitle`)。
+       */
+      const name = b.closest('[data-pkc-group="primary"]') !== null ? b.getAttribute('aria-label') : null;
+      if (name !== null) {
+        expect(b.title.startsWith(`${name}: ${hints.get(a)!}`), `${a} の説明が面で食い違っている: ${b.title}`).toBe(true);
+        continue;
+      }
       expect(b.title, `${a} の説明が面で食い違っている`).toBe(hints.get(a));
     }
   });

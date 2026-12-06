@@ -66,6 +66,11 @@ function walk(dir: string, out: string[] = []): string[] {
 const KNOWN_DIFFERENT: ReadonlyMap<string, readonly string[]> = new Map([
   ['start-timer', ['時間を計る', 'タイマー']],
   ['phone-page', ['一覧へ戻る', '情報']],
+  /**
+   * ⚠ 2026-12-06(#2177 段 2): 複数選択のバーの「タグ」(タグの欄を開く)と「戻る」(欄を閉じて選択操作へ戻る)は、
+   *   同じ action(`toggle-bulk-tag`)の**向きの違う 2 つの操作**── 開く物と閉じる物が同じ字を名乗ると、どちらへ動くか分からない。
+   */
+  ['toggle-bulk-tag', ['タグ', '戻る']],
 ]);
 
 describe('同じ action のボタンの字は 1 種類(#716)', () => {

@@ -294,7 +294,7 @@ describe('移す… ── 入れ先のフォルダを選ぶ(#215)', () => {
     await tick();
     const btn = r.root.querySelector<HTMLElement>('[data-pkc-field="bulk-move"]');
     expect(btn, 'バーに「移す…」が無い').not.toBeNull();
-    expect(btn!.textContent).toBe('移す…');
+    expect(btn!.textContent).toBe('フォルダへ移す…'); // #2177 段 2: 右クリック・パンくずと同じ名前
     btn!.click();
     await tick();
     const dialog = [...document.querySelectorAll<HTMLDialogElement>('dialog')].find((x) => x.open);

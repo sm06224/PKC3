@@ -40,6 +40,7 @@ import {
   visibleContacts,
   type ContactCard,
 } from '@features/contact/contact-card';
+import { iconButton, markPrimary } from './icons';
 
 export class ContactsRenderer {
   private readonly host: HTMLElement;
@@ -89,13 +90,12 @@ export class ContactsRenderer {
       el.setAttribute('aria-label', label);
       return el;
     };
-    const add = document.createElement('button');
-    add.type = 'button';
-    add.setAttribute('data-pkc-action', 'contacts-quick-add');
-    add.textContent = '連絡先を追加';
+    // 🔴 この画面の主の操作は 1 つ = 最短の動詞「追加」(#2177 段 2。標準書 §4.4)。名前は aria-label で全部言う
+    const add = markPrimary(iconButton('contacts-quick-add', '追加'));
+    add.setAttribute('aria-label', '連絡先を追加');
     // ⚠ **どこへ書くか**と**いつ並ぶか**を両方言う ── 「足したのに出てこない」を作らない
     add.title =
-      '名前を題名にしたノートを作り、先頭の `---` の中に tel: / email: / org: を書きます(取り込みと同じ形)。電話かメールが 1 つ以上あると、ここに並びます';
+      '連絡先を追加: 名前を題名にしたノートを作り、先頭の `---` の中に tel: / email: / org: を書きます(取り込みと同じ形)。電話かメールが 1 つ以上あると、ここに並びます';
     quick.append(
       input('name', '名前', '追加する連絡先の名前(必須)'),
       input('tel', '電話', '電話番号', 'tel'),
@@ -185,20 +185,20 @@ export class ContactsRenderer {
      * どこかへ含めない ── issue の「既定は含めない側」)。文言に件数を出す ──
      * 絞り込み中に「全部出た」と誤読させない。
      */
-    const exp = document.createElement('button');
-    exp.type = 'button';
-    exp.setAttribute('data-pkc-action', 'export-vcards');
-    exp.setAttribute('data-pkc-field', 'contacts-export');
     /**
      * ⚠ **途中までしか集めていないなら、ボタンの字でも言う**(#536 ①)──
      *   件数だけ見せると「全部」と読まれる。
      */
-    exp.textContent =
+    const expLabel =
       scan?.truncated === true
         ? `vCard で書き出す(途中まで集めた ${cards.length} 件)`
         : `vCard で書き出す(${cards.length} 件)`;
+    // ⚠ アイコンの器は字を持たない(CSS の `::before`)ので textContent = 名前のまま
+    const exp = iconButton('export-vcards', expLabel);
+    exp.setAttribute('data-pkc-field', 'contacts-export');
+    exp.setAttribute('aria-label', expLabel);
     exp.title =
-      'いま見えている連絡先を .vcf ファイル 1 つに書き出します(絞り込み中は絞った分だけ)。' +
+      `${expLabel}: いま見えている連絡先を .vcf ファイル 1 つに書き出します(絞り込み中は絞った分だけ)。` +
       '出るのは名前・読み・所属・電話・メール・誕生日です。' +
       '住所やメモなど、本文に書いた残りは出ません。';
     body.append(exp);

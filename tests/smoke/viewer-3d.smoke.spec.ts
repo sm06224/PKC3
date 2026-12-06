@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Request } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, pixels, changed } from './helpers';
+import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, pixels, changed, expectStdBar } from './helpers';
 
 /**
  * 🔴 3D ビューア(v4.0 Phase 3 / PR-12、ビジョン 1-B)── 実ブラウザで確かめる 4 つ。
@@ -713,6 +713,8 @@ test('🔴 STL の添付にインラインの 3D ビューアが出て、別の�
   }
   // 保存の導線は残る(片道の操作を作らない)
   await expect(page.locator('[data-pkc-region="detail"] [data-pkc-action="download-asset"]').first()).toBeVisible();
+  // 🔴 ツールバーは標準形(#2177 段 2)── 5 つの幅で 1 段・44px 以下・はみ出し / 重なり 0(情報は省略記号で縮み、入り切らないボタンは「⋯」へ)
+  await expectStdBar(page, '[data-pkc-region="detail"] .pkc-3d-toolbar', '3D ビューアのツールバー', { minIconOnly: 4 });
 
   // 別のノートへ移ると、ビューアも描画面も外れる
   await writeNote(page, '別のノート', '# 別\n');

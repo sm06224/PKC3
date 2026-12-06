@@ -70,7 +70,11 @@ describe('#1038 A1 選んだノートの書き出しの配線', () => {
     const r = rig();
     expect(r.q('open-selection-export'), '選んでいないのに出ている').toBeNull();
     r.d.dispatch({ type: 'TOGGLE_SELECT', lid: 'n1' });
-    expect(r.q('open-selection-export')?.textContent).toBe('書き出す ▾');
+    // 🔴 #2177 段 2: 字の ▾ は書かない ── 名前は「書き出す」、▾ は小さな印(menu-caret)、メニューが開くことは aria-haspopup
+    const opener = r.q('open-selection-export')!;
+    expect(opener.textContent).toBe('書き出す');
+    expect(opener.getAttribute('aria-haspopup')).toBe('menu');
+    expect(opener.querySelector('[data-pkc-field="menu-caret"]'), '▾ の印が無い').not.toBeNull();
     expect(r.q('export-selection-html'), '押す前から 2 つ並んでいる(バーが伸びる)').toBeNull();
     r.q('open-selection-export')!.click();
     expect(r.q('export-selection-html')?.textContent).toContain('閲覧用 HTML(選んだ 1 件)');

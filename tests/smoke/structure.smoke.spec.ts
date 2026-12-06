@@ -23,6 +23,7 @@ import {
   useSplitEditor,
   writesLanded,
   openBrowse,
+  selectStdBarOption,
 } from './helpers';
 
 const MENU = '[data-pkc-region="context-menu"]';
@@ -148,14 +149,16 @@ test('🔴 予定の面を担当で絞れ、情報ペインで担当を付けて
   const cards = pane.locator('[data-pkc-region="schedule-cards"] > [data-pkc-entry]');
   await expect(cards, '札が 3 枚出ていない').toHaveCount(3, { timeout: 10_000 });
   const sel = pane.locator('[data-pkc-field="schedule-owner"]');
-  await expect(sel, '担当の選択が出ていない').toBeVisible();
-  await sel.selectOption({ label: '田中' });
+  // 🔴 #2177 段 2: 左のタブ(狭い列)では担当の欄は「⋯」の一覧の中(「担当で絞る: 田中」)── 出ていれば欄で直に選ぶ
+  const bar = '[data-pkc-browse-pane="schedule"] [data-pkc-field="schedule-toolbar"]';
+  await expect(sel, '担当の選択が描かれていない').toHaveCount(1);
+  await selectStdBarOption(page, bar, sel, '田中');
   await expect(cards, '田中で絞れない').toHaveCount(1);
   await expect(cards.first()).toContainText('見積を送る');
-  await sel.selectOption({ label: '担当なし' });
+  await selectStdBarOption(page, bar, sel, '担当なし');
   await expect(cards).toHaveCount(1);
   await expect(cards.first()).toContainText('会議');
-  await sel.selectOption({ label: '担当: すべて' });
+  await selectStdBarOption(page, bar, sel, '担当: すべて');
   await expect(cards, '「すべて」で戻らない').toHaveCount(3);
 
   // 情報ペイン: ノートの担当を付ける → 前書きに書かれる → 外す

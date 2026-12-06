@@ -128,7 +128,13 @@ describe('mount3dViewer(` ```3d ` のシーン)', () => {
     expect(root.getAttribute('data-pkc-3d-state')).toBe('loading');
     expect(root.querySelector('[data-pkc-3d-info="format"]')!.textContent).toBe('3D シーン');
     expect(root.querySelector('[data-pkc-3d-info="size"]')!.textContent).toBe('オブジェクト 1 個');
-    expect([...root.querySelectorAll('[data-pkc-3d-op]')].map((b) => b.textContent)).toEqual(['−', '+', '斜め', '正面', '上面', '視点をリセット', 'ワイヤーフレーム', 'グリッド', '拡大']);
+    expect([...root.querySelectorAll('[data-pkc-3d-op]')].map((b) => b.textContent)).toEqual(['ズームアウト', 'ズームイン', '視点をリセット', '斜め', '正面', '上面', 'ワイヤーフレーム', 'グリッド', '描画領域を広げる']);
+    // 🔴 #2177 段 2: 図案だけのボタンは名前を aria-label で持ち、ポインタを置くと「名前: 起きること」
+    for (const b of root.querySelectorAll<HTMLElement>('[data-pkc-3d-op][data-pkc-icon-only]')) {
+      expect(b.getAttribute('aria-label'), b.outerHTML).toBe(b.textContent);
+      expect(b.title.startsWith(`${b.textContent}: `), b.title).toBe(true);
+    }
+    expect(root.querySelectorAll('[data-pkc-3d-op][data-pkc-icon-only]')).toHaveLength(4);
     // 描画面は ` ```3d ` の height
     expect((root.querySelector('[data-pkc-3d-stage]') as HTMLElement).style.height).toBe('360px');
   });

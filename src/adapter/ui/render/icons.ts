@@ -211,13 +211,13 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   'copy-entry-mail': 'mail',
   /**
    * 印刷イメージを画像にする(#2132)── 撮る絵(カメラ)を PNG の書き出しに。新しい絵は焼き足していない。
-   * ⚠ コピーの方は絵を付けない(`copy` は参照のコピーと、`camera` は PNG と同じ絵になり、別の操作が同じ見た目で並ぶ)。
+   * 🔑 コピーの方(`copy-entry-image`)は #2177 段 2 で「コピー」の絵を付けた(一覧の項目は必ず絵を持つ ── 標準書 §7。下の表)。
    */
   'export-entry-png': 'camera',
   'export-entry-srt': 'page',
   /**
    * 🔴 **右の列の常設ボタンの図案**(#1029 / #501。user 裁定 2026-11-03)── 段 D-2 で全部外した図案のうち、
-   *   毎日使う代表だけを戻す(`INSPECTOR_ICON_ACTIONS`)。⚠ **互いに別の絵**にする(履歴の時計と、今日の太陽に重ならない)。
+   *   毎日使う代表だけを戻す(#2177 段 2 で、操作のカードと一覧の元はすべて絵を持つ形にした ── 下の表)。⚠ **互いに別の絵**にする(履歴の時計と、今日の太陽に重ならない)。
    *   新しい絵は焼き足していない(既存の書体の中から選んだ)。
    */
   'copy-entry-ref': 'copy',
@@ -227,7 +227,6 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   'open-note-window': 'flight',
   'open-export-menu': 'arrow-out',
   'open-collection-export-menu': 'arrow-out',
-  'show-history': 'clock',
   'delete-entry': 'trash',
   'open-trash': 'trash',
   // 🔴 メッセージの入口(左のバーの一番下。バッジが付く。`message-entry.ts`)
@@ -266,6 +265,28 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   /** 選択の履歴(#190)── ブラウザの戻る・進むと同じ図案にする。 */
   'nav-back': 'chevron-left',
   'nav-forward': 'chevron-right',
+  /** 最近開いたノート(#2177 段 2。字の ◷ を置き換えた)── 時を遡る時計。 */
+  'open-recent': 'history',
+  /** 並びの向きを逆にする(#2177 段 2。字の ⇅ を置き換えた)。 */
+  'toggle-entry-sort-desc': 'sort',
+  /** 一覧で選んだノートの「タグ ▾」「書き出す ▾」(#2177 段 2。字の「▾」を置き換えた)。 */
+  'toggle-bulk-tag': 'tag',
+  /** 予定表のバー(#2177 段 2。標準書 §4.4)── 月の送りは日付ノートの前の日 / 次の日と同じ絵(`day-prev` / `day-next`)。 */
+  'schedule-today': 'today',
+  'schedule-print': 'printer',
+  /** SQL の画面のバー(#2177 段 2。標準書 §4.4)。 */
+  'run-sql': 'play',
+  'sql-history-menu': 'history',
+  'sql-to-note': 'note-plus',
+  'sql-export-menu': 'arrow-down',
+  'sql-schema-to-note': 'database',
+  // #2177 段 2: 連絡先(主の「追加」と、見えている分の書き出し)
+  'contacts-quick-add': 'contact-card',
+  'export-vcards': 'arrow-down',
+  // #2177 段 2: 関係グラフ(説明の長いボタンはアイコンだけにし、名前は aria-label と title で言う)
+  'graph-open-board': 'board',
+  'graph-open-wide': 'open-wide',
+  'open-selection-export': 'arrow-out',
   /** 画像を別窓で見る(#192)。⚠ 「開く」の仲間なので起動と同じ図案は使わない */
   'view-asset': 'grid',
   /** 画像に描き込む(#683 段③)── 「編集」の鉛筆(`start-edit`)と取り違えないよう、絵を描く道具の図案。 */
@@ -283,6 +304,28 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   'toggle-replace': 'pencil',
   'replace-all': 'check',
   /**
+   * 🔴 **右の列の一覧(「その他」「書き出す」「アプリで開く」)の項目は「アイコン + 名前」**(#2177 段 2。標準書 §7)。
+   *   一覧の項目は隠した元のボタンの絵を写す(`menuItemFromButton`)ので、元のボタンはどれも絵を持つ。
+   */
+  'show-history': 'history',
+  'open-app-menu': 'apps',
+  'open-inspector-more': 'more',
+  'open-collection-more': 'more',
+  'stack-load': 'stack',
+  'export-folder': 'archive',
+  'copy-entry-image': 'copy',
+  'rename-entry-begin': 'rename',
+  'move-to-folder': 'move',
+  'duplicate-entry': 'note-plus',
+  'change-entry-kind': 'replace',
+  'create-in-folder': 'folder-plus',
+  'note-label-set': 'tag',
+  'export-sync-diff': 'arrow-out',
+  'export-sync-diff-all': 'arrow-out',
+  'toggle-plan-apply': 'tools',
+  'diff-with-history': 'columns',
+  'open-in-sql': 'database',
+  /**
    * 🔴 **ペインの開閉の図案はここに置かない**(#609 で消した。2026-08-30)。
    *
    * ⚠ 直す前は `'toggle-pane:sidebar': 'chevron-left'` などが在ったが、
@@ -292,21 +335,6 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
    * (帯の見た目は `app.css` の `[data-pkc-region='pane-grip']::after`)。
    */
 };
-
-/**
- * 🔴 **右の列(情報ペイン)で図案を付ける常設ボタン**(#1029 / #501)。⚠ これ以外の右の列のボタンは字だけ
- *   (一覧の中の各形式も字だけ)。判定の読み手は `inspector.ts` の `btn`、等値 pin は `tests/adapter/inspector-export-menu.test.ts`。
- */
-export const INSPECTOR_ICON_ACTIONS: ReadonlySet<string> = new Set([
-  'copy-entry-ref',
-  'copy-entry-link',
-  'copy-plain-markdown',
-  'open-note-window',
-  'open-export-menu',
-  'show-history',
-  'delete-entry',
-  'open-collection-export-menu',
-]);
 
 /**
  * 🔴 **tone は action が決める。絵(glyph)ではない**(#1054 段①-2、2026-09-25)。

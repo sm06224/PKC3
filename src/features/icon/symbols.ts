@@ -250,6 +250,27 @@ export const PKC_SYMBOLS = {
   replace: { icon: 'arrows-left-right', tone: 'find' },
   'page-setup': { icon: 'ruler', tone: 'neutral' },
   'edit-all': { icon: 'article', tone: 'create' },
+  /**
+   * 🔴 **一覧・情報ペイン・組み込みアプリのバーの絵**(#2177 段 2。標準書 §4.2〜§4.4)。説明の字のボタンをアイコンにするのに要る物だけ。
+   * ⚠ **末尾に足す**(符号位置は並び順で採番される ── 途中へ挿すと以降が全部ずれる)。
+   */
+  'expand-all': { icon: 'arrows-out-line-vertical', tone: 'neutral' },
+  sort: { icon: 'arrows-down-up', tone: 'neutral' },
+  minus: { icon: 'minus', tone: 'neutral' },
+  'zoom-fit': { icon: 'corners-out', tone: 'neutral' },
+  'select-area': { icon: 'selection', tone: 'neutral' },
+  pen: { icon: 'pen', tone: 'create' },
+  align: { icon: 'align-center-vertical', tone: 'neutral' },
+  group: { icon: 'bounding-box', tone: 'neutral' },
+  canvas: { icon: 'infinity', tone: 'neutral' },
+  pin: { icon: 'push-pin', tone: 'system' },
+  today: { icon: 'calendar-check', tone: 'find' },
+  'reset-view': { icon: 'arrow-counter-clockwise', tone: 'neutral' },
+  tag: { icon: 'tag', tone: 'neutral' },
+  history: { icon: 'clock-counter-clockwise', tone: 'find' },
+  board: { icon: 'sticker', tone: 'create' },
+  'open-wide': { icon: 'arrows-out', tone: 'neutral' },
+  'contact-card': { icon: 'identification-card', tone: 'io' },
 } as const satisfies Readonly<Record<string, { readonly icon: string; readonly tone: IconTone }>>;
 
 /**

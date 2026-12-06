@@ -43,7 +43,9 @@ describe('予定表の箱(広い面だけ 2 つに分ける)', () => {
     const rail = host.querySelector('[data-pkc-field="schedule-rail"]')!;
     const main = host.querySelector('[data-pkc-field="schedule-main"]')!;
     // 操作 = 月の送り・見せ方・追加欄・小さな月・切替・書き出し・知らせ(元の順のまま)
-    expect(fields(rail).slice(0, 4)).toEqual(['schedule-toolbar', 'schedule-modes', 'schedule-quick', 'schedule-grid']);
+    // ⚠ #2177 段 2: 見せ方(schedule-modes)は月の送りと同じ 1 段のバー(schedule-toolbar)の中へ入った(標準書 §4.4)
+    expect(fields(rail).slice(0, 3)).toEqual(['schedule-toolbar', 'schedule-quick', 'schedule-grid']);
+    expect(rail.querySelector('[data-pkc-field="schedule-toolbar"] [data-pkc-field="schedule-modes"]'), '見せ方がバーの中に無い').not.toBeNull();
     expect(fields(rail)).toContain('schedule-export');
     expect(fields(rail)).toContain('schedule-notify');
     // 見る所 = 日 / 週 / 月 / カンバン / 日ごとの一覧
@@ -56,13 +58,13 @@ describe('予定表の箱(広い面だけ 2 つに分ける)', () => {
     expectNavBaked(host, 4);
   });
 
-  it('🔴 対照群: 左の列(狭い面)は箱を作らず、14 個の部品が元の順のまま並ぶ', () => {
+  it('🔴 対照群: 左の列(狭い面)は箱を作らず、13 個の部品が元の順のまま並ぶ(見せ方はバーの中)', () => {
     const host = scheduleHost('data-pkc-browse-pane');
     expectNavBaked(host, 4);
     expect(host.querySelector('[data-pkc-field="schedule-rail"], [data-pkc-field="schedule-main"]'), '左の列に箱ができた').toBeNull();
+    expect(host.querySelector('[data-pkc-field="schedule-toolbar"] [data-pkc-field="schedule-modes"]'), '見せ方がバーの中に無い').not.toBeNull();
     expect(fields(host)).toEqual([
       'schedule-toolbar',
-      'schedule-modes',
       'schedule-quick',
       'schedule-grid',
       'schedule-note',
@@ -146,7 +148,8 @@ describe('広い面の CSS の置き方', () => {
     const q = c.slice(at, end);
     expect(q).toContain("[data-pkc-view-pane='schedule'] > [data-pkc-field='schedule-rail']");
     expect(q).toContain("[data-pkc-view-pane='schedule'] > [data-pkc-field='schedule-main']");
-    expect(q).toMatch(/schedule-rail'\]\s*\{[^}]*flex:\s*0 0 21rem/);
+    // #2177 段 2: 送り・月・今月・見せ方を 1 段に並べる幅(21rem では月の字が縮んで切れた)
+    expect(q).toMatch(/schedule-rail'\]\s*\{[^}]*flex:\s*0 0 27rem/);
     expect(q).toMatch(/schedule-main'\]\s*\{[^}]*flex:\s*1 1 0/);
     // 基本(狭いとき)は 1 列に積む
     expect(c).toMatch(/> \[data-pkc-field='schedule-main'\]\s*\{[^}]*flex:\s*1 0 100%/);

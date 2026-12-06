@@ -65,9 +65,18 @@ describe('背の低い画面のメニュー', () => {
 });
 
 describe('SQL 画面の上の帯', () => {
-  it('🔴 折り返す(素の規則で flex-wrap: wrap)', () => {
+  /**
+   * ⚠ 2026-12-06(#2177 段 2。標準書 §4.4): 上の帯は**折り返さない 1 段**の標準のバーになった(以前は折り返して 2 段に逃がしていた)。
+   *   入り切らない幅では、調べる相手の選び所が縮んで「…」で切れ、副次の操作は「書き出す ▾」「その他(⋯)」の中に居る。
+   *   5 幅の実測(1 段・44px 以下・はみ出し 0)は smoke の `expectStdBar`(`sql-panes.smoke.spec.ts`)が見る。
+   */
+  it('🔴 1 段(素の規則で flex-wrap: nowrap)、選び所は縮められる', () => {
     const body = blocksFor(withoutMedia(css), "[data-pkc-field='sql-bar']").join(';');
-    expect(body).toMatch(/flex-wrap:\s*wrap/);
+    expect(body).toMatch(/flex-wrap:\s*nowrap/);
+    expect(body).not.toMatch(/flex-wrap:\s*wrap\b/);
+    const sel = blocksFor(withoutMedia(css), "[data-pkc-field='sql-bar'] select").join(';');
+    expect(sel, '選び所が縮まない(1 段に収まらない)').toMatch(/flex:\s*0 1 /);
+    expect(sel).toMatch(/text-overflow:\s*ellipsis/);
   });
 });
 

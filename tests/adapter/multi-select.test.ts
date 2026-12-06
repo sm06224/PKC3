@@ -260,7 +260,7 @@ describe('画面(フォルダの面)', () => {
     //    ⚠ 印の 1 件目を運ぶ(帯は行の外なので、運ばないと開いているノートへ落ちる)
     const mv = bulk!.querySelector<HTMLElement>('[data-pkc-action="move-to-folder"]');
     expect(mv, '2 件で「移す…」が出ない').not.toBeNull();
-    expect(mv!.textContent).toBe('移す…');
+    expect(mv!.textContent).toBe('フォルダへ移す…'); // #2177 段 2: 右クリック・パンくずと同じ名前(アイコンだけのボタン)
     expect(['a', 'b'], '印の外の行を運んでいる').toContain(mv!.getAttribute('data-pkc-entry'));
     // ⚠ **完全削除は一括で撃たせない**(戻せない操作をまとめて撃てるようにしない)
     expect(bulk!.querySelector('[data-pkc-action="purge-trash"]')).toBeNull();

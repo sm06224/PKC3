@@ -39,6 +39,8 @@ import {
   type GpuSurfaceOptions,
 } from '@adapter/platform/render/gpu-lease';
 import { cssColorToHex } from './css-color';
+import { iconSpan, markIconOnly, type IconName } from './icons';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow } from './bar-overflow';
 import { retryableImport } from '@adapter/platform/render/retryable-import';
 import { humanBytes } from '@features/human-bytes';
 import {
@@ -438,47 +440,70 @@ class Viewer {
       ),
       backend: mkInfo('backend', '準備中'),
     };
-    const mkBtn = (op: string, label: string, title: string, pressed?: boolean, aria?: string): HTMLButtonElement => {
+    /**
+     * 🔴 **ツールバーのボタン**(#2177 段 2。標準書 §4.4)── ポインタを置くと「名前: 起きること」。
+     * @param icon 図案だけのボタンにする(名前は `aria-label` と器の中の隠した字)。`undefined` は字のボタン
+     */
+    const mkBtn = (op: string, label: string, hint: string, pressed?: boolean, icon?: IconName): HTMLButtonElement => {
       const b = doc.createElement('button');
       b.type = 'button';
       b.className = 'pkc-3d-btn';
       b.setAttribute('data-pkc-3d-op', op);
-      b.textContent = label;
-      b.title = title;
-      if (aria !== undefined) b.setAttribute('aria-label', aria);
+      if (icon === undefined) b.textContent = label;
+      else {
+        const text = doc.createElement('span');
+        text.setAttribute('data-pkc-field', 'label');
+        text.textContent = label;
+        b.append(iconSpan(icon), text);
+        b.setAttribute('aria-label', label);
+        markIconOnly(b);
+      }
+      b.title = `${label}: ${hint}`;
       if (pressed !== undefined) b.setAttribute('aria-pressed', String(pressed));
       return b;
     };
     this.buttons = {
-      zoomOut: mkBtn('zoom-out', '−', 'ズームアウトします(小さく見せます。キーボードの - でも)', undefined, 'ズームアウト'),
-      zoomIn: mkBtn('zoom-in', '+', 'ズームインします(大きく見せます。キーボードの + でも)', undefined, 'ズームイン'),
+      zoomOut: mkBtn('zoom-out', 'ズームアウト', '小さく見せます(キーボードの - でも)', undefined, 'minus'),
+      zoomIn: mkBtn('zoom-in', 'ズームイン', '大きく見せます(キーボードの + でも)', undefined, 'plus'),
       presets: {
         oblique: mkBtn('preset-oblique', '斜め', '斜め上から見る視点にします'),
         front: mkBtn('preset-front', '正面', '正面(水平)から見る視点にします'),
         top: mkBtn('preset-top', '上面', '真上から見下ろす視点にします'),
       },
-      expand: mkBtn('expand', '拡大', '描画領域を大きくします(もう一度押すと元の大きさに戻ります)', false),
-      reset: mkBtn('reset', '視点をリセット', '最初の視点に戻します(キーボードの 0 でも戻せます)'),
+      expand: mkBtn('expand', '描画領域を広げる', '描画領域を大きくします(もう一度押すと元の大きさに戻ります)', false, 'open-wide'),
+      reset: mkBtn('reset', '視点をリセット', '最初の視点に戻します(キーボードの 0 でも戻せます)', undefined, 'reset-view'),
       wireframe: mkBtn('wireframe', 'ワイヤーフレーム', '塗りつぶさずに線だけで表示します', this.wireframe),
       grid: mkBtn('grid', 'グリッド', '床のグリッドを表示します', this.grid),
     };
-    const spacer = doc.createElement('span');
-    spacer.className = 'pkc-3d-spacer';
+    /**
+     * 🔴 **1 段の標準のバー**(#2177 段 2)── 情報(形式・大きさ・描画方式)は 1 つの器に入れて残りの幅で省略記号に縮め、
+     *   ボタンは入り切らない物を後ろから「⋯」へ引っ込める(視点の 3 つ・ワイヤーフレーム・グリッド)。
+     *   ズーム・視点をリセット・描画領域を広げるは引っ込めない。
+     */
+    bar.setAttribute(BAR_STD_ATTR, '');
+    const infos = doc.createElement('span');
+    infos.className = 'pkc-3d-infos';
+    infos.append(this.info.format, this.info.size, this.info.backend);
     bar.append(
-      this.info.format,
-      this.info.size,
-      this.info.backend,
-      spacer,
+      infos,
       this.buttons.zoomOut,
       this.buttons.zoomIn,
+      this.buttons.reset,
       this.buttons.presets.oblique,
       this.buttons.presets.front,
       this.buttons.presets.top,
-      this.buttons.reset,
       this.buttons.wireframe,
       this.buttons.grid,
       this.buttons.expand,
     );
+    const tuck = [
+      this.buttons.presets.oblique,
+      this.buttons.presets.front,
+      this.buttons.presets.top,
+      this.buttons.wireframe,
+      this.buttons.grid,
+    ];
+    this.cleanups.push(installBarOverflow(bar, { candidates: () => tuck, more: APP_MORE }));
 
     this.stage = doc.createElement('div');
     this.stage.className = 'pkc-3d-stage';
@@ -926,7 +951,7 @@ class Viewer {
     this.info.backend.textContent = BACKEND_LABEL['2d']!;
     this.info.backend.setAttribute('data-pkc-3d-backend', '2d');
     this.buttons.wireframe.disabled = true;
-    this.buttons.wireframe.title = '2D 簡易表示では常にワイヤーフレームで表示します';
+    this.buttons.wireframe.title = 'ワイヤーフレーム: 2D 簡易表示では常にワイヤーフレームで表示します';
     this.showNote(reason);
     const spec = this.source.kind === 'scene' ? this.source.spec : null;
     const doc = this.stage.ownerDocument;
