@@ -103,6 +103,8 @@ export class AppendSeasonLayer {
   private cardShown = true;
   private width = 0;
   private dark = false;
+  /** カードの角丸(px)── 霜をカードの内側に切り抜く。 */
+  private radius = 12;
   private season: AppendSeason | null = null;
   private particles: SeasonParticle[] = [];
   /** 雪の積もり(px)。 */
@@ -423,6 +425,8 @@ export class AppendSeasonLayer {
     const cs = this.win?.getComputedStyle?.(this.form);
     const bg = cs?.backgroundColor ?? '';
     this.dark = luminance(bg) < 0.45;
+    const r = parseFloat(cs?.borderTopLeftRadius ?? '');
+    if (Number.isFinite(r) && r >= 0) this.radius = r;
   }
 
   private draw(season: AppendSeason): void {
@@ -433,7 +437,7 @@ export class AppendSeasonLayer {
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const dark = this.dark;
-    if (season === 'winter') drawWinterEdge(ctx, this.width, this.snow, dark);
+    if (season === 'winter') drawWinterEdge(ctx, this.width, this.snow, dark, this.radius);
     if (season === 'summer' && dark) ctx.globalCompositeOperation = 'lighter';
     for (const p of this.particles) {
       const a = seasonParticleAlpha(p, season);
@@ -540,24 +544,24 @@ function drawRain(ctx: CanvasRenderingContext2D, p: SeasonParticle, dark: boolea
 
 function drawFirefly(ctx: CanvasRenderingContext2D, p: SeasonParticle, dark: boolean): void {
   // 淡いハロー + 芯。ライトでは白い地に溶けないよう、黄緑を少し深くして輪郭の薄い影を添える
-  const r = p.size * 5.5;
+  const r = p.size * (dark ? 5.5 : 6.5);
   const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
   if (dark) {
     g.addColorStop(0, 'rgba(225, 255, 140, 0.55)');
     g.addColorStop(0.35, 'rgba(190, 240, 90, 0.18)');
     g.addColorStop(1, 'rgba(190, 240, 90, 0)');
   } else {
-    g.addColorStop(0, 'rgba(165, 200, 20, 0.45)');
-    g.addColorStop(0.4, 'rgba(200, 190, 40, 0.16)');
-    g.addColorStop(1, 'rgba(230, 200, 60, 0)');
+    g.addColorStop(0, 'rgba(150, 190, 10, 0.6)');
+    g.addColorStop(0.35, 'rgba(185, 200, 30, 0.28)');
+    g.addColorStop(1, 'rgba(225, 205, 60, 0)');
   }
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.fillStyle = dark ? '#f4ffb0' : '#8aa313';
+  ctx.fillStyle = dark ? '#f4ffb0' : '#6f8c06';
   ctx.beginPath();
-  ctx.arc(p.x, p.y, p.size * 0.7, 0, Math.PI * 2);
+  ctx.arc(p.x, p.y, p.size * (dark ? 0.7 : 0.9), 0, Math.PI * 2);
   ctx.fill();
   if (!dark) {
     ctx.fillStyle = 'rgba(250, 255, 200, 0.9)';
@@ -587,18 +591,39 @@ function drawLeaf(ctx: CanvasRenderingContext2D, p: SeasonParticle, dark: boolea
     ctx.moveTo(0, s * 0.9);
     ctx.lineTo(0, s * 1.5);
     ctx.stroke();
+  } else if (p.tint % 3 === 1) {
+    // 楕円の葉(中央の葉脈を地の色で抜く)
+    ctx.moveTo(0, -s * 1.4);
+    ctx.quadraticCurveTo(s * 1.0, -s * 0.2, 0, s * 1.2);
+    ctx.quadraticCurveTo(-s * 1.0, -s * 0.2, 0, -s * 1.4);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 1.1);
+    ctx.lineTo(0, s * 1.6);
+    ctx.stroke();
   } else {
-    // 紅葉(5 つに裂けた形)
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
-      const rr = i % 2 === 0 ? s * 1.25 : s * 0.5;
-      const x = Math.cos(a) * rr;
-      const y = Math.sin(a) * rr;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
+    // 紅葉(5 つの丸い裂片 ── 星形にしない)+ 短い軸
+    // ⚠ 角度の順に一周する(下の軸の根元から時計回り: 左下 → 左上 → 上 → 右上 → 右下)
+    const lobes = [150, 210, 270, 330, 390];
+    const len = [0.8, 1.05, 1.3, 1.05, 0.8];
+    ctx.moveTo(0, s * 0.35);
+    lobes.forEach((deg, i) => {
+      const a = (deg * Math.PI) / 180;
+      const r = s * len[i]!;
+      const w = 0.32;
+      ctx.lineTo(Math.cos(a - w) * r * 0.45, Math.sin(a - w) * r * 0.45);
+      ctx.quadraticCurveTo(Math.cos(a) * r * 1.15, Math.sin(a) * r * 1.15, Math.cos(a + w) * r * 0.45, Math.sin(a + w) * r * 0.45);
+    });
     ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle;
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(0, s * 0.3);
+    ctx.lineTo(0, s * 1.3);
+    ctx.stroke();
   }
   ctx.restore();
 }
@@ -611,9 +636,14 @@ function drawFlake(ctx: CanvasRenderingContext2D, p: SeasonParticle, dark: boole
 }
 
 /** 冬: 上端の積もった雪 + 角の霜。 */
-function drawWinterEdge(ctx: CanvasRenderingContext2D, width: number, snow: number, dark: boolean): void {
+function drawWinterEdge(ctx: CanvasRenderingContext2D, width: number, snow: number, dark: boolean, radius: number): void {
   const edge = APPEND_SEASON_EDGE_Y;
-  // 角の霜(左右の上の角に淡い青白の滲みと短い結晶の線)
+  // 角の霜(左右の上の角に淡い青白の滲みと短い結晶の線)── ⚠ カードの角丸の内側に切り抜く(外へ四角くはみ出さない)
+  ctx.save();
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(0, edge, width, APPEND_SEASON_BAND_PX - edge, [radius, radius, 0, 0]);
+  else ctx.rect(0, edge, width, APPEND_SEASON_BAND_PX - edge);
+  ctx.clip();
   for (const cx of [0, width]) {
     const g = ctx.createRadialGradient(cx, edge, 0, cx, edge, 26);
     g.addColorStop(0, dark ? 'rgba(205, 228, 255, 0.32)' : 'rgba(140, 180, 225, 0.3)');
@@ -634,6 +664,7 @@ function drawWinterEdge(ctx: CanvasRenderingContext2D, width: number, snow: numb
     }
     ctx.stroke();
   }
+  ctx.restore();
   if (snow <= 0.05) return;
   // 積もった雪(上端に沿って、ゆるい凹凸)
   const inset = 14;

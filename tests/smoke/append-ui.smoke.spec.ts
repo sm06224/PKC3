@@ -206,7 +206,7 @@ test('🔴 追記欄はカード: 追記先は上段・打つ欄・1 段の下�
    */
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
   await page.locator('[data-pkc-append-season-value="spring"]').click();
-  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="detail"]');
+  await clickReal(page, '[data-pkc-action="close-pane"]');
   const season = page.locator('[data-pkc-field="append-season"]');
   const hide = page.locator('[data-pkc-action="hide-append-season"]');
   await expect(season, '季節の演出が出ない').toBeVisible();
@@ -334,7 +334,7 @@ test('🔴 追記欄はカード: 追記先は上段・打つ欄・1 段の下�
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
   await expect(page.locator('[data-pkc-append-season-value="off"]')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('[data-pkc-append-season-value="summer"]').click();
-  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="detail"]');
+  await clickReal(page, '[data-pkc-action="close-pane"]');
   await expect(season, '設定で選び直しても演出が戻らない').toBeVisible();
   await expect(season).toHaveAttribute('data-pkc-season', 'summer');
   await expect(season).toHaveAttribute('data-pkc-season-running', '');
