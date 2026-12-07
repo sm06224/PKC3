@@ -391,9 +391,18 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   //    読み進めると連動先とデータが切り替わる / 固定中は切り替わらず、追従に戻すと今の節へ揃う / 上端に固定 ⇄ 解除
   const section = (name: string, col: string, vals: number[]): string =>
     [`## ${name}`, '', `| 月 | ${col} |`, '|---|---:|', ...vals.map((v, i) => `| ${i + 1}月 | ${v} |`), '', filler].join('\n');
+  /**
+   * 🔴 連動グラフの実描画の高さ。**320px は ③ の対照条件(広げた固定の塊が帯の下端より高い)のための値**。
+   *   帯の下端は器(`detail` の領域)の 50% − 24px で、器の高さは本文と無関係な周りの部品で上下する ──
+   *   実測: 固定の塊は 220px のとき常に 349.39px で不変、器は追記欄の高さ(#2185 で約 44px 増)次第で
+   *   770px(閾値 361 → 対照が成立せず赤)/ 726px(閾値 339 → 偶然 10px の差で緑)を行き来した。
+   *   320px なら塊 ≈ 449px で、追記欄が無い最悪の器(本文の縦いっぱい 870px → 閾値 411)でも成立する。
+   *   ⚠ 縮小の見た目は既定 140px のまま(倍率 = 140 ÷ 実描画。`compactLayoutOf`)。
+   */
+  const BOUND_H = 320;
   const boundBody = [
     '```chart live',
-    '{"type":"bar","title":"四半期","bind":"heading","height":220}',
+    `{"type":"bar","title":"四半期","bind":"heading","height":${String(BOUND_H)}}`,
     '```',
     '',
     section('Q1', '売上', [10, 40, 20]),
@@ -418,13 +427,13 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await expect(stuck.locator('[data-pkc-gpu-chart-src]')).toHaveCount(1);
   await expect(stuck).toHaveCSS('position', 'sticky');
   /**
-   * 🔴 縮小 ⇄ 実サイズ(v4.2 PR-1)── 上端に固定した連動グラフは縮小した絵(見た目 140px)で見せ、実描画(220px)は縮めない。
+   * 🔴 縮小 ⇄ 実サイズ(v4.2 PR-1)── 上端に固定した連動グラフは縮小した絵(見た目 140px)で見せ、実描画(`BOUND_H`)は縮めない。
    *   押すと実サイズ → Esc で縮小に戻す。⚠ 修正を外すと(縦を押し潰す `max-height: 32vh` に戻すと)ここが落ちる。
    */
   const bViewport = bChart.locator('[data-pkc-field="gpu-chart-viewport"]');
   await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'true');
   await expect.poll(async () => Math.round((await bViewport.boundingBox())?.height ?? 0)).toBe(140);
-  expect(await bStage.evaluate((el) => el.clientHeight), '実描画の高さが縮んだ').toBe(220);
+  expect(await bStage.evaluate((el) => el.clientHeight), '実描画の高さが縮んだ').toBe(BOUND_H);
   /**
    * ⚠ 枠の `height` と描画面の `transform` は**別々の 0.18s のトランジション**(`app.css` の `.pkc-gpu-chart-viewport`)──
    *   枠が 140 に着いても、描画面の縮みが途中のことがある(負荷の掛かったフル smoke で 151.7px を 1 回読んだ)。
@@ -436,12 +445,12 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   const cBox = (await bStage.boundingBox())!;
   const cWid = await bStage.evaluate((el) => el.clientWidth);
   expect(Math.abs(cBox.height - 140), '縮小した見た目の高さ').toBeLessThan(3);
-  expect(Math.abs(cBox.width - (cWid * 140) / 220), '縦横比が崩れた').toBeLessThan(4);
+  expect(Math.abs(cBox.width - (cWid * 140) / BOUND_H), '縦横比が崩れた').toBeLessThan(4);
   await expect(bChart.locator('[data-pkc-field="gpu-chart-compact-hint"]')).toBeVisible();
   await expect(bChart.locator('[data-pkc-field="gpu-chart-bar"]')).toBeHidden();
   await clickReal(page, bViewport);
   await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'false');
-  await expect.poll(async () => Math.round((await bStage.boundingBox())?.height ?? 0)).toBe(220);
+  await expect.poll(async () => Math.round((await bStage.boundingBox())?.height ?? 0)).toBe(BOUND_H);
   await expect(bViewport).toHaveAttribute('aria-expanded', 'true');
   await expect(bChart.locator('[data-pkc-field="gpu-chart-expand"]')).toHaveText('縮小に戻す');
   await page.keyboard.press('Escape');
@@ -528,11 +537,12 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await expect(bChart).toHaveAttribute('data-pkc-gpu-chart-compact', 'false');
   await expect(bChart.locator('[data-pkc-field="gpu-chart-popout-compact"]')).toBeHidden();
   await expect(bChart.locator('[data-pkc-field="gpu-chart-bar"] [data-pkc-field="gpu-chart-popout"]')).toBeVisible();
-  await expect.poll(async () => Math.round((await bStage.boundingBox())?.height ?? 0)).toBe(220);
+  await expect.poll(async () => Math.round((await bStage.boundingBox())?.height ?? 0)).toBe(BOUND_H);
   {
     const st = (await stuck.boundingBox())!;
     const rb2 = (await scroller.boundingBox())!;
     // 対照: 広げた固定の塊は「読んでいる所」の既定の帯の下端(器の 50%)より高い ── 直す前に隠れた条件
+    // ⚠ 器の高さは周りの部品(追記欄など)で動く ── 成立を保つのは `BOUND_H` の側(上の注記)
     expect(st.y + st.height - rb2.y, '広げた固定グラフが帯の下端より低い(対照にならない)').toBeGreaterThan(rb2.height * 0.5 - 24);
   }
   await clickReal(page, bChart.locator('[data-pkc-gpu-chart-op="bind-next"]'));
@@ -645,7 +655,7 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await clickReal(page, follow);
   await expect(follow).toHaveText('追従 ON');
   await expect(bLabel).toHaveText('連動: Q1 (1 / 3)', { timeout: 5_000 });
-  // 描画域は窓いっぱい(本文用の 220px の高さに縛られない)
+  // 描画域は窓いっぱい(本文用の `BOUND_H` の高さに縛られない)
   await expect.poll(async () => (await pStage.boundingBox())?.height ?? 0).toBeGreaterThan(260);
   // メインウィンドウで読み進める → 別ウィンドウも切り替わる
   await readTo(1);
