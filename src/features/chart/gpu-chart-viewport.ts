@@ -324,3 +324,243 @@ export function pickHeatmapCell(
   const value = hm.values[row * hm.cols + col]!;
   return Number.isNaN(value) ? null : { col, row, value };
 }
+
+// ───────────────────────────── 区分の軸の字の置き方(#2182)
+
+/** 字の幅を測る口(px)。canvas が無いときは {@link estimateTextWidth}。 */
+export type MeasureText = (text: string) => number;
+
+/**
+ * canvas が無いときの字の幅の見積り(px)。全角(漢字・かな・全角記号)は字の大きさ、半角は 0.56 倍。
+ * ⚠ 見積りは**広めに**取る(狭く見積もると、実物で重なる)。
+ */
+export function estimateTextWidth(text: string, fontPx: number): number {
+  let w = 0;
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0;
+    w += c >= 0x2e80 || (c >= 0xff00 && c <= 0xffef) ? fontPx : c === 0x20 ? fontPx * 0.3 : fontPx * 0.6;
+  }
+  return w;
+}
+
+/** 幅 `maxW` に収まるよう末尾を「…」で切る(収まればそのまま)。 */
+export function ellipsizeText(text: string, maxW: number, measure: MeasureText): string {
+  if (measure(text) <= maxW) return text;
+  const chars = [...text];
+  let lo = 0;
+  let hi = chars.length;
+  // 収まる最長の頭(二分探索)
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (measure(chars.slice(0, mid).join('') + '…') <= maxW) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo === 0 ? '…' : chars.slice(0, lo).join('') + '…';
+}
+
+/** 斜めに寝かせる角度の候補(度)。浅い方から試す(浅いほど下の余白が少ない)。 */
+export const CATEGORY_LABEL_ANGLES = [35, 40, 45] as const;
+/** 水平に並べるときの、隣の字との最小の間(px)。 */
+export const CATEGORY_LABEL_GAP = 4;
+
+export interface CategoryAxisFit {
+  readonly ticks: ChartTicks;
+  /** 字を寝かせる角度(度)。0 は水平。 */
+  readonly angle: number;
+  /** 軸の線から下へ字が占める高さ(px。目盛りの間を含む)。 */
+  readonly drop: number;
+}
+
+/**
+ * 🔴 **区分の軸の字を、実際の字の幅から置く**(#2182)── 一律の「90px に 1 つ」で間引くと、6 本の棒を 360px に並べただけで
+ *   半分の見出しが消えていた(区分の軸は間を補えないので、1 つ抜けると何の棒か分からない)。3 段で決める:
+ *   1. **水平で全部**: 隣どうしの字の間が {@link CATEGORY_LABEL_GAP} 以上取れるなら、刻み 1 で全部を水平に置く。
+ *   2. **斜めで全部**: 水平では重なるが、1 区分の幅 × sin(角度) が字の高さに届くなら、刻み 1 のまま 35〜45° に寝かせ、
+ *      下の余白を字の長さから広げる(上限 `maxDrop`。超える字・左の端からはみ出す字は「…」で切る)。
+ *   3. **間引く**: 区分が多すぎて斜めでも重なるときだけ、重ならない最小の整数の刻み(2 以上)で間引く。
+ * @param min 見えている最初の区分(小数可)
+ * @param max 見えている最後の区分(小数可)
+ * @param pitch 1 区分の幅(px)
+ * @param xOf 区分 → 描画面の左端からの位置(px)
+ * @param lineHeight 字の高さ(px)
+ * @param maxDrop 斜めの字に使ってよい下の高さ(px)
+ */
+export function fitCategoryAxis(opts: {
+  readonly min: number;
+  readonly max: number;
+  readonly labels: readonly string[];
+  readonly pitch: number;
+  readonly xOf: (v: number) => number;
+  readonly measure: MeasureText;
+  readonly lineHeight: number;
+  readonly maxDrop: number;
+}): CategoryAxisFit {
+  const { pitch, lineHeight, maxDrop } = opts;
+  const hDrop = lineHeight + 5;
+  const cache = new Map<string, number>();
+  const measure = (s: string): number => {
+    let w = cache.get(s);
+    if (w === undefined) {
+      w = opts.measure(s);
+      cache.set(s, w);
+    }
+    return w;
+  };
+  const lo = Math.max(0, Math.ceil(opts.min - 1e-9));
+  const hi = Math.floor(opts.max + 1e-9);
+  const labelOf = (v: number): string => opts.labels[v] ?? String(v);
+  const valuesAt = (step: number): number[] => {
+    const out: number[] = [];
+    for (let v = Math.ceil(lo / step) * step; v <= hi && out.length < 200; v += step) out.push(v);
+    return out;
+  };
+  const make = (values: number[], step: number, texts?: string[]): ChartTicks => ({
+    values,
+    step,
+    labels: texts ?? values.map(labelOf),
+  });
+  if (hi < lo || !(pitch > 0) || !Number.isFinite(pitch)) return { ticks: make([], 1), angle: 0, drop: hDrop };
+  const fitsFlat = (values: readonly number[], step: number): boolean => {
+    const gap = step * pitch;
+    for (let k = 1; k < values.length; k++) {
+      if ((measure(labelOf(values[k - 1]!)) + measure(labelOf(values[k]!))) / 2 + CATEGORY_LABEL_GAP > gap) return false;
+    }
+    return true;
+  };
+  // 寝かせた字どうしの間(字の向きに直交する距離)= 刻みの幅 × sin(角度)
+  const angleFor = (step: number): number | null => {
+    for (const a of CATEGORY_LABEL_ANGLES) if (step * pitch * Math.sin((a * Math.PI) / 180) >= lineHeight + 1) return a;
+    return null;
+  };
+  const tilted = (values: number[], step: number, angle: number): CategoryAxisFit => {
+    const rad = (angle * Math.PI) / 180;
+    const sin = Math.sin(rad);
+    const cos = Math.cos(rad);
+    // 字の終わりを目盛りに合わせ、左下へ伸ばす。縦は 4 + 字の高さ×cos + 字の長さ×sin
+    const capW = Math.max(lineHeight, (maxDrop - 4 - lineHeight * cos) / sin);
+    let longest = 0;
+    const texts = values.map((v) => {
+      // ⚠ 左の端(描画面の 0)からはみ出す字も切る
+      const leftRoom = (opts.xOf(v) - 2 - (lineHeight / 2) * sin) / cos;
+      const t = ellipsizeText(labelOf(v), Math.max(lineHeight, Math.min(capW, leftRoom)), measure);
+      longest = Math.max(longest, measure(t));
+      return t;
+    });
+    const drop = Math.ceil(4 + lineHeight * cos + longest * sin) + 2;
+    return { ticks: make(values, step, texts), angle, drop: Math.max(hDrop, Math.min(maxDrop, drop)) };
+  };
+  const count = hi - lo + 1;
+  if (count <= 200) {
+    const all = valuesAt(1);
+    if (fitsFlat(all, 1)) return { ticks: make(all, 1), angle: 0, drop: hDrop };
+    const a = angleFor(1);
+    if (a !== null) return tilted(all, 1, a);
+  }
+  // 3. 間引く ── 水平で重ならない刻みと、斜めで重ならない刻みの小さい方(同じなら水平)
+  const tiltStep = Math.max(2, Math.ceil((lineHeight + 1) / (pitch * Math.sin((45 * Math.PI) / 180)) - 1e-9));
+  let step = Math.max(2, Math.ceil(count / 200));
+  for (let i = 0; step < tiltStep; i++) {
+    const values = valuesAt(step);
+    if (fitsFlat(values, step)) return { ticks: make(values, step), angle: 0, drop: hDrop };
+    // ⚠ 区分が非常に多いときは刻みを 1 割ずつ広げる(試す回数を抑える)
+    step = i < 24 ? step + 1 : Math.ceil(step * 1.1);
+  }
+  const values = valuesAt(tiltStep);
+  if (fitsFlat(values, tiltStep)) return { ticks: make(values, tiltStep), angle: 0, drop: hDrop };
+  return tilted(values, tiltStep, angleFor(tiltStep) ?? 45);
+}
+
+// ───────────────────────────── 系列の凡例(#2182)
+
+/** 自動で付けた系列名(`系列 1`)── 単独の系列ではわざわざ見せない。 */
+export function isAutoSeriesLabel(label: string): boolean {
+  return /^系列 \d+$/.test(label.trim());
+}
+
+/**
+ * 凡例に並べる系列(番号)。🔴 2 系列以上は全部。1 系列は名前に意味があるときだけ(自動の名前・空・題名と同じ名前は出さない)。
+ * ヒートマップは系列を持たない(色の濃さが値)ので出さない。
+ */
+export function legendSeriesOf(spec: GpuChartSpec): number[] {
+  if (spec.heatmap !== null) return [];
+  const s = spec.series;
+  if (s.length >= 2) return s.map((_, i) => i);
+  if (s.length === 1) {
+    const l = s[0]!.label.trim();
+    if (l === '' || isAutoSeriesLabel(l) || l === (spec.title ?? '').trim()) return [];
+    return [0];
+  }
+  return [];
+}
+
+export interface ChartLegendItem {
+  readonly series: number;
+  /** 見せる字(長い名前は「…」で切ってある)。 */
+  readonly text: string;
+  /** 色の見本の左上(px)。 */
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface ChartLegendLayout {
+  readonly items: readonly ChartLegendItem[];
+  /** 並べきれなかった系列の数(「ほか N 系列」)。 */
+  readonly more: number;
+  /** 「ほか N 系列」の字の位置(`more > 0` のとき)。 */
+  readonly moreAt: { readonly x: number; readonly y: number; readonly text: string } | null;
+  /** 凡例が占める高さ(px。上の余白に足す)。 */
+  readonly height: number;
+}
+
+/** 凡例の 1 行の高さ・色の見本の大きさ・項目の間(px)。 */
+export const LEGEND_ROW = 16;
+export const LEGEND_SWATCH = 10;
+export const LEGEND_ITEM_GAP = 12;
+/** 凡例の行の上限(超える系列は「ほか N 系列」)。 */
+export const LEGEND_MAX_ROWS = 2;
+
+/**
+ * 🔴 **凡例を描画面の上に折り返して並べる**(#2182)── 横にはみ出さない(長い名前は「…」で切る)・行の上限を超える系列は
+ *   「ほか N 系列」にまとめる。座標は描画面の左上が原点。
+ */
+export function layoutChartLegend(
+  spec: GpuChartSpec,
+  width: number,
+  measure: MeasureText,
+  opts: { readonly left?: number; readonly right?: number; readonly top?: number } = {},
+): ChartLegendLayout | null {
+  const ids = legendSeriesOf(spec);
+  if (ids.length === 0) return null;
+  const left = opts.left ?? 8;
+  const right = width - (opts.right ?? 8);
+  const top = opts.top ?? 4;
+  const avail = Math.max(40, right - left);
+  const nameMax = Math.max(24, Math.min(180, avail - LEGEND_SWATCH - 4));
+  const items: ChartLegendItem[] = [];
+  const moreText = (n: number): string => `ほか ${String(n)} 系列`;
+  const rowY = (r: number): number => top + r * LEGEND_ROW;
+  let x = left;
+  let row = 0;
+  for (let k = 0; k < ids.length; k++) {
+    const i = ids[k]!;
+    const text = ellipsizeText(spec.series[i]!.label, nameMax, measure);
+    const w = LEGEND_SWATCH + 4 + measure(text);
+    let nx = x;
+    let nr = row;
+    if (nx > left && nx + w > right) {
+      nr += 1;
+      nx = left;
+    }
+    const rest = ids.length - k - 1;
+    // 行の上限を超える・最後の行で後ろの「ほか N 系列」が入らない ── ここで打ち切り、この項目から後ろを「ほか」へ
+    const lastRow = nr === LEGEND_MAX_ROWS - 1;
+    if (nr >= LEGEND_MAX_ROWS || (lastRow && rest > 0 && nx + w + LEGEND_ITEM_GAP + measure(moreText(rest)) > right)) break;
+    items.push({ series: i, text, x: nx, y: rowY(nr) + (LEGEND_ROW - LEGEND_SWATCH) / 2 });
+    x = nx + w + LEGEND_ITEM_GAP;
+    row = nr;
+  }
+  const more = ids.length - items.length;
+  // 「ほか」は最後に置いた項目の後ろ(何も置けなかったときは 1 行目の頭)
+  const moreAt = more > 0 ? { x: items.length === 0 ? left : x, y: rowY(row) + LEGEND_ROW / 2, text: moreText(more) } : null;
+  return { items, more, moreAt, height: rowY(row) + LEGEND_ROW + 2 };
+}

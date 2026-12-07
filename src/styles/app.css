@@ -5493,18 +5493,29 @@ dd[data-pkc-field='inspector-toc'] {
   overflow: hidden;
   margin: var(--s2) 0;
 }
+/* 🔴 上の行は 1 段の標準のバー(#2182 / #2177。`data-pkc-bar-std`)── 題名が残りの幅を取って省略記号で縮み、
+ *   アイコンのボタンは入り切らなければ後ろから「⋯」へ(`bar-overflow.ts`)。折り返して 2 段にしない */
 .pkc-gpu-chart-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--s1) var(--s2);
+  gap: var(--s1);
   padding: var(--s1) var(--s2);
   background: var(--surface-2);
   font-size: var(--fs-sm);
 }
 .pkc-gpu-chart-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--fg);
   font-weight: 600;
+}
+/* 題名があるときは 4 字ぶんを残す(それより狭ければボタンを「⋯」へ引っ込める) */
+.pkc-gpu-chart-title:not(:empty) {
+  min-width: 4em;
 }
 .pkc-gpu-chart-spacer {
   flex: 1 1 auto;
@@ -5512,10 +5523,9 @@ dd[data-pkc-field='inspector-toc'] {
 .pkc-gpu-chart-btn {
   font-size: var(--btn-fs-sm);
 }
-.pkc-gpu-chart-btn[data-pkc-gpu-chart-op='zoom-out'],
-.pkc-gpu-chart-btn[data-pkc-gpu-chart-op='zoom-in'] {
-  min-width: 2em;
-  text-align: center;
+/* スマホ幅はボタンが 36px になるので、上下の余白を詰めて 44px 以下の 1 段に収める(3D ビューアと同じ) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] .pkc-gpu-chart-bar {
+  padding-block: 2px;
 }
 .pkc-gpu-chart-stage {
   position: relative;

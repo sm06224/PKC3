@@ -283,6 +283,12 @@ describe('🔴 開く(noopener・名乗り・一式)', () => {
     const btn = popoutBtn(chart);
     expect(btn.textContent).toBe('別ウィンドウで開く');
     expect(btn.getAttribute('data-pkc-variant')).toBe('ghost');
+    // 🔴 #2182 ── 上の行の標準のバーに、ほかのボタンと同じアイコンだけの形(名前と説明つき)で並ぶ
+    expect(btn.getAttribute('aria-label')).toBe('別ウィンドウで開く');
+    expect(btn.hasAttribute('data-pkc-icon-only')).toBe(true);
+    expect(btn.querySelector('[data-pkc-icon]')).not.toBeNull();
+    expect(btn.title).toMatch(/^別ウィンドウで開く: /);
+    expect(btn.parentElement!.hasAttribute('data-pkc-bar-std')).toBe(true);
     // 🔴 押すまで放送路は 0 本
     expect(hub.open()).toBe(0);
     btn.click();

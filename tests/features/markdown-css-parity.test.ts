@@ -251,7 +251,7 @@ const STYLED_ELSEWHERE: Readonly<Record<string, string>> = {
   'pkc-gpu-chart-info': 'src/adapter/ui/render/gpu-chart.ts',
   'pkc-gpu-chart-note': 'src/adapter/ui/render/gpu-chart.ts',
   'pkc-gpu-chart-overlay': 'src/adapter/ui/render/gpu-chart.ts',
-  'pkc-gpu-chart-spacer': 'src/adapter/ui/render/gpu-chart.ts',
+  'pkc-gpu-chart-spacer': 'src/adapter/ui/render/gpu-chart-bound.ts',
   'pkc-gpu-chart-stage': 'src/adapter/ui/render/gpu-chart.ts',
   'pkc-gpu-chart-title': 'src/adapter/ui/render/gpu-chart.ts',
   'pkc-gpu-chart-bind': 'src/adapter/ui/render/gpu-chart-bound.ts',

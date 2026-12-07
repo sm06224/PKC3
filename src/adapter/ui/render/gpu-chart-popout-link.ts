@@ -19,7 +19,11 @@ import {
 import type { ChartInitPayload, ChartUpdatePayload } from '@features/chart/gpu-chart-sync';
 import { BOUND_EMPTY_REASON } from '@features/chart/gpu-chart-bind';
 import type { ChartBindingHandle, ChartReadingPoint } from './gpu-chart-bound';
-import type { GpuChartView } from './gpu-chart';
+import { gpuChartBarButton, type GpuChartView } from './gpu-chart';
+import { refitBar } from './bar-overflow';
+
+/** 「別ウィンドウで開く」の名前(上の行のアイコンのボタン・縮小中の連動の行のボタンで同じ)。 */
+export const POPOUT_BUTTON_LABEL = '別ウィンドウで開く';
 
 /** 開けなかったことを上へ伝える合図(binder が `OP_FAILED` で画面下に言う ── `heading-anchor.ts` と同じ作り)。 */
 export const GPU_CHART_POPOUT_FAILED_EVENT = 'pkc-gpu-chart-popout-failed';
@@ -150,19 +154,25 @@ class LinkImpl implements ChartPopoutLink {
   constructor(private readonly src: ChartPopoutSource) {
     const view = src.view;
     const doc = view.element.ownerDocument;
-    const b = doc.createElement('button');
-    b.type = 'button';
-    b.className = 'pkc-gpu-chart-btn';
-    b.setAttribute('data-pkc-variant', 'ghost');
-    b.setAttribute('data-pkc-gpu-chart-op', 'popout');
+    // 🔴 #2182 ── 上の行の 1 段の標準のバーへ、ほかのボタンと同じ形(アイコンだけ・名前と説明つき)で足す
+    const b = gpuChartBarButton(
+      doc,
+      'popout',
+      POPOUT_BUTTON_LABEL,
+      src.binding === null
+        ? 'このグラフを別ウィンドウで大きく表示します'
+        : 'このグラフを別ウィンドウで表示します。本文を読み進めると別ウィンドウのグラフも切り替わります',
+      'flight',
+    );
     b.setAttribute('data-pkc-field', 'gpu-chart-popout');
-    b.textContent = '別ウィンドウで開く';
-    b.title = src.binding === null
-      ? 'このグラフを別ウィンドウで大きく表示します'
-      : 'このグラフを別ウィンドウで表示します。本文を読み進めると別ウィンドウのグラフも切り替わります';
     b.addEventListener('click', this.onClick);
-    const bar = view.element.querySelector('[data-pkc-field="gpu-chart-bar"]');
-    (bar ?? view.element).append(b);
+    const bar = view.element.querySelector<HTMLElement>('[data-pkc-field="gpu-chart-bar"]');
+    if (bar !== null) {
+      // ⚠ 「⋯」より前(「⋯」はいつも末尾)── 置いたら測り直す(帯の幅は変わらないので ResizeObserver は鳴らない)
+      const more = bar.querySelector(':scope > [data-pkc-field="bar-more"]');
+      bar.insertBefore(b, more);
+      refitBar(bar);
+    } else view.element.append(b);
     this.button = b;
     const bindBar = src.binding === null ? null : view.element.querySelector('[data-pkc-field="gpu-chart-bind"]');
     if (bindBar !== null) {
@@ -174,6 +184,7 @@ class LinkImpl implements ChartPopoutLink {
       c.setAttribute('data-pkc-field', 'gpu-chart-popout-compact');
       c.textContent = '別ウィンドウ';
       c.title = b.title;
+      c.setAttribute('aria-label', POPOUT_BUTTON_LABEL);
       c.addEventListener('click', this.onClick);
       bindBar.append(c);
       this.compactButton = c;

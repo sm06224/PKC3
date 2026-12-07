@@ -94,6 +94,11 @@ const LIVE_CHART = [
   '```',
 ].join('\n');
 
+/** 🔴 #2182 ── 本文の中の 360px の棒グラフ(実報告の 6 モデル・2 系列)と、長い日本語の名前の棒グラフ。 */
+const MODELS = ['ICON', 'JMA', '標準', 'GFS', 'ECMWF', 'GEM'];
+const BAR_360 = ['```chart live', JSON.stringify({ type: 'bar', title: 'モデル別の降水量', width: 360, height: 260, labels: MODELS, datasets: [{ label: '予報', data: [3, 5, 4, 6, 2, 7] }, { label: '実績', data: [2, 6, 5, 5, 3, 6] }] }), '```'].join('\n');
+const BAR_LONG = ['```chart live', JSON.stringify({ type: 'bar', width: 360, height: 260, labels: ['東京都千代田区の観測点', '大阪府大阪市の観測点', '愛知県名古屋市の観測点', '福岡県福岡市の観測点', '北海道札幌市の観測点', '宮城県仙台市の観測点'], datasets: [{ label: '雨量', data: [3, 5, 4, 6, 2, 7] }] }), '```'].join('\n');
+
 /** 50 × 50 のヒートマップ。 */
 const HEATMAP = ['```chart', JSON.stringify({ type: 'heatmap', matrix: Array.from({ length: 50 }, (_, r) => Array.from({ length: 50 }, (_, c) => r * c)) }), '```'].join('\n');
 
@@ -263,9 +268,9 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
 
   // ⑥ 🔴 大量データの対話グラフ(v4.1 PR-7、#2095)── 1 万点の ```chart live とヒートマップを、長いノートの途中に置く。
   //    描画面が空でない・拡大 / 縮小 / 全体表示 / PNG で保存が動く・ただのホイールはノートを送る・Ctrl + ホイールは図だけ
-  await writeNote(page, '大量データ', `${filler}\n\n${LIVE_CHART}\n\n${HEATMAP}\n\n${filler}\n`);
+  await writeNote(page, '大量データ', `${filler}\n\n${LIVE_CHART}\n\n${HEATMAP}\n\n${BAR_360}\n\n${BAR_LONG}\n\n${filler}\n`);
   const gHosts = page.locator('[data-pkc-field="detail-body"] [data-pkc-gpu-chart-src]');
-  await expect(gHosts).toHaveCount(2);
+  await expect(gHosts).toHaveCount(4);
   const gHost = gHosts.first();
   await gHost.scrollIntoViewIfNeeded();
   await expect(gHost).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
@@ -330,6 +335,57 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   await expect(hHost).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
   await expect(hHost.locator('[data-pkc-gpu-chart]')).toHaveAttribute('data-pkc-gpu-chart-backend', /^(webgpu|webgl2|2d)$/, { timeout: 30_000 });
   await expect(hHost.locator('[data-pkc-gpu-chart-info="points"]')).toHaveText('2,500 点');
+
+  // ⑥-b 🔴 #2182 ── 本文の中の 360px の棒グラフ: 6 つのカテゴリ名が全部(水平)・2 系列の凡例・上の行が 1 段の標準のバー
+  const catHost = gHosts.nth(2);
+  await catHost.scrollIntoViewIfNeeded();
+  await expect(catHost).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
+  const catChart = catHost.locator('[data-pkc-gpu-chart]');
+  await expect(catChart).toHaveAttribute('data-pkc-gpu-chart-backend', /^(webgpu|webgl2|2d)$/, { timeout: 30_000 });
+  await expect(catChart).toHaveAttribute('data-pkc-gpu-chart-xlabels', '6');
+  await expect(catChart).toHaveAttribute('data-pkc-gpu-chart-xangle', '0');
+  await expect(catChart).toHaveAttribute('data-pkc-gpu-chart-legend', '2');
+  await page.waitForTimeout(300);
+  // 画素: 6 つの棒の列の真下(字の帯)に、どれも字の画素がある(直す前は JMA・GFS・GEM の列が空だった)
+  const catStage = catChart.locator('[data-pkc-gpu-chart-stage]');
+  const cb6 = (await catStage.boundingBox())!;
+  const [px0, py0, pw0, ph0] = ((await catChart.getAttribute('data-pkc-gpu-chart-plot')) ?? '').split(' ').map(Number) as [number, number, number, number];
+  expect(pw0, '描画域の観測点が無い').toBeGreaterThan(100);
+  const inkIn = async (clip: { x: number; y: number; width: number; height: number }, bgRgb: number[]): Promise<number> => {
+    const px = await pixels(page, clip);
+    let n = 0;
+    for (let i = 0; i < px.length; i += 3) if (Math.abs(px[i]! - bgRgb[0]!) + Math.abs(px[i + 1]! - bgRgb[1]!) + Math.abs(px[i + 2]! - bgRgb[2]!) >= 90) n += 1;
+    return n;
+  };
+  const catBg = (await pixels(page, { x: cb6.x + cb6.width - 4, y: cb6.y + cb6.height - 4, width: 2, height: 2 })).slice(0, 3);
+  for (let i = 0; i < MODELS.length; i++) {
+    const cx = cb6.x + px0 + ((i + 0.5) / MODELS.length) * pw0;
+    const ink = await inkIn({ x: Math.round(cx - 8), y: Math.round(cb6.y + py0 + ph0 + 5), width: 16, height: 11 }, catBg);
+    expect(ink, `「${MODELS[i]!}」の列の下に字が無い(間引かれた)`).toBeGreaterThan(4);
+  }
+  // 凡例の行(描画域の上)に字の画素がある
+  expect(py0, '凡例の行ぶん描画域が下がっていない').toBeGreaterThan(20);
+  expect(await inkIn({ x: Math.round(cb6.x + 6), y: Math.round(cb6.y + 3), width: Math.round(Math.min(160, cb6.width - 12)), height: Math.max(8, Math.round(py0 - 8)) }, catBg), '凡例が描かれていない').toBeGreaterThan(20);
+  // 上の行: 1 段・44px 以下・はみ出し / 重なり 0・アイコンだけのボタンの名前と説明・スマホの 36px(5 つの幅)
+  await expectStdBar(page, '[data-pkc-field="detail-body"] [data-pkc-gpu-chart-fixed-width] [data-pkc-field="gpu-chart-bar"]', 'GPU グラフの上の行', {
+    minIconOnly: 5,
+    settle: async () => {
+      await catHost.scrollIntoViewIfNeeded();
+    },
+  });
+  // 別ウィンドウで開くもアイコンのボタンとして同じ行に在る
+  await expect(catChart.locator('[data-pkc-field="gpu-chart-bar"] [data-pkc-gpu-chart-op="popout"][data-pkc-icon-only]')).toHaveCount(1);
+  // 長い日本語の名前: 刻み 1 のまま斜めに寝かせ、下の余白を広げる(単独の系列で名前に意味があれば凡例も 1 つ)
+  const tiltHost = gHosts.nth(3);
+  await tiltHost.scrollIntoViewIfNeeded();
+  await expect(tiltHost).toHaveAttribute('data-pkc-gpu-chart-state', 'ready', { timeout: 15_000 });
+  const tiltChart = tiltHost.locator('[data-pkc-gpu-chart]');
+  await expect(tiltChart).toHaveAttribute('data-pkc-gpu-chart-backend', /^(webgpu|webgl2|2d)$/, { timeout: 30_000 });
+  await expect(tiltChart).toHaveAttribute('data-pkc-gpu-chart-xlabels', '6');
+  await expect(tiltChart).toHaveAttribute('data-pkc-gpu-chart-xangle', /^(35|40|45)$/);
+  await expect(tiltChart).toHaveAttribute('data-pkc-gpu-chart-legend', '1');
+  const [, ly0, , lh0] = ((await tiltChart.getAttribute('data-pkc-gpu-chart-plot')) ?? '').split(' ').map(Number) as [number, number, number, number];
+  expect(260 - ly0 - lh0, '斜めの字のぶん下の余白が広がっていない').toBeGreaterThan(40);
 
   // ⑦ 🔴 スクロール連動(v4.1 PR-8、#2095 中盤)── 見出し 3 節(各節に別の数の表)と "bind": "heading" のグラフ。
   //    読み進めると連動先とデータが切り替わる / 固定中は切り替わらず、追従に戻すと今の節へ揃う / 上端に固定 ⇄ 解除

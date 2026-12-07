@@ -40,6 +40,10 @@ import {
   CHART_ZOOM_STEP,
   categoryTicks,
   clampChartRange,
+  estimateTextWidth,
+  fitCategoryAxis,
+  layoutChartLegend,
+  LEGEND_SWATCH,
   dataToPxX,
   dataToPxY,
   groupDigits,
@@ -50,8 +54,10 @@ import {
   pickHeatmapCell,
   pxToNorm,
   zoomChartViewport,
+  type ChartLegendLayout,
   type ChartRange,
   type ChartTicks,
+  type MeasureText,
   type PlotRect,
 } from '@features/chart/gpu-chart-viewport';
 import { buildChartFrame, heatColor, parseCssRgb, rgbCss, type ChartFrame, type Rgb } from '@features/chart/gpu-chart-frame';
@@ -70,6 +76,8 @@ import type { GetAssetBlob } from './viewer-3d';
 import { autoChartFromTable, autoChartOverridesOf } from '@features/chart/auto-chart';
 import { DATAFLOW_CHART_LIMITS } from '@features/dataflow/eval-request';
 import { DataflowCancelled, DataflowEngine } from './dataflow-engine';
+import { iconSpan, markIconOnly, type IconName } from './icons';
+import { APP_MORE, BAR_STD_ATTR, installBarOverflow } from './bar-overflow';
 
 type Three = typeof ThreeModule;
 
@@ -166,33 +174,97 @@ function seriesRgb(spec: GpuChartSpec, theme: ChartTheme, i: number): Rgb {
 
 // ───────────────────────────── 描画域と目盛り(GPU と 2D で共通)
 
-const AXIS_FONT = '11px system-ui, sans-serif';
+const AXIS_FONT_PX = 11;
+const AXIS_FONT = `${String(AXIS_FONT_PX)}px system-ui, sans-serif`;
+/** 目盛りの字の高さ(px)── 斜めの字の間と下の余白の計算に使う。 */
+const AXIS_LINE_PX = 13;
 
 export interface ChartLayout {
   readonly rect: PlotRect;
   readonly xTicks: ChartTicks;
   readonly yTicks: ChartTicks;
+  /** x の目盛りの字を寝かせる角度(度。0 = 水平)。#2182 */
+  readonly xLabelAngle: number;
+  /** 系列の凡例(描画面の上。無ければ `null`)。#2182 */
+  readonly legend: ChartLegendLayout | null;
 }
 
-function ticksFor(spec: GpuChartSpec, range: ChartRange, rect: PlotRect): { x: ChartTicks; y: ChartTicks } {
+/** 字の幅を測る口(canvas が無ければ見積り)。 */
+function measurerOf(ctx: CanvasRenderingContext2D | null): MeasureText {
+  if (ctx === null) return (t) => estimateTextWidth(t, AXIS_FONT_PX);
+  return (t) => {
+    ctx.font = AXIS_FONT;
+    return ctx.measureText(t).width;
+  };
+}
+
+interface AxisTicks {
+  readonly x: ChartTicks;
+  readonly y: ChartTicks;
+  readonly angle: number;
+  /** x の字が軸の線から下へ占める高さ(px)。 */
+  readonly drop: number;
+}
+
+/**
+ * 目盛りを決める。🔴 **区分の軸(棒・見出しのある折れ線・ヒートマップの列)は字の実際の幅で置く**(#2182 ── `fitCategoryAxis`)。
+ *   数の軸は今までどおり 90px に 1 つの見やすい刻み(`niceTicks`)。
+ */
+function ticksFor(
+  spec: GpuChartSpec,
+  range: ChartRange,
+  rect: PlotRect,
+  measure: MeasureText,
+  maxDrop: number,
+): AxisTicks {
   const tx = Math.max(2, Math.floor(rect.w / 90));
   const ty = Math.max(2, Math.floor(rect.h / 40));
+  const flatDrop = AXIS_LINE_PX + 5;
   if (spec.heatmap !== null) {
     const hm = spec.heatmap;
-    const x = categoryTicks(Math.max(0, range.xMin - 0.5), Math.min(hm.cols - 1, range.xMax - 0.5), tx, hm.xLabels);
+    const pitch = rect.w / Math.max(1e-9, range.xMax - range.xMin);
+    // セル c の中心は c + 0.5
+    const fit = fitCategoryAxis({
+      min: Math.max(0, range.xMin - 0.5),
+      max: Math.min(hm.cols - 1, range.xMax - 0.5),
+      labels: hm.xLabels,
+      pitch,
+      xOf: (v) => dataToPxX(v + 0.5, range, rect),
+      measure,
+      lineHeight: AXIS_LINE_PX,
+      maxDrop,
+    });
     // y の番号は下から数える ── 字は行(上から)の見出し
     const yRaw = categoryTicks(Math.max(0, range.yMin - 0.5), Math.min(hm.rows - 1, range.yMax - 0.5), ty, []);
     const yLabels = yRaw.values.map((v) => hm.yLabels[hm.rows - 1 - v] ?? String(hm.rows - 1 - v));
     return {
-      x: { ...x, values: x.values.map((v) => v + 0.5) },
+      x: { ...fit.ticks, values: fit.ticks.values.map((v) => v + 0.5) },
       y: { values: yRaw.values.map((v) => v + 0.5), step: yRaw.step, labels: yLabels },
+      angle: fit.angle,
+      drop: fit.drop,
     };
   }
-  const x = spec.xIsIndex ? categoryTicks(range.xMin, range.xMax, tx, spec.labels) : niceTicks(range.xMin, range.xMax, tx);
-  return { x, y: niceTicks(range.yMin, range.yMax, ty) };
+  if (spec.xIsIndex) {
+    const fit = fitCategoryAxis({
+      min: range.xMin,
+      max: range.xMax,
+      labels: spec.labels,
+      pitch: rect.w / Math.max(1e-9, range.xMax - range.xMin),
+      xOf: (v) => dataToPxX(v, range, rect),
+      measure,
+      lineHeight: AXIS_LINE_PX,
+      maxDrop,
+    });
+    return { x: fit.ticks, y: niceTicks(range.yMin, range.yMax, ty), angle: fit.angle, drop: fit.drop };
+  }
+  return { x: niceTicks(range.xMin, range.xMax, tx), y: niceTicks(range.yMin, range.yMax, ty), angle: 0, drop: flatDrop };
 }
 
-/** 軸の幅を目盛りの字の幅から決める(字が切れない最小)。 */
+/**
+ * 軸の幅を目盛りの字の幅から決める(字が切れない最小)。
+ * 🔴 #2182 ── 上は凡例の行の分、下は x の字の分(斜めの字は長さから)を広げる。左・下・目盛りは互いに効くので、
+ *   落ち着くまで(最大 3 回)決め直す。⚠ GPU の描画・軸の層・2D の簡易表示・PNG・書き出しの焼き込みは全部この 1 本。
+ */
 export function layoutChart(
   ctx: CanvasRenderingContext2D | null,
   spec: GpuChartSpec,
@@ -200,28 +272,56 @@ export function layoutChart(
   width: number,
   height: number,
 ): ChartLayout {
-  const top = 8;
+  const measure = measurerOf(ctx);
   const right = 14;
-  const bottom = 24;
-  // 1 回目は仮の左余白で目盛りを決め、字の幅で左余白を決め直す
+  const legend = layoutChartLegend(spec, width, measure);
+  const top = legend === null ? 8 : Math.max(8, legend.height + 4);
+  // 斜めの字に使ってよい下の高さ(描画域を潰さない上限)
+  const maxDrop = Math.round(Math.min(110, Math.max(40, height * 0.35)));
   let left = 48;
+  let bottom = 24;
   let rect: PlotRect = { x: left, y: top, w: Math.max(10, width - left - right), h: Math.max(10, height - top - bottom) };
-  let t = ticksFor(spec, range, rect);
-  if (ctx !== null) {
-    ctx.font = AXIS_FONT;
+  let t = ticksFor(spec, range, rect, measure, maxDrop);
+  for (let pass = 0; pass < 3; pass++) {
     let maxW = 0;
-    for (const l of t.y.labels) maxW = Math.max(maxW, ctx.measureText(l).width);
-    left = Math.round(Math.min(160, Math.max(32, maxW + 12)));
-    rect = { x: left, y: top, w: Math.max(10, width - left - right), h: rect.h };
-    t = ticksFor(spec, range, rect);
+    for (const l of t.y.labels) maxW = Math.max(maxW, measure(l));
+    const nextLeft = ctx === null ? left : Math.round(Math.min(160, Math.max(32, maxW + 12)));
+    const nextBottom = Math.max(24, t.drop + 4);
+    if (pass > 0 && nextLeft === left && nextBottom === bottom) break;
+    left = nextLeft;
+    bottom = nextBottom;
+    rect = { x: left, y: top, w: Math.max(10, width - left - right), h: Math.max(10, height - top - bottom) };
+    t = ticksFor(spec, range, rect, measure, maxDrop);
   }
-  return { rect, xTicks: t.x, yTicks: t.y };
+  return { rect, xTicks: t.x, yTicks: t.y, xLabelAngle: t.angle, legend };
 }
 
 export interface HoverMark {
   readonly px: number;
   readonly py: number;
   readonly color: string;
+}
+
+/**
+ * 🔴 **系列の凡例**(#2182)── 色の見本 + 系列名を描画面の上の行へ。2D の簡易表示・GPU の軸の層・PNG・書き出しの焼き込み・
+ *   別ウィンドウ・印刷の静止画は全部この 1 本(配色はテーマから ── 明るい / 暗いで同じ形)。
+ */
+function drawChartLegend(ctx: CanvasRenderingContext2D, legend: ChartLegendLayout, spec: GpuChartSpec, theme: ChartTheme): void {
+  ctx.save();
+  ctx.font = AXIS_FONT;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  for (const it of legend.items) {
+    ctx.fillStyle = rgbCss(seriesRgb(spec, theme, it.series));
+    ctx.fillRect(it.x, it.y, LEGEND_SWATCH, LEGEND_SWATCH);
+    ctx.fillStyle = theme.fg;
+    ctx.fillText(it.text, it.x + LEGEND_SWATCH + 4, it.y + LEGEND_SWATCH / 2);
+  }
+  if (legend.moreAt !== null) {
+    ctx.fillStyle = theme.muted;
+    ctx.fillText(legend.moreAt.text, legend.moreAt.x, legend.moreAt.y);
+  }
+  ctx.restore();
 }
 
 /**
@@ -235,7 +335,14 @@ export function drawChartAxes(
   layout: ChartLayout,
   range: ChartRange,
   theme: ChartTheme,
-  opts: { coverMargins: boolean; grid: boolean; hover?: HoverMark | null; highlightX?: number },
+  opts: {
+    coverMargins: boolean;
+    grid: boolean;
+    hover?: HoverMark | null;
+    highlightX?: number;
+    /** 凡例を描く(系列の色と名前を読む仕様)。⚠ 2D の 1 回目(データの下)では渡さない ── 凡例はデータの上に 1 回。 */
+    legendSpec?: GpuChartSpec;
+  },
 ): void {
   const { rect, xTicks, yTicks } = layout;
   // 🔑 強調する区分(ログの日付連動の「その日」)── アクセント色の薄い帯と下の線
@@ -291,18 +398,38 @@ export function drawChartAxes(
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
   yTicks.values.forEach((v, i) => ctx.fillText(yTicks.labels[i] ?? '', rect.x - 6, dataToPxY(v, range, rect)));
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  let lastRight = -Infinity;
-  xTicks.values.forEach((v, i) => {
-    const x = dataToPxX(v, range, rect);
-    const label = xTicks.labels[i] ?? '';
-    const w = ctx.measureText(label).width;
-    // ⚠ 字が重なる目盛りは飛ばす(長い見出し)
-    if (x - w / 2 < lastRight + 4) return;
-    lastRight = x + w / 2;
-    ctx.fillText(label, x, rect.y + rect.h + 5);
-  });
+  const angle = layout.xLabelAngle;
+  if (angle > 0) {
+    // 🔴 斜めの字(#2182)── 字の終わりを目盛りに合わせ、左下へ寝かせる(全部の区分の名前を出す。重ならない幅は layoutChart が決めた)
+    const rad = (angle * Math.PI) / 180;
+    const y0 = rect.y + rect.h + 4 + (AXIS_LINE_PX / 2) * Math.cos(rad);
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    xTicks.values.forEach((v, i) => {
+      const x = dataToPxX(v, range, rect);
+      ctx.save();
+      ctx.translate(x, y0);
+      ctx.rotate(-rad);
+      ctx.fillText(xTicks.labels[i] ?? '', 0, 0);
+      ctx.restore();
+    });
+  } else {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    let lastRight = -Infinity;
+    xTicks.values.forEach((v, i) => {
+      const x = dataToPxX(v, range, rect);
+      const label = xTicks.labels[i] ?? '';
+      const w = ctx.measureText(label).width;
+      // ⚠ 字が重なる目盛りは飛ばす(数の軸の長い字。区分の軸は layoutChart が重ならない刻みを選んである)
+      if (x - w / 2 < lastRight + 4) return;
+      lastRight = x + w / 2;
+      ctx.fillText(label, x, rect.y + rect.h + 5);
+    });
+  }
+  const legend = layout.legend;
+  const legendSpec = opts.legendSpec;
+  if (legend !== null && legendSpec !== undefined) drawChartLegend(ctx, legend, legendSpec, theme);
   const h = opts.hover;
   if (h !== null && h !== undefined) {
     ctx.save();
@@ -419,7 +546,7 @@ export function paintChart2d(
   drawChartAxes(ctx, width, height, layout, range, theme, { coverMargins: false, grid: true, ...hl(spec) });
   const frame = buildChartFrame(spec, range, layout.rect.w);
   drawFrame2d(ctx, frame, layout.rect, spec, theme);
-  drawChartAxes(ctx, width, height, layout, range, theme, { coverMargins: false, grid: false, hover: hover ?? null });
+  drawChartAxes(ctx, width, height, layout, range, theme, { coverMargins: false, grid: false, hover: hover ?? null, legendSpec: spec });
   return { frame, layout };
 }
 
@@ -526,6 +653,27 @@ export interface GpuChartView {
   dispose(): void;
 }
 
+/**
+ * 🔴 **GPU グラフの操作バーのボタン**(#2182 / #2177 標準書 §5)── アイコンだけ。名前は `aria-label` と器の中の隠した字
+ *   (`textContent` を読む検査・読み上げ・「⋯」の一覧の項目名はここを読む)、説明は `title` に「名前: 起きること」。
+ *   ⚠ 「別ウィンドウで開く」(`gpu-chart-popout-link.ts`)も同じ形で組む。
+ */
+export function gpuChartBarButton(doc: Document, op: string, label: string, hint: string, icon: IconName): HTMLButtonElement {
+  const b = doc.createElement('button');
+  b.type = 'button';
+  b.className = 'pkc-gpu-chart-btn';
+  b.setAttribute('data-pkc-variant', 'ghost');
+  b.setAttribute('data-pkc-gpu-chart-op', op);
+  const text = doc.createElement('span');
+  text.setAttribute('data-pkc-field', 'label');
+  text.textContent = label;
+  b.append(iconSpan(icon), text);
+  b.setAttribute('aria-label', label);
+  b.title = `${label}: ${hint}`;
+  markIconOnly(b);
+  return b;
+}
+
 class ChartView implements GpuChartView {
   readonly element: HTMLElement;
   readonly stage: HTMLElement;
@@ -579,32 +727,37 @@ class ChartView implements GpuChartView {
       this.element.setAttribute('data-pkc-gpu-chart-fixed-width', fenceWidthCss(spec.width));
     }
 
+    /**
+     * 🔴 **1 段の標準のバー**(#2182 / #2177 段 2。標準書 §4.4・§5)── 題名は残りの幅で省略記号に縮み、ボタンはアイコンだけ
+     *   (名前は `aria-label` と器の中の隠した字、説明は `title` の「名前: 起きること」)。本文の中の狭い幅でも折り返さず、
+     *   入り切らないボタンは後ろから「⋯」へ引っ込める(「⋯」の項目は元のボタンを押す ── 受け手は 1 本のまま)。
+     */
     const bar = doc.createElement('div');
     bar.className = 'pkc-gpu-chart-bar';
     bar.setAttribute('data-pkc-field', 'gpu-chart-bar');
+    bar.setAttribute(BAR_STD_ATTR, 'gpu-chart');
     const title = doc.createElement('span');
     title.className = 'pkc-gpu-chart-title';
     title.textContent = spec.title ?? '';
-    const spacer = doc.createElement('span');
-    spacer.className = 'pkc-gpu-chart-spacer';
-    const mkBtn = (op: string, label: string, tip: string, aria?: string): HTMLButtonElement => {
-      const b = doc.createElement('button');
-      b.type = 'button';
-      b.className = 'pkc-gpu-chart-btn';
-      b.setAttribute('data-pkc-variant', 'ghost');
-      b.setAttribute('data-pkc-gpu-chart-op', op);
-      b.textContent = label;
-      b.title = tip;
-      if (aria !== undefined) b.setAttribute('aria-label', aria);
-      return b;
-    };
+    if (spec.title) title.title = spec.title;
     this.buttons = {
-      zoomOut: mkBtn('zoom-out', '−', '縮小します(Ctrl + ホイールでも。キーボードの - でも)', '縮小'),
-      zoomIn: mkBtn('zoom-in', '+', '拡大します(Ctrl + ホイールでも。キーボードの + でも)', '拡大'),
-      reset: mkBtn('reset', '全体表示', 'データ全体が収まる表示に戻します(キーボードの 0 でも)'),
-      save: mkBtn('save', 'PNG で保存', '今の表示を PNG の画像で保存します'),
+      zoomOut: gpuChartBarButton(doc, 'zoom-out', '縮小', '小さく表示します(Ctrl + ホイールでも。キーボードの - でも)', 'minus'),
+      zoomIn: gpuChartBarButton(doc, 'zoom-in', '拡大', '大きく表示します(Ctrl + ホイールでも。キーボードの + でも)', 'plus'),
+      reset: gpuChartBarButton(doc, 'reset', '全体表示', 'データ全体が収まる表示に戻します(キーボードの 0 でも)', 'zoom-fit'),
+      save: gpuChartBarButton(doc, 'save', 'PNG で保存', '今の表示を PNG の画像で保存します', 'camera'),
     };
-    bar.append(title, spacer, this.buttons.zoomOut, this.buttons.zoomIn, this.buttons.reset, this.buttons.save);
+    bar.append(title, this.buttons.zoomOut, this.buttons.zoomIn, this.buttons.reset, this.buttons.save);
+    // 🔑 候補は測るたびに数え直す(「別ウィンドウで開く」は後から足される ── `gpu-chart-popout-link.ts`)
+    // ⚠ 別ウィンドウ(`#pkc?chart=…`)には「⋯」の一覧を開く受け手(`binder.ts`)が居ない ── そこでは引っ込めを付けない
+    //   (押しても開かない「⋯」を作らない。窓いっぱいの幅なので 4 つのアイコンは入る)
+    if (host.closest('[data-pkc-region="chart-popout"]') === null) {
+      this.cleanups.push(
+        installBarOverflow(bar, {
+          candidates: (b) => [...b.querySelectorAll<HTMLElement>(':scope > button[data-pkc-gpu-chart-op]')],
+          more: APP_MORE,
+        }),
+      );
+    }
 
     this.stage = doc.createElement('div');
     this.stage.className = 'pkc-gpu-chart-stage';
@@ -1030,6 +1183,22 @@ class ChartView implements GpuChartView {
     return { w: Math.max(1, this.stage.clientWidth || 1), h: Math.max(1, this.stage.clientHeight || this.spec.height) };
   }
 
+  /**
+   * 🔑 **描いた軸の観測点**(#2182)── canvas の字は DOM から読めないので、描いた描画域・x の字の数と角度・凡例の数を
+   *   器の属性に写す(smoke が「全部の名前を描いたか」を画素と突き合わせる)。⚠ 値が変わったときだけ書く(ホバーの描き直しで書かない)。
+   */
+  private noteLayout(l: ChartLayout): void {
+    const el = this.element;
+    const set = (k: string, v: string): void => {
+      if (el.getAttribute(k) !== v) el.setAttribute(k, v);
+    };
+    const r = l.rect;
+    set('data-pkc-gpu-chart-plot', [r.x, r.y, r.w, r.h].map((n) => String(Math.round(n))).join(' '));
+    set('data-pkc-gpu-chart-xlabels', String(l.xTicks.values.length));
+    set('data-pkc-gpu-chart-xangle', String(l.xLabelAngle));
+    set('data-pkc-gpu-chart-legend', String(l.legend?.items.length ?? 0));
+  }
+
   /** 軸の層を描く(GPU のとき)。 */
   drawOverlay(size?: { w: number; h: number; dpr: number }): void {
     const { w, h } = size ?? this.stageSize();
@@ -1048,10 +1217,11 @@ class ChartView implements GpuChartView {
     const theme = readChartTheme(this.stage);
     const layout = layoutChart(ctx, this.spec, this.cur, w, h);
     this.layout = layout;
+    this.noteLayout(layout);
     if (ctx === null) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    drawChartAxes(ctx, w, h, layout, this.cur, theme, { coverMargins: true, grid: true, hover: this.hover, ...hl(this.spec) });
+    drawChartAxes(ctx, w, h, layout, this.cur, theme, { coverMargins: true, grid: true, hover: this.hover, legendSpec: this.spec, ...hl(this.spec) });
   }
 
   private acquire(ctx: GpuContext): GpuSession {
@@ -1313,6 +1483,7 @@ class ChartView implements GpuChartView {
       return;
     }
     this.layout = drawn.layout;
+    this.noteLayout(drawn.layout);
     this.updatePointsInfo(drawn.frame.shown);
   }
 
