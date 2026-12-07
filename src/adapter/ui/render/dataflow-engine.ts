@@ -42,6 +42,7 @@ import type { LineageRuntimeStatus } from '@features/dataflow/lineage';
 /** 評価し終えた答え 1 つ(図の札に出す物だけ)。 */
 export type LineageStatusEntry = LineageRuntimeStatus extends ReadonlyMap<string, infer V> ? V : never;
 import { enqueueEmbedJob } from './embed-queue';
+import { rememberAssetByteSize } from '@adapter/platform/storage/asset-byte-sizes';
 
 /** worker の `runNoteDataflow` を呼ぶ口。 */
 export type DataflowRunner = (input: DataflowEvalRequest) => Promise<DataflowEvalResult>;
@@ -189,6 +190,8 @@ export async function evaluateNoteDataflowTarget(
     }
     const bytes = await readAsset(d.assetKey);
     if (bytes === null) return { ok: false, error: missingAssetText(d.name, d.assetKey), deps: direct };
+    // 🔑 読んだ大きさを控える(次の描画から DuckDB の事前予告に使う ── #2186 ③)
+    rememberAssetByteSize(d.assetKey, bytes.byteLength);
     assets.set(d.assetKey, bytes);
     prints.set(d.assetKey, await fingerprint(bytes));
   }

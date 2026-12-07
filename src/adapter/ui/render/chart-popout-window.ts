@@ -22,6 +22,7 @@ import {
   type ChartUpdatePayload,
 } from '@features/chart/gpu-chart-sync';
 import type { ChartBindMode, GpuChartSpec } from '@features/chart/gpu-chart-spec';
+import { BOUND_FRAMES_SOURCE_TIP } from '@features/chart/gpu-chart-bind';
 import { mountGpuChart, type GpuChartView } from './gpu-chart';
 import type { ChartBroadcaster } from '@adapter/platform/chart-popout';
 
@@ -118,11 +119,20 @@ export function bootChartPopoutWindow(root: HTMLElement, token: string, deps: Ch
   const prev = mkBtn('chart-popout-prev', '◀ 前へ', '前の場所のグラフを表示し、メインウィンドウの本文もその場所へ移動します');
   const next = mkBtn('chart-popout-next', '次へ ▶', '次の場所のグラフを表示し、メインウィンドウの本文もその場所へ移動します');
   const follow = mkBtn('chart-popout-follow', '追従 ON', '');
+  // 🔑 データの所在(#2186 ②)── 本文埋め込みの連動バーと同じ字・同じ説明。親が `sourceLabel` を載せたときだけ出す
+  const sourceMark = doc.createElement('span');
+  sourceMark.setAttribute('data-pkc-field', 'chart-popout-bind-source');
+  sourceMark.title = BOUND_FRAMES_SOURCE_TIP;
+  sourceMark.hidden = true;
+  const setSourceLabel = (label: string | undefined): void => {
+    sourceMark.textContent = label ?? '';
+    sourceMark.hidden = label === undefined || label === '';
+  };
   const spacer = doc.createElement('span');
   spacer.className = 'pkc-gpu-chart-spacer';
   const bindGroup = doc.createElement('div');
   bindGroup.className = 'pkc-chart-popout-bind';
-  bindGroup.append(bindLabel, prev, next, follow);
+  bindGroup.append(bindLabel, sourceMark, prev, next, follow);
   bindGroup.hidden = true;
   const status = doc.createElement('p');
   status.className = 'pkc-chart-popout-status';
@@ -219,8 +229,15 @@ export function bootChartPopoutWindow(root: HTMLElement, token: string, deps: Ch
     view.updateData(spec, { animate, resetViewport: true });
   };
 
+  /** 時点の一覧を載せた便り(器が作り直された)なら所在の印もその便りに合わせる。載せない便りでは今のまま。 */
+  const takeMeta = (u: ChartUpdatePayload): void => {
+    if (u.framesMeta === undefined) return;
+    frames = u.framesMeta;
+    setSourceLabel(u.sourceLabel);
+  };
+
   const applyUpdate = (u: ChartUpdatePayload): void => {
-    if (u.framesMeta !== undefined) frames = u.framesMeta;
+    takeMeta(u);
     index = u.index;
     bindLabel.textContent = popoutBindLabel(bindMode, u.label, u.index, frames.length || u.total);
     showSpec(u.spec, u.emptyReason, u.animate);
@@ -243,6 +260,7 @@ export function bootChartPopoutWindow(root: HTMLElement, token: string, deps: Ch
         noteTitleEl.textContent = p.noteTitle;
         bindMode = p.bindMode;
         frames = p.framesMeta ?? [];
+        setSourceLabel(p.bindMode === undefined ? undefined : p.sourceLabel);
         index = p.currentIndex;
         bindLabel.textContent = popoutBindLabel(bindMode, p.currentLabel, p.currentIndex, frames.length);
         showSpec(p.spec, p.emptyReason, false);
@@ -256,7 +274,7 @@ export function bootChartPopoutWindow(root: HTMLElement, token: string, deps: Ch
         latest = u;
         // 🔑 固定中は控えに置くだけ(押した「前へ / 次へ」の返事だけは見せる)
         if (!following && u.requested !== true) {
-          if (u.framesMeta !== undefined) frames = u.framesMeta;
+          takeMeta(u);
           syncControls();
           return;
         }

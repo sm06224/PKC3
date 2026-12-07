@@ -58,6 +58,7 @@ import { copyButtonHtml } from '@features/markdown/markdown-render';
 import { embedViewTextOf, embedViewTitle, parseEmbedView } from '@features/markdown/embed-view';
 import { watchVisible, type VisibleWatch } from './visible-watch';
 import { enqueueEmbedJob } from './embed-queue';
+import { knownAssetByteSize } from '@adapter/platform/storage/asset-byte-sizes';
 import { chordHint } from './shortcut-hint';
 import {
   DUCKDB_FORECAST_REASON_TEXT,
@@ -70,11 +71,11 @@ export const SQL_VIEW_ENGINE_FIELD = 'sql-view-engine';
 
 /**
  * 🔴 **ビュー枠の「DuckDB 予定」の印**(#2162 §3)── 評価の前(答えを待つ間)に、DuckDB で評価される見込みを言う。
- * ⚠ 本文から読める形(形式・本文の表の升の数)だけで決める純関数の答え(`forecastDataflowEngine`)── DuckDB を
+ * ⚠ 本文から読める形(形式・本文の表の升の数)と手元に控えた添付の大きさ(#2186 ③)だけで決める純関数の答え(`forecastDataflowEngine`)── DuckDB を
  *   起動しない・添付を読まない。SQLite の見込みなら空の字(通常のビュー枠には何も足さない)。
  */
 export function duckDbForecastHtml(graph: NoteDataflowGraph, name: string): string {
-  const c = forecastDataflowEngine(graph, name);
+  const c = forecastDataflowEngine(graph, name, knownAssetByteSize);
   if (c.engine !== 'duckdb') return '';
   const tip = `初回は DuckDB の読み込みに数秒と通信が必要です(${DUCKDB_FORECAST_REASON_TEXT[c.reason]})`;
   return `<span data-pkc-field="${SQL_VIEW_ENGINE_FIELD}" title="${escapeSqlEmbedHtml(tip)}">DuckDB 予定</span>`;

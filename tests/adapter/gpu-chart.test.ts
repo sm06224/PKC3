@@ -1037,6 +1037,41 @@ describe('🔴 スクロール連動(見出しの節)', () => {
     scope.dispose();
   });
 
+  describe('🔴 #2186 ① frames 直書きで見出しが合わないときの案内', () => {
+    const FRAMES = '```chart live\n{"type":"bar","bind":"heading","frames":{"A":{"labels":["x","y"],"datasets":[{"label":"値","data":[3,4]}]}}}\n```\n';
+    it('見出しが無い: 表・CSV ではなく「## の見出しがありません」と既定のレベルを言う', () => {
+      const { scope, chart } = boundNote(`${FRAMES}本文だけ\n`);
+      expect(chart.getAttribute('data-pkc-gpu-chart-state')).toBe('failed');
+      const err = chart.getAttribute('data-pkc-gpu-chart-error')!;
+      expect(err).toBe(
+        'スクロール連動のグラフを描けません: 連動する ## の見出しがありません(frames のキーと同じ名前の ## 見出しを本文に書いてください。既定はレベル 2 の ## です)',
+      );
+      expect(err).not.toContain('csv');
+      scope.dispose();
+    });
+    it('# A(レベル 1)では既定の ## と合わない ── 同じ案内', () => {
+      const { scope, chart } = boundNote(`${FRAMES}# A\n本文\n`);
+      expect(chart.getAttribute('data-pkc-gpu-chart-state')).toBe('failed');
+      expect(chart.getAttribute('data-pkc-gpu-chart-error')).toContain('連動する ## の見出しがありません');
+      expect(chart.getAttribute('data-pkc-gpu-chart-error')).not.toContain('数の表');
+      scope.dispose();
+    });
+    it('## A(レベル 2)なら frames のデータで描く(所在の印つき)', () => {
+      const { scope, chart } = boundNote(`${FRAMES}## A\n本文\n`);
+      expect(chart.getAttribute('data-pkc-gpu-chart-state')).toBe('ready');
+      expect(ariaOf(chart)).toContain('値');
+      const mark = chart.querySelector<HTMLElement>('[data-pkc-field="gpu-chart-bind-source"]')!;
+      expect(mark.hidden).toBe(false);
+      expect(mark.textContent).toBe('グラフ内定義(frames)');
+      scope.dispose();
+    });
+    it('frames の無い連動は従来どおり表・CSV を案内する(対照群)', () => {
+      const { scope, chart } = boundNote('```chart live\n{"type":"bar","bind":"heading"}\n```\n本文だけ\n');
+      expect(chart.getAttribute('data-pkc-gpu-chart-error')).toContain('見出しの下に数の表か ```csv を書いてください');
+      scope.dispose();
+    });
+  });
+
   it('🔴 同じ節にいたまま表を保存しても、その場で新しい数に描き直す(古い数のまま残さない)', async () => {
     let body = BOUND_BODY;
     const root = document.createElement('div');

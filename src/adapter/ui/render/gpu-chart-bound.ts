@@ -15,6 +15,7 @@ import {
   frameForSignal,
   type BoundChartDataset,
   type BoundChartFrame,
+  type BoundChartSource,
   type ChartContextSignal,
 } from '@features/chart/gpu-chart-bind';
 import type { ChartBindSpec, GpuChartSpec } from '@features/chart/gpu-chart-spec';
@@ -75,6 +76,8 @@ export interface ChartBindingHandle {
   reading(): ChartReadingPoint;
   /** 時点の名前の一覧(別ウィンドウの前へ・次への判定)。 */
   framesMeta(): readonly { key: string; label: string }[];
+  /** 🔑 データの所在(`'frames'` = グラフ内定義 / `'body'` = 本文の表)── 別ウィンドウの所在の印(#2186 ②)。 */
+  dataSource(): BoundChartSource;
   /** 番号の時点(別ウィンドウの「前へ / 次へ」への返事に使う)。 */
   frameAt(i: number): BoundChartFrame | null;
   /** 本文をその時点の場所へ動かす(別ウィンドウからの `jump` ── 双方向。⚠ 即時に動かす)。 */
@@ -583,6 +586,7 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     step,
     reading,
     framesMeta: () => freshData().frames.map((f) => ({ key: f.key, label: f.label })),
+    dataSource: () => freshData().source,
     frameAt: (i) => freshData().frames[i] ?? null,
     jump: (i) => {
       const d = freshData();

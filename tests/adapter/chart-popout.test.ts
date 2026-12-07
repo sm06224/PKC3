@@ -34,6 +34,7 @@ import {
 } from '../../src/features/chart/gpu-chart-sync';
 import { CHART_CONTEXT_ROOT_MARGIN } from '../../src/adapter/ui/render/chart-context-watch';
 import { renderMarkdown } from '../../src/features/markdown/markdown-render';
+import { BOUND_FRAMES_SOURCE_LABEL } from '../../src/features/chart/gpu-chart-bind';
 
 // ───────────────────────────── 偽の放送路(同じ名前の口へ、自分以外に配る ── BroadcastChannel と同じ)
 
@@ -715,6 +716,65 @@ describe('🔴 親のノート切替・描き直し', () => {
     q<HTMLButtonElement>(p, '[data-pkc-field="chart-popout-next"]').click();
     expect(popLabel(p)).toBe('連動: Q4 (4 / 4)');
     expect(popAria(p)).toContain('返品');
+    second.scope.dispose();
+  });
+});
+
+/**
+ * 🔴 #2186 ② ── `"frames"` 直書きの所在の印(グラフ内定義(frames))を、本文埋め込みの連動バーと同じに別ウィンドウにも出す。
+ */
+describe('🔴 #2186 ② 別ウィンドウの所在の印', () => {
+  const FRAMES_BODY = BOUND_BODY.replace(
+    '{"type":"bar","title":"四半期","bind":"heading"}',
+    '{"type":"bar","title":"四半期","bind":"heading","frames":{"Q3":{"labels":["7月"],"datasets":[{"label":"直書き","data":[9]}]}}}',
+  );
+  const mark = (p: Popout): HTMLElement => q(p, '[data-pkc-field="chart-popout-bind-source"]');
+
+  it('frames を書いた連動グラフ: 別ウィンドウの連動バーに本文埋め込みと同じ字と説明が出る', () => {
+    const { scope, chart, heads, io } = note(FRAMES_BODY);
+    io().readTo(heads, 0);
+    const embedded = chart.querySelector<HTMLElement>('[data-pkc-field="gpu-chart-bind-source"]')!;
+    expect(embedded.hidden).toBe(false);
+    popoutBtn(chart).click();
+    const p = popouts[0]!;
+    const m = mark(p);
+    expect(m.hidden).toBe(false);
+    expect(m.textContent).toBe(BOUND_FRAMES_SOURCE_LABEL);
+    expect(m.textContent).toBe(embedded.textContent);
+    expect(m.title).toBe(embedded.title);
+    // 連動バーの中(題名の隣ではなく)
+    expect(m.closest('.pkc-chart-popout-bind')).not.toBeNull();
+    scope.dispose();
+  });
+
+  it('本文の表だけの連動グラフ・非連動のグラフでは出さない(対照群)', () => {
+    const bound = note(BOUND_BODY);
+    bound.io().readTo(bound.heads, 0);
+    popoutBtn(bound.chart).click();
+    expect(mark(popouts[0]!).hidden).toBe(true);
+    bound.scope.dispose();
+    bound.root.remove();
+    ctxIos = [];
+    const plain = note(STATIC_BODY, 'n2');
+    popoutBtn(plain.chart).click();
+    expect(mark(popouts[1]!).hidden).toBe(true);
+    plain.scope.dispose();
+  });
+
+  it('保存で frames を足した(器が作り直された)→ 引き継いだ便りで印が付く', () => {
+    vi.useFakeTimers();
+    const first = note(BOUND_BODY);
+    first.io().readTo(first.heads, 0);
+    popoutBtn(first.chart).click();
+    const p = popouts[0]!;
+    expect(mark(p).hidden).toBe(true);
+    first.scope.dispose();
+    first.root.remove();
+    ctxIos = [];
+    const second = note(FRAMES_BODY);
+    second.io().readTo(second.heads, 0);
+    expect(mark(p).hidden).toBe(false);
+    expect(mark(p).textContent).toBe(BOUND_FRAMES_SOURCE_LABEL);
     second.scope.dispose();
   });
 });
