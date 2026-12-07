@@ -130,7 +130,8 @@ export class AppendSeasonLayer {
     this.canvas.hidden = true;
     this.chip = doc.createElement('button');
     this.chip.type = 'button';
-    this.chip.setAttribute('data-pkc-action', APPEND_SEASON_HIDE_ACTION);
+    // ⚠ 押し先は字のまま書く(出口の対応表 `action-outlets` が静的に追う)
+    this.chip.setAttribute('data-pkc-action', 'hide-append-season');
     this.chip.setAttribute('data-pkc-field', APPEND_SEASON_HIDE_FIELD);
     markVariant(this.chip, 'ghost');
     this.chip.setAttribute('aria-label', '季節の演出を隠す');
@@ -205,7 +206,13 @@ export class AppendSeasonLayer {
       this.canvas.setAttribute(APPEND_SEASON_ATTR, season);
     }
     const shown =
-      this.active && !this.held && !this.reducedMotion() && this.cardShown && !this.folded() && !this.inInertPage();
+      this.active &&
+      !this.held &&
+      !this.reducedMotion() &&
+      this.cardShown &&
+      !this.folded() &&
+      !this.inInertPage() &&
+      this.ctx() !== null; // 描けない環境(canvas の 2D が無い)では出さない(押しても消す物が無いボタンを出さない)
     this.show(shown);
     if (!shown) {
       this.stop(true);
@@ -307,8 +314,6 @@ export class AppendSeasonLayer {
     // 季節を替えた直後(粒を捨てた)も、すぐ数粒見えるように
     if (this.particles.length === 0) this.prefill();
     if (this.raf !== null) return;
-    // ⚠ 描けない環境(canvas の 2D が無い ── test の素の DOM など)ではコマを回さない(見えない物に CPU を使わない)
-    if (this.ctx() === null) return;
     const request = this.deps.requestFrame ?? ((cb: (t: number) => void) => this.win?.requestAnimationFrame?.(cb) ?? -1);
     this.lastT = 0;
     this.lastDraw = 0;
