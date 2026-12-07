@@ -10,7 +10,14 @@
  * mermaid の読み込みが要るので、ここでは配線だけを見る。
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
-import { hydrateAllNow, hydrateMermaid, type MermaidScope } from '../../src/adapter/ui/render/mermaid-hydrate';
+import {
+  hydrateAllNow,
+  hydrateDiagrams,
+  hydrateMermaid,
+  MERMAID_KIND,
+  type DiagramKind,
+  type MermaidScope,
+} from '../../src/adapter/ui/render/mermaid-hydrate';
 import {
   DeviceRenderError,
   DiagramTooLargeError,
@@ -1348,5 +1355,142 @@ describe('🔴 hydrateAllNow(印刷の前 ── 見えるのを待たずに全�
     await hydrateAllNow(root2);
     expect(vi.mocked(renderToPng)).toHaveBeenCalledTimes(1);
     root.remove();
+  });
+});
+
+/**
+ * 🔴 **大きさを固定した図(`width=` / `height=`)を、条件が同じなら焼き直さない**。
+ *
+ * 実測(直す前): 焼いたときの鍵は「固定の幅・高さ・volatile」で作るのに、焼き直しの判定(`recheck`)は
+ *   「器の幅だけ」で鍵を作っていた ── 固定した幅・高さの図では 2 つの鍵が**永久に一致しない**ので、幅も dpr もテーマも原文も
+ *   変わっていない通知(ペインの高さの変化・`<img>` を入れた瞬間の `ResizeObserver`・同じテーマの書き直し)の
+ *   たびに焼き直していた(固定 320 × 180 のグラフ: 何も変わらない通知 3 回で焼き 1 → 4 回)。
+ * 🔑 直し方: 鍵を作る所を 1 つにし、焼く側と判定する側が同じ関数を呼ぶ。
+ * ⚠ 対照: 条件が本当に変わったとき(テーマ / dpr / 原文 / `%` 指定での器の幅)は必ず焼き直す。
+ * ⚠ `volatile` は `cacheKey` の字に入らない(置き方だけに効く)ので、直す前も実害は無かった ──
+ *   最後の 1 件は「鍵を 1 か所に寄せても、焼き直しで volatile が落ちない」回帰の pin(直す前も緑)。
+ */
+describe('大きさを固定した図の焼き直し(同じ条件では 0 回)', () => {
+  beforeEach(() => {
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:x');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function settle(): Promise<void> {
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 200)); // 間引き(150ms)を越える
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+  }
+
+  /** 器の縦横の固定(`data-pkc-fixed-width` / `-height`)から大きさを決める種類(グラフの `chartRasterSize` と同じ形)。 */
+  const SIZED_KIND: DiagramKind = {
+    ...MERMAID_KIND,
+    rasterSize: (_source, fence, base) => {
+      const width =
+        fence.width === undefined ? base : fence.width.unit === 'px' ? fence.width.value : Math.round((base * fence.width.value) / 100);
+      return fence.height === undefined ? { width } : { width, height: fence.height };
+    },
+  };
+
+  async function paintedSized(
+    attrs: Record<string, string>,
+    opts?: { volatile?: boolean },
+  ): Promise<{ b: HTMLElement; host: HTMLElement; scope: MermaidScope }> {
+    const b = block('graph TD\n A-->B');
+    document.body.append(b);
+    const host = b.querySelector('[data-pkc-mermaid-src]') as HTMLElement;
+    for (const [k, v] of Object.entries(attrs)) host.setAttribute(k, v);
+    setPaneWidth(host, 700);
+    const scope = hydrateDiagrams(b, SIZED_KIND, opts);
+    fire!([observed[0]!]);
+    await settle();
+    expect(vi.mocked(renderToPng), '最初の焼き(前提)').toHaveBeenCalledTimes(1);
+    return { b, host, scope };
+  }
+
+  /** 何も変わっていない通知を 3 種(幅の観測・dpr の問い・同じ値のテーマの書き直し)。 */
+  async function noOpTriggers(): Promise<void> {
+    fireResize!();
+    await settle();
+    fireDpr!();
+    await settle();
+    document.documentElement.setAttribute('data-pkc-theme', 'light');
+    await settle();
+  }
+
+  it('🔴 width=320 height=180 の図は、何も変わっていない通知では焼き直さない', async () => {
+    const { b, scope } = await paintedSized({ 'data-pkc-fixed-width': '320px', 'data-pkc-fixed-height': '180' });
+    expect(vi.mocked(renderToPng).mock.calls[0]![0]).toMatchObject({ width: 320, height: 180 });
+    await noOpTriggers();
+    expect(vi.mocked(renderToPng), '大きさを固定した図を、条件が同じなのに焼き直した').toHaveBeenCalledTimes(1);
+    scope.dispose();
+    b.remove();
+  });
+
+  it('🔴 px で固定した図は、ペインの幅が変わっても焼き直さない(焼く大きさが変わらない)', async () => {
+    const { b, host, scope } = await paintedSized({ 'data-pkc-fixed-width': '320px', 'data-pkc-fixed-height': '180' });
+    setPaneWidth(host, 1200);
+    fireResize!();
+    await settle();
+    expect(vi.mocked(renderToPng), '焼く大きさが同じなのに焼き直した').toHaveBeenCalledTimes(1);
+    scope.dispose();
+    b.remove();
+  });
+
+  it('🔴 対照: テーマ / dpr / 原文が変われば固定の図も焼き直す(固定の大きさのまま)', async () => {
+    const { b, host, scope } = await paintedSized({ 'data-pkc-fixed-width': '320px', 'data-pkc-fixed-height': '180' });
+    document.documentElement.setAttribute('data-pkc-theme', 'dark');
+    await settle();
+    expect(vi.mocked(renderToPng), 'テーマが変わっても焼き直していない').toHaveBeenCalledTimes(2);
+    expect(vi.mocked(renderToPng).mock.calls[1]![0]).toMatchObject({ theme: 'dark', width: 320, height: 180 });
+
+    vi.stubGlobal('devicePixelRatio', 2);
+    fireDpr!();
+    await settle();
+    expect(vi.mocked(renderToPng), 'dpr が変わっても焼き直していない').toHaveBeenCalledTimes(3);
+    expect(vi.mocked(renderToPng).mock.calls[2]![0]).toMatchObject({ dpr: 2, width: 320, height: 180 });
+
+    host.setAttribute('data-pkc-mermaid-src', 'graph TD\n A-->C');
+    fireResize!();
+    await settle();
+    expect(vi.mocked(renderToPng), '原文が変わっても焼き直していない').toHaveBeenCalledTimes(4);
+    expect(vi.mocked(renderToPng).mock.calls[3]![0].source).toBe('graph TD\n A-->C');
+
+    // 変わった後は、また同じ条件 ── 焼き直さない
+    fireResize!();
+    await settle();
+    expect(vi.mocked(renderToPng), '新しい条件で焼いた後、同じ条件で焼き直した').toHaveBeenCalledTimes(4);
+    scope.dispose();
+    b.remove();
+  });
+
+  it('🔴 対照: % で固定した図は、ペインの幅が変われば新しい幅で焼き直す', async () => {
+    const { b, host, scope } = await paintedSized({ 'data-pkc-fixed-width': '50%' });
+    const before = vi.mocked(renderToPng).mock.calls[0]![0].width;
+    await noOpTriggers();
+    expect(vi.mocked(renderToPng), '% 指定の図を、条件が同じなのに焼き直した').toHaveBeenCalledTimes(1);
+    setPaneWidth(host, 1200);
+    fireResize!();
+    await settle();
+    expect(vi.mocked(renderToPng), '% 指定の図が、器の幅の変化で焼き直されない').toHaveBeenCalledTimes(2);
+    expect(vi.mocked(renderToPng).mock.calls[1]![0].width).toBeGreaterThan(before);
+    scope.dispose();
+    b.remove();
+  });
+
+  it('編集プレビューの図(volatile)は、同じ条件では焼き直さず、焼き直しでも volatile を保つ(回帰の pin)', async () => {
+    const { b, scope } = await paintedSized({}, { volatile: true });
+    expect(vi.mocked(renderToPng).mock.calls[0]![0].volatile).toBe(true);
+    await noOpTriggers();
+    expect(vi.mocked(renderToPng), 'volatile の図を、条件が同じなのに焼き直した').toHaveBeenCalledTimes(1);
+    document.documentElement.setAttribute('data-pkc-theme', 'dark');
+    await settle();
+    expect(vi.mocked(renderToPng), '対照: テーマが変わっても焼き直していない').toHaveBeenCalledTimes(2);
+    expect(vi.mocked(renderToPng).mock.calls[1]![0].volatile, '焼き直しで volatile が落ちた').toBe(true);
+    scope.dispose();
+    b.remove();
   });
 });

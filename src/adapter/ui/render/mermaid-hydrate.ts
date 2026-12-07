@@ -394,6 +394,27 @@ export function hydrateDiagrams(
     });
     return run;
   };
+  /**
+   * 🔴 **焼く条件(鍵)を作る 1 か所**。焼く側(`paintOnce`)と焼き直しの要否を決める側(`recheck`)が
+   *   **同じ関数**を呼ぶ ── 直す前は `recheck` が「器の幅だけ」で鍵を作り直していたので、
+   *   縦横を固定した図(`width=` / `height=`、グラフの JSON の `"width"` / `"height"` も)は鍵が**永久に一致せず**、
+   *   幅・dpr・テーマ・原文のどれも変わっていない通知(高さの変化で鳴る `ResizeObserver` 等)のたびに焼き直していた。
+   */
+  const keyFor = (host: HTMLElement, source: string, look: ReturnType<typeof lookOf>, dpr: number): RasterKey => {
+    const base = widthOf(host);
+    // 🔑 縦横の固定(v4.2 PR-1)── 種類が口を持つときだけ(無ければ器の幅のまま)
+    const sized =
+      kind.rasterSize?.(source, fenceSizeFromAttrs((name) => host.getAttribute(name)), base) ?? { width: base };
+    return {
+      source,
+      theme: look.theme,
+      palette: look.palette,
+      width: sized.width,
+      ...(sized.height === undefined ? {} : { height: sized.height }),
+      dpr,
+      ...(opts.volatile === true ? { volatile: true } : {}),
+    };
+  };
   const paintOnce = async (p: Pending, force: boolean): Promise<void> => {
     if (disposed) return;
     // ⚠ **画面から外れた器には描かない**(差し替え済みの器を先読み列が
@@ -407,20 +428,7 @@ export function hydrateDiagrams(
     const at = genAt(p.host);
     let currentKey = '';
     try {
-      const look = lookOf();
-      const base = widthOf(p.host);
-      // 🔑 縦横の固定(v4.2 PR-1)── 種類が口を持つときだけ(無ければ器の幅のまま)
-      const sized =
-        kind.rasterSize?.(p.source, fenceSizeFromAttrs((name) => p.host.getAttribute(name)), base) ?? { width: base };
-      const key = {
-        source: p.source,
-        theme: look.theme,
-        palette: look.palette,
-        width: sized.width,
-        ...(sized.height === undefined ? {} : { height: sized.height }),
-        dpr: window.devicePixelRatio || 1,
-        ...(opts.volatile === true ? { volatile: true } : {}),
-      };
+      const key = keyFor(p.host, p.source, lookOf(), window.devicePixelRatio || 1);
       currentKey = cacheKey(key);
       inFlightKey.set(p.host, currentKey);
       // 🔑 **焼いている最中の印**(#1467)── 読み上げに「この場所はいま書き換わる」と伝える標準の属性。
@@ -556,14 +564,14 @@ export function hydrateDiagrams(
     if (disposed) return;
     // ⚠ テーマと配色と dpr は**器によらない**ので 1 度だけ読む
     //    (`readPalette` は `getComputedStyle` なので、器ごとに呼ぶと高い)
-    const { theme, palette } = lookOf();
+    const look = lookOf();
     const dpr = window.devicePixelRatio || 1;
     // ⚠ **焼き始めた器**を対象にする ── 焼き終わったもの(`urlOf`)だけだと、
     //    ちょうど焼いている最中の 1 枚が古い条件のまま残る
     for (const host of started) {
       if (!host.isConnected) continue;
       const source = host.getAttribute(kind.attr) ?? '';
-      const k = cacheKey({ source, theme, palette, width: widthOf(host), dpr });
+      const k = cacheKey(keyFor(host, source, look, dpr));
       if (bakedKey.get(host) === k || inFlightKey.get(host) === k) {
         deferred.delete(host);
         continue;
