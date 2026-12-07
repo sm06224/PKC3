@@ -196,6 +196,15 @@ export const ACTION_ICONS: Readonly<Record<string, IconName>> = {
   'day-next': 'chevron-right',
   'carry-over-tasks': 'carry',
   'expand-task-set': 'check-box',
+  /**
+   * 🔴 **追記欄のコンポーザーカードの下段**(#2170 段 1)── `＋`(添付・挿入の一覧)/ 元に戻す / 音声入力 / 円形の送信。
+   * 🔑 一覧の項目(`append-insert`)は項目ごとに絵が違うので、絵は項目の表(`append-menu.ts`)が持つ ── ここの鍵は一覧に無い時の既定。
+   */
+  'open-append-menu': 'plus',
+  'undo-append': 'reset-view',
+  'append-voice': 'mic',
+  'append-entry': 'send',
+  'append-insert': 'plus',
   // スマホ・タブレットの上部のバー(`render/shell.ts` が 1 度だけ組む)
   'phone-back': 'back',
   'phone-info': 'info',
@@ -551,7 +560,7 @@ export function iconButton(
       : iconKey.startsWith('archetype:')
         ? (ARCHETYPE_ICONS[iconKey.slice('archetype:'.length)] ?? 'dot')
         : ACTION_ICONS[iconKey];
-  // ⚠ 図案の無い action もある(追記 / 強制解放)── そこは器ごと出さない
+  // ⚠ 図案の無い action もある(強制解放など)── そこは器ごと出さない
   if (name !== undefined) {
     const span = iconSpan(name);
     setActionIcon(span, action, name);

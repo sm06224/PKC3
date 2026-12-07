@@ -261,10 +261,15 @@ test('🔴 主の操作だけテーマのアクセント色で見える (#722 P2
   for (const { r, n } of counts) {
     expect(n, `面 ${r} に主の操作が ${n} 個ある(1 つを超えると段が消える)`).toBeLessThanOrEqual(1);
   }
+  // 🔑 #2170 段 1: 追記欄のカードは独立した面で、主は円形の送信 1 つ(`append-entry`)── 3 面に 1 つずつ
   expect(
     counts.filter((c) => c.n === 1).map((c) => c.r).sort(),
     '主の操作が出ている面が想定と違う',
-  ).toEqual(['detail', 'sidebar']);
+  ).toEqual(['append', 'detail', 'sidebar']);
+  expect(
+    await page.locator('[data-pkc-region="append"] button[data-pkc-variant=primary]').getAttribute('data-pkc-action'),
+    '追記欄の主が円形の送信でない',
+  ).toBe('append-entry');
 
   /**
    * ⑦ 🔴 **編集中は「+ ノート」が濃くなくなる**(着地前レビュー・動線 1)。

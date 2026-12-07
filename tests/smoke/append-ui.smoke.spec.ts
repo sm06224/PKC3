@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { gotoApp, clickReal, createEntry, collectPageErrors } from './helpers';
+import { gotoApp, clickReal, createEntry, collectPageErrors, expectStdBar } from './helpers';
 
 /**
  * 🔴 **追記欄の「入り先」は、見出しの長さで押す物を動かさない**(#496。
@@ -105,11 +105,13 @@ test('🔴 入り先のリストは、見出しが長くなっても幅を変え
 });
 
 /**
- * 🔴 **リストは枠の中の下段の左に置く**(#1890。#496 の「打つ欄の上」を、枠 1 つの中の下段へ)。
+ * 🔴 **コンポーザーカード**(#2170 段 1。#1890 の「枠 1 つの中」を受け継ぎ、#496 の元の希望「リストは打つ欄の上」へ)。
+ *   上段: 追記先のチップ / 中段: 打つ欄 / 下段: 1 段のバー(左 `＋`・右 円形の送信)。
  *
- * ⚠ 「DOM で後ろに在る」ではなく**画面で打つ欄の下・枠の内側**に在ることを見る。
+ * ⚠ 「DOM で前に在る」ではなく**画面で打つ欄の上・カードの内側**に在ることを見る。
+ * ⚠ 新しい起動はしない(起動の予算)── 下段の 5 幅の寸法・`＋` の一覧・円形の送信までこの 1 本で通す。
  */
-test('🔴 入り先のリストは、枠の中の下段(打つ欄の下)に出る (#1890)', async ({ page }) => {
+test('🔴 追記欄はカード: 追記先は上段・打つ欄・1 段の下段(`＋` と円形の送信)が 5 幅で収まる (#1890 / #2170)', async ({ page }) => {
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
@@ -118,30 +120,62 @@ test('🔴 入り先のリストは、枠の中の下段(打つ欄の下)に出�
   const sel = (await page.locator('[data-pkc-field="append-target"]').boundingBox())!;
   const input = (await page.locator('[data-pkc-field="append-input"]').boundingBox())!;
   expect(
-    sel.y,
-    `リストが打つ欄の下に無い(list.top=${sel.y} / input.bottom=${input.y + input.height})`,
-  ).toBeGreaterThanOrEqual(input.y + input.height - 1);
-  // 枠の内側に部品が収まっている(「元に戻す」は追記が通るまで出ないので、ここでは見ない)
+    sel.y + sel.height,
+    `追記先が打つ欄の上に無い(list.bottom=${sel.y + sel.height} / input.top=${input.y})`,
+  ).toBeLessThanOrEqual(input.y + 1);
+  // カードの内側に部品が収まっている(「元に戻す」は追記が通るまで出ないので、ここでは見ない)
   const frame = (await page.locator('[data-pkc-field="append-form"]').boundingBox())!;
   const sendBox = (await page.locator('[data-pkc-action="append-entry"]').boundingBox())!;
+  const plusBox = (await page.locator('[data-pkc-action="open-append-menu"]').boundingBox())!;
   for (const [name, b] of [
     ['追記先', sel],
     ['追記', sendBox],
+    ['＋', plusBox],
   ] as const) {
-    expect(b.x, `${name}が枠の左にはみ出た`).toBeGreaterThanOrEqual(frame.x - 1);
-    expect(b.x + b.width, `${name}が枠の右にはみ出た`).toBeLessThanOrEqual(frame.x + frame.width + 1);
-    expect(b.y + b.height, `${name}が枠の下にはみ出た`).toBeLessThanOrEqual(frame.y + frame.height + 1);
+    expect(b.x, `${name}がカードの左にはみ出た`).toBeGreaterThanOrEqual(frame.x - 1);
+    expect(b.x + b.width, `${name}がカードの右にはみ出た`).toBeLessThanOrEqual(frame.x + frame.width + 1);
+    expect(b.y, `${name}がカードの上にはみ出た`).toBeGreaterThanOrEqual(frame.y - 1);
+    expect(b.y + b.height, `${name}がカードの下にはみ出た`).toBeLessThanOrEqual(frame.y + frame.height + 1);
   }
-  expect(sendBox.x, '押す物が下段の右(リストより右)に無い').toBeGreaterThan(sel.x + sel.width - 1);
+  expect(sendBox.y, '送信が打つ欄の下(下段)に無い').toBeGreaterThanOrEqual(input.y + input.height - 1);
+  expect(sendBox.x, '送信が下段の右(`＋` より右)に無い').toBeGreaterThan(plusBox.x + plusBox.width);
+  // 🔴 カードの見た目(角丸・ヘアライン・`position: relative` の 1 枚の境界)と円形の送信
+  const look = await page.evaluate(() => {
+    const f = getComputedStyle(document.querySelector('[data-pkc-field="append-form"]')!);
+    const s = document.querySelector<HTMLElement>('[data-pkc-action="append-entry"]')!;
+    const sc = getComputedStyle(s);
+    return {
+      radius: parseFloat(f.borderTopLeftRadius),
+      border: parseFloat(f.borderTopWidth),
+      position: f.position,
+      sendRadius: parseFloat(sc.borderTopLeftRadius),
+      sendW: s.getBoundingClientRect().width,
+      sendH: s.getBoundingClientRect().height,
+      sendBg: sc.backgroundColor,
+      sendOpacity: parseFloat(sc.opacity),
+    };
+  });
+  expect(look.radius, 'カードが丸くない').toBeGreaterThanOrEqual(8);
+  expect(look.border, 'カードにヘアラインが無い').toBeGreaterThan(0);
+  expect(look.position, '段 2 の飾りの土台(position: relative)が無い').toBe('relative');
+  expect(Math.abs(look.sendW - look.sendH), '送信が円形でない(幅と高さが違う)').toBeLessThan(1);
+  expect(look.sendRadius, '送信が円形でない').toBeGreaterThanOrEqual(look.sendW / 2 - 1);
+  expect(look.sendBg, '送信に主の塗りが無い').not.toBe('rgba(0, 0, 0, 0)');
+  expect(look.sendOpacity, '空なのに送信が淡くない').toBeLessThan(0.9);
 
   /**
    * 🔴 **手で高さを決めていなければ、打った行数に合わせて伸びる**(#1443)。
-   * 上限で止まり、押す物(追記ボタン)の左右の位置と、入り先のリストの位置は動かない。
+   * 上限で止まり、押す物(追記ボタン)の左右の位置と、追記先の位置は動かない。
    */
   const field = page.locator('[data-pkc-field="append-input"]');
   const send = page.locator('[data-pkc-action="append-entry"]');
   const sendBefore = (await send.boundingBox())!;
   await field.fill('一行');
+  await expect
+    .poll(async () => send.evaluate((el) => parseFloat(getComputedStyle(el).opacity)), {
+      message: '字を打っても送信が鮮やかにならない',
+    })
+    .toBeGreaterThan(0.9);
   const h1 = (await field.boundingBox())!.height;
   await field.fill(Array.from({ length: 6 }, (_, i) => `行${i}`).join('\n'));
   const h6 = (await field.boundingBox())!.height;
@@ -154,7 +188,8 @@ test('🔴 入り先のリストは、枠の中の下段(打つ欄の下)に出�
   expect(Math.abs(h80 - h12), `12 行の上限で止まらない(${h12} → ${h80})`).toBeLessThanOrEqual(2);
   const selAfter = (await page.locator('[data-pkc-field="append-target"]').boundingBox())!;
   const fieldAfter = (await field.boundingBox())!;
-  expect(selAfter.y, '伸びた欄が入り先のリストの下へ回り込んだ').toBeGreaterThanOrEqual(
+  expect(selAfter.y + selAfter.height, '伸びた欄が追記先に被った').toBeLessThanOrEqual(fieldAfter.y + 1);
+  expect((await send.boundingBox())!.y, '伸びた欄が下段に被った').toBeGreaterThanOrEqual(
     fieldAfter.y + fieldAfter.height - 1,
   );
   expect(
@@ -165,12 +200,47 @@ test('🔴 入り先のリストは、枠の中の下段(打つ欄の下)に出�
   const hEnd = (await field.boundingBox())!.height;
   expect(Math.abs(hEnd - h1), `空にしても元の高さへ戻らない(${h1} → ${hEnd})`).toBeLessThan(2);
 
+  // 🔴 下段は 5 幅とも 1 段・44px 以下・はみ出し / 重なり無し・スマホは 36px 以上(標準書 #2177 §2・§5)
+  await expectStdBar(page, '[data-pkc-field="append-bar"]', '追記欄の下段', { minIconOnly: 2 });
+  // カードそのものも横にはみ出さない(5 幅を回した後の元の幅で)
+  const over = await page.evaluate(() => {
+    const f = document.querySelector<HTMLElement>('[data-pkc-field="append-form"]')!;
+    return f.scrollWidth - f.clientWidth;
+  });
+  expect(over, 'カードが横にはみ出す').toBeLessThanOrEqual(0);
+
+  // 🔴 `＋` → 一覧(アイコン + 名前)→ チェック項目 / 今日の日付が打つ欄に入る → 円形の送信で本文へ追記される
+  await field.fill('牛乳');
+  await clickReal(page, '[data-pkc-action="open-append-menu"]');
+  const menu = page.locator('[data-pkc-region="context-menu"]');
+  await expect(menu, '`＋` を押しても一覧が出ない').toBeVisible();
+  // 🔴 追記欄は画面の下端 ── 一覧は `＋` の上へ開く(下へ開くと端で折り返され、`＋` と打つ欄を覆う)
+  const menuBox = (await menu.boundingBox())!;
+  const plusNow = (await page.locator('[data-pkc-action="open-append-menu"]').boundingBox())!;
+  expect(menuBox.y + menuBox.height, '一覧が `＋` の上に開かず、`＋` に被った').toBeLessThanOrEqual(plusNow.y + 1);
+  await expect(menu.getByRole('menuitem')).toHaveCount(7);
+  await expect(menu.getByRole('menuitem').first().locator('[data-pkc-icon]')).toHaveCount(1);
+  await menu.getByRole('menuitem', { name: 'チェック項目(タスク)を挿入' }).click();
+  await expect(menu).toBeHidden();
+  await expect(field).toHaveValue('- [ ] 牛乳');
+  await field.press('End');
+  await field.press('Enter');
+  await clickReal(page, '[data-pkc-action="open-append-menu"]');
+  await menu.getByRole('menuitem', { name: '今日の日付を挿入' }).click();
+  await expect(field).toHaveValue(/^- \[ \] 牛乳\n(- \[ \] )?\d{2,4}[-/]\d{2}[-/]\d{2}/);
+  await clickReal(page, '[data-pkc-action="append-entry"]');
+  await expect(field, '円形の送信で追記が通らない(欄が空にならない)').toHaveValue('');
+  await expect(
+    page.locator('[data-pkc-region="center"]').getByText('牛乳').first(),
+    '追記した字が本文に出ない',
+  ).toBeVisible();
+
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
 
 /**
  * ⚠ **見出しが 1 つも無いノートでは、リストごと畳む**(既存の作法を壊さない)。
- * 🔑 上の 2 本で「リストを別の行へ出す」ので、**その行が空のまま残らない**ことを見る
+ * 🔑 上の 2 本で「リストを別の段へ出す」ので、**その行が空のまま残らない**ことを見る
  *   ── 残ると、押す物が無い帯が 1 本増える(業務画面の作法に反する)。
  */
 test('⚠ 見出しが無いノートでは、リストの行ごと畳む (#496)', async ({ page }) => {

@@ -271,6 +271,13 @@ export const PKC_SYMBOLS = {
   board: { icon: 'sticker', tone: 'create' },
   'open-wide': { icon: 'arrows-out', tone: 'neutral' },
   'contact-card': { icon: 'identification-card', tone: 'io' },
+  /**
+   * 🔴 **追記欄のコンポーザーカード**(#2170 段 1)── 円形の送信ボタン(上向きの矢印)/ `＋` の一覧の
+   *   「画像を入れる」「クリップボードの画像を貼る」。⚠ 末尾にだけ足す(符号位置は並び順から振るので、途中に挟むと既存の絵が全部ずれる)。
+   */
+  send: { icon: 'arrow-up', tone: 'create' },
+  image: { icon: 'image', tone: 'kind' },
+  paste: { icon: 'clipboard', tone: 'io' },
 } as const satisfies Readonly<Record<string, { readonly icon: string; readonly tone: IconTone }>>;
 
 /**

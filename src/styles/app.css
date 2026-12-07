@@ -2259,9 +2259,11 @@ tr[data-pkc-note-label] td:first-child {
  * 入口が常に同じ場所に在ることが効く(業務画面の作法)。 */
 [data-pkc-region='append'] {
   flex: none;
-  /* 本文(`--surface`)との境は線ではなく地の段差(#1982 段 2)。入力の枠は紙の地のまま */
-  background: var(--surface-2);
-  padding: var(--s2) var(--s3);
+  /* 🔴 **本文の下へ溶け込む**(#2170 段 1)── 器は本文と同じ紙の地(`--surface`)にし、線も段差も引かない。
+   *   区切りはカード(下の `append-form`)の丸い輪郭と影だけで見せる(「下の仕切りの箱」に見せない)。
+   * ⚠ 上の余白は 8px 以上(指の端末では境目の取っ手が下へ 8px 押し所を広げる ── #701。カードが重なって取っ手を覆わない) */
+  background: var(--surface);
+  padding: var(--s3) var(--s3) var(--s3);
 }
 /* 🔴 **user が決めた高さ**(#497。「追記メインで使う場合はわくを大きくしたい」)。
  * ⚠ 高さを持たせるのは**打つ欄そのもの**であって器ではない ── 器に固定の高さを
@@ -2270,45 +2272,97 @@ tr[data-pkc-note-label] td:first-child {
   height: var(--pkc-pane-append, auto);
 }
 /**
- * 🔴 **枠 1 つの中に、打つ欄(上)と下段(追記先 / 押す物)**(#1890。#496 の「上の行」を枠の中の下段へ)。
- * ⚠ 枠が箱の見た目を持ち、中の打つ欄は枠線を持たない(二重の線を作らない)。
- * ⚠ フォーカスの輪郭は枠(`:focus-within`)で見せる ── 打つ欄の輪郭は消す。
+ * 🔴 **コンポーザーカード**(#2170 段 1。#1890 の「枠 1 つの中に打つ欄と押す物」を受け継ぐ)。
+ *   上段: 追記先のチップ / 中段: 枠の無い打つ欄 / 下段: 1 段のバー。
+ * 🔑 カードの作法(CLAUDE.md §2-10): 紙の地 `--surface`・角丸 `--radius-lg` より大きめの柔らかい角・ヘアライン・控えめな影。
+ * 🔑 `position: relative` の 1 枚の境界 ── 段 2 の季節の飾り(`pointer-events: none`)を上端に重ねる土台。
+ * ⚠ 打つ欄は枠線を持たない(二重の線を作らない)。フォーカスの輪郭はカード(`:focus-within`)で見せる。
  */
 [data-pkc-field='append-form'] {
+  position: relative;
   display: flex;
   flex-direction: column;
+  gap: var(--s1);
   background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--hairline);
+  border-radius: calc(var(--radius-lg) * 2);
+  box-shadow: var(--shadow-sm), 0 4px 14px color-mix(in srgb, var(--fg) 6%, transparent);
+  padding: var(--s2) var(--s3) var(--s2);
   min-width: 0;
 }
 [data-pkc-field='append-form']:focus-within {
   border-color: var(--neon);
-  box-shadow: 0 0 0 1px var(--neon);
+  box-shadow: 0 0 0 1px var(--neon), var(--shadow-sm);
 }
-/* 下段。⚠ 狭いとき(スマホ幅)は折り返す ── 本文を覆わないよう、伸びるのは 1 段ぶんだけ */
-[data-pkc-field='append-bar'] {
+/* 上段(追記先のチップ)。⚠ 見出しが無いノートでは描画器が `hidden` で段ごと畳む */
+[data-pkc-field='append-strip'] {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: var(--s2);
-  padding: 0 var(--s2) var(--s2);
   min-width: 0;
 }
+/**
+ * 🔴 **下段は 1 段のバー**(#2170 段 1。標準書 #2177 §2「折り返して段を増やさない」・§5)。
+ *   左: `＋`(添付・挿入の一覧)・元に戻す / 右: 音声入力・円形の送信。どれもアイコンだけ(名前は器の中に残して見た目だけ隠す)。
+ * ⚠ 折り返さない(`nowrap`)── 追記先は上段へ出したので、並ぶのはアイコン 4 つだけ(390px でも入る。smoke が 5 幅で測る)。
+ */
+[data-pkc-field='append-bar'] {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+[data-pkc-field='append-tools'],
 [data-pkc-field='append-actions'] {
   display: inline-flex;
-  gap: var(--s2);
-  margin-left: auto;
+  align-items: center;
+  gap: var(--s1);
   flex: 0 0 auto;
+}
+[data-pkc-field='append-actions'] {
+  margin-left: auto;
+}
+[data-pkc-field='append-bar'] button[data-pkc-icon-only] {
+  min-width: 28px;
+  height: 28px;
+  /* ⚠ 共通の `button` の丈の上限(`max-height: var(--row-h)` = 26px)を外す ── 残ると円形の送信が 32×26 の楕円に潰れ、
+   *   スマホ幅の 36px も 26px に切られる(smoke の実測で見つけた) */
+  max-height: none;
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+}
+/* 聞いている間の音声入力(押した状態を形と地で見せる ── 色だけにしない) */
+[data-pkc-field='append-bar'] button[data-pkc-action='append-voice'][aria-pressed='true'] {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  border-color: var(--danger);
+}
+/**
+ * 🔴 **円形の主の送信ボタン**(#2170 段 1)── 主の型の塗り(`--accent`)+ 上向きの矢印。
+ * ⚠ アイコンだけのボタンの「地も枠も無い」(`:where(button)[data-pkc-icon-only]`)より強い詳細度で塗りを戻す。
+ * ⚠ 空のときは見た目だけ控えめ(`data-pkc-empty`。押せば案内が出るので `disabled` にはしない)。
+ */
+[data-pkc-field='append-bar'] button[data-pkc-action='append-entry'] {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  transition: opacity var(--dur-fast) var(--ease);
+}
+[data-pkc-field='append-bar'] button[data-pkc-action='append-entry'][data-pkc-empty] {
+  opacity: 0.45;
 }
 /**
  * 🔴 **入り先の幅は枠の中で固定する**(#496。user 報告「選択リストが見出しサイズに
- * 合わせて横幅を変えるため使えない」/ #1890 で下段の左へ)。
+ * 合わせて横幅を変えるため使えない」/ #2170 でカードの上段のチップへ)。
  * ⚠ 規則が無いと `<select>` は UA 既定の**内容依存幅**になる ── いちばん長い
  *   見出しの字がそのまま幅になり、ノートごとに変わる。
  * ⚠ 幅は**中身で決めない**(固定の値 + `max-width: 100%`)。`min-width: 0` を併せて置く ──
  *   flex の子は既定で内容より縮まないので、これが無いと枠からはみ出す。
- * ⚠ 狭い枠では下段が折り返し、`max-width: 100%` で行いっぱいに収まる。
  */
 [data-pkc-field='append-target'] {
   flex: 0 1 18em;
@@ -2318,10 +2372,12 @@ tr[data-pkc-note-label] td:first-child {
   text-overflow: ellipsis;
   /* 🔴 丸いバッジ(ピル)で見せる(台帳 #1443 の残り)。地は無彩色・色は「見出しを選んでいる」ときだけ */
   border-radius: 999px;
+  height: 22px;
   padding: 0 var(--s3);
   background: var(--surface-2, var(--surface));
+  border-color: transparent;
   color: var(--muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
 }
 [data-pkc-field='append-target'][data-pkc-target-chosen] {
   border-color: var(--accent);
@@ -2334,16 +2390,29 @@ tr[data-pkc-note-label] td:first-child {
   resize: vertical;
   font-family: var(--font-mono);
   font-size: 12.5px;
-  /* 枠が線と輪郭を持つ(#1890) */
+  /* カードが線と輪郭を持つ(#1890 / #2170)── 打つ欄は枠も地も持たず、カードと一体にする */
   border: 0;
-  border-radius: var(--radius) var(--radius) 0 0;
+  border-radius: var(--radius);
   background: transparent;
+  padding: var(--s1) var(--s1);
 }
 [data-pkc-field='append-input'][data-pkc-field]:focus-visible {
   outline: none;
   /* 枠(`append-form`)が全周の線を持つ ── 共通の入力欄の線(`--neon`)を重ねて二重にしない */
   border-color: transparent;
   box-shadow: none;
+}
+/* スマホ幅は指で押す ── 下段の押す所と追記先のチップは 36px 以上(標準書 §5) */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='append-bar'] button,
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='append-target'] {
+  min-height: 36px;
+  height: 36px;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='append-bar'] button {
+  min-width: 36px;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-field='append-bar'] button[data-pkc-action='append-entry'] {
+  width: 36px;
 }
 /* ロックの帯 ── 理由と出口を同じ行に出す(「押せない」だけにしない) */
 [data-pkc-field='append-lock'] {
@@ -15087,8 +15156,11 @@ li:focus-within > [data-pkc-task-schedule],
    * ⚠ 上 8px は本文の末尾、下 8px は追記欄の頭に重なる ── 指の端末だけにする理由がこれである
    *    (マウスでは 8px の取っ手を正確に指せるので、隣を奪う代償を払わない)。
    */
+  /* 🔴 押し所は追記欄のカードより上に重ねる(#2170 段 1)── カード(`append-form`)は季節の飾りの土台として `position: relative` を
+   *   持つので、同じ重なりの段だと DOM で後ろのカードが下 8px の押し所を覆う。⚠ 器の上の余白(8px)とは二重の守り */
   [data-pkc-region='pane-grip'][data-pkc-axis='y'] {
     position: relative;
+    z-index: 1;
   }
   [data-pkc-region='pane-grip'][data-pkc-axis='y']::before {
     content: '';

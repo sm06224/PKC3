@@ -181,12 +181,19 @@ describe('主の操作は面ごとに 1 つ(#722 P2-10)', () => {
     expect(primariesIn(root, 'sidebar'), '編集を終えても濃さが戻らない').toEqual(['create-entry']);
   });
 
-  it('🔴 画面ぜんぶで、主の操作は 2 つを超えない(左の列 + 中央)', () => {
+  /**
+   * 🔴 #2170 段 1: 追記欄はコンポーザーカード(本文の下の別の面)になり、その面の主は円形の「追記を送信」1 つ
+   *   (Issue #2170 の仕様「円形の主送信ボタン(主塗り `--accent`)」)。面ごとに 1 つの規則はそのまま ── 数は面の数(左の列 + 中央 + 追記欄)。
+   * ⚠ 画面に出ていない物は数えない(編集中は追記欄のカードが畳まれ、送信は見えない)。
+   */
+  it('🔴 画面ぜんぶで、主の操作は面の数(左の列 + 中央 + 追記欄)を超えない', () => {
     const { root, d } = mount();
-    const count = (): number => root.querySelectorAll('button[data-pkc-variant=primary]').length;
-    expect(count(), '読んでいるとき、主が多すぎる').toBe(2);
+    const count = (): number =>
+      [...root.querySelectorAll('button[data-pkc-variant=primary]')].filter((b) => b.closest('[hidden],[inert]') === null).length;
+    expect(primariesIn(root, 'append'), '追記欄の主は送信 1 つ').toEqual(['append-entry']);
+    expect(count(), '読んでいるとき、主が多すぎる').toBe(3);
     d.dispatch({ type: 'START_EDIT' });
-    // 編集中は中央の「保存」だけ(左の「+ ノート」は押せないので濃さを外す)
+    // 編集中は中央の「保存」だけ(左の「+ ノート」は押せないので濃さを外す。追記欄のカードは畳まれる)
     expect(count(), '編集中、主が多すぎる').toBe(1);
   });
 

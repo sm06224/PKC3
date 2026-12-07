@@ -122,3 +122,32 @@ function legacyCopy(text: string): boolean {
   }
   return ok;
 }
+
+/** 画像の MIME → 名前の拡張子(クリップボードから読んだ画像に名前を付ける)。 */
+export function clipboardImageName(type: string): string {
+  const sub = type.slice('image/'.length).replace(/\+.*$/, '');
+  return `image.${sub === 'jpeg' ? 'jpg' : sub || 'png'}`;
+}
+
+/**
+ * 🔴 **クリップボードの画像を読む口**(#2170 段 1。追記欄の `＋` →「クリップボードの画像を貼る」)。
+ * ⚠ `navigator.clipboard` を触るのはこの file だけ(#678 の門 `tests/adapter/copy-records.test.ts`)── 読む側もここへ寄せる。
+ * ⚠ **never throw**: 読めない理由を値で返す(`unsupported` = `clipboard.read` が無い / `denied` = 許可が無い・読めない)。
+ *   画像が 1 つも無ければ空の配列(呼び側が「画像がありません」と言う)。
+ */
+export async function readClipboardImages(): Promise<File[] | 'unsupported' | 'denied'> {
+  const clip = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
+  if (clip === undefined || clip === null || typeof clip.read !== 'function') return 'unsupported';
+  try {
+    const files: File[] = [];
+    for (const it of await clip.read()) {
+      const type = it.types.find((t) => t.startsWith('image/'));
+      if (type === undefined) continue;
+      const blob = await it.getType(type);
+      files.push(new File([blob], clipboardImageName(type), { type }));
+    }
+    return files;
+  } catch {
+    return 'denied';
+  }
+}

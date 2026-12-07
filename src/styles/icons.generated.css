@@ -822,3 +822,21 @@
 [data-pkc-icon][data-pkc-symbol='contact-card']::after {
   content: '\e10f';
 }
+[data-pkc-icon][data-pkc-symbol='send']::before {
+  content: '\e110';
+}
+[data-pkc-icon][data-pkc-symbol='send']::after {
+  content: '\e111';
+}
+[data-pkc-icon][data-pkc-symbol='image']::before {
+  content: '\e112';
+}
+[data-pkc-icon][data-pkc-symbol='image']::after {
+  content: '\e113';
+}
+[data-pkc-icon][data-pkc-symbol='paste']::before {
+  content: '\e114';
+}
+[data-pkc-icon][data-pkc-symbol='paste']::after {
+  content: '\e115';
+}
