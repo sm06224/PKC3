@@ -200,6 +200,64 @@ test('🔴 追記欄はカード: 追記先は上段・打つ欄・1 段の下�
   const hEnd = (await field.boundingBox())!.height;
   expect(Math.abs(hEnd - h1), `空にしても元の高さへ戻らない(${h1} → ${hEnd})`).toBeLessThan(2);
 
+  /**
+   * 🔴 **季節の演出(#2170 段 2)を出したまま**、5 幅を測る ── 既定は「自動」なので季節を固定して確かめる(暦に依らない)。
+   *   `演出を隠す ×` も下段に並ぶ(1 段・重なり無し・36px は `expectStdBar` が測る)。
+   */
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+  await page.locator('[data-pkc-append-season-value="spring"]').click();
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="detail"]');
+  const season = page.locator('[data-pkc-field="append-season"]');
+  const hide = page.locator('[data-pkc-action="hide-append-season"]');
+  await expect(season, '季節の演出が出ない').toBeVisible();
+  await expect(season).toHaveAttribute('data-pkc-season', 'spring');
+  await expect(season).toHaveAttribute('data-pkc-season-running', '');
+  await expect(hide).toBeVisible();
+  // 🔴 粒を本当に描いている(帯の画素が 0 でない)
+  await expect
+    .poll(
+      async () =>
+        season.evaluate((c: HTMLCanvasElement) => {
+          const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 3; i < d.length; i += 4) if (d[i]! > 0) n += 1;
+          return n;
+        }),
+      { message: '季節の演出の帯に何も描かれていない' },
+    )
+    .toBeGreaterThan(0);
+  // 🔴 押す所を塞がない ── 帯の上(追記先のチップ・打つ欄の頭)を指すと、帯ではなく下の物に当たる
+  const hits = await page.evaluate(() => {
+    const at = (sel: string, dy: number): string => {
+      const r = document.querySelector(sel)!.getBoundingClientRect();
+      const e = document.elementFromPoint(r.left + r.width / 2, r.top + dy);
+      return e?.closest('[data-pkc-field]')?.getAttribute('data-pkc-field') ?? String(e?.tagName);
+    };
+    const c = getComputedStyle(document.querySelector('[data-pkc-field="append-season"]')!);
+    return { target: at('[data-pkc-field="append-target"]', 6), input: at('[data-pkc-field="append-input"]', 4), pe: c.pointerEvents, aria: document.querySelector('[data-pkc-field="append-season"]')!.getAttribute('aria-hidden') };
+  });
+  expect(hits, '季節の演出が押す所を塞いでいる').toEqual({ target: 'append-target', input: 'append-input', pe: 'none', aria: 'true' });
+  // 🔴 5 幅とも、演出を出したまま画面が横にはみ出さず、帯はカードの幅に収まる
+  for (const w of [1920, 1280, 950, 720, 390]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const fit = await page.evaluate(() => {
+      const f = document.querySelector<HTMLElement>('[data-pkc-field="append-form"]')!.getBoundingClientRect();
+      const c = document.querySelector<HTMLElement>('[data-pkc-field="append-season"]')!.getBoundingClientRect();
+      return {
+        overX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        left: c.left - f.left,
+        right: f.right - c.right,
+        shown: c.width > 0,
+      };
+    });
+    expect(fit.overX, `${w}px: 季節の演出を出すと画面が横にはみ出す`).toBeLessThanOrEqual(0);
+    expect(fit.shown, `${w}px: 演出が出ていない`).toBe(true);
+    expect(fit.left, `${w}px: 帯がカードの左へはみ出す`).toBeGreaterThanOrEqual(0);
+    expect(fit.right, `${w}px: 帯がカードの右へはみ出す`).toBeGreaterThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+
   // 🔴 下段は 5 幅とも 1 段・44px 以下・はみ出し / 重なり無し・スマホは 36px 以上(標準書 #2177 §2・§5)
   await expectStdBar(page, '[data-pkc-field="append-bar"]', '追記欄の下段', { minIconOnly: 2 });
   // カードそのものも横にはみ出さない(5 幅を回した後の元の幅で)
@@ -234,6 +292,52 @@ test('🔴 追記欄はカード: 追記先は上段・打つ欄・1 段の下�
     page.locator('[data-pkc-region="center"]').getByText('牛乳').first(),
     '追記した字が本文に出ない',
   ).toBeVisible();
+  // ⚠ ここまでの追記・`＋` の上開き・送信は、季節の演出を出したまま通った(演出は何も妨げない)
+  await expect(season).toBeVisible();
+
+  /** いまのページで 0.5 秒の間に頼まれたコマ(`requestAnimationFrame`)の数。 */
+  const framesIn = (): Promise<number> =>
+    page.evaluate(
+      () =>
+        new Promise<number>((resolve) => {
+          const w = window as unknown as { __rafN?: number; __rafWrapped?: boolean };
+          if (w.__rafWrapped !== true) {
+            const orig = window.requestAnimationFrame.bind(window);
+            window.requestAnimationFrame = (cb) => {
+              w.__rafN = (w.__rafN ?? 0) + 1;
+              return orig(cb);
+            };
+            w.__rafWrapped = true;
+          }
+          const start = w.__rafN ?? 0;
+          setTimeout(() => resolve((w.__rafN ?? 0) - start), 500);
+        }),
+    );
+  expect(await framesIn(), '演出を出しているのにコマが回っていない').toBeGreaterThan(5);
+
+  // 🔴 動きを減らす設定では止める(rAF 0)/ 外すと戻る
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(season, '動きを減らす設定でも演出が出ている').toBeHidden();
+  await expect(season).not.toHaveAttribute('data-pkc-season-running', '');
+  expect(await framesIn(), '動きを減らす設定でもコマが回っている').toBeLessThanOrEqual(1);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(season).toBeVisible();
+
+  // 🔴 `演出を隠す ×` で消える(設定は「オフ」・案内に戻し方)→ コマ 0
+  await clickReal(page, '[data-pkc-action="hide-append-season"]');
+  await expect(season, '`演出を隠す ×` で消えない').toBeHidden();
+  await expect(hide).toBeHidden();
+  expect(await page.evaluate(() => localStorage.getItem('pkc3.append-season'))).toBe('off');
+  await expect(page.getByText('季節の演出をオフにしました').first(), '戻し方の案内が出ない').toBeVisible();
+  expect(await framesIn(), 'オフにしたのにコマが回っている').toBeLessThanOrEqual(1);
+  // 🔴 設定の「表示」で別の季節(夏・ほたる)を選ぶと戻る(双方向)
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+  await expect(page.locator('[data-pkc-append-season-value="off"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-pkc-append-season-value="summer"]').click();
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="detail"]');
+  await expect(season, '設定で選び直しても演出が戻らない').toBeVisible();
+  await expect(season).toHaveAttribute('data-pkc-season', 'summer');
+  await expect(season).toHaveAttribute('data-pkc-season-running', '');
 
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });

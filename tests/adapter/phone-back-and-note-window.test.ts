@@ -331,6 +331,7 @@ describe('🔴 ノートの小窓の「× 閉じる」(#1659 ③)', () => {
   it('main.ts が小窓になったとき帯を出す(原文 pin)', () => {
     const code = readFileSync('src/main.ts', 'utf8');
     expect(code).toMatch(/app\.setNoteWindowBar\(heldNoteWindow\)/);
-    expect(code).toMatch(/setNoteWindowBar:\s*\(shown\)\s*=>\s*center\.setNoteWindowBar\(shown\)/);
+    // 🔴 #2170 段 2: 帯を出すのと同じ口で、付箋の窓では季節の演出を止める
+    expect(code).toMatch(/setNoteWindowBar:\s*\(shown\)\s*=>\s*\{\s*center\.setNoteWindowBar\(shown\);[^}]*appendBox\.setSeasonHeld\(shown\);\s*\}/);
   });
 });

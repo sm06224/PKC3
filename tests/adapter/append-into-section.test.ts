@@ -140,11 +140,15 @@ describe('#395 段① 追記先の選択が画面に出る', () => {
     const voice = s.q('[data-pkc-action="append-voice"]')!;
     const fileIn = s.q('[data-pkc-field="append-file-input"]')!;
     const imageIn = s.q('[data-pkc-field="append-image-input"]')!;
-    // カードの直下は「上段」「打つ欄」「下段」の順(+ 見えない、ファイルを選ぶ常設の欄 2 つ)
-    expect([...form.children]).toEqual([strip, input, bar, fileIn, imageIn]);
+    // 🔴 #2170 段 2: 先頭は季節の演出の帯(押す所を持たない、上端に重ねる 1 枚)
+    const season = s.q('[data-pkc-field="append-season"]')!;
+    const hide = s.q('[data-pkc-action="hide-append-season"]')!;
+    // カードの直下は「季節の演出の帯」「上段」「打つ欄」「下段」の順(+ 見えない、ファイルを選ぶ常設の欄 2 つ)
+    expect([...form.children]).toEqual([season, strip, input, bar, fileIn, imageIn]);
     expect(strip.hidden, '見出しがあるのに上段が畳まれている').toBe(false);
     expect([...strip.children], '追記先が上段に居ない').toEqual([target]);
-    expect([...bar.children]).toEqual([tools, actions]);
+    // 下段は 左の組・`演出を隠す ×`(演出が出ている間だけ見える)・右の組
+    expect([...bar.children]).toEqual([tools, hide, actions]);
     // 左の組: `＋` が先頭、その右に「元に戻す」/ 右の組: 音声入力の右が送信(いちばん右)
     expect([...tools.children]).toEqual([plus, undo]);
     expect([...actions.children]).toEqual([voice, send]);

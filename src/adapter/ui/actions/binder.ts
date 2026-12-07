@@ -614,6 +614,10 @@ import { bindCurrentLine } from '../render/current-line';
 import { appCurrentLine } from '../render/current-line-setting';
 import { appLogOrder, type LogOrder } from '../render/log-order-setting';
 import { LOG_ORDER_SELECT_FIELD, LOG_ORDER_VALUE_ATTR } from '../render/settings/log-order';
+import { APPEND_SEASON_SELECT_FIELD, APPEND_SEASON_VALUE_ATTR } from '../render/settings/append-season';
+import { appAppendSeason } from '../render/append-season-setting';
+import { APPEND_SEASON_HIDDEN_NOTE, repaintAppendSeasons } from '../render/append-season';
+import { parseAppendSeasonSetting, type AppendSeasonSetting } from '@features/append-season';
 import { crossesLogRecord, LOG_ORDER_CROSS_REFUSAL, syncLogOrderAttr } from '../render/log-days';
 import { appInlineComplete } from '../render/inline-complete-setting';
 import { setupLinkPreview, closeLinkPreview } from '../render/link-preview';
@@ -16614,6 +16618,20 @@ const ACTIONS: Record<string, ActionHandler> = {
     const v = target.getAttribute(LOG_ORDER_VALUE_ATTR);
     if (v === 'asc' || v === 'desc') applyLogOrderChoice(target.ownerDocument, v);
   },
+  /**
+   * 🔴 **季節の演出を選ぶ**(#2170 段 2。設定画面の列)/ **隠す**(追記欄の `演出を隠す ×`)。
+   * ⚠ 2 つとも同じ 1 つ(`appAppendSeason`)へ書き、生きている演出と設定の列の両方へ映す(双方向)。
+   * ⚠ 隠したときは戻し方を言う(「設定の「表示」からいつでも戻せます」── 片道にしない)。
+   * ⚠ 本文は 1 バイトも変わらない(見え方だけ)ので `BODY_WRITE_ACTIONS` には載せない。
+   */
+  'set-append-season': (_dispatcher, target) => {
+    const v = target.getAttribute(APPEND_SEASON_VALUE_ATTR);
+    if (v !== null) applyAppendSeasonChoice(target.ownerDocument, parseAppendSeasonSetting(v));
+  },
+  'hide-append-season': (_dispatcher, target, services) => {
+    applyAppendSeasonChoice(target.ownerDocument, 'off');
+    services.showStatus?.(APPEND_SEASON_HIDDEN_NOTE);
+  },
   'toggle-log-day-all': (_dispatcher, target) => {
     const host = target.closest<HTMLElement>('[data-pkc-log-all]')?.parentElement;
     if (host !== null && host !== undefined) toggleAllLogDays(host);
@@ -28961,6 +28979,16 @@ function applyLogOrderChoice(doc: Document, order: LogOrder): void {
     applyHeadingFold(host);
   }
   syncChoiceRow(doc, LOG_ORDER_SELECT_FIELD, LOG_ORDER_VALUE_ATTR, appLogOrder.order());
+}
+
+/**
+ * 🔴 **季節の演出の設定を書いて、見えている物へ映す**(#2170 段 2)── 追記欄の演出(出す・止める)と、
+ *   設定画面の列(押されている側)。
+ */
+function applyAppendSeasonChoice(doc: Document, setting: AppendSeasonSetting): void {
+  appAppendSeason.setSetting(setting);
+  repaintAppendSeasons();
+  syncChoiceRow(doc, APPEND_SEASON_SELECT_FIELD, APPEND_SEASON_VALUE_ATTR, appAppendSeason.setting());
 }
 
 /**
