@@ -10,6 +10,7 @@
  * main thread で動く(IDB は worker 不要)。sqlite worker とは独立。
  */
 import { IdbConnection } from './idb-connection';
+import { forgetAssetByteSize, rememberAssetByteSize } from './asset-byte-sizes';
 
 const DB_NAME = 'pkc3-assets';
 const STORE = 'blobs';
@@ -128,17 +129,22 @@ export class AssetBlobStore {
   async put(cid: string, assetKey: string, blob: Blob): Promise<void> {
     const k = key(cid, assetKey); // assert は IDB を触る前に
     await this.conn.run((db) => tx(db, 'readwrite', (s) => s.put(blob, k)));
+    // 🔑 大きさだけ控える(DuckDB の事前予告 ── #2186 ③。中身は読まない)
+    rememberAssetByteSize(assetKey, blob.size);
   }
 
   async get(cid: string, assetKey: string): Promise<Blob | null> {
     const k = key(cid, assetKey);
     const v = await this.conn.run((db) => tx(db, 'readonly', (s) => s.get(k)));
-    return v instanceof Blob ? v : null;
+    if (!(v instanceof Blob)) return null;
+    rememberAssetByteSize(assetKey, v.size);
+    return v;
   }
 
   async delete(cid: string, assetKey: string): Promise<void> {
     const k = key(cid, assetKey);
     await this.conn.run((db) => tx(db, 'readwrite', (s) => s.delete(k)));
+    forgetAssetByteSize(assetKey);
   }
 
   /** cid 配下の asset key 一覧(GC の候補集めに使う。Blob 値は読まない)。 */

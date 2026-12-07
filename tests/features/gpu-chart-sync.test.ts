@@ -203,6 +203,47 @@ describe('封筒', () => {
   });
 });
 
+describe('🔴 #2186 ② 所在の印(sourceLabel)は任意の欄で往復する', () => {
+  const s = spec('{"type":"line","datasets":[{"label":"A","data":[1,2]}]}');
+  const theme = { theme: 'dark', tone: 'dark', accent: null };
+  const init = (extra: object) =>
+    parseChartSyncMessage(
+      structuredClone(
+        makeChartSyncMessage({
+          kind: 'init',
+          token: TOKEN,
+          payload: { noteTitle: 'n', chartTitle: 'c', spec: s, bindMode: 'heading', framesMeta: [], currentIndex: 0, currentLabel: 'A', theme, ...extra },
+        }),
+      ),
+    );
+  const upd = (extra: object) =>
+    parseChartSyncMessage(
+      structuredClone(
+        makeChartSyncMessage({ kind: 'update', token: TOKEN, payload: { spec: s, label: 'A', index: 0, total: 1, animate: true, framesMeta: [], ...extra } }),
+      ),
+    );
+  it('載せれば往復する(init / update)', () => {
+    const i = init({ sourceLabel: 'グラフ内定義(frames)' });
+    expect(i?.kind === 'init' && i.payload.sourceLabel).toBe('グラフ内定義(frames)');
+    const u = upd({ sourceLabel: 'グラフ内定義(frames)' });
+    expect(u?.kind === 'update' && u.payload.sourceLabel).toBe('グラフ内定義(frames)');
+  });
+  it('後方互換: 省いた便り(古い送り手)もそのまま通り、欄を持たない', () => {
+    const i = init({});
+    expect(i?.kind).toBe('init');
+    expect(i?.kind === 'init' && 'sourceLabel' in i.payload).toBe(false);
+    const u = upd({});
+    expect(u?.kind).toBe('update');
+    expect(u?.kind === 'update' && 'sourceLabel' in u.payload).toBe(false);
+  });
+  it('🔴 形の外れた印(数・改行・長すぎる)は封筒ごと捨てる(fail-closed)', () => {
+    for (const bad of [3, 'a\nb', 'x'.repeat(81)]) {
+      expect(init({ sourceLabel: bad })).toBeNull();
+      expect(upd({ sourceLabel: bad })).toBeNull();
+    }
+  });
+});
+
 describe('画面の字', () => {
   it('題名・連動の表示', () => {
     expect(chartPopoutTitle('売上', '週報')).toBe('売上 - 週報 | PKC3');

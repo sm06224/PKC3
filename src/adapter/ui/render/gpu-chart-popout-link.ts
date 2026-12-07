@@ -17,10 +17,15 @@ import {
   SOURCE_CLOSED_NOTE,
 } from '@adapter/platform/chart-popout';
 import type { ChartInitPayload, ChartUpdatePayload } from '@features/chart/gpu-chart-sync';
-import { BOUND_EMPTY_REASON } from '@features/chart/gpu-chart-bind';
+import { BOUND_EMPTY_REASON, BOUND_FRAMES_SOURCE_LABEL } from '@features/chart/gpu-chart-bind';
 import type { ChartBindingHandle, ChartReadingPoint } from './gpu-chart-bound';
 import { gpuChartBarButton, type GpuChartView } from './gpu-chart';
 import { refitBar } from './bar-overflow';
+
+/** 🔑 別ウィンドウへ渡す所在の印(`"frames"` 直書きのときだけ。本文埋め込みの連動バーと同じ字 ── #2186 ②)。 */
+export function sourceLabelOf(binding: Pick<ChartBindingHandle, 'dataSource'>): { sourceLabel?: string } {
+  return binding.dataSource() === 'frames' ? { sourceLabel: BOUND_FRAMES_SOURCE_LABEL } : {};
+}
 
 /** 「別ウィンドウで開く」の名前(上の行のアイコンのボタン・縮小中の連動の行のボタンで同じ)。 */
 export const POPOUT_BUTTON_LABEL = '別ウィンドウで開く';
@@ -230,7 +235,8 @@ class LinkImpl implements ChartPopoutLink {
     const key = `${p.index}\u0000${p.frame?.key ?? ''}`;
     if (!changed && extra.requested !== true && this.sentKey.get(token) === key) return;
     const withMeta = (changed || this.metaDirty.has(token)) && this.src.binding !== null;
-    const meta = withMeta ? { framesMeta: this.src.binding!.framesMeta() } : {};
+    // 🔑 時点の一覧を送り直す便りに所在の印も載せる(器が作り直されて `"frames"` を足した・外した ── #2186 ②)
+    const meta = withMeta ? { framesMeta: this.src.binding!.framesMeta(), ...sourceLabelOf(this.src.binding!) } : {};
     if (chartPopoutHost().pushUpdate(token, updateOf(p, true, { ...meta, ...extra }))) {
       this.sentKey.set(token, key);
       this.shownIndex.set(token, p.index);
@@ -262,6 +268,7 @@ class LinkImpl implements ChartPopoutLink {
       framesMeta: binding.framesMeta(),
       currentIndex: p.index,
       currentLabel: p.frame?.label ?? '',
+      ...sourceLabelOf(binding),
     };
   }
 

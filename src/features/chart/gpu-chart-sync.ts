@@ -77,6 +77,11 @@ export interface ChartInitPayload {
   readonly currentIndex: number;
   readonly currentLabel: string;
   readonly theme: ChartThemeAttrs;
+  /**
+   * 🔑 **データの所在の印**(#2186 ②)── `"frames"` 直書きの連動グラフのときだけ `BOUND_FRAMES_SOURCE_LABEL` を載せる。
+   * ⚠ 任意(後方互換): 無ければ別ウィンドウは所在の印を出さない(従来どおり)。
+   */
+  readonly sourceLabel?: string;
 }
 
 /** 親 → 別ウィンドウ: 現在地・データが変わった。 */
@@ -95,6 +100,11 @@ export interface ChartUpdatePayload {
    * ⚠ 本文のスクロールから来た便りには付けない(固定中は控えに置くだけ)。
    */
   readonly requested?: boolean;
+  /**
+   * 🔑 データの所在の印(#2186 ②)。⚠ `framesMeta` と同じ便り(本文・器が変わった時)でだけ意味を持つ ──
+   * `framesMeta` を載せた便りで省けば「所在の印なし」、`framesMeta` の無い便りでは今の表示のまま。
+   */
+  readonly sourceLabel?: string;
 }
 
 export interface ChartJumpPayload {
@@ -279,6 +289,8 @@ export function makeChartSyncMessage(msg: ChartSyncMessage): Record<string, unkn
 
 const str = (v: unknown, max = 500): v is string => typeof v === 'string' && v.length <= max;
 const optStr = (v: unknown): boolean => v === undefined || str(v);
+/** 所在の印(短い 1 行の字)。 */
+const optLabel = (v: unknown): boolean => v === undefined || (str(v, 80) && !/[\r\n]/.test(v));
 const isIndex = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= -1 && (v as number) <= GPU_CHART_MAX_FRAMES;
 
 function readTheme(v: unknown): ChartThemeAttrs | null {
@@ -342,7 +354,7 @@ export function parseChartSyncMessage(data: unknown): ChartSyncMessage | null {
     }
     case 'init': {
       if (!isRecord(p) || !str(p.noteTitle) || !str(p.chartTitle) || !str(p.currentLabel) || !isIndex(p.currentIndex)) return null;
-      if (!optStr(p.emptyReason)) return null;
+      if (!optStr(p.emptyReason) || !optLabel(p.sourceLabel)) return null;
       const spec = readSpec(p.spec);
       if (spec === undefined) return null;
       const theme = readTheme(p.theme);
@@ -371,6 +383,7 @@ export function parseChartSyncMessage(data: unknown): ChartSyncMessage | null {
           currentIndex: p.currentIndex,
           currentLabel: p.currentLabel,
           theme,
+          ...(p.sourceLabel === undefined ? {} : { sourceLabel: p.sourceLabel as string }),
         },
       };
     }
@@ -378,6 +391,7 @@ export function parseChartSyncMessage(data: unknown): ChartSyncMessage | null {
       if (!isRecord(p) || !str(p.label) || !isIndex(p.index) || !Number.isInteger(p.total) || (p.total as number) < 0) return null;
       if (typeof p.animate !== 'boolean' || !optStr(p.emptyReason)) return null;
       if (p.requested !== undefined && typeof p.requested !== 'boolean') return null;
+      if (!optLabel(p.sourceLabel)) return null;
       const spec = readSpec(p.spec);
       if (spec === undefined) return null;
       let signal: ChartContextSignal | undefined;
@@ -405,6 +419,7 @@ export function parseChartSyncMessage(data: unknown): ChartSyncMessage | null {
           animate: p.animate,
           ...(framesMeta === undefined ? {} : { framesMeta }),
           ...(p.requested === true ? { requested: true } : {}),
+          ...(p.sourceLabel === undefined ? {} : { sourceLabel: p.sourceLabel as string }),
         },
       };
     }

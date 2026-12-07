@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOUND_EMPTY_REASON,
+  boundChartNoDataReason,
   cellNum,
   easeOutCubic,
   extractBoundChartFrames,
@@ -257,5 +258,45 @@ describe('補間', () => {
     expect(easeOutCubic(1)).toBe(1);
     expect(easeOutCubic(0.5)).toBeGreaterThan(0.5);
     expect(easeOutCubic(2)).toBe(1);
+  });
+});
+
+describe('🔴 #2186 ① データが 1 つも無いときの理由(frames 直書きは見出しを案内する)', () => {
+  const why = (src: object, body: string): string => {
+    const sp = spec(src) as GpuChartSpec & { bind: NonNullable<GpuChartSpec['bind']> };
+    return boundChartNoDataReason(sp, extractBoundChartFrames(body, sp));
+  };
+  const A = { labels: ['x'], datasets: [{ data: [1] }] };
+  it('既定(##): 見出しが無い / # では合わない ── 表・CSV を要求しない', () => {
+    for (const body of ['本文だけ\n', '# A\n本文\n']) {
+      const t = why({ type: 'bar', bind: 'heading', frames: { A } }, body);
+      expect(t).toContain('連動する ## の見出しがありません');
+      expect(t).toContain('frames のキーと同じ名前の ## 見出し');
+      expect(t).toContain('既定はレベル 2 の ## です');
+      expect(t).not.toContain('csv');
+    }
+  });
+  it('## はあるがキーと名前が違う ── 一致しないと言う', () => {
+    expect(why({ type: 'bar', bind: 'heading', frames: { A } }, '## B\n')).toContain('frames と一致する ## の見出しがありません');
+  });
+  it('level を指定したらそのレベルの # を言う / 配列の frames は順に書く案内', () => {
+    const t = why({ type: 'bar', bind: { mode: 'heading', level: 3 }, frames: { A } }, '## A\n');
+    expect(t).toContain('連動する ### の見出しがありません');
+    expect(t).toContain('レベル 3 の ###');
+    expect(t).not.toContain('既定は');
+    expect(why({ type: 'bar', bind: 'heading', frames: [A] }, '本文\n')).toContain('frames の順に ## の見出しを本文に書いてください');
+  });
+  it('page / log-day の frames も、その種類の言葉で言う', () => {
+    expect(why({ type: 'bar', bind: 'page', frames: { '3': A } }, '本文\n')).toContain('ページの番号');
+    expect(why({ type: 'bar', bind: 'log-day', frames: { '2026-11-20': A } }, '本文\n')).toContain('同じ日付');
+  });
+  it('frames の中身が読めない時点があれば、その理由を先に言う', () => {
+    const t = why({ type: 'bar', bind: 'heading', frames: { A: { labels: ['x'], datasets: 'bad' } } }, '## A\n');
+    expect(t).toContain('frames の「A」を読めません');
+  });
+  it('frames の無い連動は従来どおり(対照群)', () => {
+    expect(why({ type: 'bar', bind: 'heading' }, '本文\n')).toBe(
+      'スクロール連動のグラフを描けません: 本文に連動するデータがありません(見出しの下に数の表か ```csv を書いてください)',
+    );
   });
 });

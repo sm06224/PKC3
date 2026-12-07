@@ -70,7 +70,7 @@ import { cssColorToHex } from './css-color';
 import { typingQuietIn } from './typing-gate';
 import { registerLiveScope, type MermaidScope } from './mermaid-hydrate';
 import { attachChartBinding, type ChartBindingHandle } from './gpu-chart-bound';
-import { extractBoundChartFrames } from '@features/chart/gpu-chart-bind';
+import { boundChartNoDataReason, extractBoundChartFrames } from '@features/chart/gpu-chart-bind';
 import { attachChartPopout, hasDetachedPopout, registerWaitingMount, type ChartPopoutLink } from './gpu-chart-popout-link';
 import type { GetAssetBlob } from './viewer-3d';
 import { autoChartFromTable, autoChartOverridesOf } from '@features/chart/auto-chart';
@@ -1788,7 +1788,8 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
     const data = extractBoundChartFrames(body, spec);
     const firstData = data.frames.find((f) => f.spec !== null)?.spec ?? (spec.series.length > 0 ? spec : null);
     if (firstData === null) {
-      failHost(host, `スクロール連動のグラフを描けません: 本文に連動するデータがありません(${BIND_DATA_HINT[spec.bind.mode]})`);
+      // 🔑 `"frames"` 直書きなら表・CSV ではなく「キーと同じ名前の見出し(既定 ##)」を案内する(#2186 ①)
+      failHost(host, boundChartNoDataReason(spec, data));
       return;
     }
     // 🔑 器の大きさ(縦横の固定)は全体の指定から取る ── 連動のデータ(見出しごと)は大きさを持たない(v4.2 PR-1)
@@ -1988,10 +1989,3 @@ export function hydrateGpuChart(root: ParentNode | readonly ParentNode[], opts: 
     flush,
   });
 }
-
-/** 連動の種類ごとに、本文に書くデータの説明。 */
-const BIND_DATA_HINT: Readonly<Record<ChartBindSpec['mode'], string>> = {
-  heading: '見出しの下に数の表か ```csv を書いてください',
-  page: '改ページ(+++)で区切ったページに数の表か ```csv を書いてください',
-  'log-day': '「## 2026-11-20 09:00」のような日付の見出しで記録を書いてください',
-};

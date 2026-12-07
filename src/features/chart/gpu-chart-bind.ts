@@ -14,11 +14,13 @@
 import { logDayOfHeading } from '@features/textlog/log-days';
 import { isRealCalendarDate } from '@features/schedule/schedule-date';
 import {
+  CHART_BIND_DEFAULT_LEVEL,
   GPU_CHART_MAX_POINTS,
   parseGpuChartObject,
   splitCsvLine,
   toNum,
   type ChartBindMode,
+  type ChartBindSpec,
   type ChartFrameDefs,
   type GpuChartSpec,
 } from './gpu-chart-spec';
@@ -70,6 +72,53 @@ export const BOUND_EMPTY_REASON: Readonly<Record<ChartBindMode, string>> = {
   page: 'このページには対象データがありません',
   'log-day': 'この日には記録がありません',
 };
+
+/** 連動の種類ごとに、本文に書くデータの説明(本文の表から作る連動)。 */
+const BIND_DATA_HINT: Readonly<Record<ChartBindMode, string>> = {
+  heading: '見出しの下に数の表か ```csv を書いてください',
+  page: '改ページ(+++)で区切ったページに数の表か ```csv を書いてください',
+  'log-day': '「## 2026-11-20 09:00」のような日付の見出しで記録を書いてください',
+};
+
+const NO_DATA_PREFIX = 'スクロール連動のグラフを描けません: ';
+
+/**
+ * 🔴 **連動グラフに描くデータが 1 つも無いときの理由**(#2186 ①)── 描く側(`gpu-chart.ts` の `mountBound`)はこの 1 本だけを使う。
+ * - 本文の表から作る連動: 表か ```csv を書く案内(従来どおり)。
+ * - `"frames"` 直書き: 本文に表は要らない ── **キーと同じ名前の見出し(指定のレベル、既定は `##`)** が無いことを直接言う
+ *   (`# A` と書いて既定の `##` と合っていない取り違えを、そのまま読める字にする)。
+ * - `"frames"` の中身が読めない時点があれば、その理由を優先する。
+ */
+export function boundChartNoDataReason(base: GpuChartSpec & { readonly bind: ChartBindSpec }, data: BoundChartDataset): string {
+  if (base.frameDefs === undefined) return `${NO_DATA_PREFIX}本文に連動するデータがありません(${BIND_DATA_HINT[base.bind.mode]})`;
+  const bad = data.frames.find((f) => f.reason !== undefined);
+  if (bad !== undefined) {
+    const why = bad.reason!.replace(/^グラフを描けません: /, '');
+    return `${NO_DATA_PREFIX}frames の「${bad.label}」を読めません(${why})`;
+  }
+  const byOrder = base.frameDefs.kind === 'list';
+  switch (base.bind.mode) {
+    case 'heading': {
+      const level = base.bind.level;
+      const hashes = '#'.repeat(level);
+      const what = data.frames.length === 0 ? `連動する ${hashes} の見出しがありません` : `frames と一致する ${hashes} の見出しがありません`;
+      const how = byOrder
+        ? `frames の順に ${hashes} の見出しを本文に書いてください`
+        : `frames のキーと同じ名前の ${hashes} 見出しを本文に書いてください`;
+      const lv =
+        level === CHART_BIND_DEFAULT_LEVEL
+          ? `既定はレベル ${CHART_BIND_DEFAULT_LEVEL} の ${'#'.repeat(CHART_BIND_DEFAULT_LEVEL)} です`
+          : `"bind" の level でレベル ${level} の ${hashes} を指定しています`;
+      return `${NO_DATA_PREFIX}${what}(${how}。${lv})`;
+    }
+    case 'page':
+      return byOrder
+        ? `${NO_DATA_PREFIX}frames に対応するページがありません(改ページ(+++)で区切ったページの順に frames を書いてください)`
+        : `${NO_DATA_PREFIX}frames のキーに対応するページがありません(キーはページの番号 1, 2, … です。改ページ(+++)で区切ってください)`;
+    case 'log-day':
+      return `${NO_DATA_PREFIX}連動する日付の ## 見出しがありません(frames のキーと同じ日付で「## 2026-11-20 09:00」のような見出しを本文に書いてください)`;
+  }
+}
 
 // ───────────────────────────── 本文を行で読む(コードの囲みの中は見ない)
 

@@ -32,6 +32,7 @@ import {
   DUCKDB_FORECAST_NOTE,
   DUCKDB_FORECAST_REASON_TEXT,
   forecastDataflowEngine,
+  type DataflowAssetBytes,
   type DataflowEngineChoice,
 } from './engine-select';
 import type { NoteDataflowGraph, NoteDataset } from './types';
@@ -182,7 +183,7 @@ function collectConsumers(body: string): Consumer[] {
  * 🔴 **本文 → 依存図のノードと辺**。
  * @param graph すでに組んだ DAG(同じ本文で `DataflowEngine.graph` が持っている物)。省略 = ここで組む
  */
-export function buildDataflowLineage(body: string, graph?: NoteDataflowGraph): DataflowLineage {
+export function buildDataflowLineage(body: string, graph?: NoteDataflowGraph, assetBytes?: DataflowAssetBytes): DataflowLineage {
   if (graph === undefined && !mayHaveDataflow(body)) return EMPTY;
   const g = graph ?? buildNoteDataflow(body);
   const consumers = collectConsumers(body);
@@ -241,7 +242,7 @@ export function buildDataflowLineage(body: string, graph?: NoteDataflowGraph): D
       name: v.name,
       badge: '',
       line: v.line,
-      ...engineFields(forecastDataflowEngine(g, v.name)),
+      ...engineFields(forecastDataflowEngine(g, v.name, assetBytes)),
       error,
       why,
     });

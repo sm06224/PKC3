@@ -5589,13 +5589,15 @@ dd[data-pkc-field='inspector-toc'] {
   font-weight: 600;
 }
 /* #2162 §6 ── `"frames"` 直書きの所在の印(控えめに。状態の色は使わない) */
-.pkc-gpu-chart-bind [data-pkc-field='gpu-chart-bind-source'] {
+.pkc-gpu-chart-bind [data-pkc-field='gpu-chart-bind-source'],
+.pkc-chart-popout-bind [data-pkc-field='chart-popout-bind-source'] {
   min-width: 0;
   color: var(--muted);
   font-size: var(--fs-xs, 11px);
   overflow-wrap: anywhere;
 }
-.pkc-gpu-chart-bind [data-pkc-field='gpu-chart-bind-source'][hidden] {
+.pkc-gpu-chart-bind [data-pkc-field='gpu-chart-bind-source'][hidden],
+.pkc-chart-popout-bind [data-pkc-field='chart-popout-bind-source'][hidden] {
   display: none;
 }
 .pkc-gpu-chart-bind .pkc-gpu-chart-btn[aria-pressed='true'] {

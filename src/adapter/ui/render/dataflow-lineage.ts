@@ -37,6 +37,7 @@ import { frontmatterLineCount } from '@features/markdown/frontmatter';
 import { revealBlock } from './heading-fold';
 import { scrollSettled } from './long-note';
 import type { DataflowEngine } from './dataflow-engine';
+import { knownAssetByteSize } from '@adapter/platform/storage/asset-byte-sizes';
 
 /** 置き場の印(本文の器の外。印刷で隠す)。 */
 export const LINEAGE_SLOT_ATTR = 'data-pkc-lineage-slot';
@@ -250,7 +251,7 @@ export class DataflowLineageControl {
 
   private ensureLineage(): DataflowLineage | null {
     if (this.body === null) return null;
-    this.lineage ??= buildDataflowLineage(this.body, this.getEngine().graph(this.body));
+    this.lineage ??= buildDataflowLineage(this.body, this.getEngine().graph(this.body), knownAssetByteSize);
     return this.lineage;
   }
 
@@ -294,9 +295,9 @@ export class DataflowLineageControl {
       bar.append(warn);
     }
     // 🔴 DuckDB の事前予告(#2162 §3)── 評価の前に、初回の読込・通信が要るビューを言う。
-    //   ⚠ 本文から読める形(形式・本文の表の升の数)だけで決める。DuckDB は起動しない・添付は読まない。
+    //   ⚠ 本文から読める形(形式・本文の表の升の数)と、手元に控えた添付の大きさ(#2186 ③)だけで決める。DuckDB は起動しない・添付は読まない。
     //   SQLite だけのノートでは何も出さない(静けさを保つ)。
-    const duck = forecastDuckDbViews(graph);
+    const duck = forecastDuckDbViews(graph, knownAssetByteSize);
     if (duck.length > 0) {
       const note = doc.createElement('span');
       note.setAttribute('data-pkc-lineage-duckdb', '');
