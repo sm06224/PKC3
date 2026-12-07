@@ -72,7 +72,9 @@ import { createInlineCodeCopySection } from './settings/inline-code-copy';
 import { createPdfReaderSection } from './settings/pdf-reader';
 import { createCurrentLineSection } from './settings/current-line';
 import { createLogOrderSection } from './settings/log-order';
+import { createAppendSeasonSection } from './settings/append-season';
 import { appLogOrder } from './log-order-setting';
+import { appAppendSeason } from './append-season-setting';
 import { createInlineCompleteSection } from './settings/inline-complete';
 import { createPasteSourceSection } from './settings/paste-source';
 import { createAlarmEnabledSection } from './settings/alarm-enabled';
@@ -312,6 +314,8 @@ export class SettingsRenderer {
       createColumnRuleSection(region),
       // 🔴 ログの並び(#2018 1)── 読む面の見え方なので、段組み・境目の線の下
       createLogOrderSection(region, appLogOrder),
+      // 🔴 季節の演出(#2170 段 2)── 追記欄の見え方なので、ログの並びの下
+      createAppendSeasonSection(region, appAppendSeason),
       createTagBadgeSection(region),
       createTagColorListSection(region),
       // 🔴 書き出す前に確かめるタグ(#1966 4-5)── タグの節の下

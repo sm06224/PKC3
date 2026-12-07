@@ -24,6 +24,7 @@ import { iconButton, markIconOnly, markPrimary } from './icons';
 import { APPEND_FILE_INPUT, APPEND_IMAGE_INPUT, APPEND_MENU_NAME, APPEND_MENU_TITLE } from './append-menu';
 import { DICTATION_NAME, DICTATION_TITLE, dictationSupported } from '@adapter/platform/dictation';
 import { takeAppendFocus } from './focus-request';
+import { AppendSeasonLayer } from './append-season';
 import { refoldPeeked } from './pane-visibility';
 import { sizeTextareaToContent } from './row-swap';
 import { HINT_BASE, HINT_COMMAND, hintTitle } from './shortcut-hint';
@@ -113,6 +114,11 @@ export class AppendBoxRenderer {
   private readonly send: HTMLButtonElement;
   /** 音声入力(#2170)。使えないブラウザでは出さない。 */
   private readonly voice: HTMLButtonElement;
+  /**
+   * 🔴 **季節の演出**(#2170 段 2)── カードの上端に重ねる 1 枚の帯と `演出を隠す ×`。
+   * ⚠ 器は 1 度だけ組む(作り直さない)。出す・止めるの判断は演出の側の 1 か所(`refresh`)。
+   */
+  private readonly season: AppendSeasonLayer;
   /** いま並べている追記先の指紋。⚠ 同じなら触らない(選んだ物が飛ばない)。 */
   private targetSig: string | null = null;
   /** 前回見出しを拾った本文(同じ字なら拾い直さない)。 */
@@ -273,7 +279,12 @@ export class AppendBoxRenderer {
       ? '追記を送信: 打った内容をノートに追記します'
       : hintTitle('追記を送信: 打った内容をノートに追記します', 'append-send');
     actions.append(this.voice, this.send);
-    this.bar.append(tools, actions);
+    /**
+     * 🔴 **季節の演出**(#2170 段 2)── 帯(canvas)はカードの子として上端に重ね(`pointer-events: none`・`aria-hidden`)、
+     *   `演出を隠す ×` は下段のバーの左右の間に置く(上段・打つ欄・取っ手と重ならない。1 段のまま)。
+     */
+    this.season = new AppendSeasonLayer(this.form);
+    this.bar.append(tools, this.season.chip, actions);
     // 🔑 ファイル・画像を選ぶ常設の欄(動的に作らない ── `attach-input` と同じ作法。選んだ後は binder の `change` が受ける)
     const fileInput = document.createElement('input');
     fileInput.type = 'file';
@@ -286,7 +297,7 @@ export class AppendBoxRenderer {
     imageInput.accept = 'image/*';
     imageInput.hidden = true;
     imageInput.setAttribute('data-pkc-field', APPEND_IMAGE_INPUT);
-    this.form.append(this.strip, this.input, this.bar, fileInput, imageInput);
+    this.form.append(this.season.canvas, this.strip, this.input, this.bar, fileInput, imageInput);
     this.markEmpty();
 
     this.lockBar = document.createElement('div');
@@ -512,6 +523,8 @@ export class AppendBoxRenderer {
      */
     this.center?.toggleAttribute('data-pkc-append-hidden', this.region.hidden);
     this.form.hidden = shown !== 'ready';
+    // 🔴 演出は打てる間だけ(編集中・書込中・ロック中・面が違うときは止める ── rAF 0)
+    this.season.setActive(shown === 'ready');
     this.lockBar.hidden = shown === 'ready' || shown === 'hidden';
     this.region.toggleAttribute('data-pkc-lock-open', !this.lockBar.hidden);
     // 🔴 編集中かどうかの印(台帳 #1852、依頼 237 = A)。スマホの画面では、編集中は中央の帯の保存 / やめるだけにする(CSS が読む)
@@ -632,6 +645,18 @@ export class AppendBoxRenderer {
    * ⚠ 畳んだ欄には焦点を戻さない(`display: none` に焦点は乗らない ── 乗せようとして
    *   `body` へ落ちるより、押していた所に留める)。続けて足したい人はもう一度開く。
    */
+  /**
+   * 🔴 **別ウィンドウ(付箋・組み込みタイルの窓)では季節の演出を出さない**(#2170 段 2)。`main.ts` が窓の種類を知った所で呼ぶ。
+   */
+  setSeasonHeld(held: boolean): void {
+    this.season.setHeld(held);
+  }
+
+  /** 🔴 後始末 ── 演出のコマと見張りを外す(器を捨てるとき)。 */
+  dispose(): void {
+    this.season.dispose();
+  }
+
   clear(): void {
     this.input.value = '';
     // 通った(または空にした)ノートの預かりは要らない ── 戻ってきて古い字が出ない

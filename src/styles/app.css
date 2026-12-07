@@ -2357,6 +2357,56 @@ tr[data-pkc-note-label] td:first-child {
   opacity: 0.45;
 }
 /**
+ * 🔴 **季節の演出**(#2170 段 2)── カード(`append-form`、`position: relative`)の上端に重ねる 1 枚の帯(canvas)。
+ *   カードの上端より 24px 上から始まり、カードの中へ 36px 入る(寸法は `features/append-season.ts` の
+ *   `APPEND_SEASON_ABOVE_PX` / `APPEND_SEASON_BAND_PX` と同じ値)。粒はカードの上端の線に溜まる。
+ * ⚠ **押す所を持たない**(`pointer-events: none`)── 押す・掴む・落とす・選ぶ・打つ・`＋` の上開きのどれにも当たらない。
+ * ⚠ 帯は打つ欄より前の子なので、`＋` の一覧(浮いた物)より下に描かれる。粒はカードの中では下へ行くほど薄れる(描く側)。
+ */
+[data-pkc-field='append-season'] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -24px;
+  width: 100%;
+  height: 60px;
+  pointer-events: none;
+}
+[data-pkc-field='append-season'][hidden] {
+  display: none;
+}
+/**
+ * 🔴 **`演出を隠す ×`**(#2170 段 2)── 下段のバーの左右の間(上段・打つ欄・取っ手と重ならない)に置く控えめなゴーストのボタン。
+ *   常に薄く出し、指したときと焦点が乗ったときだけ濃くする。押すと設定を「オフ」にして、戻し方を案内する。
+ * ⚠ 幅が足りないときは字を縮めて切る(バーを 2 段にしない ── 5 幅は smoke が測る)。スマホ幅の 36px は下段の共通の規則が持つ。
+ */
+[data-pkc-field='append-bar'] [data-pkc-field='append-season-hide'] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 12em;
+  height: 22px;
+  margin-left: auto;
+  padding: 0 var(--s3);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  opacity: 0.7;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+[data-pkc-field='append-bar'] [data-pkc-field='append-season-hide']:hover,
+[data-pkc-field='append-bar'] [data-pkc-field='append-season-hide']:focus-visible {
+  opacity: 1;
+}
+[data-pkc-field='append-bar'] [data-pkc-field='append-season-hide'][hidden] {
+  display: none;
+}
+/**
  * 🔴 **入り先の幅は枠の中で固定する**(#496。user 報告「選択リストが見出しサイズに
  * 合わせて横幅を変えるため使えない」/ #2170 でカードの上段のチップへ)。
  * ⚠ 規則が無いと `<select>` は UA 既定の**内容依存幅**になる ── いちばん長い
@@ -15661,6 +15711,8 @@ li:focus-within > [data-pkc-task-schedule],
   [data-pkc-region='rail'],
   [data-pkc-region='inspector'],
   [data-pkc-region='append'],
+  /* ⚠ 季節の演出(#2170 段 2)も紙には要らない(追記欄ごと消えるが、名指しで二重に守る) */
+  [data-pkc-field='append-season'],
   [data-pkc-region='status-stack'],
   [data-pkc-region='message-popover'],
   [data-pkc-region='sync-popover'],
@@ -17519,6 +17571,10 @@ h6:hover > .pkc-heading-anchor,
 
 /* OS の「視差効果を減らす」を出している人には、動きをほぼ即時にする */
 @media (prefers-reduced-motion: reduce) {
+  /* 🔴 季節の演出(#2170 段 2)は出さない ── 描く側も止める(rAF 0。`append-season.ts`)。ここは二重の守り */
+  [data-pkc-field='append-season'] {
+    display: none;
+  }
   /* 🔴 同期中の LED(#2160 段 1)は明滅させず、静止した塗りにする */
   [data-pkc-field='sync-led'] {
     animation: none;

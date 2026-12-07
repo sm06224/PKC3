@@ -48,6 +48,7 @@ import { InlineCodeCopyStore } from '@adapter/ui/render/inline-code-copy';
 import { InlineCompleteStore } from '@adapter/ui/render/inline-complete-setting';
 import { CurrentLineStore } from '@adapter/ui/render/current-line-setting';
 import { LogOrderStore } from '@adapter/ui/render/log-order-setting';
+import { AppendSeasonStore } from '@adapter/ui/render/append-season-setting';
 import { PdfReaderStore } from '@adapter/ui/render/pdf-reader-setting';
 import { PhoneLinksStore } from '@adapter/ui/render/phone-links';
 import { TranscriptFollowStore } from '@adapter/ui/render/transcript-follow';
@@ -354,6 +355,16 @@ const CASES: readonly {
     },
     a: 'desc',
     b: 'asc',
+  },
+  {
+    // ⚠ 既定が「自動」の store(#2170 段 2)── a を季節の固定にして、控えが死んで既定へ戻る実装を捕まえる
+    name: 'AppendSeasonStore',
+    make: (st: StorageLike | null = null) => {
+      const s = new AppendSeasonStore(st);
+      return { write: (v) => s.setSetting(v as 'summer' | 'off'), read: () => s.setting() };
+    },
+    a: 'summer',
+    b: 'off',
   },
   {
     name: 'PasteToastStore',

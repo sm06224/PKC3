@@ -704,6 +704,8 @@ export interface AppHandle {
   enterNoteWindow(): void;
   /** ノートの小窓の「× 閉じる」の帯を出し入れする(#1659 ③)。 */
   setNoteWindowBar(shown: boolean): void;
+  /** 🔴 別ウィンドウ(組み込みタイルの窓など)では季節の演出を出さない(#2170 段 2)。 */
+  setSeasonHeld(held: boolean): void;
   /**
    * 🔴 **探し方(左の列のタブ)を切り替える**(#292 段⑤)。
    * ⚠ 引っ越したディープリンク(`view=calendar` / `view=kanban`)を
@@ -8412,7 +8414,12 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       paintTitle();
       announceNote();
     },
-    setNoteWindowBar: (shown) => center.setNoteWindowBar(shown),
+    setNoteWindowBar: (shown) => {
+      center.setNoteWindowBar(shown);
+      // 🔴 付箋の窓では季節の演出を出さない(#2170 段 2)
+      appendBox.setSeasonHeld(shown);
+    },
+    setSeasonHeld: (held) => appendBox.setSeasonHeld(held),
     enterNoteWindow: () => {
       // ⚠ 追記欄を出してから焦点の約束をする ── 畳んだままの欄には焦点が乗らない
       applyPaneVisibility(root, appPanes.sessionOnly('append'));
@@ -8546,6 +8553,8 @@ function bootstrap(): void {
         scheduleView: (mode, day) => applyScheduleDeepLink(app.dispatcher, mode, day),
         onHold: (view) => {
           heldViewWindow = view;
+          // 🔴 別ウィンドウでは季節の演出を出さない(#2170 段 2。付箋は `setNoteWindowBar` が同じ口を呼ぶ)
+          app.setSeasonHeld(view !== null || heldNoteWindow);
           // 🔴 窓の中では左の列の「週」を隠す(#855)── 印は文書に 1 つ(`markHeldView`。CSS が読む)
           markHeldView(document.documentElement, view);
           // 🔴 別のウィンドウの面は一覧・情報・バーを畳んで始める(#1442 段①。判断は `panesHiddenFor`、畳みは session だけ・面の間 1 回)
