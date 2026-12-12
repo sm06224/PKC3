@@ -1539,6 +1539,32 @@ describe('#1039 ── dependabot の auto-merge は CI を待ち、/dev/ を配
     expect(deploy, '/dev/ を配り直していない').toBeGreaterThan(merge);
   });
 
+  /**
+   * 🔴 **④ merge の後の main に全量の CI を起こす**(2026-12-13、改善ループ第 1 周)。
+   * ⚠ ②と同じ仕様(`GITHUB_TOKEN` の push は workflow を起こさない)で `ci.yml` の `on: push` も
+   *   発火しない ── #2191 の squash(4e02358)には main の CI の run が 1 つも無かった(Actions の一覧で実測)。
+   * 🔑 PR の CI は差分の範囲しか回さない日がある(lock だけなら全量へ倒れるが、merge 先の main が
+   *   進んでいれば squash の結果そのものは誰も検めていない)。だから main の push と同じ全量を起こす。
+   */
+  it('🔴 ④ merge の後に ci.yml を起こし、ci.yml はその起動を受けて全量を回す', () => {
+    const run = mergeRun();
+    const merge = run.indexOf('gh pr merge --squash');
+    const ci = run.indexOf('gh workflow run ci.yml');
+    expect(ci, 'main の CI を起こしていない').toBeGreaterThan(merge);
+    expect(run).toMatch(/gh workflow run ci\.yml --ref main --repo "\$REPO"/);
+    const ciYml = readFileSync(join(DIR, 'ci.yml'), 'utf-8')
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l))
+      .join('\n');
+    const head = ciYml.slice(ciYml.indexOf('\non:'), ciYml.indexOf('\njobs:'));
+    expect(head, 'ci.yml が workflow_dispatch を受けない(起こしても 422 で落ちる)').toMatch(/^ {2}workflow_dispatch:/m);
+    // ⚠ 起動しても PR 用の選んだ範囲だけでは意味が無い ── push 以外は全量へ倒れる条件であること
+    expect(ciYml).toContain("if: github.event_name != 'pull_request'");
+    expect(ciYml).toMatch(/run: npm test -- --shard=/);
+    // ⚠ main の起動を後続に畳まれない(畳むのは PR のときだけ)
+    expect(ciYml).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}");
+  });
+
   it('🔴 ③ の `gh workflow run` は `--repo "$REPO"` を付ける(checkout の無い job では git から repo を読めない / #1039)', () => {
     // 2026-10-07 run 37586132034: merge は済んだのに `gh workflow run pages.yml --ref main` が
     // 「failed to run git: fatal: not a git repository」で落ち、`/dev/` が配られなかった
@@ -1561,10 +1587,10 @@ describe('#1039 ── dependabot の auto-merge は CI を待ち、/dev/ を配
   ]);
   const pending = JSON.stringify([{ name: 'verify', status: 'in_progress', conclusion: null }]);
   const cases: Case[] = [
-    { name: '緑なら merge → pages.yml', checks: [green], exit: 0, calls: ['pr merge --squash', 'workflow run pages.yml --ref main --repo o/r'] },
+    { name: '緑なら merge → pages.yml → ci.yml', checks: [green], exit: 0, calls: ['pr merge --squash', 'workflow run pages.yml --ref main --repo o/r', 'workflow run ci.yml --ref main --repo o/r'] },
     { name: '赤なら merge しない', checks: [red], exit: 1, calls: [] },
     { name: '検査 0 件のまま上限 → merge しない', checks: ['[]'], exit: 1, calls: [] },
-    { name: '走行中 → 緑(待ってから merge)', checks: [pending, pending, green], exit: 0, calls: ['pr merge --squash', 'workflow run pages.yml --ref main --repo o/r'] },
+    { name: '走行中 → 緑(待ってから merge)', checks: [pending, pending, green], exit: 0, calls: ['pr merge --squash', 'workflow run pages.yml --ref main --repo o/r', 'workflow run ci.yml --ref main --repo o/r'] },
   ];
   for (const c of cases) {
     it(`🔴 bash -e で実際に走らせる: ${c.name}`, () => {
