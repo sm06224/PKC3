@@ -141,7 +141,7 @@ describe('🔴 release workflow が版と provenance を担保する', () => {
   });
 
   it('🔴 release は **CI と同じ gate** を自分で走らせる', () => {
-    // round-2 review L-3: `ci.yml` の trigger は main への push と PR だけで、
+    // round-2 review L-3: `ci.yml` の trigger は main への push と PR(と dependabot の merge 後の手動起動)だけで、
     // **tag push では走らない** ── ここで走らせないと、CI を通っていない commit に
     // tag を打てば `APP_VERSION` 不一致のまま出荷できる。
     // ⚠ 「CI を長くしない」は **PR gate** の話であり、release は稀なので載せてよい

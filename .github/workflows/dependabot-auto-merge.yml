@@ -7,7 +7,9 @@
 #   ② **`/dev/` が配り直されない**: `GITHUB_TOKEN` による push は workflow を起こさない
 #      (GitHub の仕様)ので、`pages.yml` の `on: push` が発火せず main と `/dev/` が食い違う。
 # 🔑 直し: ①検査の完了を待つ → ②緑なら merge → ③`gh workflow run pages.yml`
-#   (`workflow_dispatch` だけは GITHUB_TOKEN からでも起こせる、という同じ仕様の例外)。
+#   (`workflow_dispatch` だけは GITHUB_TOKEN からでも起こせる、という同じ仕様の例外)
+#   → ④`gh workflow run ci.yml`(2026-12-13 追加)── 同じ理由で `ci.yml` の `on: push` も
+#   発火しないので、merge 後の main に全量の unit・検品が走らなかった(#2191 で実測)。
 #   repo の設定(branch 保護)は触らない ── workflow の中で閉じる。
 # ⚠ 夜の `pages_deployed_check`(nightly.yml)が「main の HEAD を配ったか」を見る ──
 #   次に引き金が外れた日に、また静かに止まらないための門。
@@ -16,7 +18,7 @@ on: pull_request
 permissions:
   contents: write
   pull-requests: write
-  # ③ `gh workflow run` に要る
+  # ③④ `gh workflow run` に要る
   actions: write
 jobs:
   auto-merge:
@@ -72,3 +74,4 @@ jobs:
           #    `/dev/` だけ配られない = #1039 の症状がそのまま残る形)。`gh pr merge` は URL を
           #    渡しているので落ちない ── 同じ job で片方だけ落ちる理由はここに在る
           gh workflow run pages.yml --ref main --repo "$REPO"
+          gh workflow run ci.yml --ref main --repo "$REPO"
