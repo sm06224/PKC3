@@ -164,6 +164,7 @@ npm run lint       # eslint src tests build scripts (build/ と scripts/ も対�
   - `.claude/skills/session-handoff/SKILL.md` (`/handoff`)
   - `.claude/skills/knowledge-reflection/SKILL.md` (`/claude-update`)
   - `.claude/skills/gemini-outsourcing/SKILL.md`
+  - `.claude/skills/improve-loop/SKILL.md`（自律改善ループの 1 周。周回ログは `docs/development/improve-loop-log.md`）
 - ルール（対象 path を触るときに自動参照）:
   - `.claude/rules/verification.md` (`tests/**`)
   - `.claude/rules/src-invariants.md` (`src/**`)

@@ -14,6 +14,7 @@
 | 操作の置き場(そのボタンはそこに在るべきか) | `operation-model-2026-08.md` | `tests/action-outlets.test.ts` |
 | 定常の性能 | `perf-survey-2026-10.md` | `.claude/skills/perf-measurement/SKILL.md` |
 | `.claude` 資産の再編 | `claude-assets-refresh-2026-10.md` | `.claude/skills/knowledge-reflection/SKILL.md` |
+| 自律改善ループ(1 周の手順・守り・周回ログ) | `.claude/skills/improve-loop/SKILL.md` | `improve-loop-log.md` |
 | 直近の引き継ぎ | `session-handoff-2026-11-03.md` | 以後は引き継ぎ PR が正本 |
 
 - 台帳(live tracking)は GitHub Issues: `#1852`(合意済み項目の台帳)・`#1163`(Gemini への依頼)。
