@@ -1714,6 +1714,73 @@ describe('#1039 ── 夜に「/dev/ が main の HEAD を配ったか」を見
   }
 });
 
+/**
+ * 🔴 **夜の門: main の HEAD に全量の CI が走ったか**(自律改善ループ第 2 周)。
+ * PR の CI は差分に絞る(`test-pr.mjs`)ので、全量は main の CI だけが回す。
+ * GITHUB_TOKEN の merge は push の CI を起こさない ── 引き金が外れた日に夜が鳴るようにする。
+ */
+describe('夜に「main の HEAD に全量の CI が走ったか」を見る', () => {
+  const YML = join(DIR, 'nightly.yml');
+  const code = readFileSync(YML, 'utf-8')
+    .split('\n')
+    .filter((l) => !/^\s*#/.test(l))
+    .join('\n');
+
+  function stepRun(): string {
+    const lines = code.split('\n');
+    const at = lines.findIndex((l) => l.trim() === 'id: main_ci_check');
+    expect(at, 'main_ci_check の step が無い').toBeGreaterThan(-1);
+    const runAt = lines.findIndex((l, i) => i > at && /^ {8}run: \|/.test(l));
+    expect(runAt, 'run: | が無い').toBeGreaterThan(at);
+    const body: string[] = [];
+    for (const l of lines.slice(runAt + 1)) {
+      if (l.trim() === '') continue;
+      if (!/^ {10}/.test(l)) break;
+      body.push(l.slice(10));
+    }
+    expect(body.length).toBeGreaterThan(2);
+    return body.join('\n');
+  }
+
+  it('🔴 step が在り、前が落ちても走り、ci.yml の main の run を sha で引く', () => {
+    const lines = code.split('\n');
+    const at = lines.findIndex((l) => l.trim() === 'id: main_ci_check');
+    expect(at).toBeGreaterThan(-1);
+    const block = lines.slice(at, at + 4).join('\n');
+    expect(block, '前が落ちると走らない(#221 の教訓)').toContain('!cancelled()');
+    const run = stepRun();
+    expect(run).toContain('--workflow ci.yml');
+    expect(run).toContain('--branch main');
+    expect(run).toContain('.headSha == \\"$SHA\\"');
+    expect(code, 'gh run list に要る actions: read が無い').toMatch(/^permissions:\n(?: {2}.*\n)*? {2}actions: read$/m);
+  });
+
+  for (const c of [
+    { name: 'run が無ければ赤', found: '0', exit: 1 },
+    { name: 'run が在れば緑', found: '2', exit: 0 },
+  ]) {
+    it(`🔴 bash -e で実際に走らせる: ${c.name}`, () => {
+      const dir = mkdtempSync(join(tmpdir(), 'pkc3-main-ci-check-'));
+      try {
+        // 偽の gh は渡された引数を残す ── 正しい workflow を引いたかも確かめる
+        writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$@" > "${dir}/args"\necho ${c.found}\n`, { mode: 0o755 });
+        const r = spawnSync('bash', ['-e', '-c', stepRun()], {
+          env: { ...process.env, PATH: `${dir}:${process.env['PATH'] ?? ''}`, REPO: 'o/r', SHA: 'deadbeef' },
+          encoding: 'utf-8',
+          stdio: 'pipe',
+          timeout: 20_000,
+        });
+        expect(r.status, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(c.exit);
+        const args = readFileSync(join(dir, 'args'), 'utf-8');
+        expect(args).toContain('run list --repo o/r --workflow ci.yml --branch main');
+        expect(args).toContain('deadbeef');
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 describe('#400 段④ ── 雛形を置く順番', () => {
   const cases = [
     { file: 'pages.yml', check: 'check-dist.mjs dev' },

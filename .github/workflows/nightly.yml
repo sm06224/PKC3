@@ -45,7 +45,7 @@ permissions:
   # 赤い夜を issue に出す(下の `ledger` job。#221 の 3 つ目 ──
   # 「夜が赤いまま放置される導線」を直すのが目的で、書くのは issue 1 本だけ)
   issues: write
-  # `pages_deployed_check`(下の product job)が `gh run list` で Deploy Pages の run を引く(#1039)
+  # `pages_deployed_check` / `main_ci_check`(下の product job)が `gh run list` で Deploy Pages / CI の run を引く(#1039)
   actions: read
 jobs:
   # 🔴 **全量 smoke は、ここには無い**(user 指示 2026-09-11。不可侵)
@@ -139,6 +139,28 @@ jobs:
             exit 1
           fi
           echo "Deploy Pages の run が在る($found 件)"
+      # 🔴 **main の HEAD に全量の CI が走ったか**(自律改善ループ第 2 周)── PR の CI は
+      #   `test-pr.mjs` で差分に絞るので、全量は main への push の CI だけが回す。
+      #   GITHUB_TOKEN の merge(dependabot の auto-merge)は push の CI を起こさず、
+      #   #2193 で dispatch を足したが、その dispatch が外れた日もこちらの計器は鳴らない。
+      #   夜に「この sha の CI の run が在るか(緑か、まだ走っているか)」を引く
+      #   (上の Deploy Pages の門と同じ形。`--branch main` は push と dispatch の両方を拾う)。
+      - name: main の HEAD に全量の CI が走ったか(CI の run)
+        id: main_ci_check
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          found=$(gh run list --repo "$REPO" --workflow ci.yml --branch main --limit 30 \
+            --json headSha,status,conclusion \
+            --jq "[.[] | select(.headSha == \"$SHA\" and (.conclusion == \"success\" or .status != \"completed\"))] | length")
+          if [ "$found" -eq 0 ]; then
+            echo "::error::main の HEAD $SHA に緑の CI の run が無い ── 全量の検査が抜けている(手で起こすなら Actions → CI → Run workflow)"
+            exit 1
+          fi
+          echo "CI の run が在る($found 件)"
 
   rust_and_probes:
     runs-on: ubuntu-latest
