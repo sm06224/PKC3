@@ -16,7 +16,9 @@ import {
   forgetAssetByteSize,
   knownAssetByteSize,
   rememberAssetByteSize,
+  seedAssetByteSizes,
 } from '../../src/adapter/platform/storage/asset-byte-sizes';
+import { readFileSync } from 'node:fs';
 import { duckDbForecastHtml } from '../../src/adapter/ui/render/sql-embed-hydrate';
 import { DataflowLineageControl } from '../../src/adapter/ui/render/dataflow-lineage';
 import { DataflowEngine } from '../../src/adapter/ui/render/dataflow-engine';
@@ -165,5 +167,50 @@ describe('🔴 控えた大きさで DuckDB を予告する(ビュー枠・デ�
     expect(note.title).toContain('ビュー「v」: 表が大きいため');
     expect(readAsset).not.toHaveBeenCalled();
     expect(runDuck).not.toHaveBeenCalled();
+  });
+});
+
+describe('🔴 起動・再読込で登録の大きさを控える(#2197 ①)', () => {
+  it('まだ開いていない添付でも、登録の大きさから「DuckDB 予定」が出る ── 中身は読まない', () => {
+    const spies = watchBlobReads();
+    seedAssetByteSizes([{ key: 'ast-big', size: DATAFLOW_SQLITE_ASSET_MAX_BYTES + 1 }]);
+    expect(knownAssetByteSize('ast-big')).toBe(DATAFLOW_SQLITE_ASSET_MAX_BYTES + 1);
+    expect(duckDbForecastHtml(buildNoteDataflow(NOTE), 'v')).toContain('DuckDB 予定');
+    expect(readCalls(spies)).toBe(0);
+  });
+
+  it('size の無い行・壊れた数は控えない / 入れ替えで前の控えは消える', () => {
+    seedAssetByteSizes([
+      { key: 'a', size: 10 },
+      { key: 'b', size: null },
+      { key: 'c', size: -1 },
+      { key: '', size: 5 },
+    ]);
+    expect(knownAssetByteSize('a')).toBe(10);
+    expect(knownAssetByteSize('b')).toBeUndefined();
+    expect(knownAssetByteSize('c')).toBeUndefined();
+    seedAssetByteSizes([{ key: 'd', size: 1 }]);
+    expect(knownAssetByteSize('a')).toBeUndefined();
+    expect(knownAssetByteSize('d')).toBe(1);
+  });
+
+  it('手にした数が先 / 消したら起動の控えからも捨てる / 上限の追い出しに巻き込まれない', () => {
+    seedAssetByteSizes([{ key: 'k', size: 1 }]);
+    rememberAssetByteSize('k', 2);
+    expect(knownAssetByteSize('k')).toBe(2);
+    forgetAssetByteSize('k');
+    expect(knownAssetByteSize('k')).toBeUndefined();
+    seedAssetByteSizes([{ key: 'ast-big', size: 7 }]);
+    for (let i = 0; i <= ASSET_BYTE_SIZES_MAX; i++) rememberAssetByteSize(`n${String(i)}`, i);
+    expect(knownAssetByteSize('ast-big')).toBe(7);
+  });
+
+  it('起動と再読込の共通の経路(loadSnapshot)が、同じ往復で登録の大きさを読んで控える', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    const start = src.indexOf('const loadSnapshot = async () => {');
+    expect(start).toBeGreaterThan(0);
+    const body = src.slice(start, src.indexOf('\n  };', start));
+    expect(body).toContain("op: 'listAssetMetas'");
+    expect(body).toContain('seedAssetByteSizes(');
   });
 });

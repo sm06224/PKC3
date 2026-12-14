@@ -126,6 +126,7 @@ import {
   type StatusOptions,
 } from '@adapter/ui/render/status-notice';
 import { openStorageWithRetry } from '@adapter/platform/storage/open-with-retry';
+import { seedAssetByteSizes } from '@adapter/platform/storage/asset-byte-sizes';
 import {
   isStorageFallback,
   storageStatusLine,
@@ -1504,11 +1505,15 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   // 分岐が増えると「取込直後だけ壊れる」型の差分が入る)
   // 🔑 2 つは独立なので**同時に送る**(#1087)── 直列に待つと、往復 1 回ぶん起動と再読込が遅れる。
   //   要求は id で待つので取り違えない(本体の StoreClient も follower の ProxyStoreClient も)。
+  // 🔴 添付の登録の大きさも同じ往復で読んで控える(#2197 ①)── 再読込のあとでも、まだ開いていない大きい CSV の
+  //   DuckDB 予告が出る。⚠ SQLite の行だけ(Blob は読まない)。読めなくても起動は止めない(予告が出ないだけ)。
   const loadSnapshot = async () => {
-    const [metaRows, relationRows] = await Promise.all([
+    const [metaRows, relationRows, assetRows] = await Promise.all([
       client.request({ op: 'listEntryMetas', cid }),
       client.request({ op: 'listRelations', cid }),
+      client.request({ op: 'listAssetMetas', cid }).catch(() => null),
     ]);
+    if (assetRows !== null) seedAssetByteSizes(assetRows);
     return { metas: metaRows.map(metaFromRow), relations: relationRows.map(relationFromRow) };
   };
   const { metas, relations } = await loadSnapshot();
