@@ -33,7 +33,7 @@ test.skip(process.env.PKC3_SKIP_PERF === '1', 'PKC3_SKIP_PERF=1');
 /**
  * 🔴 **`--shard` のときは shard 1 だけで測る**(`playwright.config.ts` の `projects` を参照)。
  * ⚠ この spec は本体の teardown(`perf` project)として**並列の外・最後に 1 人で**走る。teardown は各 shard の最後に付くので、
- *   絞らないと 3 shard で 3 回測る(しかも shard の割り当てに関係なく重複する)。shard 1 には本体の test が必ず入るので、ここで 1 回になる。
+ *   絞らないと shard の数だけ測る(しかも shard の割り当てに関係なく重複する)。shard 1 には本体の test が必ず入るので、ここで 1 回になる。
  */
 test.beforeEach(() => {
   const shard = test.info().config.shard;

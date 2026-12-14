@@ -397,6 +397,14 @@ let currentTheme = 'light';
 test('🔴 ネオン(本文のブロック・入力欄): コード・表・図・引用・折りたたみ・入力欄の縁が光り、内側は変わらない / スクロールする表の縁も (Stage 2 PR-2)', async ({ page }) => {
   test.setTimeout(180_000);
   const errors = collectPageErrors(page);
+  /**
+   * 🔴 **追記欄の季節の演出を切ってから測る**(#2170 段 2 の後、フル smoke の ⑦ append で「内側の地まで変わった」33 画素)。
+   * ⚠ 演出の帯(canvas)は追記欄のカードの上端に重なって粒が動き続けるので、静止と近づけた後の 2 枚の差に
+   *   **光と関係の無い粒の動き**が混ざる ── 内側が変わって赤になるうえ、縁の「変わった画素」も粒だけで満たせる(空振り)。
+   * 🔑 ここで測るのは近接の光だけなので、この端末の設定(`pkc3.append-season`)を「オフ」にして始める。演出そのものは
+   *   `append-ui.smoke.spec.ts` が見る。
+   */
+  await page.addInitScript(() => localStorage.setItem('pkc3.append-season', 'off'));
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
   await dismissAnnounce(page);
@@ -406,6 +414,9 @@ test('🔴 ネオン(本文のブロック・入力欄): コード・表・図�
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
   await page.waitForSelector('[data-pkc-action="start-edit"]');
   await expect(page.locator(`${BODY} [data-pkc-mermaid-src]`)).toHaveAttribute('data-pkc-mermaid-state', 'ready', { timeout: 30_000 });
+  // ⚠ 演出を切れているか(追記欄が出てから見る ── 出る前の 0 件は何も確かめていない)
+  await expect(page.locator('[data-pkc-field="append-form"]')).toBeVisible();
+  await expect(page.locator('[data-pkc-field="append-season"]:visible'), '演出を切ったのに帯が出ている').toHaveCount(0);
   await page.mouse.move(OUT_X, OUT_Y);
 
   const CODE = `${BODY} .pkc-md-block[data-pkc-md-block-kind="code"]:not([data-pkc-render-lang])`;

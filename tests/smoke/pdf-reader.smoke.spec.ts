@@ -879,13 +879,23 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
   expect(warnText, '元に電子署名が無いのに言っている').not.toContain('電子署名');
   expect(await unloadAsks(), '保存していない変更があるのに、閉じるときの確認が出ない').toBe(true);
   // 🔴 案内が折り返しても、下の面と重ならない(窓を狭めて 2 行 + 折り返しにしても)
-  const noOverlap = async (label: string): Promise<void> => {
+  /**
+   * ⚠ **重なりの判定は待って見る**(フル smoke の「狭い窓」で 読む面 145 < 案内の下端 157 の 1 回)。
+   *   下の面の top は、案内の高さを `ResizeObserver` で測って書く(`reader.js` の `syncBarHeight`)── 観測は
+   *   **次の描画の更新**で届く。上の「折り返した」の poll は案内の高さを**測った瞬間**に解けるので、その直後に
+   *   読むと、まだ古い top を見ることがある。🔑 待つのは 2 秒まで(届かなければ本当に重なったままである)。
+   */
+  const overlapOf = async (): Promise<{ sc: number; pl: number }> => {
     const bar = await ed.locator('#edit-bar').boundingBox();
     const sc = await ed.locator('#scroller').boundingBox();
     const pl = await ed.locator('#plist').boundingBox();
     if (bar === null || sc === null || pl === null) throw new Error('位置が取れない');
-    expect(sc.y, `${label}: 読む面が案内に重なっている`).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
-    expect(pl.y, `${label}: 一覧が案内に重なっている`).toBeGreaterThanOrEqual(bar.y + bar.height - 0.5);
+    const bottom = bar.y + bar.height - 0.5;
+    return { sc: bottom - sc.y, pl: bottom - pl.y };
+  };
+  const noOverlap = async (label: string): Promise<void> => {
+    await expect.poll(async () => (await overlapOf()).sc, { timeout: 2000, message: `${label}: 読む面が案内に重なっている` }).toBeLessThanOrEqual(0);
+    await expect.poll(async () => (await overlapOf()).pl, { timeout: 2000, message: `${label}: 一覧が案内に重なっている` }).toBeLessThanOrEqual(0);
   };
   await noOverlap('広い窓');
   await ed.setViewportSize({ width: 520, height: 900 });
