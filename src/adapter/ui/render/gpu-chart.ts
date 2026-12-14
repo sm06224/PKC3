@@ -204,6 +204,8 @@ interface AxisTicks {
   readonly angle: number;
   /** x の字が軸の線から下へ占める高さ(px)。 */
   readonly drop: number;
+  /** 斜めの x の字を全文で置くのに、描画面の左端より左へ足りない幅(px。`fitCategoryAxis` の `leftOverhang`)。 */
+  readonly leftOverhang: number;
 }
 
 /**
@@ -242,6 +244,7 @@ function ticksFor(
       y: { values: yRaw.values.map((v) => v + 0.5), step: yRaw.step, labels: yLabels },
       angle: fit.angle,
       drop: fit.drop,
+      leftOverhang: fit.leftOverhang,
     };
   }
   if (spec.xIsIndex) {
@@ -255,9 +258,9 @@ function ticksFor(
       lineHeight: AXIS_LINE_PX,
       maxDrop,
     });
-    return { x: fit.ticks, y: niceTicks(range.yMin, range.yMax, ty), angle: fit.angle, drop: fit.drop };
+    return { x: fit.ticks, y: niceTicks(range.yMin, range.yMax, ty), angle: fit.angle, drop: fit.drop, leftOverhang: fit.leftOverhang };
   }
-  return { x: niceTicks(range.xMin, range.xMax, tx), y: niceTicks(range.yMin, range.yMax, ty), angle: 0, drop: flatDrop };
+  return { x: niceTicks(range.xMin, range.xMax, tx), y: niceTicks(range.yMin, range.yMax, ty), angle: 0, drop: flatDrop, leftOverhang: -Infinity };
 }
 
 /**
@@ -285,7 +288,10 @@ export function layoutChart(
   for (let pass = 0; pass < 3; pass++) {
     let maxW = 0;
     for (const l of t.y.labels) maxW = Math.max(maxW, measure(l));
-    const nextLeft = ctx === null ? left : Math.round(Math.min(160, Math.max(32, maxW + 12)));
+    // 🔴 #2197 ② ── 左端の斜めの x の字が全文で入る幅も左の余白に入れる(上限 160px の内。超える分だけ「…」で切る)。
+    //   `left + leftOverhang` は「いまの左に足りない分を足した左」── 余っていれば今の左より小さく、Y の字の幅が勝つ
+    const xNeed = Number.isFinite(t.leftOverhang) ? Math.ceil(left + t.leftOverhang) : 0;
+    const nextLeft = ctx === null ? left : Math.round(Math.min(160, Math.max(32, maxW + 12, xNeed)));
     const nextBottom = Math.max(24, t.drop + 4);
     if (pass > 0 && nextLeft === left && nextBottom === bottom) break;
     left = nextLeft;

@@ -191,6 +191,72 @@ describe('🔴 区分の軸の字(fitCategoryAxis / layoutChart)', () => {
   });
 });
 
+describe('🔴 #2197 ② 斜めの字の左端も全文(左の余白を張り出しの分だけ広げる)', () => {
+  // 実報告(2026-12-14): 12 区分・2 系列・カード約 640px で、左端の 1 件だけ「北海道札…」と切れていた
+  const CITIES = ['北海道札幌市', '宮城県仙台市', '東京都新宿区', '神奈川県横浜市', '愛知県名古屋市', '大阪府大阪市', '兵庫県神戸市', '広島県広島市', '福岡県福岡市', '新潟県新潟市', '埼玉県さいたま市', '千葉県千葉市'];
+  const twelve = () =>
+    spec({
+      type: 'bar',
+      labels: CITIES,
+      datasets: [
+        { label: '売上', data: CITIES.map((_, i) => 100 + i * 7) },
+        { label: '原価', data: CITIES.map((_, i) => 60 + i * 5) },
+      ],
+    });
+
+  it('12 区分・640px: 刻み 1 の斜めで、左端を含む全部が全文(「…」が 0)', () => {
+    const s = twelve();
+    const { ctx } = fake2d();
+    const l = layoutChart(ctx as never, s, homeRangeOf(s), 640, 320);
+    expect(l.xTicks.step).toBe(1);
+    expect(l.xLabelAngle).toBeGreaterThan(0);
+    expect(l.xTicks.labels).toEqual(CITIES);
+  });
+
+  it('左の余白は Y の字の分より広がるが、上限 160px を超えない', () => {
+    const s = twelve();
+    const { ctx } = fake2d();
+    const l = layoutChart(ctx as never, s, homeRangeOf(s), 640, 320);
+    let yW = 0;
+    for (const t of l.yTicks.labels) yW = Math.max(yW, measure(t));
+    expect(l.rect.x).toBeGreaterThan(Math.round(Math.max(32, yW + 12)));
+    expect(l.rect.x).toBeLessThanOrEqual(160);
+  });
+
+  it('上限 160px でも入らない長い名前は、従来どおり頭から読める形で「…」で切る', () => {
+    const longFirst = ['北海道札幌市中央区北一条西二丁目の観測点', ...CITIES.slice(1)];
+    const s = spec({ type: 'bar', labels: longFirst, datasets: [{ label: '売上', data: longFirst.map((_, i) => i + 1) }] });
+    const { ctx } = fake2d();
+    const l = layoutChart(ctx as never, s, homeRangeOf(s), 640, 320);
+    expect(l.rect.x).toBeLessThanOrEqual(160);
+    const first = l.xTicks.labels[0]!;
+    expect(first.endsWith('…')).toBe(true);
+    expect(longFirst[0]!.startsWith(first.slice(0, -1))).toBe(true);
+  });
+
+  it('水平に入る短い名前では左の余白は変わらない(Y の字の幅だけで決まる)', () => {
+    const s = sixBars();
+    const { ctx } = fake2d();
+    const l = layoutChart(ctx as never, s, homeRangeOf(s), 360, 300);
+    expect(l.xLabelAngle).toBe(0);
+    let yW = 0;
+    for (const t of l.yTicks.labels) yW = Math.max(yW, measure(t));
+    expect(l.rect.x).toBe(Math.round(Math.min(160, Math.max(32, yW + 12))));
+  });
+
+  it('fitCategoryAxis: 斜めのときだけ leftOverhang を返す(左に足りない幅。余りは負)', () => {
+    const base = { labels: CITIES, measure, lineHeight: 13, maxDrop: 110 } as const;
+    const tight = fitCategoryAxis({ ...base, min: 0, max: 11, pitch: 48, xOf: (v) => 10 + (v + 0.5) * 48 });
+    expect(tight.angle).toBeGreaterThan(0);
+    expect(tight.leftOverhang).toBeGreaterThan(0);
+    const roomy = fitCategoryAxis({ ...base, min: 0, max: 11, pitch: 48, xOf: (v) => 400 + (v + 0.5) * 48 });
+    expect(roomy.leftOverhang).toBeLessThanOrEqual(0);
+    const flat = fitCategoryAxis({ ...base, labels: ['A', 'B'], min: 0, max: 1, pitch: 100, xOf: (v) => 40 + v * 100 });
+    expect(flat.angle).toBe(0);
+    expect(flat.leftOverhang).toBe(-Infinity);
+  });
+});
+
 describe('🔴 系列の凡例', () => {
   it('並べる系列: 2 系列以上は全部 / 1 系列は名前に意味があるときだけ / ヒートマップは出さない', () => {
     expect(legendSeriesOf(sixBars(SIX, [{ label: '予報', data: [1] }, { label: '実績', data: [2] }]))).toEqual([0, 1]);
