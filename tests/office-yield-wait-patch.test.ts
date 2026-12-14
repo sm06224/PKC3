@@ -21,11 +21,15 @@
  * 🔴 **言えないこと**: 当てた後の C++ が本物の LO の header でコンパイルできること(手元で型を stub に替えた harness では通した)/
  * 本物で印が固まった run を読み分けること。🔴 3000 回目より後に固まれば enter の行は 100 回に 1 回しか出ない。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+// 🔴 python3 / g++ の子プロセスを起こす検査は、混んだ CI の runner で既定の 5 秒を超えることがある(main の 68488319 で
+//   6 秒・12 秒で時間切れ)。止まった検査は 30 秒で落とす(既定より長いだけで、無限には待たない)。
+vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = 'build/office-wasm/patch-lo-yield-wait.py';
 const REL = 'vcl/qt5/QtInstance.cxx';

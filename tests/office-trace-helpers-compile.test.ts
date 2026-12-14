@@ -15,8 +15,12 @@
  *
  * ⚠ **「1 度手で確かめた」で終わらせない** ── 次の巡でまた同じ形を書く。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
+
+// 🔴 python3 / g++ の子プロセスを起こす検査は、混んだ CI の runner で既定の 5 秒を超えることがある(main の 68488319 で
+//   6 秒・12 秒で時間切れ)。止まった検査は 30 秒で落とす(既定より長いだけで、無限には待たない)。
+vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = 'build/office-wasm/check-trace-helpers-compile.py';
 

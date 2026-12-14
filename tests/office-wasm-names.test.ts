@@ -17,11 +17,15 @@
  * ⚠ fixture は**自作の wasm** である ── 実物(数百 MB)に依存すると、この test は
  * 手元でも CI でも走らない(CLAUDE.md §2「経路が一度も通っていない」)。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+// 🔴 python3 / g++ の子プロセスを起こす検査は、混んだ CI の runner で既定の 5 秒を超えることがある(main の 68488319 で
+//   6 秒・12 秒で時間切れ)。止まった検査は 30 秒で落とす(既定より長いだけで、無限には待たない)。
+vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = 'build/office-wasm/wasm-names.py';
 
