@@ -87,12 +87,12 @@ test('🔴 画面の中ほどのボタンでは、対象とポインタの両方
     }).observe(document.documentElement, { childList: true, subtree: true });
   }, sel!);
   const { y, rect } = await hoverCenter(page, sel!, 2);
-  if (!(await page.locator(TIP).isVisible().catch(() => false))) {
-    await page.waitForTimeout(1500);
+  try {
+    await expect(page.locator(TIP)).toBeVisible({ timeout: 3000 });
+  } catch {
     const diag = await page.evaluate(() => (window as unknown as { __tipDiag: string[] }).__tipDiag.slice(0, 40).join(' | '));
-    await expect(page.locator(TIP), `吹き出しが出ない: ${probe} / 出来事: ${diag}`).toBeVisible({ timeout: 1500 });
+    throw new Error(`吹き出しが出ない: ${probe} / 出来事: ${diag}`);
   }
-  await expect(page.locator(TIP), `吹き出しが出ない: ${probe}`).toBeVisible({ timeout: 3000 });
   await expect(page.locator(sel!)).not.toHaveAttribute('title', /.*/);
   expect(await page.locator(sel!).getAttribute('data-pkc-tip-title')).toBe(title);
   const t = (await page.locator(TIP).boundingBox())!;
