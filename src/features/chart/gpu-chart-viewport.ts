@@ -369,6 +369,11 @@ export interface CategoryAxisFit {
   readonly angle: number;
   /** 軸の線から下へ字が占める高さ(px。目盛りの間を含む)。 */
   readonly drop: number;
+  /**
+   * 🔴 斜めの字を全文で置くのに、描画面の左端(0)より左へ足りない幅(px。#2197 ②)。0 以下は足りている
+   *   (負の数は余り)。斜めでないときは `-Infinity`。呼び側は左の余白をこの分だけ広げられる(広げないときは「…」で切ってある)。
+   */
+  readonly leftOverhang: number;
 }
 
 /**
@@ -419,7 +424,7 @@ export function fitCategoryAxis(opts: {
     step,
     labels: texts ?? values.map(labelOf),
   });
-  if (hi < lo || !(pitch > 0) || !Number.isFinite(pitch)) return { ticks: make([], 1), angle: 0, drop: hDrop };
+  if (hi < lo || !(pitch > 0) || !Number.isFinite(pitch)) return { ticks: make([], 1), angle: 0, drop: hDrop, leftOverhang: -Infinity };
   const fitsFlat = (values: readonly number[], step: number): boolean => {
     const gap = step * pitch;
     for (let k = 1; k < values.length; k++) {
@@ -439,20 +444,24 @@ export function fitCategoryAxis(opts: {
     // 字の終わりを目盛りに合わせ、左下へ伸ばす。縦は 4 + 字の高さ×cos + 字の長さ×sin
     const capW = Math.max(lineHeight, (maxDrop - 4 - lineHeight * cos) / sin);
     let longest = 0;
+    let leftOverhang = -Infinity;
     const texts = values.map((v) => {
       // ⚠ 左の端(描画面の 0)からはみ出す字も切る
       const leftRoom = (opts.xOf(v) - 2 - (lineHeight / 2) * sin) / cos;
+      // 全文(下の上限 capW までの長さ)を置くのに要る、左の端からの幅 ── 足りない分を呼び側へ返す(#2197 ②)
+      const fullW = Math.min(capW, measure(labelOf(v)));
+      leftOverhang = Math.max(leftOverhang, (fullW - leftRoom) * cos);
       const t = ellipsizeText(labelOf(v), Math.max(lineHeight, Math.min(capW, leftRoom)), measure);
       longest = Math.max(longest, measure(t));
       return t;
     });
     const drop = Math.ceil(4 + lineHeight * cos + longest * sin) + 2;
-    return { ticks: make(values, step, texts), angle, drop: Math.max(hDrop, Math.min(maxDrop, drop)) };
+    return { ticks: make(values, step, texts), angle, drop: Math.max(hDrop, Math.min(maxDrop, drop)), leftOverhang };
   };
   const count = hi - lo + 1;
   if (count <= 200) {
     const all = valuesAt(1);
-    if (fitsFlat(all, 1)) return { ticks: make(all, 1), angle: 0, drop: hDrop };
+    if (fitsFlat(all, 1)) return { ticks: make(all, 1), angle: 0, drop: hDrop, leftOverhang: -Infinity };
     const a = angleFor(1);
     if (a !== null) return tilted(all, 1, a);
   }
@@ -461,12 +470,12 @@ export function fitCategoryAxis(opts: {
   let step = Math.max(2, Math.ceil(count / 200));
   for (let i = 0; step < tiltStep; i++) {
     const values = valuesAt(step);
-    if (fitsFlat(values, step)) return { ticks: make(values, step), angle: 0, drop: hDrop };
+    if (fitsFlat(values, step)) return { ticks: make(values, step), angle: 0, drop: hDrop, leftOverhang: -Infinity };
     // ⚠ 区分が非常に多いときは刻みを 1 割ずつ広げる(試す回数を抑える)
     step = i < 24 ? step + 1 : Math.ceil(step * 1.1);
   }
   const values = valuesAt(tiltStep);
-  if (fitsFlat(values, tiltStep)) return { ticks: make(values, tiltStep), angle: 0, drop: hDrop };
+  if (fitsFlat(values, tiltStep)) return { ticks: make(values, tiltStep), angle: 0, drop: hDrop, leftOverhang: -Infinity };
   return tilted(values, tiltStep, angleFor(tiltStep) ?? 45);
 }
 
