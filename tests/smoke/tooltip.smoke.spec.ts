@@ -19,6 +19,23 @@ async function hoverCenter(
   sel: string,
   fromTop?: number,
 ): Promise<{ x: number; y: number; rect: DOMRect }> {
+  /**
+   * 🔴 **位置が止まってから載せる**(フル smoke で、作った直後の情報ペインの中身が下へずれ、測った上端 + 2px に
+   *   ポインタを置いたときには上の `dl` の上だった ── 対象に `pointerover` が 1 度も来ず、吹き出しが出なかった)。
+   * 🔑 2 描画あけて測った矩形が 2 回続けて同じになるまで待つ(2 秒まで。止まらなければ、ずれたまま測る)。
+   */
+  const measure = (): Promise<string> =>
+    page.locator(sel).evaluate(async (el) => {
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      const r = el.getBoundingClientRect();
+      return `${r.left},${r.top},${r.width},${r.height}`;
+    });
+  let prev = await measure();
+  for (let i = 0; i < 20; i += 1) {
+    const now = await measure();
+    if (now === prev) break;
+    prev = now;
+  }
   const box = await page.locator(sel).boundingBox();
   if (box === null) throw new Error(`見えない: ${sel}`);
   const x = box.x + box.width / 2;
