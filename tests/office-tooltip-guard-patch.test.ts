@@ -23,11 +23,15 @@
  * 捕まえられない** ── 焼いて、閉じる probe で `PKC3-TOOLTIPGUARD: … why=` の回数を読むまで言えない
  * (`why=` が 0 回のまま落ちるなら、この門は原因に届いていない)。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+// 🔴 python3 / g++ の子プロセスを起こす検査は、混んだ CI の runner で既定の 5 秒を超えることがある(main の 68488319 で
+//   6 秒・12 秒で時間切れ)。止まった検査は 30 秒で落とす(既定より長いだけで、無限には待たない)。
+vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = 'build/office-wasm/patch-lo-tooltip-guard.py';
 const REL = 'sd/source/ui/slidesorter/view/SlsToolTip.cxx';

@@ -22,11 +22,15 @@
  * 本物の JSPI で閉じる操作が止まらなくなること。どちらも**焼いて、Impress の閉じる probe で
  * `PKC3-LAYOUTGUARD:` の行が出て fault が消える**まで確かめられない。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+// 🔴 python3 / g++ の子プロセスを起こす検査は、混んだ CI の runner で既定の 5 秒を超えることがある(main の 68488319 で
+//   6 秒・12 秒で時間切れ)。止まった検査は 30 秒で落とす(既定より長いだけで、無限には待たない)。
+vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = 'build/office-wasm/patch-lo-layout-guard.py';
 const REL = 'vcl/source/control/InterimItemWindow.cxx';

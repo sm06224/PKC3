@@ -29,10 +29,14 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import { ZipWriter } from '../../src/features/export/zip-writer';
 import { readU64, u64bytes } from '../../src/features/export/zip-int';
 import { readZipDirectory, readZipEntry } from '../../src/features/import/zip-reader';
+
+// 🔴 python3 / g++ の子プロセスを起こす検査は、混んだ CI の runner で既定の 5 秒を超えることがある(main の 68488319 で
+//   6 秒・12 秒で時間切れ)。止まった検査は 30 秒で落とす(既定より長いだけで、無限には待たない)。
+vi.setConfig({ testTimeout: 30_000 });
 
 /** 🔑 境目をうんと下げる ── これで小さい file でも 8 バイトの欄を通る。 */
 const FORCE = { size: 8, count: 1 } as const;

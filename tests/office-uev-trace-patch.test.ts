@@ -25,11 +25,15 @@
  *   ここで g++ に通すのは **helper の単体**で、`emscripten_log` は**偽の header** に差し替えて呼び方
  *   (flags の 3 つ・書式)だけ見ている。呼び側の行(`ImplSVEvent` の参照など)は通していない。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+
+// 🔴 python3 / g++ の子プロセスを起こす検査は、混んだ CI の runner で既定の 5 秒を超えることがある(main の 68488319 で
+//   6 秒・12 秒で時間切れ)。止まった検査は 30 秒で落とす(既定より長いだけで、無限には待たない)。
+vi.setConfig({ testTimeout: 30_000 });
 
 const SCRIPT = 'build/office-wasm/patch-lo-uev-trace.py';
 const IDLES_SCRIPT = 'build/office-wasm/patch-lo-idles-trace.py';
