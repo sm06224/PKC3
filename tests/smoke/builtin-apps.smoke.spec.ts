@@ -273,11 +273,15 @@ test('🔴 テキスト整形: 貼る → 整え方を押す → 右に結果 �
   ).toHaveCount(1, { timeout: 10_000 });
 
   /**
-   * 🔴 **重い正規表現でも画面が固まらない**(レビュー ⚠1)。27 字の `(a+)+$` は、メインスレッドで回すと何秒も止まる式。
+   * 🔴 **重い正規表現でも画面が固まらない**(レビュー ⚠1)。`a` を 34 個 + `b` に `(a+)+$` を当てると、メインスレッドで回すと何秒も止まる。
+   * ⚠ 戻りの数は `a` 1 個ごとにおよそ倍になる。以前の 26 個(約 2 の 26 乗)は手元で 1.9 秒前後と時間切れ(1.5 秒)のすぐ上で、
+   *   速い CI の runner では時間切れの前に終わって「一致はありませんでした」になり落ちた(#2201 の smoke 1 本目)。
+   *   34 個(その 256 倍)なら、速い runner でも時間切れより確実に重い(止めたワーカーは terminate するので CPU は残らない)。
    * ⚠ 本物のワーカーと `terminate()` を通す(unit は偽のワーカー / Node のスレッド)。
    *   見るのは ①式を入れた直後にページが応答する(往復が一瞬) ②やがて「重すぎるので止めました」と出る ③そのあと軽い式がまた動く(ワーカーが作り直される)。
    */
-  await input.fill('aaaaaaaaaaaaaaaaaaaaaaaaaaab');
+  const heavy = `${'a'.repeat(34)}b`;
+  await input.fill(heavy);
   await pane.locator('[data-pkc-field="textlab-pattern"]').fill('(a+)+$');
   await pane.locator('[data-pkc-field="textlab-replacement"]').fill('x');
   const t0 = Date.now();
@@ -287,7 +291,7 @@ test('🔴 テキスト整形: 貼る → 整え方を押す → 右に結果 �
     'この置換は重すぎるので止めました',
     { timeout: 15_000 },
   );
-  await expect(output, '止めたのに結果が変わっている').toHaveValue('aaaaaaaaaaaaaaaaaaaaaaaaaaab');
+  await expect(output, '止めたのに結果が変わっている').toHaveValue(heavy);
   await pane.locator('[data-pkc-field="textlab-pattern"]').fill('a+');
   await expect(output, '止めたあと、軽い置換が動かない').toHaveValue('xb', { timeout: 15_000 });
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
