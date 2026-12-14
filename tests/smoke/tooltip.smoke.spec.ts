@@ -67,7 +67,31 @@ test('🔴 画面の中ほどのボタンでは、対象とポインタの両方
   });
   const title = await page.locator(sel!).getAttribute('title');
   // ポインタは対象の中心ではなく上端付近に置く(show() が pointer を渡し忘れる変異を殺す)
+  // 落ちたときの手がかり: 載せてから出るまでの間に、吹き出しを止めうる出来事(スクロール・押下・対象の作り直し・title の書き換え)を記録する
+  await page.evaluate((s) => {
+    const log: string[] = [];
+    (window as unknown as { __tipDiag: string[] }).__tipDiag = log;
+    const t0 = performance.now();
+    const at = (): string => `${Math.round(performance.now() - t0)}ms`;
+    const name = (n: EventTarget | null): string =>
+      n instanceof Element ? `${n.tagName.toLowerCase()}${n.getAttribute('data-pkc-region') ?? n.getAttribute('data-pkc-field') ?? n.getAttribute('data-pkc-action') ?? ''}` : String(n);
+    for (const type of ['scroll', 'pointerover', 'pointerout', 'pointerdown', 'focusout']) {
+      document.addEventListener(type, (e) => log.push(`${at()} ${type} ${name(e.target)}`), true);
+    }
+    const el = document.querySelector(s)!;
+    new MutationObserver((ms) => {
+      for (const m of ms) log.push(`${at()} attr ${m.attributeName}=${String(el.getAttribute(m.attributeName!)).slice(0, 30)}`);
+    }).observe(el, { attributes: true });
+    new MutationObserver(() => {
+      if (!el.isConnected) log.push(`${at()} probe detached`);
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }, sel!);
   const { y, rect } = await hoverCenter(page, sel!, 2);
+  if (!(await page.locator(TIP).isVisible().catch(() => false))) {
+    await page.waitForTimeout(1500);
+    const diag = await page.evaluate(() => (window as unknown as { __tipDiag: string[] }).__tipDiag.slice(0, 40).join(' | '));
+    await expect(page.locator(TIP), `吹き出しが出ない: ${probe} / 出来事: ${diag}`).toBeVisible({ timeout: 1500 });
+  }
   await expect(page.locator(TIP), `吹き出しが出ない: ${probe}`).toBeVisible({ timeout: 3000 });
   await expect(page.locator(sel!)).not.toHaveAttribute('title', /.*/);
   expect(await page.locator(sel!).getAttribute('data-pkc-tip-title')).toBe(title);

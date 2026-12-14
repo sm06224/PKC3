@@ -44,7 +44,7 @@ npm run test:smoke
 | 回す場所 | 引き金 | 中身 |
 |---|---|---|
 | **PR gate**(`ci.yml`) | push / PR で自動 | 型 / lint / unit / build / 検品 ── **smoke は 0 件** |
-| 🔴 **`Smoke (手動)`**(`smoke.yml`) | **Run workflow を押したときだけ** | 全量・4 shard。入力で `browser: both`(2 つのブラウザを突き合わせる唯一の場)/ `kind: product` |
+| 🔴 **`Smoke (手動)`**(`smoke.yml`) | **Run workflow を押したときだけ** | 全量・5 shard。入力で `browser: both`(2 つのブラウザを突き合わせる唯一の場)/ `kind: product` |
 | **`Nightly`**(`nightly.yml`) | 夜 18:00 UTC / 手動 | 🔴 **全量 smoke は無い** ── product の焼きと検品 / Rust wasm の等価性 / probe |
 
 ⚠ `on:` に `push` / `pull_request` / **`schedule`** を足すと

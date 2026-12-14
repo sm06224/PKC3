@@ -41,11 +41,13 @@ on:
 permissions:
   contents: read
 jobs:
-  # 🔴 **4 shard**(2026-12-14 に 3 → 4)── 割っても **1 件も減らない**(playwright の `--shard` は
-  #   spec を分けるだけで、4 つ合わせれば全量である)。
+  # 🔴 **5 shard**(2026-12-14 に 3 → 5)── 割っても **1 件も減らない**(playwright の `--shard` は
+  #   spec を分けるだけで、5 つ合わせれば全量である)。
   # ⚠ 3 のときは shard 1(253 件 + 最後の `@perf`)の smoke の段だけで 9 分半に達し、10 分の job timeout で
   #   **2 回続けて cancel** された(run 49201257446 / 49203739144)── cancel された shard は「確かめていない」で、
   #   その間フル smoke は 1 度も全部を見ていなかった。🔑 2026-08-28 と同じく、timeout は上げずに runner を足す。
+  # ⚠ 4 でも shard 1 は job 全体で 9 分 47 秒(run 49212671698)── `@perf`(600 コマ計測、約 1.8 分)が shard 1 の
+  #   最後に 1 人で走る分が乗るので、余裕が 13 秒しか無い。5 にして 1 本あたりの本体を減らす。
   # ⚠ `timeout-minutes: 10` は速度予算の tripwire なので**上げない**
   #   (2026-08-28 に smoke 本体が 9 分 25 秒まで伸びて job ごと切られた ──
   #    上げると「次に本当に遅くなったとき」に鳴らなくなる)。
@@ -58,7 +60,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -72,9 +74,9 @@ jobs:
       #   「検品した物」と「配る物」が静かに別物になる)
       - run: VITE_PKC_KIND=${{ inputs.kind || 'dev' }} npm run build
       - run: npx playwright install chromium --with-deps
-      # ⚠ 4 つ合わせて全量。1 つだけ緑でも**全量が通ったことにはならない**
-      - name: Visual smoke (${{ matrix.shard }}/4 ── headless_shell)
-        run: npm run test:smoke -- --shard=${{ matrix.shard }}/4
+      # ⚠ 5 つ合わせて全量。1 つだけ緑でも**全量が通ったことにはならない**
+      - name: Visual smoke (${{ matrix.shard }}/5 ── headless_shell)
+        run: npm run test:smoke -- --shard=${{ matrix.shard }}/5
       # 🔑 落ちた回だけ、playwright の test-results(DOM の写し `error-context.md` と trace)を残す
       #   ── CI でだけ落ちる test を、手元で再現できなくても読めるようにするため(#1087、2026-10-13)
       - if: ${{ failure() }}
@@ -98,7 +100,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -123,7 +125,7 @@ jobs:
             exit 1
           fi
           echo "path=$P" >> "$GITHUB_OUTPUT"
-      - name: Visual smoke (${{ matrix.shard }}/4 ── フル chromium)
+      - name: Visual smoke (${{ matrix.shard }}/5 ── フル chromium)
         env:
           PKC3_CHROMIUM: ${{ steps.pw.outputs.path }}
-        run: npm run test:smoke -- --shard=${{ matrix.shard }}/4
+        run: npm run test:smoke -- --shard=${{ matrix.shard }}/5
