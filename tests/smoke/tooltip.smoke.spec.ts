@@ -19,6 +19,23 @@ async function hoverCenter(
   sel: string,
   fromTop?: number,
 ): Promise<{ x: number; y: number; rect: DOMRect }> {
+  /**
+   * 🔴 **位置が止まってから載せる**(フル smoke で、作った直後の情報ペインの中身が下へずれ、測った上端 + 2px に
+   *   ポインタを置いたときには上の `dl` の上だった ── 対象に `pointerover` が 1 度も来ず、吹き出しが出なかった)。
+   * 🔑 2 描画あけて測った矩形が 2 回続けて同じになるまで待つ(2 秒まで。止まらなければ、ずれたまま測る)。
+   */
+  const measure = (): Promise<string> =>
+    page.locator(sel).evaluate(async (el) => {
+      await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
+      const r = el.getBoundingClientRect();
+      return `${r.left},${r.top},${r.width},${r.height}`;
+    });
+  let prev = await measure();
+  for (let i = 0; i < 20; i += 1) {
+    const now = await measure();
+    if (now === prev) break;
+    prev = now;
+  }
   const box = await page.locator(sel).boundingBox();
   if (box === null) throw new Error(`見えない: ${sel}`);
   const x = box.x + box.width / 2;
@@ -40,21 +57,59 @@ test('🔴 画面の中ほどのボタンでは、対象とポインタの両方
    */
   await createEntry(page, 'text');
   // 中ほどに在る、title を持つボタン(上端が 150px より下のもの)を探す
+  /**
+   * ⚠ **ポインタが実際に届くボタン**だけを選ぶ(フル smoke で吹き出しが出ずに落ちた 1 回の後)。
+   *   `button[title]` は ① `title=""`(出す字が無い)② `disabled`(ポインタの出来事が届かない)③ 上に別の物が
+   *   重なっている(ポインタはそちらに乗る)も拾う ── どれも「吹き出しが出ない」のが正しい物で、置き場所の検査にならない。
+   * 🔑 ポインタを置く点(中心の x・上端から 2px)で `elementFromPoint` がそのボタン(か中身)を返す物に限る。
+   */
   const sel = await page.evaluate(() => {
-    const cands = [...document.querySelectorAll<HTMLElement>('button[title]')];
+    const cands = [...document.querySelectorAll<HTMLButtonElement>('button[title]')];
     const hit = cands.find((b) => {
       const r = b.getBoundingClientRect();
-      return r.width > 0 && r.top > 150 && r.left > 300 && r.bottom < innerHeight - 50;
+      if (!(r.width > 0 && r.top > 150 && r.left > 300 && r.bottom < innerHeight - 50)) return false;
+      if (b.disabled || (b.getAttribute('title') ?? '').trim() === '') return false;
+      const at = document.elementFromPoint(r.left + r.width / 2, r.top + 2);
+      return at !== null && (at === b || b.contains(at));
     });
     if (hit === undefined) return null;
     hit.setAttribute('data-pkc-tip-probe', '');
     return '[data-pkc-tip-probe]';
   });
-  expect(sel, 'title を持つ中ほどのボタンが無い').not.toBeNull();
+  expect(sel, 'title を持ち、ポインタが届く中ほどのボタンが無い').not.toBeNull();
+  // 落ちたときに「どのボタンで出なかったか」を読めるように(CI の成果物が読めない手元でも、ログだけで分かる)
+  const probe = await page.locator(sel!).evaluate((b) => {
+    const r = b.getBoundingClientRect();
+    return `${b.outerHTML.slice(0, 160)} @ (${Math.round(r.left)}, ${Math.round(r.top)})`;
+  });
   const title = await page.locator(sel!).getAttribute('title');
   // ポインタは対象の中心ではなく上端付近に置く(show() が pointer を渡し忘れる変異を殺す)
+  // 落ちたときの手がかり: 載せてから出るまでの間に、吹き出しを止めうる出来事(スクロール・押下・対象の作り直し・title の書き換え)を記録する
+  await page.evaluate((s) => {
+    const log: string[] = [];
+    (window as unknown as { __tipDiag: string[] }).__tipDiag = log;
+    const t0 = performance.now();
+    const at = (): string => `${Math.round(performance.now() - t0)}ms`;
+    const name = (n: EventTarget | null): string =>
+      n instanceof Element ? `${n.tagName.toLowerCase()}${n.getAttribute('data-pkc-region') ?? n.getAttribute('data-pkc-field') ?? n.getAttribute('data-pkc-action') ?? ''}` : String(n);
+    for (const type of ['scroll', 'pointerover', 'pointerout', 'pointerdown', 'focusout']) {
+      document.addEventListener(type, (e) => log.push(`${at()} ${type} ${name(e.target)}`), true);
+    }
+    const el = document.querySelector(s)!;
+    new MutationObserver((ms) => {
+      for (const m of ms) log.push(`${at()} attr ${m.attributeName}=${String(el.getAttribute(m.attributeName!)).slice(0, 30)}`);
+    }).observe(el, { attributes: true });
+    new MutationObserver(() => {
+      if (!el.isConnected) log.push(`${at()} probe detached`);
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }, sel!);
   const { y, rect } = await hoverCenter(page, sel!, 2);
-  await expect(page.locator(TIP)).toBeVisible({ timeout: 3000 });
+  try {
+    await expect(page.locator(TIP)).toBeVisible({ timeout: 3000 });
+  } catch {
+    const diag = await page.evaluate(() => (window as unknown as { __tipDiag: string[] }).__tipDiag.slice(0, 40).join(' | '));
+    throw new Error(`吹き出しが出ない: ${probe} / 出来事: ${diag}`);
+  }
   await expect(page.locator(sel!)).not.toHaveAttribute('title', /.*/);
   expect(await page.locator(sel!).getAttribute('data-pkc-tip-title')).toBe(title);
   const t = (await page.locator(TIP).boundingBox())!;

@@ -480,6 +480,14 @@ export async function clickReal(page: Page, target: Target): Promise<void> {
 export async function openMessagePopover(page: Page): Promise<Locator> {
   const pop = page.locator('[data-pkc-region="message-popover"]');
   if (!(await pop.isVisible())) {
+    /**
+     * 🔴 **窓の幅を変えた直後は、画面の組み替えを 1 描画待ってから入口を選ぶ**(フル smoke の `sync-s3` で
+     *   390px へ縮めた直後に「縦のバーの入口」を選び、押す前に消えて落ちた)。
+     * ⚠ スマホ用画面への切り替えは `matchMedia` の `change`(`phone-layout.ts`)で起き、その通知は**次の描画の更新**で届く ──
+     *   `setViewportSize` の直後の `isVisible` は、まだ古い画面(縦のバーが在る)を見ることがある。
+     * 🔑 2 回の `requestAnimationFrame` の後なら、`change` は配られ、入口は新しい場所へ移っている。
+     */
+    await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
     // スマホ・タブレット幅では縦のバーが無い ── 本文のページは上のバー、一覧のページは「作る」の行の末尾の入口を押す
     //   (#2151: 一覧のページの入口を足した。上のバーは一覧のページでは出ない)
     const places = ['rail', 'phone-bar', 'create-bar'].map((r) => page.locator(`[data-pkc-region="${r}"] [data-pkc-field="message-entry"]`));
