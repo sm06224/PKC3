@@ -1074,6 +1074,8 @@ interface TraceEvent {
 export interface MainCpuSample {
   /** 窓の中で、このページのメインスレッドの 1 つの仕事が使った CPU 時間の最大(ms)── **門はこれを見る** */
   readonly longest: number;
+  /** 窓の中の仕事が使った CPU 時間の合計(ms。丸めは合計の後で 1 回だけ)── 打鍵を繰り返す窓の 1 回あたりの重さを比べる */
+  readonly total: number;
   /** その仕事の壁時計の長さ(ms)── CPU を奪われた分だけ `longest` より長い(診断) */
   readonly longestWall: number;
   /** 窓の中で数えた仕事の数(0 なら計器が死んでいる) */
@@ -1159,6 +1161,7 @@ function mainCpuOf(events: readonly TraceEvent[], name: string): MainCpuSample {
   const ms = (us: number | undefined): number => Math.round((us ?? 0) / 1000);
   return {
     longest: ms(byCpu[0] === undefined ? 0 : cpuOf(byCpu[0])),
+    total: tasks.reduce((sum, e) => sum + cpuOf(e), 0) / 1000,
     longestWall: ms(byCpu[0]?.dur),
     tasks: tasks.length,
     top: byCpu.slice(0, 5).map((e) => ms(cpuOf(e))),

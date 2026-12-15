@@ -9,9 +9,10 @@
  * ② **画素**で線が出ている(欄の左端の列を読み、アクセント色の行が箱と重なる)── 変数だけが付いて何も描かれない空振りを防ぐ
  * ③ 欄をスクロールしても線は行について動く(画素の位置が行の動きと同じだけ動く)
  * ④ 別の行へ ↓ で動くと線も動く / 範囲選択中は出ない / 外へ出ると消える
+ * ⑤ 5000 行の本文で打ち続けても、線を付けた分の増えが小さい(CPU 時間で比べる。壁時計は描画の刻みに丸められる)
  */
 import { test, expect } from '@playwright/test';
-import { gotoApp, createEntry, collectPageErrors, dismissAnnounce, useSplitEditor } from './helpers';
+import { gotoApp, createEntry, collectPageErrors, dismissAnnounce, useSplitEditor, traceMainCpu, cpuMark } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await useSplitEditor(page);
@@ -176,34 +177,57 @@ test('🔴 折り返した長い行に caret を置くと、左端の線がそ�
   await expect(ta, '欄を離れても線が残る').not.toHaveAttribute('data-pkc-current-line', '');
 
   // ⑤ 重さ: 5000 行の本文で打ち続けても、線を付けた分の増えが 1 打鍵あたり小さい(線を切った対照群と同じ操作で比べる)
+  //   🔑 門は **CPU 時間**で見る(`traceMainCpu`)── 壁時計は 1 打鍵ごとに 2 描画を待つので、描画の刻み(60Hz で 16.7ms)に
+  //   丸められる。実測で切=33.3 / 入=33.3 と同じ値に貼り付き、1 刻みより小さい増え(たとえば +10ms)は見えなかった。
+  //   CPU 時間は刻みに丸められないので、打鍵 1 回ずつの仕事の増えがそのまま出る(壁時計は診断として残す)。
   const big = Array.from({ length: 5000 }, (_, i) => `行 ${String(i)} ${'あいうえお'.repeat(3)}`).join('\n');
   await ta.evaluate((el: HTMLTextAreaElement, v: string) => {
     el.value = v;
     el.dispatchEvent(new InputEvent('input', { bubbles: true }));
   }, big);
-  const typeCost = (): Promise<number> =>
-    ta.evaluate(async (el: HTMLTextAreaElement) => {
-      const mid = Math.floor(el.value.length / 2);
-      el.focus();
-      el.setSelectionRange(mid, mid);
-      const raf = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
-      await raf();
-      const t0 = performance.now();
-      for (let i = 0; i < 30; i += 1) {
-        document.execCommand('insertText', false, 'x');
+  const KEYS = 30;
+  const typeCost = (name: string | null): Promise<number> =>
+    ta.evaluate(
+      async (el: HTMLTextAreaElement, [n, keys, begin, end]: readonly [string | null, number, string, string]) => {
+        const mid = Math.floor(el.value.length / 2);
+        el.focus();
+        el.setSelectionRange(mid, mid);
+        const raf = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
         await raf();
-        await raf();
-      }
-      return (performance.now() - t0) / 30;
-    });
+        if (n !== null) performance.mark(begin);
+        const t0 = performance.now();
+        for (let i = 0; i < keys; i += 1) {
+          document.execCommand('insertText', false, 'x');
+          await raf();
+          await raf();
+        }
+        const wall = (performance.now() - t0) / keys;
+        if (n !== null) performance.mark(end);
+        return wall;
+      },
+      [name, KEYS, cpuMark(name ?? '', 'begin'), cpuMark(name ?? '', 'end')] as const,
+    );
+  const stopCpuTrace = await traceMainCpu(page);
   await page.evaluate(() => localStorage.setItem('pkc3.current-line', '0'));
-  await typeCost(); // 暖機
-  const off = await typeCost();
+  await typeCost(null); // 暖機
+  const offWall = await typeCost('current-line-off');
   await page.evaluate(() => localStorage.removeItem('pkc3.current-line'));
-  await typeCost();
-  const on = await typeCost();
-  console.log(`current-line perf (5000 行 / 1 打鍵あたり ms): 切=${off.toFixed(1)} 入=${on.toFixed(1)} 増え=${(on - off).toFixed(1)}`);
-  expect(on - off, `線を付けた分の増えが大きい(切=${off.toFixed(1)}ms / 入=${on.toFixed(1)}ms)`).toBeLessThan(16);
+  await typeCost(null);
+  const onWall = await typeCost('current-line-on');
+  const cpu = await stopCpuTrace();
+  const offCpu = cpu.window('current-line-off');
+  const onCpu = cpu.window('current-line-on');
+  const off = offCpu.total / KEYS;
+  const on = onCpu.total / KEYS;
+  console.log(
+    `current-line perf (5000 行 / 1 打鍵あたり CPU ms): 切=${off.toFixed(2)} 入=${on.toFixed(2)} 増え=${(on - off).toFixed(2)}` +
+      ` / 壁時計 切=${offWall.toFixed(1)} 入=${onWall.toFixed(1)} / 仕事の数 切=${String(offCpu.tasks)} 入=${String(onCpu.tasks)}`,
+  );
+  // 前提: 対照群に仕事が数えられている(計器が死んで 0 と 0 を比べる空振りを防ぐ)── 5000 行の欄に打てば必ず CPU を使う
+  expect(off, '前提: 線を切った対照群の CPU 時間が 0(計器が仕事を数えていない)').toBeGreaterThan(0.1);
+  // 線を付けた分の増え。実測(CI の箱)で、行だけ測るいまの版は +3.9ms、行だけ測る速い道を外した版は +51ms
+  //   (壁時計では 33.3 → 66.9)。門は 10ms ── いまの版に 6ms の余裕を残し、1 描画の刻みより小さい悪化も落とす
+  expect(on - off, `線を付けた分の CPU 時間の増えが大きい(切=${off.toFixed(2)}ms / 入=${on.toFixed(2)}ms)`).toBeLessThan(10);
 
   expect(errors, `console エラー: ${errors.join(' / ')}`).toEqual([]);
 });
