@@ -536,7 +536,7 @@ export async function openBrowse(page: Page, mode: string): Promise<void> {
     await raf();
     return document.querySelector(sel)?.hasAttribute('data-pkc-overflow') ?? false;
   }, tab);
-  if (folded && String(Date.now()) === 'mutation') {
+  if (folded) {
     await clickReal(page, '[data-pkc-region="browse-tabs"] [data-pkc-field="bar-more"]');
     await clickReal(page, `[data-pkc-region="context-menu"] [data-pkc-action="set-browse"][data-pkc-browse="${mode}"]`);
     return;
