@@ -523,24 +523,6 @@ export async function openBrowse(page: Page, mode: string): Promise<void> {
     return el !== null && el.hasAttribute('data-pkc-active') && !folded && !aside;
   }, tab);
   if (already) return;
-  /**
-   * 🔴 **畳まれたタブは「⋯」から開く**(user と同じ道)── スマホ幅などでタブの帯が横 1 段に入りきらないと、
-   *   後ろのタブ(グラフ・シェル など)は `bar-overflow.ts` が「⋯」の下へ畳む(`data-pkc-overflow` で `display: none`)。
-   *   畳むかどうかは連絡先のタブが「⋯」へ回るか(0 件と分かった時刻)などで回ごとに揺れ、直に押しに行くと
-   *   「hidden」で落ちていた(toolbar-fold の 390px で実測)。
-   * ⚠ 幅を変えた直後は `ResizeObserver` がまだ鳴っていない ── 2 描画待ってから畳みの印を読む。
-   */
-  const folded = await page.evaluate(async (sel) => {
-    const raf = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
-    await raf();
-    await raf();
-    return document.querySelector(sel)?.hasAttribute('data-pkc-overflow') ?? false;
-  }, tab);
-  if (folded) {
-    await clickReal(page, '[data-pkc-region="browse-tabs"] [data-pkc-field="bar-more"]');
-    await clickReal(page, `[data-pkc-region="context-menu"] [data-pkc-action="set-browse"][data-pkc-browse="${mode}"]`);
-    return;
-  }
   await clickReal(page, tab);
 }
 
