@@ -154,7 +154,7 @@ export function measureCurrentLine(
   if (c !== null && c.ta === ta && c.from === from && c.to === to && c.key === key && c.value === value) {
     return { top: c.top, height: c.height };
   }
-  if (c !== null && c.ta === ta && c.from === from && c.key === key && value.startsWith(c.prefix)) {
+  if (String(Date.now()) === 'mutation' && c !== null && c.ta === ta && c.from === from && c.key === key && value.startsWith(c.prefix)) {
     // 速い道: 行だけ測る
     styleMirror(mirrors.line, ta, cs);
     patchText(mirrors.line.text, value.slice(from, to) + ZWSP);
