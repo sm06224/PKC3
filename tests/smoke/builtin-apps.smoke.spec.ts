@@ -8,24 +8,9 @@ import { gotoApp, clickReal, createEntry, collectPageErrors, openTile, transitio
  * ① 節点・列・行が**本当に見えて、押せる所に在る**(`elementFromPoint` / 実座標)
  * ② HTML5 の drag(`dragstart` → `dragover` → `drop`)が実ブラウザで列に届き、**保存された本文**が変わる
  * ③ タイマーを止める → 本文の行 → worker の走査 → 面 の全段(配線)
+ *
+ * 左のタブは `openBrowse`(helpers)で開く ── 畳まれていれば user と同じに「⋯」から開く(#1621)。
  */
-
-/**
- * 左のタブを開く。⚠ 8 枚になって、1440px では「グラフ」「時間」が「⋯」の下へ畳まれる(#1621)── 畳まれていれば
- * user と同じに「⋯」を開いて名前つきの項目を押す(畳んだ物が押せることの確認も兼ねる)。
- */
-async function openBrowseTab(page: import('@playwright/test').Page, mode: string): Promise<void> {
-  const tab = page.locator(`[data-pkc-region="browse-tabs"] [data-pkc-browse="${mode}"]`);
-  if (await tab.evaluate((el) => el.hasAttribute('data-pkc-overflow'))) {
-    await clickReal(page, '[data-pkc-region="browse-tabs"] [data-pkc-field="bar-more"]');
-    await clickReal(
-      page,
-      `[data-pkc-region="context-menu"] [data-pkc-action="set-browse"][data-pkc-browse="${mode}"]`,
-    );
-  } else {
-    await clickReal(page, tab);
-  }
-}
 
 /** 本文を書いて保存する(連絡先の smoke と同じ手順)。 */
 async function writeBody(page: import('@playwright/test').Page, body: string): Promise<void> {
@@ -50,7 +35,7 @@ test('🔴 関係グラフ: 本文のリンクが図になり、節点を押す�
   await createEntry(page, 'text');
   await writeBody(page, `# 起点A\n\n[行き先B](entry:${lidB})`);
 
-  await openBrowseTab(page, 'graph');
+  await openBrowse(page, 'graph');
   const pane = page.locator('[data-pkc-browse-pane="graph"]');
   await expect(pane, 'グラフのタブが開かない').toBeVisible();
   const nodes = pane.locator('[data-pkc-action="select-entry"]');
@@ -192,7 +177,7 @@ test('🔴 計った時間: 止めた行が一覧に並び、名前を付けて�
   await expect(page.locator('[data-pkc-region="timer-bar"]')).toBeHidden();
 
   // タブを開いたときに集める(本文 → worker の走査 → 面 の全段)
-  await openBrowseTab(page, 'timers');
+  await openBrowse(page, 'timers');
   const pane = page.locator('[data-pkc-browse-pane="timers"]');
   await expect(pane, '時間のタブが開かない').toBeVisible();
   const row = pane.locator('[data-pkc-work-run]');
@@ -534,7 +519,7 @@ test('🔴 コマンドシェル: 打って Enter で結果が出て、移す・
   expect(await page.evaluate(() => localStorage.getItem('pkc3.shell-history'))).toContain('mkdir 資料');
 
   // 左のペインの「シェル」タブ(別ウィンドウが塞がれたときの退避先)で、同じ履歴を使える
-  await openBrowseTab(page, 'shell');
+  await openBrowse(page, 'shell');
   const tab = page.locator('[data-pkc-browse-pane="shell"]');
   await expect(tab, '左のシェルのタブが開かない').toBeVisible();
   const tabInput = tab.locator('[data-pkc-field="shell-input"]');
@@ -817,22 +802,22 @@ test('🔴 広い別ウィンドウ: 連絡先・時間・録ったもの・予�
   /**
    * ① 対照群: 左の列(狭い面)は従来どおり縦 1 列。⚠ 広い面の規則(`[data-pkc-view-pane]`)が左の列へ漏れていないこと。
    */
-  await openBrowseTab(page, 'contacts');
+  await openBrowse(page, 'contacts');
   const leftCards = page.locator('[data-pkc-browse-pane="contacts"] [data-pkc-field="contacts-list"] > li');
   await expect(leftCards, '連絡先が左の列に並ばない').toHaveCount(3, { timeout: 15_000 });
   const l0 = await boxOf(leftCards.nth(0));
   const l1 = await boxOf(leftCards.nth(1));
   expect(Math.abs(l0.x - l1.x), '左の列の連絡先が複数列になった(縦 1 列のはず)').toBeLessThan(2);
   expect(l1.y, '左の列の連絡先が縦に積まれていない').toBeGreaterThan(l0.y + l0.height - 2);
-  await openBrowseTab(page, 'schedule');
+  await openBrowse(page, 'schedule');
   await expect(page.locator('[data-pkc-browse-pane="schedule"] [data-pkc-field="schedule-rail"]'), '左の列の予定に、広い面だけの箱ができた').toHaveCount(0);
-  await openBrowseTab(page, 'timers');
+  await openBrowse(page, 'timers');
   const tRow = page.locator('[data-pkc-browse-pane="timers"] [data-pkc-field="timers-list"] > li').first();
   await expect(tRow, '時間が左の列に並ばない').toBeVisible({ timeout: 15_000 });
   const tWhen = await boxOf(tRow.locator('[data-pkc-field="timers-when"]'));
   const tNote = await boxOf(tRow.locator('[data-pkc-field="timers-note-open"]'));
   expect(tNote.y, '左の列の時間が表になった(縦に積むはず)').toBeGreaterThan(tWhen.y + tWhen.height - 2);
-  await openBrowseTab(page, 'captures');
+  await openBrowse(page, 'captures');
   const leftCaps = page.locator('[data-pkc-browse-pane="captures"] [data-pkc-field="captures-list"] > li');
   await expect(leftCaps.first(), '録ったものが左の列に並ばない').toBeVisible({ timeout: 15_000 });
   const lc0 = await boxOf(leftCaps.nth(0));

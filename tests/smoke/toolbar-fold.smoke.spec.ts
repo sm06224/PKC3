@@ -155,6 +155,20 @@ test('🔴 2: スマホ幅でも畳まれ、メッセージの入口は残る(39
   const entry = page.locator('[data-pkc-region="sidebar"] [data-pkc-field="message-entry"]');
   await expect(entry, '前提: フォルダでメッセージの入口が一覧のページに無い').toBeVisible();
   expect((await parts(page)).create, '前提: フォルダで作る帯が出ていない').toBe(true);
+  // スマホ幅でタブの帯に入りきらないタブは「⋯」の下へ畳まれ、そこから開ける(`openBrowse` の「⋯」の道を空振りさせない)
+  const foldedTabs = await page.evaluate(async () => {
+    const raf = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
+    await raf();
+    await raf();
+    return [...document.querySelectorAll('[data-pkc-region="browse-tabs"] > [data-pkc-browse][data-pkc-overflow]')].map(
+      (el) => el.getAttribute('data-pkc-browse') ?? '',
+    );
+  });
+  const viaMore = ['graph', 'timers', 'shell', 'captures', 'contacts'].find((m) => foldedTabs.includes(m));
+  expect(viaMore, `前提: スマホ幅で「⋯」の下に畳まれたタブが無い(畳まれた物: ${foldedTabs.join(', ')})`).toBeDefined();
+  await openLeft(page, viaMore!);
+  await expect(page.locator(`[data-pkc-region="browse-tabs"] [data-pkc-browse="${viaMore!}"]`), `「⋯」から ${viaMore!} を開けない`).toHaveAttribute('data-pkc-active', /.*/);
+  await openLeft(page, 'filer');
   await openLeft(page, 'graph');
   expect(await parts(page), 'グラフ: 頭が畳まれていない').toEqual({ search: false, sort: false, create: false });
   // 入口だけが残る(どの画面からも届く常設の入口)
