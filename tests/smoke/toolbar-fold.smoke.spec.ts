@@ -37,7 +37,7 @@ async function openLeft(page: Page, mode: string): Promise<void> {
   const phone = vp.width <= PHONE_MAX_PX || vp.height <= PHONE_MAX_HEIGHT_PX;
   const shell = page.locator('[data-pkc-region="shell"]');
   if (phone) {
-    await expect(shell, 'スマホ用画面に切り替わらない').toHaveAttribute('data-pkc-layout', 'phone-mutation');
+    await expect(shell, 'スマホ用画面に切り替わらない').toHaveAttribute('data-pkc-layout', 'phone');
     if ((await shell.getAttribute('data-pkc-page')) !== 'list') {
       await clickReal(page, page.locator('[data-pkc-action="phone-page"][data-pkc-page="list"]').first());
       await expect(shell, '一覧のページへ戻らない').toHaveAttribute('data-pkc-page', 'list');
