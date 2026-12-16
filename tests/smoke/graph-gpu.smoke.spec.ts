@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Request } from '@playwright/test';
-import { gotoApp, clickReal, clickStdBarButton, createEntry, collectPageErrors } from './helpers';
+import { gotoApp, clickReal, clickStdBarButton, createEntry, collectPageErrors, openBrowse } from './helpers';
 
 /**
  * 🔴 関係グラフの大規模表示(GPU)と 3D(v4.0 Phase 3 / PR-13、ビジョン 1-C)── 実ブラウザで確かめる 3 つ。
@@ -31,16 +31,6 @@ async function writeBody(page: Page, body: string): Promise<void> {
   await live.locator('[data-pkc-field="row-source"]').fill(body);
   await page.keyboard.press('Tab');
   await clickReal(page, '[data-pkc-action="commit-edit"]');
-}
-
-async function openBrowseTab(page: Page, mode: string): Promise<void> {
-  const tab = page.locator(`[data-pkc-region="browse-tabs"] [data-pkc-browse="${mode}"]`);
-  if (await tab.evaluate((el) => el.hasAttribute('data-pkc-overflow'))) {
-    await clickReal(page, '[data-pkc-region="browse-tabs"] [data-pkc-field="bar-more"]');
-    await clickReal(page, `[data-pkc-region="context-menu"] [data-pkc-action="set-browse"][data-pkc-browse="${mode}"]`);
-  } else {
-    await clickReal(page, tab);
-  }
 }
 
 /**
@@ -92,7 +82,7 @@ test('🔴 関係グラフ: 通常では Three.js 0 件 → 大規模 → 3D(回
 
   // ① 既定(通常)── DOM の図が出て、Three.js は 1 件も取りに行かない
   const PANE = '[data-pkc-browse-pane="graph"]';
-  await openBrowseTab(page, 'graph');
+  await openBrowse(page, 'graph');
   const pane = page.locator(PANE);
   await expect(pane.locator('[data-pkc-field="graph-map"] [data-pkc-action="select-entry"]')).toHaveCount(2);
   await expect(pane.locator('[data-pkc-graph-mode="dom"]')).toHaveAttribute('aria-pressed', 'true');

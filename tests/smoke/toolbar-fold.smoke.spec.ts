@@ -11,6 +11,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, dismissAnnounce, openBrowse } from './helpers';
+import { PHONE_MAX_PX, PHONE_MAX_HEIGHT_PX } from '../../src/features/phone-layout';
 
 test.beforeEach(async ({ page }) => {
   await useSplitEditor(page);
@@ -24,10 +25,26 @@ async function commitNew(page: Page, title: string, body: string): Promise<void>
   await page.waitForSelector('[data-pkc-action="start-edit"]');
 }
 
-/** 左のペインのタブへ(スマホ幅は一覧のページへ戻ってから)。 */
+/**
+ * 左のペインのタブへ(スマホ幅は一覧のページへ戻ってから)。
+ * 🔴 **幅を変えた直後は、画面の切り替えがまだ済んでいない**(`phone-layout.ts` は `matchMedia` の change で切り替える)──
+ *   直す前は「一覧へ戻る」が見えるかを 1 度だけ見ていたので、切り替えの前に見ると押さずに進み、その後でスマホ用画面の
+ *   本文のページに切り替わって、一覧のタブが「hidden」で落ちていた(390px のグラフのタブで実測、5 shard の 1 本)。
+ *   🔑 いまの幅から、どちらの画面になるべきかを決め、shell の印(`data-pkc-layout` / `data-pkc-page`)が揃うまで待つ。
+ */
 async function openLeft(page: Page, mode: string): Promise<void> {
-  const back = page.locator('[data-pkc-action="phone-page"][data-pkc-page="list"]').first();
-  if (await back.isVisible().catch(() => false)) await back.click({ timeout: 2000 }).catch(() => undefined);
+  const vp = page.viewportSize()!;
+  const phone = vp.width <= PHONE_MAX_PX || vp.height <= PHONE_MAX_HEIGHT_PX;
+  const shell = page.locator('[data-pkc-region="shell"]');
+  if (phone) {
+    await expect(shell, 'スマホ用画面に切り替わらない').toHaveAttribute('data-pkc-layout', 'phone');
+    if ((await shell.getAttribute('data-pkc-page')) !== 'list') {
+      await clickReal(page, page.locator('[data-pkc-action="phone-page"][data-pkc-page="list"]').first());
+      await expect(shell, '一覧のページへ戻らない').toHaveAttribute('data-pkc-page', 'list');
+    }
+  } else {
+    await expect(shell, 'スマホ用画面のまま戻らない').not.toHaveAttribute('data-pkc-layout', 'phone');
+  }
   await openBrowse(page, mode);
 }
 
