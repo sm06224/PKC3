@@ -1916,6 +1916,17 @@ export class FilerRenderer {
       off.title = '絞りを空にして、いまいる場所のノートに戻します';
       line.append(label, count, off);
       if (scope !== null) line.append(this.buildSearchAllButton());
+      /**
+       * 🔴 **本文のどこに当たったかを見る口**(#2216 の 5)── 左の一覧は題名だけなので、似た題名が並ぶと選べない。
+       *   「探す」の面は当たった所の抜粋を出すので、語を運んでそちらを開く(打ち直させない)。
+       */
+      const page = document.createElement('button');
+      page.type = 'button';
+      page.setAttribute('data-pkc-action', 'open-search-with-filter');
+      page.setAttribute('data-pkc-field', 'filer-search-page');
+      page.textContent = '抜粋つきで見る';
+      page.title = '同じ語で「探す」を開き、本文の当たった所の抜粋と一緒に並べます';
+      line.append(page);
       if (keptTable === null) this.region.append(line);
       else this.region.insertBefore(line, keptTable);
     }

@@ -604,6 +604,29 @@ test('🔴 #pkc?view=search で開くと、探す面が中央に出て本文の�
   });
   await field.fill('りんご');
   await expect(sideRow, '対照群:1 語なら「りんご」を含む 2 件が出る').toHaveCount(2, { timeout: 15_000 });
+  /**
+   * 🔴 **左の一覧の「抜粋つきで見る」**(#2216 の 5。起動は足していない ── 同じ道中の続き)。
+   *   左の一覧は題名だけ ── 同じ語のまま「探す」を別のウィンドウで開き、本文の抜粋つきで並ぶこと、
+   *   運んだ語がアドレスに残らないことを見る(unit では窓が開かない層)。
+   */
+  const searchWin = context.waitForEvent('page');
+  await clickReal(page, '[data-pkc-region="sidebar"] [data-pkc-field="filer-search-page"]');
+  const sw = await searchWin;
+  await expect(sw.locator('[data-pkc-boot="ready"]')).toBeAttached({ timeout: 20_000 });
+  const swPane = sw.locator('[data-pkc-view-pane="search"]');
+  await expect(swPane.locator('[data-pkc-field="search-page-input"]'), '開いた「探す」に左の語が入っていない').toHaveValue(
+    'りんご',
+    { timeout: 15_000 },
+  );
+  await expect(swPane.locator('[data-pkc-search-row]'), '「探す」に本文の語で 2 件並ばない').toHaveCount(2, {
+    timeout: 15_000,
+  });
+  await expect(
+    swPane.locator('[data-pkc-search-row] [data-pkc-field="search-row-snippet"]').first(),
+    '抜粋に当たった語が出ない',
+  ).toContainText('りんご');
+  expect(sw.url(), '運んだ語が住所に残っている').not.toContain('find=');
+  await sw.close();
   // ③ 隠したメモの中は当たらない。対照群 = 隠していない「公開」は当たる
   await field.fill('公開');
   await expect(sideRow, '対照群:メモの外の語「公開」で当たらない').toHaveCount(1, { timeout: 15_000 });

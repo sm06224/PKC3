@@ -8158,6 +8158,8 @@ button[data-pkc-field='place-handle'][data-pkc-handle='plus'] {
 }
 [data-pkc-field='filer-filter-line'] {
   display: flex;
+  /* 🔴 ボタンが 3 つになったので、狭い列では折り返す(#2216 の 5)── 列の外へはみ出させない */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
   margin: 0 0 var(--s2);

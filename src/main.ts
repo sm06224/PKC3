@@ -908,6 +908,8 @@ function openViewTile(
   schedule?: { mode: 'week' | 'month'; day: string | null },
   /** 右クリックで選んだ「その 1 回だけ」の開き方(依頼 69-B4)。無ければ設定どおり(#1442 段①。既定は別のウィンドウ)。 */
   openTarget?: AppOpenTarget,
+  /** 🔴 探す面に入れて開く語(#2216 の 5)。⚠ 面が `search` のときだけ渡す。 */
+  find?: string,
 ): Promise<unknown> {
   return openViewInWindow(view, {
     ...(schedule === undefined ? {} : { schedule }),
@@ -947,6 +949,8 @@ function openViewTile(
         cancelLabel: 'やめる',
       }).then((a) => a === 'ok'),
     openCentered: (v) => openView(dispatcher, v),
+    // 🔴 探す面に入れて開く語(#2216 の 5)
+    ...(find === undefined || find === '' ? {} : { find }),
   });
 }
 
@@ -7199,6 +7203,13 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
             { mode, day },
           ),
       }),
+    /**
+     * 🔴 **左の一覧で絞っている語のまま、探す面を別のウィンドウで開く**(#2216 の 5)。
+     * ⚠ 組み込みタイルと**同じ仕掛け**(`openViewTile`)── 窓が出なかったときの退避は左の欄に焦点
+     *   (語はもう左の欄に入っている)。**同期に呼ぶ**(`window.open` は gesture の中でしか通らない)。
+     */
+    openSearchWindow: (query) =>
+      void openViewTile(dispatcher, cid, 'search', (m) => services.setBrowse?.(m), focusSearch, undefined, undefined, query),
     openNoteWindow: (lid, find) => {
       /**
        * 🔴 **同じノートの 2 枚目は作らない**(user 裁定 2026-09-04)。
@@ -8556,6 +8567,8 @@ function bootstrap(): void {
         // 🔴 **予定の面を「週」で開く**(#855 段 A-2)── 左の列の「週」が別のウィンドウで開いたとき
         // ⚠ 判断は `schedule-deep-link.ts`(test される)── ここは呼ぶだけ
         scheduleView: (mode, day) => applyScheduleDeepLink(app.dispatcher, mode, day),
+        // 🔴 探す面に語を入れて開く(#2216 の 5)── 欄に打ったのと同じ口(`SET_SEARCH_PAGE_QUERY`)を通す
+        searchPageQuery: (query) => app.dispatcher.dispatch({ type: 'SET_SEARCH_PAGE_QUERY', query }),
         onHold: (view) => {
           heldViewWindow = view;
           // 🔴 別ウィンドウでは季節の演出を出さない(#2170 段 2。付箋は `setNoteWindowBar` が同じ口を呼ぶ)

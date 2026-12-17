@@ -54,7 +54,8 @@ describe('permalink: find の綴り', () => {
   });
 
   it('🔴 ノートが載らなかったとき(綴りが通らない)は、語だけ運ばない(行き先の無い語)', () => {
-    const url = formatViewDeepLink(BASE, 'search', {
+    // ⚠ 探す面(`search`)は例外で、ノートが無くても語を運ぶ(#2216 の 5。`filter-search-page.test.ts`)
+    const url = formatViewDeepLink(BASE, 'schedule', {
       containerId: 'bad id',
       entry: 'e1',
       find: '会議',

@@ -653,8 +653,12 @@ export function formatViewDeepLink(
   if (view === null && !carried) return null;
   if (view !== null) parts.push(`view=${encodeURIComponent(view)}`);
   if (token !== undefined && TOKEN_RE.test(token)) parts.push(`w=${encodeURIComponent(token)}`);
-  // ⚠ ノートが載ったときだけ(上の理由)。空は載せない
-  if (carried && input.find !== undefined && input.find !== '')
+  /**
+   * ⚠ ノートが載ったときだけ(上の理由)。空は載せない。
+   * 🔴 **探す面(`view=search`)は例外**(#2216 の 5)── 開いた窓が「探す」の欄にこの語を入れて、
+   *   抜粋つきの結果を出す。行き先はノートではなく面なので、ノートが無くても運ぶ。
+   */
+  if ((carried || view === 'search') && input.find !== undefined && input.find !== '')
     parts.push(`find=${encodeURIComponent(input.find)}`);
   if (view === 'schedule' && input.schedule !== undefined) {
     parts.push(`sched=${input.schedule.mode}`);
