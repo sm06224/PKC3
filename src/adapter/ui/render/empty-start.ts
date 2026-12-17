@@ -18,6 +18,14 @@
 import { COLLECTION_COMMANDS } from './commands';
 import { iconButton } from './icons';
 
+/** 「作る」ボタンの字(中央の案内もこの字で指す ── 字を 2 か所に書かない)。 */
+export const EMPTY_START_CREATE_LABEL = '+ ノートを作る';
+
+/** 「取り込む」ボタンの字(登記簿から引く。中央の案内もこの字で指す)。 */
+export function emptyStartImportLabel(): string {
+  return COLLECTION_COMMANDS.find((c) => c.action === 'import-file')?.label ?? '取り込む';
+}
+
 /** 器の印。⚠ unit / smoke はこの印で見る。 */
 export const EMPTY_START_FIELD = 'empty-start';
 
@@ -34,7 +42,7 @@ export function emptyStartActions(): HTMLElement {
 
   // ⚠ 種類は**ボタン自身**に持たせる(`create-bar` の `<select>` から離れた場所に
   //    置くので、binder が種類を引ける唯一の手掛かりがこの属性である)
-  const create = iconButton('create-entry', '+ ノートを作る', 'archetype:text');
+  const create = iconButton('create-entry', EMPTY_START_CREATE_LABEL, 'archetype:text');
   create.setAttribute('data-pkc-archetype', 'text');
   create.setAttribute('data-pkc-field', 'empty-start-create');
   create.title = 'ノートを 1 つ作って、すぐ書き始めます';

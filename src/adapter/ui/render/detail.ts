@@ -11,6 +11,7 @@
  * innerHTML への流し込みは markdown-render が `html: false`(生 HTML 不通過)で
  * 生成した出力に限る(PKC2 と同じ安全前提)。
  */
+import { EMPTY_START_CREATE_LABEL, emptyStartImportLabel } from './empty-start';
 import { appTranscriptFollow } from './transcript-follow';
 import { DAY_NAV_FIELD, paintDayNav } from './day-nav';
 import { PRINT_LAYOUT_CHIP_FIELD, PRINT_LAYOUT_CHOICE_ATTR, isPrintLayoutOn, paintPrintLayoutButton } from './note-layout';
@@ -1990,11 +1991,20 @@ export class DetailRenderer {
        */
       const guide = document.createElement('p');
       guide.setAttribute('data-pkc-field', this.field('detail-empty'));
-      // ⚠ **画面に見えているものを指す** ── 作る / 取り込むは字の見えない正方形のボタン
-      //    (`app.css` の `[data-pkc-bar-tile]`。名前はマウスを載せると出る)。字で指すと、
-      //    探しても字が無い。作るボタンの絵は選んだ種類の絵、取り込むは受け皿に矢印の絵
-      guide.textContent =
-        '左の一覧から選ぶと、ここに本文が出ます。まだ何も無いときは、左上の作るボタン(マウスを載せると名前が出ます)で作るか、左下の取り込むボタン(受け皿に矢印の絵)で読み込みます。ファイルをこの画面へドロップすると、添付として入ります。何も選んでいないときは、右のペインのコレクションで、書き出しと整理ができます。';
+      /**
+       * 🔴 **短く、見えている字で指す**(#2216 の 6。実機の評価「空のときの案内が長く、アイコンの位置で説明している」)。
+       * ⚠ 直す前は 1 段落 4 文で、「左上の作るボタン(マウスを載せると名前が出ます)」「左下の取り込むボタン(受け皿に矢印の絵)」と
+       *   **字の無いボタンを場所と絵で**指していた。ノートが 1 件も無いときは、一覧の側に字のあるボタン
+       *   (`empty-start.ts`。幅で出し分けない)が在るので、その字で指す。
+       * 🔑 1 文目(選ぶと本文が出る)だけを 1 行目に置き、残りは補足として続ける。字は `empty-start.ts` から引く。
+       */
+      const lead = document.createElement('span');
+      lead.setAttribute('data-pkc-field', this.field('detail-empty-lead'));
+      lead.textContent = '左の一覧からノートを選ぶと、ここに本文が出ます。';
+      guide.append(
+        lead,
+        `ノートが無いときは、一覧の「${EMPTY_START_CREATE_LABEL}」か「${emptyStartImportLabel()}」から始められます。ファイルをこの画面へドロップすると、添付として入ります。右のペインのコレクションで、書き出しと整理ができます。`,
+      );
       this.region.append(guide);
       return;
     }

@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
-import { openExportMenu, clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, answerAppDialog, transitionsSettled, expectStdBar } from './helpers';
+import { openExportMenu, clickInspectorMoreItem, gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor, answerAppDialog, transitionsSettled, expectStdBar, boxSettled } from './helpers';
 
 /**
  * 何も無い所を押して欄を離れる(blur / change を確定する)。
@@ -369,8 +369,18 @@ test('🔴 まとめて選んで、まとめてゴミ箱へ入る', async ({ pag
   const undo = page.locator('[data-pkc-field="status-undo"]');
   await expect(undo, '「元に戻す」が出ていない').toBeVisible();
   await expect(undo).toHaveText('元に戻す');
+  // ⚠ 札は追記欄が消えた次の描画で下へ動く ── 落ち着いてから押す(`boxSettled` の注記)
+  await boxSettled(undo);
   await clickReal(page, '[data-pkc-field="status-undo"]');
-  await expect(rows, '元に戻しても 3 件に戻らない').toHaveCount(3);
+  /**
+   * ⚠ 落ちたときは、画面の下の知らせ(断りの字が出ていればそれ)と「元に戻す」が残っているかを添える
+   *   (フル smoke の成果物は手元へ持ち出せないことがあるので、ログだけで原因が読めるようにする)。
+   */
+  await expect(rows, '元に戻しても 3 件に戻らない').toHaveCount(3).catch(async (e: unknown) => {
+    const said = await page.locator('[data-pkc-region="status"]').textContent();
+    const undoLeft = await undo.isVisible();
+    throw new Error(`${String(e)}\n知らせ: ${said ?? '(無し)'} / 元に戻すが残っている: ${String(undoLeft)}`);
+  });
   // ⚠ 戻した後にもう一度消す(以下は「消えた後」の続き)
   await rows.nth(0).click();
   await rows.nth(1).click({ modifiers: ['ControlOrMeta'] });

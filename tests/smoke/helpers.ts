@@ -563,6 +563,35 @@ export async function transitionsSettled(...targets: Locator[]): Promise<void> {
 }
 
 /**
+ * 🔴 **押す相手の位置が落ち着くまで待つ**(2026-12-17。`organize.smoke` の「元に戻す」が、フル smoke で
+ *   「元に戻しても 3 件に戻らない」と落ちた)。
+ * ⚠ ゴミ箱へ移した直後は、ノートの表示が閉じて追記欄が消え、浮き札(トースト)の持ち上げ量
+ *   (`--pkc-toast-lift`。`toast-lift.ts` の ResizeObserver)が**次の描画で**変わる ── 札が出た瞬間に測ると、
+ *   `clickReal` が座標を採ってから押すまでの間に札が下へ動き、押した点に札が無いことがある。
+ * 🔑 2 回の描画をまたいで箱が同じになるまで待つ(時間では待たない)。押すのはその後の `clickReal`。
+ */
+export async function boxSettled(target: Locator): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        target.evaluate(
+          (el) =>
+            new Promise<boolean>((resolve) => {
+              const a = el.getBoundingClientRect();
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => {
+                  const b = el.getBoundingClientRect();
+                  resolve(Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 && a.width > 0);
+                }),
+              );
+            }),
+        ),
+      { message: '押す相手の位置が落ち着かない' },
+    )
+    .toBe(true);
+}
+
+/**
  * 🔴 **アプリのタイルを開く = 2 回押す**(#857 段①b。user 裁定 2026-09-13)。
  *
  * ⚠ 1 回目は**印が付くだけ**(掴み損ねで窓が開くのを止めるため)── だから
