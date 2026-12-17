@@ -61,6 +61,8 @@ describe('tooltip', () => {
       () => window.dispatchEvent(new Event('blur')),
     ];
     for (const c of cases) {
+      // 🔑 押した後は動かすまで出ない(#2216 気づき 3)── 毎回ポインタを一度遠くへ動かしてから載せる
+      ev('pointermove', document.body, { clientX: 200, clientY: 200 });
       ev('pointerover', a());
       vi.advanceTimersByTime(500);
       expect(tip()!.hidden).toBe(false);
@@ -137,6 +139,30 @@ describe('tooltip', () => {
     ev('focusin', a());
     vi.advanceTimersByTime(500);
     expect(tip()!.hidden).toBe(true);
+  });
+  it('🔴 押した後、動かしていないポインタの下に入れ替わった要素には出さない。動かしたら出る(#2216 気づき 3)', () => {
+    // 保存を押す → 同じ場所に「編集」が描き直され、ブラウザが同じ座標で pointerover を撃つ
+    ev('pointerdown', a(), { clientX: 10, clientY: 10 });
+    const edit = document.getElementById('b')!;
+    ev('pointerover', edit, { clientX: 10, clientY: 10 });
+    vi.advanceTimersByTime(500);
+    expect(tip(), '押した位置から動いていないのに説明が出た').toBeNull();
+    expect(edit.getAttribute('title')).toBe('開く');
+    // 手ぶれ(3px 以内)は動きに数えない
+    ev('pointermove', edit, { clientX: 12, clientY: 11 });
+    vi.advanceTimersByTime(500);
+    expect(tip()).toBeNull();
+    // 動かした → ふだんどおり出る
+    ev('pointermove', edit, { clientX: 20, clientY: 10 });
+    vi.advanceTimersByTime(500);
+    expect(tip()!.hidden).toBe(false);
+    expect(tip()!.textContent).toBe('開く');
+  });
+  it('🔴 押した後でも、別の場所で載せれば出る(押した位置から離れた pointerover)', () => {
+    ev('pointerdown', a(), { clientX: 10, clientY: 10 });
+    ev('pointerover', document.getElementById('b')!, { clientX: 80, clientY: 10 });
+    vi.advanceTimersByTime(500);
+    expect(tip()!.hidden).toBe(false);
   });
   it('名前も中身の字も無い要素には、退避の間だけ aria-label を一時付与し、自分の値なら外す', () => {
     document.body.insertAdjacentHTML('beforeend', '<button id="i" title="閉じる"></button>');

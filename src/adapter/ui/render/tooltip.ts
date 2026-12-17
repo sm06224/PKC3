@@ -19,6 +19,7 @@
  *   `setTipTitle(el, null)` を使う(`getTipTitle` は退避中でも今の字を返す)。
  * - フォーカス経由は「直前の入力がキーボード」か `:focus-visible` のときだけ(クリックで出さない)。
  * - 対象が DOM から消えたら隠す。400ms 待って出し、離れる・押す・スクロール・Esc で即消す。
+ * - 🔴 押した後は、ポインタを押した位置から動かすまで出さない(押した結果の描き直しで下に来た要素へ出さない ── #2216)。
  *   タッチ(`pointerType: touch` / `hover: none`)では出さない。
  * 置き場所の計算は `features/tooltip/placement.ts`(純関数)。
  */
@@ -27,6 +28,8 @@ import { computeTipPlacement } from '@features/tooltip/placement';
 export const TIP_STASH_ATTR = 'data-pkc-tip-title';
 export const TIP_ID = 'pkc-tooltip';
 const SHOW_DELAY_MS = 400;
+/** 押した位置からこれ以上動いたら「動かした」と見なす(手ぶれを動きに数えない)。 */
+const MOVE_SLOP_PX = 3;
 
 export interface TooltipOptions {
   readonly delayMs?: number;
@@ -77,6 +80,15 @@ export function installTooltip(doc: Document = document, opts: TooltipOptions = 
   let removeObserver: MutationObserver | null = null;
   let keyboardInput = false;
   const pointer = { x: 0, y: 0 };
+  /**
+   * 🔴 **押した後は、ポインタを動かすまで出さない**(#2216 気づき 3)。
+   * ⚠ 直す前は、保存を押すと同じ場所に「編集」が描き直され、動かしていないポインタの下に
+   *   入れ替わった要素へブラウザが `pointerover` を撃つので、400ms 後に「編集」の説明が出て、
+   *   上の検索欄に重なっていた。押した位置を覚え、そこから少し動くまでは載せない。
+   */
+  let downAt: { x: number; y: number } | null = null;
+  const nearDown = (x: number, y: number): boolean =>
+    downAt !== null && Math.abs(x - downAt.x) <= MOVE_SLOP_PX && Math.abs(y - downAt.y) <= MOVE_SLOP_PX;
 
   // hover: none は変わらない(端末の性質)── 毎回 matchMedia を引かず、change で更新する
   let hoverNoneValue = false;
@@ -267,10 +279,11 @@ export function installTooltip(doc: Document = document, opts: TooltipOptions = 
     pointer.x = pe.clientX;
     pointer.y = pe.clientY;
     const el = targetOf(e.target);
-    if (el === null) {
+    if (el === null || nearDown(pe.clientX, pe.clientY)) {
       hide();
       return;
     }
+    downAt = null;
     begin(el);
   };
   const onMove = (e: Event): void => {
@@ -278,6 +291,12 @@ export function installTooltip(doc: Document = document, opts: TooltipOptions = 
     if (pe.pointerType === 'touch') return;
     pointer.x = pe.clientX;
     pointer.y = pe.clientY;
+    // 押した後に動かした ── 今ポインタの下にある要素から、ふだんどおり出す
+    if (downAt !== null && !nearDown(pe.clientX, pe.clientY)) {
+      downAt = null;
+      const el = targetOf(e.target);
+      if (el !== null && !hoverNone()) begin(el);
+    }
   };
   const onOut = (e: Event): void => {
     if (current === null) return;
@@ -304,9 +323,11 @@ export function installTooltip(doc: Document = document, opts: TooltipOptions = 
     begin(el);
   };
   const onFocusOut = (): void => hide();
-  const onPointerDown = (): void => {
+  const onPointerDown = (e: Event): void => {
     keyboardInput = false;
     hide();
+    const pe = e as PointerEvent;
+    downAt = pe.pointerType === 'touch' ? null : { x: pe.clientX, y: pe.clientY };
   };
   const onScroll = (): void => {
     if (current !== null || shown) hide();
