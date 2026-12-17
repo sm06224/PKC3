@@ -2,7 +2,7 @@
  * 🔴 **選択同期(#2066 段 5-A)── 同期の対象の閉包(`resolveSelectiveClosure`)**。
  *
  * 見る物: 直接指定 / フォルダの下の再帰 / 親子の輪で止まる / 関連(off・1hop・recursive・輪・本文のリンク・板の `entry=`)/
- * 親フォルダの骨格 / 🔴 骨格で連れてきた親フォルダの中の他のノートは巻き込まない / system 領域は対象にしない / 決定的な並びと要約。
+ * 🔴 親フォルダは運ばない / system 領域は対象にしない / 決定的な並びと要約。
  */
 import { describe, expect, it } from 'vitest';
 import { RELATED_MAX_HOPS, relatedHops, resolveSelectiveClosure, selectionDigest, type SelectiveClosureInput } from '../../../src/features/sync/selective-sync';
@@ -50,8 +50,8 @@ describe('フォルダの下(descendant)', () => {
   });
 });
 
-describe('親フォルダの骨格(ancestor)', () => {
-  it('🔴 回帰: サブフォルダの中の 1 ノートを指定 → 親フォルダの鎖は付くが、親フォルダの中の他のノートは巻き込まない', () => {
+describe('🔴 親フォルダは運ばない(user 裁定 2026-12-17「基本的にフォルダなしで、同期する」)', () => {
+  it('サブフォルダの中の 1 ノートを指定 → そのノートだけ。親フォルダの鎖も、親フォルダの中の他のノートも入らない', () => {
     const notes = [
       folder('Top'),
       note('topSibling', 'Top'),
@@ -62,24 +62,22 @@ describe('親フォルダの骨格(ancestor)', () => {
       note('deep1', 'Deep'),
     ];
     const c = run({ notes, directLids: ['target'] });
-    expect(asObj(c)).toEqual({ Sub: 'ancestor', Top: 'ancestor', target: 'direct' });
-    // 対照(空振りでない): 同じ木で Sub を指定すれば Sub の中は全部入る
+    expect(asObj(c)).toEqual({ target: 'direct' });
+    // 対照(空振りでない): 同じ木で Sub を指定すれば Sub の中は全部入る。上の Top は入らない
     const c2 = run({ notes, directLids: ['Sub'] });
-    expect(asObj(c2)).toEqual({ Deep: 'descendant', Sub: 'direct', Top: 'ancestor', deep1: 'descendant', subSibling: 'descendant', target: 'descendant' });
-    expect(c2.reasons.has('topSibling'), '骨格の Top から下へたどった').toBe(false);
+    expect(asObj(c2)).toEqual({ Deep: 'descendant', Sub: 'direct', deep1: 'descendant', subSibling: 'descendant', target: 'descendant' });
   });
 
-  it('関連で来たノートの親フォルダの鎖も付く(その中の兄弟は入らない)', () => {
+  it('関連で来たノートの親フォルダも入らない', () => {
     const notes = [note('a'), folder('F'), note('linked', 'F'), note('fSibling', 'F')];
     const c = run({ notes, directLids: ['a'], relations: [{ from: 'a', to: 'linked', kind: 'semantic' }], relatedMode: '1hop' });
-    expect(asObj(c)).toEqual({ F: 'ancestor', a: 'direct', linked: 'related' });
+    expect(asObj(c)).toEqual({ a: 'direct', linked: 'related' });
   });
 
-  it('親の鎖が輪でも止まる', () => {
+  it('親の鎖が輪でも止まる(親をたどらないので輪に触れない)', () => {
     const notes = [folder('A', 'B'), folder('B', 'A'), note('n', 'A')];
-    // n は A の子、A と B は互いに親 ── n を指定すると A・B は骨格
     const c = run({ notes, directLids: ['n'] });
-    expect(asObj(c)).toEqual({ A: 'ancestor', B: 'ancestor', n: 'direct' });
+    expect(asObj(c)).toEqual({ n: 'direct' });
   });
 });
 

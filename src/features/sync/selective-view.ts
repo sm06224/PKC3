@@ -16,7 +16,6 @@ export interface SelectiveCounts {
   readonly direct: number;
   readonly descendant: number;
   readonly related: number;
-  readonly ancestor: number;
 }
 
 export interface SyncScopeView {
@@ -40,7 +39,7 @@ export interface SelectiveViewInput {
   readonly bodyRefs: Readonly<Record<string, readonly string[]>>;
 }
 
-const ZERO: SelectiveCounts = { total: 0, direct: 0, descendant: 0, related: 0, ancestor: 0 };
+const ZERO: SelectiveCounts = { total: 0, direct: 0, descendant: 0, related: 0 };
 
 /** worker の読みから写しを組む。⚠ `'all'` のときは閉包を計算しない。 */
 export function buildSyncScopeView(input: SelectiveViewInput): SyncScopeView {
@@ -55,7 +54,7 @@ export function buildSyncScopeView(input: SelectiveViewInput): SyncScopeView {
     directLids,
     relatedMode: related,
   });
-  const counts = { total: 0, direct: 0, descendant: 0, related: 0, ancestor: 0 };
+  const counts = { total: 0, direct: 0, descendant: 0, related: 0 };
   for (const r of closure.reasons.values()) {
     counts.total++;
     counts[r]++;
@@ -89,7 +88,6 @@ export const SELECTIVE_REASON_LABELS: Readonly<Record<SelectiveReason, string>> 
   direct: '同期対象(直接指定)',
   descendant: '同期対象(親フォルダ配下)',
   related: '同期対象(関連により自動追加)',
-  ancestor: '同期対象(親フォルダの階層のみ)',
 };
 
 export const SELECTIVE_OUTSIDE_LABEL = '同期対象外(この端末のみ)';
@@ -99,7 +97,6 @@ export const SELECTIVE_REASON_HINTS: Readonly<Record<SelectiveReason, string>> =
   direct: '同期対象として直接選んだエントリです',
   descendant: '同期対象のフォルダの中にあるため、同期対象に含まれます',
   related: '同期対象のエントリとつながっているため、一緒に同期します',
-  ancestor: '同期対象のエントリの置き場所を相手の端末で再現するため、フォルダだけを同期します(中の他のエントリは含みません)',
 };
 
 export const SELECTIVE_ADD_LABEL = '同期対象にする';
@@ -111,7 +108,7 @@ export const SELECTIVE_EMPTY_TEXT = 'まだ同期対象が選ばれていませ�
 /** 件数の要約。0 件なら案内。 */
 export function selectiveSummaryText(c: SelectiveCounts): string {
   if (c.total === 0) return SELECTIVE_EMPTY_TEXT;
-  return `同期対象: 合計 ${c.total} 件(直接指定 ${c.direct} / フォルダ配下 ${c.descendant} / 関連 ${c.related} / 親フォルダ ${c.ancestor})`;
+  return `同期対象: 合計 ${c.total} 件(直接指定 ${c.direct} / フォルダ配下 ${c.descendant} / 関連 ${c.related})`;
 }
 
 /**
