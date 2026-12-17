@@ -106,10 +106,12 @@ test('🔴 紙面を変えると散文の幅が変わる(表に読み幅の cap 
   expect(foldedLines, '表の升が 1 つも折れていない = 内容が器より狭い(前提が崩れている)').toBeGreaterThan(1);
   // ⚠ 幅いっぱいの表は、近接発光の枠(透明な 2px)が右へ出られないぶん**ちょうど 2px 狭い**(Stage 2 PR-2。左は −2px の余白で相殺される)── 正確な値で縛る(±1 は丸め)
   expect(Math.abs(tableWide - (wide - 2)), `表の幅が「器 − 2px」でない(表 ${tableWide} / 器 ${wide})── 読み幅が掛かった(狭い)か、枠のぶんが相殺されていない(広い)`).toBeLessThanOrEqual(1);
+  // 🔑 本文の置き場所の既定は左(2026-12-17)── A4 でも左の余白は 0 なので、表は紙面に関わらず器いっぱい(幅が変わらない)。
+  //    中央を選んだときに A4 で表が狭まり、フル HD で戻る形は、このファイルの「本文の置き場所」の検査が見る
   expect(
-    tableWide,
-    '上限を外したのに表が広がっていない(左の余白が 0 に戻っていない)',
-  ).toBeGreaterThan(tableA4);
+    Math.abs(tableWide - tableA4),
+    `左寄せなのに紙面で表の幅が変わった(A4 ${tableA4} / フル HD ${tableWide})── 左に余白が入っている`,
+  ).toBeLessThanOrEqual(1);
 
   // ⚠ **戻せる**(片道だけ効く実装を落とす)。選び直したら元の幅へ
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
