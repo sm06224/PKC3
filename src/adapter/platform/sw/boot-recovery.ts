@@ -78,13 +78,24 @@ export interface BootRecoveryEnvironment {
   /** ⚠ 触れないことがある(storage 遮断)。 */
   readonly session: Pick<Storage, 'getItem' | 'setItem'> | null;
   readonly apply: () => void;
+  /**
+   * 🔴 **いま起動に失敗した版の印**(本体の script の URL。hash 付きなので配備ごとに変わる)。#2214
+   *
+   * ⚠ 直す前は印が `'1'` だけで、**セッションの間ずっと残った** ── 同じタブで 1 度乗り換えると、
+   *   次の配備の後に起動が壊れても乗り換えず、「起動に失敗しました」で止まっていた。
+   * 🔑 印に版を入れ、**同じ版では 2 度目を試さない**(輪を作らない)が、**別の版の失敗は 1 回試す**。
+   *   版は配備でしか変わらないので、試す回数は配備の数で抑えられる。
+   * ⚠ 渡さない呼び側は従来どおり(印 `'1'`、セッションで 1 回)。
+   */
+  readonly build?: string;
 }
 
 /** 環境から値を集めて上の判断へ渡す(⚠ 判断は上の関数)。 */
 export function applyBootRecovery(env: BootRecoveryEnvironment): BootRecoveryOutcome {
+  const mark = env.build ?? '1';
   let tried: boolean;
   try {
-    tried = env.session?.getItem(BOOT_RECOVERY_KEY) === '1';
+    tried = env.session?.getItem(BOOT_RECOVERY_KEY) === mark;
   } catch {
     tried = true; // 覚えられない環境では乗り換えない(輪を作らない)
   }
@@ -94,7 +105,7 @@ export function applyBootRecovery(env: BootRecoveryEnvironment): BootRecoveryOut
     markTried: () => {
       try {
         if (!env.session) return false;
-        env.session.setItem(BOOT_RECOVERY_KEY, '1');
+        env.session.setItem(BOOT_RECOVERY_KEY, mark);
         return true;
       } catch {
         return false;

@@ -148,3 +148,47 @@ describe('配線(#115 は main.ts の失敗側に居る)', () => {
     expect(failure).toContain('bootFailed: true');
   });
 });
+
+describe('🔴 印は版ごと(#2214: 同じタブで 1 度乗り換えると、次の配備の後の失敗で止まっていた)', () => {
+  const session = (initial?: string): Storage & { data: Map<string, string> } => {
+    const data = new Map<string, string>();
+    if (initial !== undefined) data.set(BOOT_RECOVERY_KEY, initial);
+    return {
+      data,
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+    } as unknown as Storage & { data: Map<string, string> };
+  };
+
+  it('前の版で乗り換えた印が在っても、別の版の失敗では 1 回乗り換える', () => {
+    const apply = vi.fn();
+    const s = session('https://x/assets/index-OLD.js');
+    expect(applyBootRecovery({ bootFailed: true, session: s, apply, build: 'https://x/assets/index-NEW.js' })).toBe(
+      'applied',
+    );
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(s.data.get(BOOT_RECOVERY_KEY)).toBe('https://x/assets/index-NEW.js');
+  });
+
+  it('🔴 同じ版では 2 度目を試さない(輪を作らない)', () => {
+    const apply = vi.fn();
+    const s = session('https://x/assets/index-NEW.js');
+    expect(applyBootRecovery({ bootFailed: true, session: s, apply, build: 'https://x/assets/index-NEW.js' })).toBe(
+      'gave-up',
+    );
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('旧い形の印(1)は版の印と別物として扱う(1 回は試せる)', () => {
+    const apply = vi.fn();
+    expect(applyBootRecovery({ bootFailed: true, session: session('1'), apply, build: 'https://x/a.js' })).toBe(
+      'applied',
+    );
+  });
+
+  it('対照群: 版を渡さない呼び側は従来どおり(印 1 で 2 度目を止める)', () => {
+    const apply = vi.fn();
+    expect(applyBootRecovery({ bootFailed: true, session: session('1'), apply })).toBe('gave-up');
+    expect(apply).not.toHaveBeenCalled();
+  });
+});

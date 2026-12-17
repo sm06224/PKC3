@@ -8752,6 +8752,8 @@ function bootstrap(): void {
             bootFailed: true,
             session: typeof sessionStorage === 'undefined' ? null : sessionStorage,
             apply,
+            // 🔴 版ごとに 1 回(#2214)── 本体の script の URL は配備ごとに変わる
+            build: import.meta.url,
           }),
         () => location.reload(),
       );

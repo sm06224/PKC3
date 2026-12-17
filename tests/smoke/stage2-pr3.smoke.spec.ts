@@ -117,7 +117,16 @@ test('🔴 1・2: 主ボタンの中のアイコンは --accent-fg(全配色)/ �
   await expect(page.locator('[data-pkc-field="create-run"]'), '前提: 編集中は本体が押せない').toBeDisabled();
   for (const t of [THEMES.find((x) => !x.dark)!, THEMES.find((x) => x.dark)!]) {
     await setTheme(page, t.id, t.dark === true);
-    await page.waitForTimeout(80);
+    /**
+     * 🔴 配色を替えた直後は色の移り変わりの途中で、2 つの地が小数 6 桁目で食い違うことがある(CI で 1 回落ちた。
+     *   2026-12-17、#2213 の smoke)── 80ms の固定待ちをやめ、2 つの地が揃うまで待つ。⚠ 揃わなければ従来どおり落ちる。
+     */
+    await expect
+      .poll(async () => {
+        const v = await split();
+        return v.pick.bg === v.run.bg;
+      }, { message: `${t.id}: 編集中、▾ だけ別の地(割れている)`, timeout: 3_000 })
+      .toBe(true);
     const s = await split();
     expect(s.pick.bg, `${t.id}: 編集中、▾ だけ別の地(割れている)`).toBe(s.run.bg);
     expect(s.pick.op, `${t.id}: 編集中、▾ だけ減光が違う(割れている)`).toBe(s.run.op);

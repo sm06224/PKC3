@@ -196,8 +196,8 @@ test('🔴 起動を壊す SW が active でも、次の版で自動回復する
     { timeout: 40_000 },
   );
   expect(await page.evaluate(() => window.crossOriginIsolated)).toBe(true);
-  // 印が在る = 1 度だけ乗り換えた(輪になっていない)
-  expect(await page.evaluate(() => sessionStorage.getItem('pkc3:boot-recovery-tried'))).toBe('1');
+  // 印が在る = 1 度だけ乗り換えた(輪になっていない)。🔴 印は失敗した版(本体の script の URL)── #2214
+  expect(await page.evaluate(() => sessionStorage.getItem('pkc3:boot-recovery-tried'))).toMatch(/^https?:\/\/.+\.js$/);
 });
 
 test('🔴 読み直しの輪を作らない(印が残り、二度と読み直さない)', async ({ page }, testInfo) => {
