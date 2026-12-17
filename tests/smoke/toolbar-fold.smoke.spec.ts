@@ -196,7 +196,15 @@ test('🔴 3: アプリの「+ リンクを追加」は既定で閉じ、実ク�
   await expect(form, '既定で欄が開いている').toBeHidden();
   const firstTile = '[data-pkc-region="launcher-grid"] [data-pkc-tile]';
   await expect(page.locator(firstTile).first(), '前提: 組み込みアプリの一覧が出ていない').toBeVisible();
-  const closedTop = (await box(page, firstTile))!.y;
+  // ⚠ 見えた直後に一覧が描き直されると、要素が差し替わって boundingBox が null になる(CI で 1 回落ちた)。測れるまで待つ
+  let closedTop = Number.NaN;
+  await expect
+    .poll(async () => {
+      const b = await box(page, firstTile);
+      if (b !== null) closedTop = b.y;
+      return b !== null;
+    }, { message: '1 行目のタイルの位置が測れない' })
+    .toBe(true);
   // 直す前は 3 行の欄 + ファイラー用の頭で 1 行目が y≒290 にあった。頭を畳み欄を閉じた今は 200 未満(1280×800)
   expect(closedTop, `1 行目のタイルが上へ上がっていない(y=${closedTop})`).toBeLessThan(200);
   const openBox = (await open.boundingBox())!;
