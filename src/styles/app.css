@@ -4537,8 +4537,8 @@ dd[data-pkc-field='inspector-toc'] {
    *   代わりに「図は焼き直されない」と書いていた 4 か所を直した。
    * ⚠ **上限が無い人**(紙面「フル HD」= `--read-w: none`)には**何も起きない**
    *   ── 塊が器いっぱいなので `auto` は 0 になる。
-   * 🔴 **左寄せへ戻せる**(#722、2026-09-08)── `--prose-lead` は既定 `auto`(中央)、
-   *   設定「本文の置き場所 = 左」で `0` になる。⚠ **切替をここに書かない** ──
+   * 🔴 **中央へ寄せられる**(#722、2026-09-08)── `--prose-lead` は既定 `0`(左。user 指示 2026-12-17)、
+   *   設定「本文の置き場所 = 中央」で `auto` になる。⚠ **切替をここに書かない** ──
    *   値の正本は `tokens.css`(と `features/prose-align.ts` の表)1 か所である。
    */
   margin-inline: var(--prose-lead) auto;
@@ -4967,7 +4967,7 @@ dd[data-pkc-field='inspector-toc'] {
    *   custom property へ切り出すと `tokens.css` にトークンを置く決まりに当たるが、
    *   `100%` は使う側の包含ブロックで解決されるので `:root` には置けない
    *   (書き出した HTML は `--read-w` を器に付ける)。選択子リストで 1 本に保つ。 */
-  /* 🔴 **左寄せへ戻せる**(#722)── 既定は中央(`tokens.css` の `--prose-indent`)。
+  /* 🔴 **中央へ寄せられる**(#722)── 既定は左(`tokens.css` の `--prose-indent`。user 指示 2026-12-17)。
    *   ⚠ 上の `--prose-lead` と**対で**動く ── 片方だけ 0 にすると、
    *   段落は左端なのに表だけ 126px 内側、という食い違いが出る。 */
   margin-inline-start: var(--prose-indent);
@@ -18951,13 +18951,11 @@ h6:hover > .pkc-heading-anchor,
 /**
  * 紙面の上書き ── `--prose-indent` は `:root` で `--read-w` を解決済みなので、器で読み幅を変えたら
  * 器の上で式を当て直す(表・図・コードの左端を段落と揃えたまま保つ)。式は `tokens.css` の既定と同じ。
- * ⚠ 本文の置き場所が「左」のときは 0 のまま(`tokens.css` の `:root[data-pkc-prose-align='start']`)。
+ * ⚠ 当て直すのは本文の置き場所が「中央」のときだけ ── 既定の「左」(user 指示 2026-12-17)は 0 のまま
+ *   (`tokens.css` の `:root`)。
  */
-[data-pkc-region='detail'] > [data-pkc-view-pane='detail'][data-pkc-page-format] {
+:root[data-pkc-prose-align='center'] [data-pkc-region='detail'] > [data-pkc-view-pane='detail'][data-pkc-page-format] {
   --prose-indent: max(0px, calc((100% - var(--read-w)) / 2));
-}
-:root[data-pkc-prose-align='start'] [data-pkc-region='detail'] > [data-pkc-view-pane='detail'][data-pkc-page-format] {
-  --prose-indent: 0px;
 }
 /** 字体の上書き ── `body` の `font-family: var(--font)` は `body` で解決済みなので、器の上で当て直す。 */
 [data-pkc-view-pane='detail'][data-pkc-note-font] {

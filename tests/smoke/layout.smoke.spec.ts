@@ -2106,7 +2106,9 @@ test('🔴 本文に読み幅の上限が効き、表と図は対象外である
     const table = host?.querySelector('table');
     const w = (e: Element | null | undefined): number =>
       e ? Math.round(e.getBoundingClientRect().width) : -1;
-    return { body: w(host), p: w(p), table: w(table) };
+    const left =
+      host && p ? Math.round(p.getBoundingClientRect().left - host.getBoundingClientRect().left) : -1;
+    return { body: w(host), p: w(p), table: w(table), pLeft: left };
   });
 
   // ① 段落は器より**明確に狭い**(上限が効いている)
@@ -2140,7 +2142,9 @@ test('🔴 本文に読み幅の上限が効き、表と図は対象外である
   // 上の帯(ラベルと保存ボタンの行)28px + 枠 1px / 下の余白 8px(`--s3`)+ 枠 1px(固定値。余白を変えると赤)
   expect(Math.abs(geo.top - 29), `図のカードの上の余白が 28 + 枠 1 でない(${geo.top})`).toBeLessThanOrEqual(1);
   expect(Math.abs(geo.bottom - 9), `図のカードの下の余白が 8 + 枠 1 でない(${geo.bottom})`).toBeLessThanOrEqual(1);
-  const indent = Math.max(0, (m.body - m.p) / 2);
+  // 🔑 左の余白は段落の実際の左端で測る ── 置き場所の既定は左(2026-12-17。余白 0)、中央を選ぶと (器 − 読み幅) / 2
+  expect(m.pLeft, '段落の左端を測れていない').toBeGreaterThanOrEqual(0);
+  const indent = m.pLeft;
   /**
    * 図は 1 枚のカード(`.pkc-md-block`。Stage 2 PR-2)に収まる ── 親(`.pkc-render-slot`)の幅は、カードの左右の余白 8px(`--s3`)× 2 と枠 1px × 2 のぶん狭い。
    * ⚠ **固定値で pin する**(実装の computed style から期待値を作ると、余白を変えても緑のまま ── 変異: カードの padding を 100px にすると赤になる)。

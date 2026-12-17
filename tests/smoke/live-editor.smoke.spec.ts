@@ -1003,6 +1003,8 @@ test('🔴 表・コードの行を押しても編集欄が縮まず、左端も
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1600, height: 900 });
   await gotoLive(page);
+  // 🔑 本文の置き場所の既定は左(2026-12-17)── 左に余白がある状態でだけ「左端の揃い」は判定になるので、中央へ切り替えて見る
+  await page.evaluate(() => document.documentElement.setAttribute('data-pkc-prose-align', 'center'));
   const WIDE =
     '| ' + Array.from({ length: 7 }, (_, i) => `第 ${i + 1} 列の見出しがここ`).join(' | ') + ' |';
   // ⚠ `openLive` は描画の完了を `h1` で待つ ── 見出しの無い本文では止まる

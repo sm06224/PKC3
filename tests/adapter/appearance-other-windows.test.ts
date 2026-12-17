@@ -97,8 +97,8 @@ describe('紙面・置き場所・段数・段の境界線・タグの見せ方:
   const cases = [
     { name: '紙面', key: PAGE_FORMAT_STORAGE_KEY, attr: PAGE_FORMAT_ATTR, start: 'a4-portrait', other: 'a3-landscape',
       apply: () => applyPageFormat(html(), 'a4-portrait') },
-    { name: '本文の置き場所', key: PROSE_ALIGN_STORAGE_KEY, attr: PROSE_ALIGN_ATTR, start: 'center', other: 'start',
-      apply: () => applyProseAlign(html(), 'center') },
+    { name: '本文の置き場所', key: PROSE_ALIGN_STORAGE_KEY, attr: PROSE_ALIGN_ATTR, start: 'start', other: 'center',
+      apply: () => applyProseAlign(html(), 'start') },
     { name: '段数', key: READ_COLUMNS_STORAGE_KEY, attr: READ_COLUMNS_ATTR, start: '1', other: '3',
       apply: () => applyReadColumns(html(), '1') },
     { name: '段の境界線', key: COLUMN_RULE_STORAGE_KEY, attr: COLUMN_RULE_ATTR, start: 'thin', other: 'clear',

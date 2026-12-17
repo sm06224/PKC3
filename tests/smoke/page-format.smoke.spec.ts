@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { gotoApp, clickReal, createEntry, collectPageErrors, useSplitEditor } from './helpers';
 
 // 2026-08-14(#104 第 2 弾): 既定は live ── この file は全文 textarea
@@ -106,10 +106,12 @@ test('🔴 紙面を変えると散文の幅が変わる(表に読み幅の cap 
   expect(foldedLines, '表の升が 1 つも折れていない = 内容が器より狭い(前提が崩れている)').toBeGreaterThan(1);
   // ⚠ 幅いっぱいの表は、近接発光の枠(透明な 2px)が右へ出られないぶん**ちょうど 2px 狭い**(Stage 2 PR-2。左は −2px の余白で相殺される)── 正確な値で縛る(±1 は丸め)
   expect(Math.abs(tableWide - (wide - 2)), `表の幅が「器 − 2px」でない(表 ${tableWide} / 器 ${wide})── 読み幅が掛かった(狭い)か、枠のぶんが相殺されていない(広い)`).toBeLessThanOrEqual(1);
+  // 🔑 本文の置き場所の既定は左(2026-12-17)── A4 でも左の余白は 0 なので、表は紙面に関わらず器いっぱい(幅が変わらない)。
+  //    中央を選んだときに A4 で表が狭まり、フル HD で戻る形は、このファイルの「本文の置き場所」の検査が見る
   expect(
-    tableWide,
-    '上限を外したのに表が広がっていない(左の余白が 0 に戻っていない)',
-  ).toBeGreaterThan(tableA4);
+    Math.abs(tableWide - tableA4),
+    `左寄せなのに紙面で表の幅が変わった(A4 ${tableA4} / フル HD ${tableWide})── 左に余白が入っている`,
+  ).toBeLessThanOrEqual(1);
 
   // ⚠ **戻せる**(片道だけ効く実装を落とす)。選び直したら元の幅へ
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
@@ -140,7 +142,23 @@ const WIDE_TABLE =
   '| ' + Array.from({ length: 14 }, (_, i) => `Value${i + 1}Content`).join(' | ') + ' |\n';
 
 /**
+ * 設定から本文の置き場所を選ぶ(実際の導線。#1038 段J でプルダウン → ボタンの列)。
+ * ⚠ 既定は 2026-12-17 から「左」(user 指示)── 中央を見る test は、まずこれで中央を選ぶ。
+ */
+async function chooseProseAlignInSettings(page: Page, value: 'start' | 'center'): Promise<void> {
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+  const btn = page.locator(
+    `[data-pkc-field="prose-align-select"] button[data-pkc-prose-align-value="${value}"]`,
+  );
+  await clickReal(page, btn);
+  // 🔴 押されている印が押したボタンへ移る(visual parity)
+  await expect(btn, '押した先が濃く表示されない').toHaveAttribute('aria-pressed', 'true');
+  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+}
+
+/**
  * 🔴 **読み幅を列の中央に置く**(#722 P2-11。user 裁定 2026-09-06 = 案 A)。
+ * ⚠ 2026-12-17 から既定は「左」(user 指示)── 中央は設定で選ぶ置き場所として残り、この test はそれを見る。
  *
  * ⚠ 直す前は左寄せで、1440px の窓では中央の列 941px に対して本文が 672px、
  *   **右に 269px がいつも空いていた**(cowork 実測 2026-09-05)。
@@ -153,7 +171,7 @@ const WIDE_TABLE =
  * ⚠ **器には cap を掛けない**(掛けると全部の図が焼き直される)ので、ここも
  *   「器が狭まっていないこと」を上の test と同じ形で守っている。
  */
-test('🔴 本文が列の中央に置かれ、表は段落と同じ左端に揃う (#722 P2-11)', async ({ page }) => {
+test('🔴 本文の置き場所を「中央」にすると、本文が列の中央に置かれ、表は段落と同じ左端に揃う (#722 P2-11)', async ({ page }) => {
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
@@ -183,6 +201,7 @@ test('🔴 本文が列の中央に置かれ、表は段落と同じ左端に揃
     page.locator('[data-pkc-field="detail-body"] table').first(),
     '読む面に表が出ていない',
   ).toBeVisible({ timeout: 15_000 });
+  await chooseProseAlignInSettings(page, 'center');
 
   const box = async (sel: string): Promise<{ l: number; w: number; r: number }> =>
     page.evaluate((s) => {
@@ -207,6 +226,7 @@ test('🔴 本文が列の中央に置かれ、表は段落と同じ左端に揃
       return { l: Math.round(r.left - hr.left), w: Math.round(r.width), r: Math.round(hr.right - r.right) };
     }, sel);
 
+  await expect.poll(async () => (await box('p')).l, { timeout: 5000 }).toBeGreaterThan(20);
   const p = await box('p');
   // ① 左右の余白が同じ(± 2px は端数)
   expect(Math.abs(p.l - p.r), `本文が中央に無い(左 ${p.l} / 右 ${p.r})`).toBeLessThanOrEqual(2);
@@ -280,19 +300,20 @@ test('🔴 本文が列の中央に置かれ、表は段落と同じ左端に揃
 });
 
 /**
- * 🔴 **本文の置き場所を選べる**(#722、2026-09-08)。
+ * 🔴 **本文の置き場所を選べる**(#722、2026-09-08)。既定は **左**(user 指示 2026-12-17
+ *   「デフォルトの本文位置はセンターではなく、左にすること」)。
  *
  * unit は「トークンが在るか / 規則がトークンを読んでいるか」しか見られない ──
  * **実際に本文が左へ寄るか**は実ブラウザでしか分からない
  * (`margin-inline: var(--prose-lead) auto` の解決と、`auto` の潰れ方)。
  *
  * 観測点は 3 つ:
- * ① 既定(中央)で段落の左右の余白が同じ
- * ② 「左」にすると**段落の左端が 0 になり、右に余白が残る**
- * ③ 🔴 **表・図・コードも一緒に動く** ── 片方だけ効くと「段落は左端なのに
- *    表だけ内側」という食い違いが出る(トークン 2 つが対で動いていることの証拠)
+ * ① 🔴 何も選ばない既定で**段落の左端が 0 になり、右に余白が残る**(表も左端)
+ * ② 「中央」にすると段落の左右の余白が同じになり、表も一緒に動く
+ *    (片方だけ効くと「段落は中央なのに表だけ左端」── トークン 2 つが対で動いていることの証拠)
+ * ③ 戻せる ── 「左」を選べば元どおり
  */
-test('🔴 本文の置き場所を「左」にすると、段落も表も左端へ寄る (#722)', async ({ page }) => {
+test('🔴 本文の置き場所は既定で「左」、「中央」を選べて、「左」へ戻せる (#722)', async ({ page }) => {
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
@@ -328,43 +349,27 @@ test('🔴 本文の置き場所を「左」にすると、段落も表も左端
       };
     }, sel);
 
-  // ① 既定は中央 ── 左右の余白が同じ
+  // ① 🔴 既定は左 ── 段落の左端が 0、右に余白が残る(user 指示 2026-12-17)
   const before = await box('p');
-  expect(
-    Math.abs(before.l - before.r),
-    `既定で中央に無い(左 ${before.l} / 右 ${before.r})`,
-  ).toBeLessThanOrEqual(2);
-  // ⚠ 空振り防止 ── 余白が 0 なら「左へ寄った」も自明に成り立つ
-  expect(before.l, '器と読み幅が同じで、寄せを見ていない').toBeGreaterThan(20);
+  expect(before.l, `既定で左に無い(左 ${before.l} / 右 ${before.r})`).toBeLessThanOrEqual(2);
+  // ⚠ 空振り防止 ── 右の余白が 0 なら「左に在る」も自明に成り立つ
+  expect(before.r, '器と読み幅が同じで、寄せを見ていない').toBeGreaterThan(20);
+  const t0 = await box('.pkc-md-block[data-pkc-md-block-kind="table"]');
+  expect(t0.l, `段落は左端なのに表が内側に在る(表 ${t0.l})`).toBeLessThanOrEqual(2);
 
-  // ② 設定から「左」にする(実際の導線。#1038 段J でプルダウン → ボタンの列)
-  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
-  const startBtn = page.locator(
-    '[data-pkc-field="prose-align-select"] button[data-pkc-prose-align-value="start"]',
-  );
-  await clickReal(page, startBtn);
-  // 🔴 押されている印が押したボタンへ移る(visual parity)
-  await expect(startBtn, '押した先が濃く表示されない').toHaveAttribute('aria-pressed', 'true');
-  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
-
-  await expect.poll(async () => (await box('p')).l, { timeout: 5000 }).toBeLessThanOrEqual(2);
-  const left = await box('p');
-  expect(left.r, `左へ寄せたのに右に余白が残っていない(右 ${left.r})`).toBeGreaterThan(20);
-  // ⚠ 幅は変えない ── 変わったら読み幅の上限まで巻き込んでいる
-  expect(Math.abs(left.w - before.w), '読み幅まで変わっている').toBeLessThanOrEqual(2);
-
-  // ③ 🔴 表も一緒に動く(トークン 2 つが対で効いている証拠)
-  const t = await box('.pkc-md-block[data-pkc-md-block-kind="table"]');
-  expect(t.l, `段落は左端なのに表が内側に在る(表 ${t.l})`).toBeLessThanOrEqual(2);
-
-  // ④ 戻せる ── 「中央」を選べば元どおり
-  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
-  await clickReal(
-    page,
-    page.locator('[data-pkc-field="prose-align-select"] button[data-pkc-prose-align-value="center"]'),
-  );
-  await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
+  // ② 「中央」にすると左右の余白が同じになり、表も段落と同じ左端へ一緒に動く
+  await chooseProseAlignInSettings(page, 'center');
   await expect.poll(async () => (await box('p')).l, { timeout: 5000 }).toBeGreaterThan(20);
+  const mid = await box('p');
+  expect(Math.abs(mid.l - mid.r), `中央に無い(左 ${mid.l} / 右 ${mid.r})`).toBeLessThanOrEqual(2);
+  // ⚠ 幅は変えない ── 変わったら読み幅の上限まで巻き込んでいる
+  expect(Math.abs(mid.w - before.w), '読み幅まで変わっている').toBeLessThanOrEqual(2);
+  const t1 = await box('.pkc-md-block[data-pkc-md-block-kind="table"]');
+  expect(Math.abs(t1.l - mid.l), `表が段落と違う左端に在る(表 ${t1.l} / 段落 ${mid.l})`).toBeLessThanOrEqual(2);
+
+  // ③ 戻せる ── 「左」を選べば元どおり
+  await chooseProseAlignInSettings(page, 'start');
+  await expect.poll(async () => (await box('p')).l, { timeout: 5000 }).toBeLessThanOrEqual(2);
 
   expect(errors, `例外が出ている: ${errors.join(' / ')}`).toEqual([]);
 });

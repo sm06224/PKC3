@@ -39,23 +39,23 @@ beforeEach(() => {
 
 describe('本文の置き場所(保存と適用)', () => {
   it('🔴 起動時の適用は **保存しない**', () => {
-    applyProseAlign(html(), 'start');
-    expect(html().getAttribute(ATTR)).toBe('start');
+    applyProseAlign(html(), 'center');
+    expect(html().getAttribute(ATTR)).toBe('center');
     // ⚠ ここが保存されると、一度も選んでいないのに固定される(theme の M-7)
     expect(localStorage.getItem(KEY)).toBeNull();
   });
 
   it('🔴 user が選んだときだけ保存し、次の起動で戻ってくる', () => {
-    chooseProseAlign(html(), 'start');
-    expect(html().getAttribute(ATTR)).toBe('start');
-    expect(localStorage.getItem(KEY)).toBe('start');
-    expect(initialProseAlign()).toBe('start');
+    chooseProseAlign(html(), 'center');
+    expect(html().getAttribute(ATTR)).toBe('center');
+    expect(localStorage.getItem(KEY)).toBe('center');
+    expect(initialProseAlign()).toBe('center');
   });
 
-  it('保存が無い / 壊れていれば既定(中央)', () => {
-    expect(initialProseAlign()).toBe('center');
+  it('保存が無い / 壊れていれば既定(左)', () => {
+    expect(initialProseAlign()).toBe('start');
     localStorage.setItem(KEY, 'right'); // 打ち間違い・昔の綴り
-    expect(initialProseAlign()).toBe('center');
+    expect(initialProseAlign()).toBe('start');
   });
 
   it('保存できない環境でも落ちない(既定で動く)', () => {
@@ -66,25 +66,25 @@ describe('本文の置き場所(保存と適用)', () => {
     const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('私的モード');
     });
-    expect(initialProseAlign()).toBe('center');
-    expect(() => chooseProseAlign(html(), 'start')).not.toThrow();
+    expect(initialProseAlign()).toBe('start');
+    expect(() => chooseProseAlign(html(), 'center')).not.toThrow();
     // 🔑 保存できなくても、この session では効いている
-    expect(html().getAttribute(ATTR)).toBe('start');
+    expect(html().getAttribute(ATTR)).toBe('center');
     get.mockRestore();
     set.mockRestore();
   });
 
   it('🔴 いまの値は **DOM が正本**(保存を読み直さない)', () => {
-    localStorage.setItem(KEY, 'start');
-    applyProseAlign(html(), 'center');
-    // ⚠ 保存を読むと「画面は中央なのに設定欄は左」になる
-    expect(currentProseAlign(html())).toBe('center');
+    localStorage.setItem(KEY, 'center');
+    applyProseAlign(html(), 'start');
+    // ⚠ 保存を読むと「画面は左なのに設定欄は中央」になる
+    expect(currentProseAlign(html())).toBe('start');
   });
 
   it('⚠ 印が無い / 知らない値なら既定として読む', () => {
-    expect(currentProseAlign(html())).toBe('center');
+    expect(currentProseAlign(html())).toBe('start');
     html().setAttribute(ATTR, 'right');
-    expect(currentProseAlign(html())).toBe('center');
+    expect(currentProseAlign(html())).toBe('start');
   });
 });
 
@@ -92,17 +92,17 @@ describe('設定画面との配線(#722)', () => {
   it('🔴 選択の列が **いまの値を映す**(組み済みの器でも)', () => {
     const root = document.createElement('div');
     document.body.append(root);
-    applyProseAlign(html(), 'start');
+    applyProseAlign(html(), 'center');
     const settings = new SettingsRenderer(root, new JobMonitor());
     // ① 組み立て直後
     settings.render(initialState);
     const pressed = (): string | null => pressedChoiceValue(root, FIELD, VALUE_ATTR);
     expect(root.querySelector(`[data-pkc-field="${FIELD}"]`), '設定画面に置き場所の列が無い').not.toBeNull();
-    expect(pressed(), '組み立て直後に古い値が出ている').toBe('start');
+    expect(pressed(), '組み立て直後に古い値が出ている').toBe('center');
     // ② 器は 1 度しか組まない ── 2 回目の render でも映す
-    applyProseAlign(html(), 'center');
+    applyProseAlign(html(), 'start');
     settings.render(initialState);
-    expect(pressed(), '組み済みの器へ映していない(古い値が見える)').toBe('center');
+    expect(pressed(), '組み済みの器へ映していない(古い値が見える)').toBe('start');
     root.remove();
   });
 
@@ -125,8 +125,8 @@ describe('設定画面との配線(#722)', () => {
     const settings = new SettingsRenderer(root, new JobMonitor());
     settings.render(initialState);
     expect(root.querySelector(`[data-pkc-field="${FIELD}"]`), '設定画面に置き場所の列が無い').not.toBeNull();
-    clickChoice(root, FIELD, VALUE_ATTR, 'start');
-    expect(setProseAlign).toHaveBeenCalledWith('start');
+    clickChoice(root, FIELD, VALUE_ATTR, 'center');
+    expect(setProseAlign).toHaveBeenCalledWith('center');
     root.remove();
   });
 });
