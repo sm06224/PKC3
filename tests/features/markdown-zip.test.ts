@@ -1,0 +1,126 @@
+/**
+ * フォルダごと固めた Markdown の zip の読み方(user 指示 2026-12-17「pkc3 ではない zip でも階層を維持して取り込みたい」)。
+ * ⚠ 純関数の検査 ── zip の読み書きは `tests/adapter/import-pkc2.test.ts` の「フォルダごとの Markdown の zip」。
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  isJunkZipPath,
+  looksLikeMarkdownZip,
+  planMarkdownZip,
+  resolveZipRef,
+  type MarkdownZipFile,
+} from '../../src/features/import/markdown-zip';
+import { readAttachmentMeta } from '../../src/features/flavor/attachment-flavor';
+
+const ids = () => {
+  let l = 0;
+  let r = 0;
+  return { genLid: () => `L${String(++l)}`, genRelationId: () => `R${String(++r)}` };
+};
+const asset = (key: string, mime = 'image/png') => ({ key, mime, size: 10, hash: null });
+
+describe('markdown-zip: パスとゴミ', () => {
+  it('OS が足す物と . で始まる物は無視する', () => {
+    for (const p of ['__MACOSX/a.md', 'x/.DS_Store', '.obsidian/app.json', 'a/.git/HEAD', 'x/Thumbs.db', 'Desktop.ini']) {
+      expect(isJunkZipPath(p), p).toBe(true);
+    }
+    for (const p of ['a.md', 'x/y/b.txt', 'images/p.png']) expect(isJunkZipPath(p), p).toBe(false);
+  });
+
+  it('.md / .txt が 1 つ以上ある zip だけを Markdown の zip とみなす(画像だけ・ゴミの md だけは違う)', () => {
+    expect(looksLikeMarkdownZip(['X/', 'X/a.md'])).toBe(true);
+    expect(looksLikeMarkdownZip(['memo.TXT'])).toBe(true);
+    expect(looksLikeMarkdownZip(['a.png', 'b.pdf'])).toBe(false);
+    expect(looksLikeMarkdownZip(['__MACOSX/X/._a.md'])).toBe(false);
+  });
+
+  it('相対参照を zip の中のパスへ解く(外の物・zip の外へ出る物は解かない)', () => {
+    expect(resolveZipRef('X/notes/a.md', 'b.md')).toBe('X/notes/b.md');
+    expect(resolveZipRef('X/notes/a.md', './img/p%20q.png?raw=1#top')).toBe('X/notes/img/p q.png');
+    expect(resolveZipRef('X/notes/a.md', '../c.md')).toBe('X/c.md');
+    expect(resolveZipRef('a.md', '../c.md')).toBeNull();
+    for (const d of ['https://example.com/a.md', 'asset:ast-1', 'entry:L1', '#見出し', '/abs.md', '//host/x', 'mailto:x@y', 'C:\\a.md']) {
+      expect(resolveZipRef('X/a.md', d), d).toBeNull();
+    }
+  });
+});
+
+describe('markdown-zip: 階層・リンク・添付', () => {
+  const files: MarkdownZipFile[] = [
+    { path: 'X/README.md', text: '# はじめに\n[次](notes/b.md) と ![図](img/p.png) と [外](https://e.com/a.md)\n' },
+    { path: 'X/notes/b.md', text: '---\ntitle: B の題\n---\n[戻る](../README.md)\n' },
+    { path: 'X/img/p.png', asset: asset('ast-p') },
+    { path: 'X/docs/spec.pdf', asset: asset('ast-pdf', 'application/pdf') },
+  ];
+
+  it('フォルダは同じ名前・同じ入れ子で作る(親が子より先)。参照された画像だけのフォルダは作らない', () => {
+    const plan = planMarkdownZip(files, ids());
+    const folders = plan.notes.filter((n) => n.archetype === 'folder').map((n) => n.title);
+    expect(folders).toEqual(['X', 'docs', 'notes']);
+    expect(folders).not.toContain('img');
+    expect(plan.counts).toEqual({ folders: 3, notes: 2, attachments: 1, linkedFiles: 1 });
+    const lidOf = (title: string) => plan.notes.find((n) => n.title === title)!.lid;
+    const parentOf = (lid: string) => plan.relations.find((r) => r.toLid === lid)?.fromLid;
+    expect(parentOf(lidOf('X'))).toBeUndefined(); // 根(取り込み側が開いているフォルダへ入れる)
+    expect(parentOf(lidOf('notes'))).toBe(lidOf('X'));
+    expect(parentOf(lidOf('docs'))).toBe(lidOf('X'));
+    expect(parentOf(lidOf('はじめに'))).toBe(lidOf('X'));
+    expect(parentOf(lidOf('B の題'))).toBe(lidOf('notes'));
+    expect(parentOf(lidOf('spec.pdf'))).toBe(lidOf('docs'));
+    expect(plan.relations.every((r) => r.kind === 'structural')).toBe(true);
+  });
+
+  it('ノート同士の相対リンクは entry:、参照された画像は asset: へ付け替える(外の URL は触らない)', () => {
+    const plan = planMarkdownZip(files, ids());
+    const readme = plan.notes.find((n) => n.title === 'はじめに')!;
+    const b = plan.notes.find((n) => n.title === 'B の題')!;
+    expect(readme.body).toBe(`# はじめに\n[次](entry:${b.lid}) と ![図](asset:ast-p) と [外](https://e.com/a.md)\n`);
+    expect(b.body).toContain(`[戻る](entry:${readme.lid})`);
+  });
+
+  it('どこからも参照されないファイルは、置かれていたフォルダの添付のノートにする(黙って捨てない)', () => {
+    const plan = planMarkdownZip(files, ids());
+    const pdf = plan.notes.find((n) => n.archetype === 'attachment')!;
+    expect(readAttachmentMeta(pdf.body)).toMatchObject({ name: 'spec.pdf', mime: 'application/pdf', assetKey: 'ast-pdf' });
+  });
+
+  it('大小だけ違う参照(Image.PNG → image.png)も拾う', () => {
+    const plan = planMarkdownZip(
+      [
+        { path: 'a.md', text: '![](Image.PNG)\n' },
+        { path: 'image.png', asset: asset('ast-i') },
+      ],
+      ids(),
+    );
+    expect(plan.notes.find((n) => n.archetype === 'text')!.body).toBe('![](asset:ast-i)\n');
+    expect(plan.counts.attachments).toBe(0);
+  });
+
+  it('対照群: 直下に置いたファイルはフォルダを作らない', () => {
+    const plan = planMarkdownZip([{ path: 'a.md', text: 'x' }, { path: 'b.txt', text: 'y' }], ids());
+    expect(plan.counts).toEqual({ folders: 0, notes: 2, attachments: 0, linkedFiles: 0 });
+    expect(plan.relations).toEqual([]);
+  });
+
+  it('PKC3 の Markdown の zip の添付(.md + assets/<旧key>)は、添付のノートへ戻す', () => {
+    const plan = planMarkdownZip(
+      [
+        {
+          path: 'report.md',
+          text: '---\ntitle: 報告書\narchetype: attachment\nattachment.name: report.pdf\nattachment.asset_key: ast-old\n---\n',
+        },
+        { path: 'note.md', text: '![](assets/ast-img.png)\n' },
+        { path: 'assets/ast-old.pdf', asset: asset('ast-new', 'application/pdf') },
+        { path: 'assets/ast-img.png', asset: asset('ast-img2') },
+      ],
+      ids(),
+    );
+    const att = plan.notes.find((n) => n.archetype === 'attachment')!;
+    expect(att.title).toBe('報告書');
+    expect(readAttachmentMeta(att.body)).toMatchObject({ name: 'report.pdf', assetKey: 'ast-new' });
+    expect(plan.notes.find((n) => n.archetype === 'text')!.body).toBe('![](asset:ast-img2)\n');
+    // 本体を 2 回(添付のノート + 参照されないファイル)作らない。assets/ フォルダも作らない
+    expect(plan.notes.filter((n) => n.archetype === 'attachment')).toHaveLength(1);
+    expect(plan.counts).toEqual({ folders: 0, notes: 1, attachments: 1, linkedFiles: 1 });
+  });
+});

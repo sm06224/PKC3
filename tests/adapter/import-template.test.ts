@@ -109,9 +109,9 @@ describe('無印テンプレート zip の取込', () => {
     expect(h.d.getState().error).toMatch(/template\.yaml を読めませんでした.*タグ.*1 件も追加されていません/);
   });
 
-  it('template.yaml の無い zip は従来どおり断る(対照群)', async () => {
+  it('template.yaml の無い zip は従来どおり断る(対照群。.md も入っていない)', async () => {
     const h = harness();
-    const zip = await buildZip([{ name: 'body.md', bytes: bytesOf('# x\n') }]);
+    const zip = await buildZip([{ name: 'photo.png', bytes: bytesOf('x') }]);
     expect(await importPkc2File(h.d, h.deps, new File([zip], 'x.zip'))).toBeNull();
     expect(h.written).toHaveLength(0);
     expect(h.d.getState().error).toMatch(/PKC の書き出しではない zip/);
