@@ -566,6 +566,11 @@ export interface DeepLinkWiring {
    */
   readonly scheduleView?: (mode: 'week' | 'month', day: string | null) => void;
   /**
+   * 🔴 **探す面の欄に語を入れる**(#2216 の 5)── `view=search&find=…` のリンク。
+   * ⚠ 面が `search` のときだけ、**面を開いた後**に呼ぶ。使ったらアドレスから外す(`DeepLinkTarget.dropFind`)。
+   */
+  readonly searchPageQuery?: (query: string) => void;
+  /**
    * 🔴 **いま断片が指している面が変わったら呼ばれる**(#300 段③ の直し)。
    *
    * `null` = もう指していない(user が自分で離れた)。
@@ -811,6 +816,17 @@ export function connectViewDeepLink(wiring: DeepLinkWiring): () => void {
       if (here !== null && why === null) wiring.selectEntry?.(here.containerId, here.lid);
       wiring.openView(read.view);
       if (why !== null) wiring.fail(why);
+      /**
+       * 🔴 **探す面に語を入れて開く**(#2216 の 5)── 左の一覧の「抜粋つきで見る」が運ぶ語。
+       * ⚠ **面を開いた後**に入れる。⚠ 使ったらアドレスから外す(`F5` のたびに語を入れ直さない)。
+       */
+      if (read.view === 'search') {
+        const find = parseViewDeepLinkFind(target.hash);
+        if (find !== null) {
+          wiring.searchPageQuery?.(find);
+          target.dropFind?.();
+        }
+      }
       if (read.view === 'schedule') {
         const sched = parseViewDeepLinkSchedule(target.hash);
         if (sched !== null) {

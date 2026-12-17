@@ -3508,6 +3508,11 @@ export interface BinderServices {
    */
   openScheduleWindow?(mode: 'week' | 'month', day: string | null): void;
   /**
+   * 🔴 **探す面を、語を入れて別のウィンドウで開く**(#2216 の 5)。左の一覧の「抜粋つきで見る」が呼ぶ。
+   * ⚠ **同期に呼べること**(`window.open` は click の gesture の中でしか通らない)。
+   */
+  openSearchWindow?(query: string): void;
+  /**
    * 🔴 **その見出しの章を、読むだけの別のウィンドウで開く**(#1044 段4)。
    * ⚠ **同期で**窓を掴むこと(user の操作の続きでしか開けない)。
    * @param line 押した見出しの行(frontmatter を剥がした側 ── 右クリックが運ぶ値)
@@ -14700,6 +14705,19 @@ const ACTIONS: Record<string, ActionHandler> = {
         error: `保存できる検索は ${SAVED_SEARCH_MAX} 件までです。使わない検索を削除してから、もう一度押してください`,
       });
     }
+  },
+  /**
+   * 🔴 **左の一覧で絞っている語のまま、抜粋つきの「探す」を開く**(#2216 の 5)。
+   * ⚠ 左の一覧は題名だけを並べる ── 本文のどこに当たったかは「探す」の面が抜粋で見せる。語は打ち直させない。
+   */
+  'open-search-with-filter': (dispatcher, _target, services) => {
+    const query = dispatcher.getState().filterQuery.trim();
+    if (query === '') return;
+    if (services.openSearchWindow === undefined) {
+      dispatcher.dispatch({ type: 'OP_FAILED', error: '別のウィンドウを開けませんでした' });
+      return;
+    }
+    services.openSearchWindow(query);
   },
   'apply-saved-search': (dispatcher, target) => {
     const id = target.getAttribute(SAVED_ID_ATTR) ?? '';
