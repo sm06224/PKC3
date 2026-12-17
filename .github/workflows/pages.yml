@@ -52,6 +52,18 @@ jobs:
           node scripts/check-dist.mjs dev --require-precache-list --require-duckdb --require-pdf
           mkdir -p _site/dev
           cp -r dist/. _site/dev/
+      - name: 1 つ前の世代の資産を残す(#2214)
+        id: carry_prev
+        # 🔴 **配備の瞬間に古いページを掴んでいたタブを 404 にしない**(#2214 の 3 案目)。
+        #    Pages の配備はサイト全体の差し替えなので、古い `index.html` / 古い SW が
+        #    取りに行く `assets/*-<古い hash>.*` が消え、起動が止まっていた。
+        #    いま配っている `/dev/precache.json` に載る資産のうち、新しいビルドに無い物を
+        #    取ってきて置く(1 世代だけ。判断は script の側、門は test の側)。
+        # 🔑 **検品(check-dist)の「後」に置く** ── 古い資産は dist の数に入れない。
+        #    新しい precache.json は build 時に作られているので、これらは載らない。
+        # 🔴 **取れなくても配備は止めない**(初回・Pages 障害・ネットワークの揺れ)。
+        continue-on-error: true
+        run: node scripts/carry-prev-assets.mjs "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/dev/" _site/dev
       - name: 可搬単一 HTML の雛形(#400 段④)
         id: portable
         # 🔴 **雛形が焼けなくても、アプリ本体の配信は止めない**(#1014)。
