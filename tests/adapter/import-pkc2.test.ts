@@ -1949,18 +1949,15 @@ describe('importPkc2File (P6b 実行部)', () => {
     expect(d.getState().error).toMatch(/pkc2-future-format/);
   });
 
-  it('[#1087] Markdown の zip は、更新では直らないと分かる字で断る(未知の形式は更新を案内する)', async () => {
+  it('[2026-12-17] PKC3 の Markdown の zip は断らずに取り込む(未知の形式は従来どおり更新を案内する)', async () => {
     const { d, deps, written } = harness();
     const zip = await buildZip([
       { name: 'manifest.json', bytes: bytesOf(JSON.stringify({ format: 'pkc3-markdown', version: 1 })) },
+      { name: 'a.md', bytes: bytesOf('---\ntitle: A\narchetype: text\n---\n本文\n') },
     ]);
-    expect(await importPkc2File(d, deps, new File([zip], 'a.md.zip'))).toBeNull();
-    expect(written).toHaveLength(0);
-    const err = d.getState().error ?? '';
-    expect(err).toMatch(/Markdown の zip はそのままでは取り込めません/);
-    expect(err).toMatch(/\.md を選んでください/);
-    // 更新しても直らないものに「新しくしてから」と言わない / 形式名も出さない
-    expect(err).not.toMatch(/新しくしてから|pkc3-markdown/);
+    expect(await importPkc2File(d, deps, new File([zip], 'a.md.zip'))).toBe(1);
+    expect(written.map((w) => w.title)).toEqual(['A']);
+    expect(d.getState().error ?? '').not.toMatch(/そのままでは取り込めません|新しくしてから/);
     // 対照群:未知の形式は従来どおり更新を案内する
     const d2 = harness();
     const z2 = await buildZip([
@@ -1970,9 +1967,9 @@ describe('importPkc2File (P6b 実行部)', () => {
     expect(d2.d.getState().error).toMatch(/新しくしてから/);
   });
 
-  it('[P6c] manifest.json の無い ZIP は可視で断る', async () => {
+  it('[P6c] manifest.json の無い ZIP(.md も入っていない)は可視で断る', async () => {
     const { d, deps, written } = harness();
-    const zip = await buildZip([{ name: 'body.md', bytes: bytesOf('# x\n') }]);
+    const zip = await buildZip([{ name: 'photo.png', bytes: bytesOf('not really a png') }]);
     expect(await importPkc2File(d, deps, new File([zip], 'x.zip'))).toBeNull();
     expect(written).toHaveLength(0);
     expect(d.getState().error).toMatch(/PKC の書き出しではない zip/);
@@ -2712,5 +2709,57 @@ describe('取り込みを途中でやめる(依頼 253)', () => {
     const h = harness();
     expect(h.deps.job).toBeUndefined();
     expect(await importPkc2File(h.d, h.deps, twoAttachments())).toBe(3);
+  });
+});
+
+describe('フォルダごとの Markdown の zip(user 指示 2026-12-17「pkc3 ではない zip でも階層を維持して取り込みたい」)', () => {
+  it('OS で圧縮したフォルダの zip を、フォルダの形・リンク・画像ごと取り込む(bytes が先、ノートが後)', async () => {
+    const h = harness();
+    const zip = await buildZip([
+      { name: '旅行/', bytes: new Uint8Array(0) },
+      { name: '旅行/計画.md', bytes: bytesOf('# 計画\n[持ち物](準備/持ち物.md)\n![地図](地図.png)\n') },
+      { name: '旅行/準備/持ち物.md', bytes: bytesOf('- 傘\n') },
+      { name: '旅行/地図.png', bytes: bytesOf('png-bytes') },
+      { name: '旅行/領収書.pdf', bytes: bytesOf('pdf-bytes') },
+      { name: '__MACOSX/旅行/._計画.md', bytes: bytesOf('junk') },
+      { name: '旅行/.DS_Store', bytes: bytesOf('junk') },
+    ]);
+    expect(await importPkc2File(h.d, h.deps, new File([zip], '旅行.zip'))).toBe(5);
+    const byTitle = new Map(h.written.map((w) => [w.title, w] as const));
+    expect([...byTitle.keys()].sort()).toEqual(['旅行', '準備', '計画', '持ち物', '領収書.pdf'].sort());
+    expect(byTitle.get('旅行')!.archetype).toBe('folder');
+    expect(byTitle.get('準備')!.archetype).toBe('folder');
+    const parentOf = (title: string) =>
+      h.relations.find((r) => r.toLid === byTitle.get(title)!.lid && r.kind === 'structural')?.fromLid;
+    expect(parentOf('計画')).toBe(byTitle.get('旅行')!.lid);
+    expect(parentOf('準備')).toBe(byTitle.get('旅行')!.lid);
+    expect(parentOf('持ち物')).toBe(byTitle.get('準備')!.lid);
+    expect(parentOf('領収書.pdf')).toBe(byTitle.get('旅行')!.lid);
+    // 本文のリンクはつながったまま・画像は添付の中身(asset)として表示される
+    const plan = byTitle.get('計画')!.body;
+    expect(plan).toContain(`[持ち物](entry:${byTitle.get('持ち物')!.lid})`);
+    const img = /!\[地図\]\(asset:([^)]+)\)/.exec(plan);
+    expect(img).not.toBeNull();
+    expect(h.blobs.has(img![1]!)).toBe(true);
+    expect(h.metas.find((m) => m.key === img![1])?.mime).toBe('image/png');
+    const pdf = readAttachmentMeta(byTitle.get('領収書.pdf')!.body);
+    expect(pdf.mime).toBe('application/pdf');
+    expect(h.blobs.has(pdf.assetKey!)).toBe(true);
+    // bytes が先、ノートが後
+    const firstBlob = h.opLog.findIndex((o) => o.startsWith('blob'));
+    const firstEntries = h.opLog.findIndex((o) => o.startsWith('entries'));
+    expect(firstBlob).toBeGreaterThanOrEqual(0);
+    expect(firstBlob).toBeLessThan(firstEntries);
+    expect(h.d.getState().error ?? null).toBeNull();
+    expect(h.reportedNotes()[0]).toMatch(/フォルダ 2 件・ノート 2 件・添付 1 件/);
+  });
+
+  it('対照群: .md の無い zip は従来どおり断り、何も書かない', async () => {
+    const h = harness();
+    const zip = await buildZip([{ name: 'X/a.png', bytes: bytesOf('x') }]);
+    expect(await importPkc2File(h.d, h.deps, new File([zip], 'x.zip'))).toBeNull();
+    expect(h.written).toHaveLength(0);
+    expect(h.blobs.size).toBe(0);
+    expect(h.d.getState().error).toMatch(/PKC の書き出しではない zip/);
   });
 });

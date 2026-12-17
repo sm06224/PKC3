@@ -1,4 +1,3 @@
-import { MD_FORMAT } from '@features/export/pkc3-markdown-zip';
 
 /**
  * 🔴 **取り込めない種類のファイルを選んだときの断り**(#1087)。
@@ -17,8 +16,9 @@ export const OFFICE_DOC_REFUSAL =
 export const NOT_PKC2_HTML_REFUSAL =
   'PKC2 の書き出しではない HTML なので、取り込めません。PKC2 の書き出し(HTML)を選んでください。PKC3 のバックアップは .pkc3-full.zip です。ウェブページなどは、添付で入れてください';
 
+// 🔑 フォルダごと固めた Markdown(.md / .txt 入り)の zip は取り込める(2026-12-17)── ここへ来るのは、それも入っていない zip
 export const NOT_PKC_ZIP_REFUSAL =
-  'PKC の書き出しではない zip なので、取り込めません。PKC2 の書き出し(zip)か、PKC3 のバックアップ(.pkc3-full.zip など)、旧版 PKC のテンプレート(template.yaml 入りの zip)を選んでください';
+  'PKC の書き出しではない zip で、Markdown(.md)や .txt も入っていないので、取り込めません。画像などは、添付で入れてください。取り込めるのは PKC2 の書き出し(zip)・PKC3 のバックアップ(.pkc3-full.zip など)・旧版 PKC のテンプレート(template.yaml 入りの zip)・.md の入った zip です';
 
 const REFUSALS: ReadonlySet<string> = new Set([OFFICE_DOC_REFUSAL, NOT_PKC2_HTML_REFUSAL, NOT_PKC_ZIP_REFUSAL]);
 
@@ -28,16 +28,12 @@ export function isImportRefusal(message: string): boolean {
 }
 
 /**
- * 🔴 **読めない形の zip の断り**(#1087)。更新で直るもの(新しい版が作った zip)と、
- * 直らないもの(Markdown の zip)を**言い分ける**。
+ * 🔴 **読めない形の zip の断り**(#1087)── 新しい版が作った zip(更新で直る)。
  *
- * - ⚠ Markdown の zip(`.md.zip`)は取り込みの対象ではない ── 「PKC3 を新しくしてから」と言うと、
- *   更新しても直らないものを待たせる。`.md` は 1 件ずつ「取り込む」から選べる(`shell.ts` の accept)。
- * - 形式名は、更新で直る側の末尾の括弧にだけ残す(問い合わせの手がかり)。
+ * - ⚠ PKC3 の Markdown の zip(`.md.zip`)はここへ来ない ── 2026-12-17 から、フォルダの形のまま取り込める
+ *   (`import-markdown-zip.ts`)。
+ * - 形式名は末尾の括弧に残す(問い合わせの手がかり)。
  */
 export function unreadableZipMessage(fileName: string, format: string): string {
-  if (format === MD_FORMAT) {
-    return `「${fileName}」: Markdown の zip はそのままでは取り込めません。展開して出てくる .md を選んでください`;
-  }
   return `「${fileName}」: この zip の中身は、このバージョンの PKC3 では取り込めない形式です。PKC3 を新しくしてから、もう一度お試しください(形式: ${format})`;
 }

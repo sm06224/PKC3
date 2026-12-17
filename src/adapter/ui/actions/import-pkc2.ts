@@ -30,6 +30,8 @@ import { readPkc2Package, peekZipFormat } from '@features/import/pkc2-package';
 import { DIFF_FORMAT } from '@features/sync/diff-file';
 import { ASSET_PACK_FORMAT } from '@features/sync/asset-pack';
 import { isTemplateZip, importTemplateZip } from './import-template';
+import { isMarkdownZip, importMarkdownZip } from './import-markdown-zip';
+import { MD_FORMAT } from '@features/export/pkc3-markdown-zip';
 import {
   archivePreviewOf,
   peekArchivePreview,
@@ -710,6 +712,11 @@ async function runImport(
           begin();
           return await importTemplateZip(deps, file, fail, clearProgress);
         }
+        // 🔴 フォルダごと固めた Markdown(OS の「圧縮」・ほかのノートアプリの書き出し)は、フォルダの形のまま取り込む(user 指示 2026-12-17)
+        if (portable === null && (await isMarkdownZip(file))) {
+          begin();
+          return await importMarkdownZip(deps, file, false, fail, clearProgress);
+        }
         return fail(
           // ⚠ 内部の部品名(manifest.json)を出さない(#1087)
           `「${file.name}」: ${NOT_PKC_ZIP_REFUSAL}`,
@@ -734,6 +741,11 @@ async function runImport(
                     format === ENTRY_BUNDLE_FORMAT
                     ? readEntryBundle
                     : null;
+      // 🔴 PKC3 自身の Markdown の zip も、展開せずにそのまま取り込める(user 指示 2026-12-17)
+      if (!read && !restored && format === MD_FORMAT) {
+        begin();
+        return await importMarkdownZip(deps, file, true, fail, clearProgress);
+      }
       if (!read && !restored) {
         // 未対応の形式は**名指しで**断る(「不明」に混ぜると原因を誤解する)
         // 🔑 まず user の言葉で言い、形式の名前は末尾の括弧へ(問い合わせのときの手がかり。#1087)
