@@ -251,6 +251,7 @@ import {
   OVERFLOW_ATTR,
 } from '@adapter/ui/render/bar-overflow';
 import { setContainerRepairToggle } from '@adapter/ui/render/commands';
+import { setPageLayoutToggle } from '@adapter/ui/render/note-layout-controls';
 import { isIconName } from '@features/icon/symbols';
 import {
   insertBlockText,
@@ -11759,6 +11760,18 @@ const ACTIONS: Record<string, ActionHandler> = {
     if (!box) return;
     box.hidden = !box.hidden;
     setContainerRepairToggle(target, !box.hidden);
+  },
+  /**
+   * 🔴 **情報ペインの「ページ設定」の開閉**(気づいた点 2 / 2026-12-17。`toggle-container-repair` と同じ作法 ──
+   * `<details>` は使わない)。開いたら最初の選択欄(用紙)へ focus ── キーボードで続けて選べるように。
+   */
+  'toggle-page-layout': (_dispatcher, target) => {
+    const dd = target.closest<HTMLElement>('[data-pkc-field="inspector-page-layout"]');
+    const box = dd?.querySelector<HTMLElement>('[data-pkc-field="inspector-page-layout-box"]') ?? null;
+    if (box === null) return;
+    box.hidden = !box.hidden;
+    setPageLayoutToggle(target, !box.hidden);
+    if (!box.hidden) box.querySelector<HTMLSelectElement>('select:not(:disabled)')?.focus();
   },
   /**
    * 🔴 **全部置換**(#191)。⚠ 判定(編集中か / 何件当たるか)は**reducer 1 か所**。
