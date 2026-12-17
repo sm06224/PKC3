@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { EMPTY_START_CREATE_LABEL, emptyStartImportLabel } from '../../src/adapter/ui/render/empty-start';
 import { describe, expect, it } from 'vitest';
 import type { EntryMeta } from '../../src/core/model/entry-meta';
 import { initialState, reduce } from '../../src/adapter/state/app-state';
@@ -295,6 +296,13 @@ describe('detail: 何も選んでいないときの案内(#1038 F1)', () => {
     const guide = root.querySelector('[data-pkc-field="detail-empty"]');
     expect(guide?.textContent, '案内が出ていない').toContain('ファイルをこの画面へドロップすると、添付として入ります');
     expect(guide?.textContent, '右のペインの案内が無い').toContain('右のペインのコレクションで、書き出しと整理ができます');
+    // 🔴 字の無いボタンを場所と絵で指さない(#2216 の 6)── 空の一覧に出る字のボタンの字で指す
+    expect(guide?.textContent).not.toContain('左上の作るボタン');
+    expect(guide?.textContent).not.toContain('受け皿に矢印');
+    expect(guide?.textContent).toContain(`「${EMPTY_START_CREATE_LABEL}」か「${emptyStartImportLabel()}」`);
+    expect(root.querySelector('[data-pkc-field="detail-empty-lead"]')?.textContent).toBe(
+      '左の一覧からノートを選ぶと、ここに本文が出ます。',
+    );
     detail.render(stateWithBody('x'));
     await settle();
     expect(root.querySelector('[data-pkc-field="detail-empty"]')).toBeNull();

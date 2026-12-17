@@ -4068,6 +4068,12 @@ li[data-pkc-row-slot] {
   padding: var(--s3);
   max-width: 42rem;
 }
+/* 1 文目だけを 1 行目に、地の字の色で(#2216 の 6)── 残りは補足として薄い色のまま続ける */
+[data-pkc-field='detail-empty-lead'] {
+  display: block;
+  color: var(--fg);
+  margin-bottom: var(--s1);
+}
 [data-pkc-field='detail-loading'] {
   color: var(--muted);
 }

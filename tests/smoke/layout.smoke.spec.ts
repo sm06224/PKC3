@@ -2262,10 +2262,15 @@ test('🔴 何も選んでいない中央に案内が出る(白紙にしない)'
   const guide = page.locator('[data-pkc-field="detail-empty"]');
   await expect(guide).toBeVisible();
   // ⚠ 「何か出た」で止めない ── **次にどこを押すか**が書いてあること
-  // ⚠ **実際のボタン**を指していること(P10 で「新規」→「+ ノート」。#1693 でバーのボタンが
-  //   絵だけになったので、場所と絵で言う形へ ──「左上の作るボタン」「左下の取り込むボタン」)
-  await expect(guide).toContainText('左上の作るボタン');
-  await expect(guide).toContainText('左下の取り込むボタン');
+  // ⚠ **実際のボタン**を、画面に見えている字で指していること(#2216 の 6。以前は字の無いバーのボタンを
+  //   「左上の作るボタン」「左下の取り込むボタン」と場所と絵で言っていた)── 空の一覧に出る字のボタンの字と同じであること
+  const createLabel = (await page.locator('[data-pkc-field="empty-start-create"] [data-pkc-field="label"]').textContent())!.trim();
+  const importLabel = (await page.locator('[data-pkc-field="empty-start-import"] [data-pkc-field="label"]').textContent())!.trim();
+  expect(createLabel.length, '空の一覧に作るボタンが無い').toBeGreaterThan(0);
+  await expect(guide).toContainText(`「${createLabel}」`);
+  await expect(guide).toContainText(`「${importLabel}」`);
+  // 1 文目は 1 行目に、地の字で(補足と見分けられる)
+  await expect(page.locator('[data-pkc-field="detail-empty-lead"]')).toHaveText('左の一覧からノートを選ぶと、ここに本文が出ます。');
   const box = await guide.boundingBox();
   expect(box!.height, '案内が高さを持っていない').toBeGreaterThan(10);
 
