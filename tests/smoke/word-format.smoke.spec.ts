@@ -147,6 +147,10 @@ test.describe('2 ペイン編集', () => {
     await expect(ta).toHaveValue('前の段落\n\n+++\n\n後の段落');
     await expect(preview.locator('hr.pkc-section-break')).toHaveCount(1);
 
+    // 情報ペインの「ページ設定」は既定で閉じている(#2216)──「変える」で先に開いておく
+    //   ⚠ ポップオーバーを開いた後に押すと、外を押したことになってポップオーバーが閉じる
+    await clickReal(page, '[data-pkc-field="inspector-page-layout"] [data-pkc-action="toggle-page-layout"]');
+    await expect(page.locator('[data-pkc-field="inspector-page-layout-box"]')).toBeVisible();
     // ポップオーバーを開く(#2177 段 1: 書式バーには置かず「その他」の末尾の「ページ設定…」から。基準と焦点の戻り先は「その他」)
     const opener = page.locator(`${BAR} [data-pkc-action="open-format-more"]`);
     await clickReal(page, opener);
@@ -172,8 +176,7 @@ test.describe('2 ペイン編集', () => {
     await expect(pane.locator('select[data-pkc-note-layout-field="pageFormat"]')).toHaveValue('a4-landscape');
     await expect(pane.locator('select[data-pkc-note-layout-field="pageMargin"]')).toHaveValue('wide');
     await expect(pane.locator('select[data-pkc-note-layout-field="pageMargin"]')).toBeEnabled();
-    // 情報ペインで変える → ポップオーバーも一致(情報ペインの「ページ設定」は既定で閉じている ──「変える」で開く)
-    await clickReal(page, '[data-pkc-field="inspector-page-layout"] [data-pkc-action="toggle-page-layout"]');
+    // 情報ペインで変える → ポップオーバーも一致(情報ペインの「ページ設定」は上で開いてある)
     await pane.locator('select[data-pkc-note-layout-field="pageMargin"]').selectOption('narrow');
     await expect(page.locator(PANEL).locator('select[data-pkc-note-layout-field="pageMargin"]')).toHaveValue('narrow');
     await expect(ta).toHaveValue(/page_margin: narrow/);
