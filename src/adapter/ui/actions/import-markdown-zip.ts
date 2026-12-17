@@ -141,17 +141,48 @@ export async function importMarkdownZip(
   }
   await deps.reload();
   deps.imported?.(rows.map((r) => r.lid), { tagColors: false });
-  const first = rows.find((r) => r.archetype !== 'folder');
+  // 🔴 開くのは**いちばん浅い**ノート(実機評価 2026-12-17: 一番奥のノートが開き、zip の入口の 1 枚が見えなかった)
+  const first = shallowestNote(rows, plan.relations);
   if (first) deps.focus?.(first.lid);
   const c = plan.counts;
-  const summary =
-    `「${markName(file.name)}」を取り込みました: フォルダ ${String(c.folders)} 件・ノート ${String(c.notes)} 件・添付 ${String(c.attachments)} 件` +
-    (c.linkedFiles > 0 ? `(本文から参照されていた画像など ${String(c.linkedFiles)} 個は、本文の中にそのまま表示します)` : '');
-  deps.report?.([summary, ...skipped.map((s) => `取り込まなかった物: ${s}`), ...plan.warnings]);
+  /**
+   * 🔴 **結果の面へ出すのは注意だけ**(実機評価 2026-12-17)── 件数の 1 行を面へ出すと、何も問題が無いのに
+   *   「取り込み時の注意(1 件)」と出ていた(`importPanel` は行があれば題を「注意」にする)。件数は画面下の知らせで言う。
+   */
+  deps.report?.([...skipped.map((s) => `取り込まなかった物: ${s}`), ...plan.warnings]);
   clearProgress();
   deps.notify?.(
     `取り込み完了: フォルダ ${String(c.folders)} 件・ノート ${String(c.notes)} 件・添付 ${String(c.attachments)} 件` +
+      (c.linkedFiles > 0 ? `(本文の画像など ${String(c.linkedFiles)} 個は本文の中に表示)` : '') +
       (skipped.length > 0 ? `(取り込まなかった物 ${String(skipped.length)} 件)` : ''),
   );
   return rows.length;
+}
+
+/**
+ * フォルダでない行のうち、フォルダの入れ子が**いちばん浅い**もの(同じ深さなら先に並ぶもの)。
+ * 深さは計画の `structural` のつながり(親 → 子)から数える。
+ */
+export function shallowestNote(
+  rows: readonly { readonly lid: string; readonly archetype: string }[],
+  relations: readonly { readonly fromLid: string; readonly toLid: string; readonly kind: string }[],
+): { readonly lid: string } | undefined {
+  const parent = new Map<string, string>();
+  for (const r of relations) if (r.kind === 'structural') parent.set(r.toLid, r.fromLid);
+  const depth = (lid: string): number => {
+    let d = 0;
+    for (let cur = parent.get(lid); cur !== undefined && d <= rows.length; cur = parent.get(cur)) d++;
+    return d;
+  };
+  let best: { readonly lid: string } | undefined;
+  let bestDepth = Infinity;
+  for (const r of rows) {
+    if (r.archetype === 'folder') continue;
+    const d = depth(r.lid);
+    if (d < bestDepth) {
+      best = r;
+      bestDepth = d;
+    }
+  }
+  return best;
 }

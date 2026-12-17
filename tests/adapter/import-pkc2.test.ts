@@ -2751,7 +2751,22 @@ describe('フォルダごとの Markdown の zip(user 指示 2026-12-17「pkc3 �
     expect(firstBlob).toBeGreaterThanOrEqual(0);
     expect(firstBlob).toBeLessThan(firstEntries);
     expect(h.d.getState().error ?? null).toBeNull();
-    expect(h.reportedNotes()[0]).toMatch(/フォルダ 2 件・ノート 2 件・添付 1 件/);
+    // 問題が無いときは結果の面に行を出さない(出すと題が「取り込み時の注意」になる)。件数は知らせで言う
+    expect(h.reportedNotes()).toEqual([]);
+    expect(h.notices.at(-1) ?? '').toMatch(/フォルダ 2 件・ノート 2 件・添付 1 件/);
+  });
+
+  it('開くのは一番浅いノート(奥のフォルダのノートが先に並んでも)', async () => {
+    const h = harness();
+    const focused: string[] = [];
+    h.deps.focus = (lid) => void focused.push(lid);
+    const zip = await buildZip([
+      { name: '旅行/1日目/朝.md', bytes: bytesOf('# 朝\n') },
+      { name: '旅行/計画.md', bytes: bytesOf('# 計画\n') },
+    ]);
+    expect(await importPkc2File(h.d, h.deps, new File([zip], '旅行.zip'))).toBe(4);
+    const plan = h.written.find((w) => w.title === '計画')!;
+    expect(focused).toEqual([plan.lid]);
   });
 
   it('対照群: .md の無い zip は従来どおり断り、何も書かない', async () => {
