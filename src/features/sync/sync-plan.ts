@@ -187,6 +187,23 @@ export function planSyncImport(input: PlanInput): SyncPlan {
     if (fp === undefined) throw new Error(`相手のノートの指紋が測られていません: ${n.lid}`);
     remoteFp.set(n.lid, fp);
   }
+  /**
+   * 🔴 **選択同期では置き場所を合わせない**(#2066。user 裁定 2026-12-17「それは別にどこにおかれても問題なく同期する」)。
+   *
+   * どちらかが選択同期のとき(相手のファイルが `selective` / こちらが選択同期)、親フォルダの骨組みは運ばないので、
+   * 受け手では親の無いノートがルートに置かれ、置き場所が送り手と食い違う。食い違いを「移動」と読むと、往復のたびに
+   * 相手の端末のノートを動かしてしまう(ルートへ寄せる / 元のフォルダへ引き戻す)。
+   * 🔑 だから**こちらに在るノートの置き場所は、相手の値・相手が見た版・削除の記録のどれでも、こちらの値に読み替える**
+   *   (置き場所の欄は判定で動かない)。こちらに無いノートは今までどおり相手の親へ入り、親が無ければルート(`resolveParent`)。
+   */
+  const placeFree = remote.manifest.scope === 'selective' || input.localSelective !== undefined;
+  const localPlace = new Map<string, string>();
+  if (placeFree) for (const st of input.localStates) if (isNoteKey(st.key) && st.place !== undefined) localPlace.set(st.key, st.place);
+  const ownPlace = <T extends { place?: string }>(key: string, fp: T): T => {
+    const lp = localPlace.get(key);
+    return lp === undefined || fp.place === undefined ? fp : { ...fp, place: lp };
+  };
+  if (placeFree) for (const [k, fp] of remoteFp) remoteFp.set(k, ownPlace(k, fp));
   const remoteRel = new Map<string, DiffRelation>();
   for (const r of c.relations) {
     if (!isSyncRelationKind(r.kind)) continue; // 運べない種類(structural・知らない種類)は判定に入れない
@@ -206,7 +223,13 @@ export function planSyncImport(input: PlanInput): SyncPlan {
   const judgedLocal = carriesAttrs ? input.localStates : input.localStates.filter((x) => !isAttrKey(x.key));
   const localFp = new Map(judgedLocal.map((s) => [s.key, s] as const));
   const remoteStates: KeyedState[] = [...remoteFp].map(([key, fp]) => ({ key, ...fp }));
-  const fullBaseline = effectiveBaseline(input.baseline, c.peerBase, input.localStates);
+  const peerBase = placeFree
+    ? c.peerBase.map((p) => {
+        const lp = localPlace.get(p.key);
+        return lp === undefined || p.p === undefined ? p : { ...p, p: lp };
+      })
+    : c.peerBase;
+  const fullBaseline = effectiveBaseline(input.baseline, peerBase, input.localStates);
   const baseline: Baseline = carriesAttrs
     ? fullBaseline
     : Object.fromEntries(Object.entries(fullBaseline).filter(([k]) => !isAttrKey(k)));
@@ -217,7 +240,8 @@ export function planSyncImport(input: PlanInput): SyncPlan {
    * 記録に在って相手に無ければ外した物(つながり・印は削除の記録を持たないので、ここで同じ形の記録に直して判定へ渡す)。
    */
   const remoteSelective = remote.manifest.scope === 'selective';
-  const remoteTombs: Tombstone[] = [...c.tombstones];
+  // ⚠ 削除の記録の版も、置き場所はこちらの値に読み替える(相手で別のフォルダに居たことを「こちらで直した」と読まない)
+  const remoteTombs: Tombstone[] = placeFree ? c.tombstones.map((t) => ({ ...t, lastFp: ownPlace(t.key, t.lastFp) })) : [...c.tombstones];
   if (remoteSelective) {
     const tombKeys = new Set(remoteTombs.map((t) => t.key));
     for (const [k, fp] of Object.entries(baseline)) {
@@ -319,6 +343,12 @@ export function planSyncImport(input: PlanInput): SyncPlan {
     if (n === undefined) {
       needFull.push(titleOf(key));
       if (baseline[key] !== undefined) next[key] = baseline[key] as Fp;
+      return;
+    }
+    // 🔴 選択同期でこちらに在るノートは、本文だけ入れて置き場所は触らない(`placeFree`。記録の置き場所はこちらの値)
+    if (placeFree && existed && localPlace.has(key)) {
+      upserts.push({ lid: key, existed, content: { title: n.title, archetype: n.archetype, body: n.body }, reason, ...guard(key, n.title) });
+      next[key] = { content: fp.content, place: localPlace.get(key) as string };
       return;
     }
     const { parent, orphan } = resolveParent(n.parentLid);

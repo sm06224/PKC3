@@ -4,7 +4,7 @@
  *
  * 守る主張:
  * 1. 同期が切・「コレクション全体」の間は、選択同期の画面を何も出さない(属性・印・欄・メニュー項目・設定の詳細)
- * 2. 「選んだエントリだけ同期」のとき、`direct / descendant / related / ancestor / 対象外` を出し分ける
+ * 2. 「選んだエントリだけ同期」のとき、`direct / descendant / related / 対象外` を出し分ける
  * 3. 🔴 **置けるなら外せる**: フォルダを右クリックで同期対象にすると、配下が即時に `descendant`、外すと即時に戻る
  * 4. 設定: 範囲の切替・関連の範囲の切替・件数の要約・一括解除(直接指定が 0 件なら押せない)・同期が切なら見出しごと隠す
  *
@@ -224,14 +224,14 @@ describe('選択同期の画面 ── 選んだエントリだけ同期', () =>
     s.select('n1');
   });
 
-  it('関連エントリの親フォルダは「親フォルダの階層のみ」', async () => {
+  it('🔴 選んだノートの親フォルダは運ばない(同期対象外のまま)', async () => {
     const s = setup({ on: true, mode: 'selective', direct: ['n1'] });
     await s.keeper.refresh();
     await flush();
     expect(s.scopeOf('n1')).toBe('direct');
-    expect(s.scopeOf('F')).toBe('ancestor');
+    expect(s.scopeOf('F')).toBeNull();
     s.select('F');
-    expect(s.inspStatus()).toBe('同期対象(親フォルダの階層のみ)');
+    expect(s.inspStatus()).toBe('同期対象外(この端末のみ)');
     expect(s.inspBtn('sync-select-entry').title).toContain('このフォルダ配下');
   });
 
@@ -298,7 +298,7 @@ describe('設定の「同期の範囲」', () => {
     expect(s.pressed('sync-scope-mode')).toEqual(['選んだエントリだけ同期(選択同期)']);
     expect(s.q('[data-pkc-field="sync-selective-detail"]').hidden).toBe(false);
     expect(s.pressed('sync-scope-related')).toEqual(['含めない']);
-    expect(s.q('[data-pkc-field="sync-selective-summary"]').textContent).toBe('同期対象: 合計 2 件(直接指定 1 / フォルダ配下 1 / 関連 0 / 親フォルダ 0)');
+    expect(s.q('[data-pkc-field="sync-selective-summary"]').textContent).toBe('同期対象: 合計 2 件(直接指定 1 / フォルダ配下 1 / 関連 0)');
     expect(s.q<HTMLButtonElement>('[data-pkc-action="clear-sync-selection"]').disabled).toBe(false);
     expect(s.region.textContent).toContain(SYNC_SELECTIVE_NOTE);
     // 切替が映る(対照群: 前の状態)

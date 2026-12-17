@@ -602,3 +602,58 @@ describe('選択同期: 受け手(planSyncImport)', () => {
     expect(planSyncImport({ ...inp, localSelective: undefined }).selectiveSelectAdds).toEqual([]);
   });
 });
+
+describe('🔴 選択同期: 置き場所は合わせない(#2066。user 裁定 2026-12-17「どこにおかれても問題なく同期する」)', () => {
+  const fpOf = (n: DiffNote) => ({ content: st(n).content, place: st(n).place });
+  const remoteSel = (inp: PlanInput, scope: 'all' | 'selective' = 'selective'): PlanInput => ({ ...inp, remote: { ...inp.remote, manifest: { ...inp.remote.manifest, version: scope === 'selective' ? 3 : 2, scope } } });
+  const X = { lid: 'X', title: 'X', archetype: 'folder', body: '', parentLid: null } as DiffNote;
+  const Y = { lid: 'Y', title: 'Y', archetype: 'folder', body: '', parentLid: null } as DiffNote;
+  const atRoot = note('a', 'A', '初稿');
+  const inX = note('a', 'A', '初稿', 'X');
+
+  it('相手は X へ移して本文も編集・こちらはルートのまま → 本文の編集だけ入り、置き場所は動かさない(対照: 全部の同期なら X へ移す)', () => {
+    const remoteEdited = note('a', 'A', '相手の編集', 'X');
+    const inp = remoteSel(input({ remoteNotes: [remoteEdited], localStates: [st(X), st(atRoot)], baseline: { a: fpOf(atRoot) } }));
+    const plan = planSyncImport(inp);
+    expect(plan.upserts).toHaveLength(1);
+    expect(plan.upserts[0]!.content!.body).toBe('相手の編集');
+    expect(plan.upserts[0]!.place, '選択同期でノートを動かした').toBeUndefined();
+    expect(plan.conflicts).toEqual([]);
+    // 記録の置き場所はこちらの値(次の往復で「こちらが動かした」と読まない)
+    expect(plan.baseline.a!.place).toBe(placeFp(null));
+    // 対照(空振りでない): 全部の同期では、相手の置き場所(X)へ移す
+    const ctl = planSyncImport(remoteSel(inp, 'all'));
+    expect(ctl.upserts[0]!.place).toEqual({ parentLid: 'X' });
+  });
+
+  it('こちらは Y・相手は X へそれぞれ動かした → 競合にしない・何も動かない(こちらの選択同期でも同じ)', () => {
+    const base = { a: fpOf(atRoot) };
+    const local = [st(X), st(Y), st(note('a', 'A', '初稿', 'Y'))];
+    const both = input({ remoteNotes: [inX], localStates: local, baseline: base });
+    const sel = planSyncImport(remoteSel(both));
+    expect(sel.conflicts).toEqual([]);
+    expect(sel.upserts).toEqual([]);
+    const mine = planSyncImport({ ...both, localSelective: { selectedLids: new Set(['a']), directAndDescendantLids: new Set(['a']) } });
+    expect(mine.conflicts).toEqual([]);
+    expect(mine.upserts).toEqual([]);
+    // 対照: どちらも全部の同期なら、置き場所がぶつかる(競合 or 移動のどちらか)
+    const ctl = planSyncImport(remoteSel(both, 'all'));
+    expect(ctl.conflicts.length + ctl.upserts.length).toBeGreaterThan(0);
+  });
+
+  it('新しく入るノートは相手の親へ入る。親がこちらに無ければルート(途中の階層だけ届いたときも同じ)', () => {
+    const inp = remoteSel(input({ remoteNotes: [note('n1', 'X の中', 'x', 'X'), note('n2', '無いフォルダの中', 'x', 'Gone')], localStates: [st(X)] }));
+    const plan = planSyncImport(inp);
+    const by = Object.fromEntries(plan.upserts.map((u) => [u.lid, u.place]));
+    expect(by.n1).toEqual({ parentLid: 'X' });
+    expect(by.n2).toEqual({ parentLid: null });
+  });
+
+  it('相手で別のフォルダにあったノートの削除の記録も、こちらで消す(置き場所の違いを「こちらの編集」と読まない)', () => {
+    const inp = remoteSel(input({ localStates: [st(X), st(atRoot)], baseline: { a: fpOf(atRoot) } }));
+    inp.remote.container.tombstones.push({ key: 'a', lastFp: fpOf(inX), device: DEV, seq: 3 });
+    const plan = planSyncImport(inp);
+    expect(plan.trash).toEqual(['a']);
+    expect(plan.conflicts).toEqual([]);
+  });
+});

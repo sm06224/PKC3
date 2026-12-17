@@ -32,7 +32,7 @@ const input = (over: Partial<SelectiveViewInput['selective']> = {}): SelectiveVi
 });
 
 describe('buildSyncScopeView', () => {
-  it('選択同期: 直接指定 / 配下 / 関連 / 親フォルダの階層のみ を出し分け、件数を数える', () => {
+  it('選択同期: 直接指定 / 配下 / 関連 を出し分け(親フォルダは運ばない)、件数を数える', () => {
     const v = buildSyncScopeView(input());
     expect(Object.fromEntries(v.reasons)).toEqual({
       F: 'direct',
@@ -41,10 +41,10 @@ describe('buildSyncScopeView', () => {
       g1: 'descendant',
       x: 'related',
       r1: 'related',
-      R: 'ancestor',
     });
-    expect(v.counts).toEqual({ total: 7, direct: 1, descendant: 3, related: 2, ancestor: 1 });
-    // 🔴 親フォルダの階層のみ(R)からは、中のほかのエントリ(r2)を連れてこない
+    expect(v.counts).toEqual({ total: 6, direct: 1, descendant: 3, related: 2 });
+    // 🔴 関連(r1)の親フォルダ R も、その中のほかのエントリ(r2)も連れてこない
+    expect(v.reasons.has('R')).toBe(false);
     expect(v.reasons.has('r2')).toBe(false);
     expect(v.reasons.has('y')).toBe(false);
     // 配下は、どの直接指定のフォルダから来たか
@@ -53,9 +53,9 @@ describe('buildSyncScopeView', () => {
     expect(selectiveActive(v)).toBe(true);
   });
 
-  it('関連を「含めない」にすると関連と、関連が連れてきた親フォルダが消える(対照群: 1 段階)', () => {
+  it('関連を「含めない」にすると関連が消える(対照群: 1 段階)', () => {
     const v = buildSyncScopeView(input({ related: 'off' }));
-    expect(v.counts).toEqual({ total: 4, direct: 1, descendant: 3, related: 0, ancestor: 0 });
+    expect(v.counts).toEqual({ total: 4, direct: 1, descendant: 3, related: 0 });
   });
 
   it('コレクション全体: 閉包を計算しない(理由の表は空・件数 0)・選択同期の画面は出さない', () => {
@@ -86,7 +86,7 @@ describe('selectiveMenuCtx(右クリックの材料)', () => {
 
 describe('selectiveSummaryText', () => {
   it('件数の要約 / 0 件なら案内', () => {
-    expect(selectiveSummaryText(buildSyncScopeView(input()).counts)).toBe('同期対象: 合計 7 件(直接指定 1 / フォルダ配下 3 / 関連 2 / 親フォルダ 1)');
+    expect(selectiveSummaryText(buildSyncScopeView(input()).counts)).toBe('同期対象: 合計 6 件(直接指定 1 / フォルダ配下 3 / 関連 2)');
     expect(selectiveSummaryText(buildSyncScopeView(input({ directLids: [] })).counts)).toBe(SELECTIVE_EMPTY_TEXT);
   });
 });
