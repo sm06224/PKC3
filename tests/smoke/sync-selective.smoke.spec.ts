@@ -129,7 +129,7 @@ test('🔴 選択同期: フォルダを同期対象にすると配下だけが�
   await expect(row(page, '私的なメモ').locator('[data-pkc-field="sync-scope-mark"]')).toHaveCount(0);
   // 行を押すと中央はノートに替わる ── 設定を開き直して要約を見る
   await clickReal(page, '[data-pkc-action="set-view"][data-pkc-view="settings"]');
-  await expect(sec.locator('[data-pkc-field="sync-selective-summary"]')).toHaveText('同期対象: 合計 2 件(直接指定 1 / フォルダ配下 1 / 関連 0 / 親フォルダ 0)');
+  await expect(sec.locator('[data-pkc-field="sync-selective-summary"]')).toHaveText('同期対象: 合計 2 件(直接指定 1 / フォルダ配下 1 / 関連 0)');
   await expect(sec.locator('[data-pkc-action="clear-sync-selection"]')).toBeEnabled();
   // 配下のメモ(フォルダの中へ入って見る)と情報ペイン
   await row(page, '共有フォルダ').dblclick();
