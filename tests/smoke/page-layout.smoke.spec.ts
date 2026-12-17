@@ -17,6 +17,14 @@ test.beforeEach(async ({ page }) => {
 
 const PANE = '[data-pkc-region="detail"] > [data-pkc-view-pane="detail"]';
 const LAYOUT = '[data-pkc-field="inspector-page-layout"]';
+const LAYOUT_BOX = `${LAYOUT} [data-pkc-field="inspector-page-layout-box"]`;
+
+/** 🔴 情報ペインの「ページ設定」は既定で閉じている(気づいた点 2 / 2026-12-17)── 閉じていれば「変える」で開く。 */
+async function openLayout(page: Page): Promise<void> {
+  if (await page.locator(LAYOUT_BOX).isVisible()) return;
+  await clickReal(page, `${LAYOUT} [data-pkc-action="toggle-page-layout"]`);
+  await expect(page.locator(LAYOUT_BOX)).toBeVisible();
+}
 
 /** ノートを 1 件作って本文を書き、保存する。@returns その lid */
 async function makeNote(page: Page, body: string): Promise<string> {
@@ -70,6 +78,12 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
   // ① 情報ペインの「ページ設定」から選ぶ(1 つ選ぶたびに前書きへ書かれる)
   const layout = page.locator(LAYOUT);
   await expect(layout).toBeVisible();
+  // 対照群: 閉じた状態では要約 1 行と「変える」だけ。選択欄は見えない
+  await expect(page.locator(LAYOUT_BOX)).toBeHidden();
+  await expect(layout.locator('[data-pkc-field="inspector-page-layout-summary"]')).toHaveText('アプリの設定に従う');
+  await expect(layout.locator('[data-pkc-action="toggle-page-layout"]')).toHaveAttribute('aria-expanded', 'false');
+  await openLayout(page);
+  await expect(layout.locator('[data-pkc-action="toggle-page-layout"]')).toHaveAttribute('aria-expanded', 'true');
   await layout.locator('select[data-pkc-note-layout-field="pageFormat"]').selectOption('a4-landscape');
   await expect(page.locator(PANE)).toHaveAttribute('data-pkc-page-format', 'a4-landscape');
   await layout.locator('select[data-pkc-note-layout-field="pageMargin"]').selectOption('wide');
@@ -89,6 +103,7 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
   expect(src).toContain('page_font: mincho');
   expect(src).toContain('最初の段落。');
   await expect(layout.locator('[data-pkc-action="reset-note-layout"]')).toBeEnabled();
+  await expect(layout.locator('[data-pkc-field="inspector-page-layout-summary"]')).toContainText('用紙 A4 横');
 
   // ② 指定の無いノートへ移ると、上書きが漏れずアプリの既定へ戻る
   await selectNote(page, plain);
@@ -107,6 +122,7 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(normal).toHaveAttribute('aria-pressed', 'true');
   await expect(normal).toHaveText('通常');
+  await openLayout(page);
   await clickReal(page, `${LAYOUT} [data-pkc-print-layout-choice="on"]`);
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect(normal).toHaveAttribute('aria-pressed', 'false');
@@ -226,10 +242,12 @@ test('🔴 ノートごとのページ設定 → 他のノートへ漏れない 
   await selectNote(page, target);
 
   // ④ すべてアプリの設定に戻す → 前書きから 4 つのキーが消える。印刷レイアウト表示も切れる(双方向)
+  await openLayout(page);
   await clickReal(page, `${LAYOUT} [data-pkc-action="reset-note-layout"]`);
   await expect(page.locator(PANE)).not.toHaveAttribute('data-pkc-page-format', /.*/);
   await expect.poll(() => paperCss(page)).toBe('@page{size:A4 portrait}');
   await expect(page.locator(`${LAYOUT} [data-pkc-action="reset-note-layout"]`)).toBeDisabled();
+  await openLayout(page);
   await clickReal(page, `${LAYOUT} [data-pkc-print-layout-choice="off"]`);
   await expect(toggle).toHaveAttribute('aria-pressed', 'false');
   await expect(normal).toHaveAttribute('aria-pressed', 'true');

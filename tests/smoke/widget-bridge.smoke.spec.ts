@@ -584,6 +584,7 @@ async function lineageInPrintLayout(page: Page): Promise<void> {
   await writesLanded(page);
   // 印刷レイアウト表示へ(情報ペインの「ページ設定」の 2 択)
   const layout = '[data-pkc-field="inspector-page-layout"]';
+  await clickReal(page, `${layout} [data-pkc-action="toggle-page-layout"]`); // 既定で閉じている(2026-12-17)
   await clickReal(page, `${layout} [data-pkc-print-layout-choice="on"]`);
   expect(await page.evaluate(() => document.documentElement.getAttribute('data-pkc-print-layout'))).toBe('1');
   const lineage = page.locator('[data-pkc-lineage-slot]:not([hidden])').first();

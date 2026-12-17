@@ -108,7 +108,7 @@ import {
 import { STACK_ARCHETYPE } from '@features/flavor/stack-flavor';
 import { canChangeKind } from '@features/flavor/kind-change';
 import { setTipTitle } from './tooltip';
-import { ensureNoteLayoutControls, paintNoteLayoutControls } from './note-layout-controls';
+import { ensureNoteLayoutControls, ensurePageLayoutFold, noteLayoutSummary, paintNoteLayoutControls } from './note-layout-controls';
 import { EMPTY_NOTE_LAYOUT, noteLayoutApplies, readNoteLayout, type NoteLayoutSpec } from '@features/page-layout';
 import { selectiveActive, SELECTIVE_ADD_LABEL, SELECTIVE_OUTSIDE_LABEL, SELECTIVE_REASON_LABELS, SELECTIVE_REMOVE_LABEL } from '@features/sync/selective-view';
 import { isReservedSyncLid } from '@features/sync/sync-guard';
@@ -1825,9 +1825,16 @@ export class InspectorRenderer {
     dd.hidden = !show;
     if (dt instanceof HTMLElement) dt.hidden = !show;
     if (!show) return;
+    // 🔴 **既定で閉じる**(気づいた点 2 / 2026-12-17)── 常用ではない設定(Tier 4)なので、1 行の要約と
+    //   「変える」ボタンだけを出し、切替・4 つの選択欄・戻すボタンは押したときに開く箱の中へ入れる。
+    //   ⚠ `<details>` は使わない(主要な導線を畳まない作法 ── `toggle-container-repair` と同じ hidden の付け外し)。
+    //   ⚠ 箱は使い回す ── 開いた状態は描き直しても保つ(押した user の意図を描き直しで消さない)。
+    const { summary, box } = ensurePageLayoutFold(dd);
     // 🔑 部品と塗り方は書式の帯の「ページ設定 ▾」と同じ 1 本(`note-layout-controls.ts`)
-    const controls = ensureNoteLayoutControls(dd, 'inspector-print-layout');
+    const controls = ensureNoteLayoutControls(box, 'inspector-print-layout');
     if (this.layoutOf?.body !== body) this.layoutOf = { body, spec: body === null ? EMPTY_NOTE_LAYOUT : readNoteLayout(body) };
+    const text = noteLayoutSummary(this.layoutOf.spec);
+    if (summary.textContent !== text) summary.textContent = text;
     // 🔴 押せるかは reducer と同じ判定(`noteLayoutBlockReason`)── 編集中のそのノートは下書きへ書ける(PR-04)
     const blocked = noteLayoutBlockReason(state, meta.lid);
     // ⚠ 理由の字は列の上の 1 行と同じ(phase の断りは `blockedActionNote` の言い切り。章の欄などは `blocked` 自身が言い切り)
@@ -2786,4 +2793,5 @@ export class InspectorRenderer {
     }
   }
 }
+
 

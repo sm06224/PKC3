@@ -172,7 +172,8 @@ test.describe('2 ペイン編集', () => {
     await expect(pane.locator('select[data-pkc-note-layout-field="pageFormat"]')).toHaveValue('a4-landscape');
     await expect(pane.locator('select[data-pkc-note-layout-field="pageMargin"]')).toHaveValue('wide');
     await expect(pane.locator('select[data-pkc-note-layout-field="pageMargin"]')).toBeEnabled();
-    // 情報ペインで変える → ポップオーバーも一致
+    // 情報ペインで変える → ポップオーバーも一致(情報ペインの「ページ設定」は既定で閉じている ──「変える」で開く)
+    await clickReal(page, '[data-pkc-field="inspector-page-layout"] [data-pkc-action="toggle-page-layout"]');
     await pane.locator('select[data-pkc-note-layout-field="pageMargin"]').selectOption('narrow');
     await expect(page.locator(PANEL).locator('select[data-pkc-note-layout-field="pageMargin"]')).toHaveValue('narrow');
     await expect(ta).toHaveValue(/page_margin: narrow/);

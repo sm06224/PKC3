@@ -186,3 +186,39 @@ describe('SET_NOTE_LAYOUT', () => {
     expect(reduce(s, { type: 'SET_NOTE_LAYOUT', lid: 'n1', patch: {} }).events).toEqual([]);
   });
 });
+
+describe('🔴 情報ペインの「ページ設定」は既定で閉じる(気づいた点 2 / 2026-12-17)', () => {
+  const box = (root: HTMLElement): HTMLElement => dd(root).querySelector<HTMLElement>('[data-pkc-field="inspector-page-layout-box"]')!;
+  const summary = (root: HTMLElement): string =>
+    dd(root).querySelector<HTMLElement>('[data-pkc-field="inspector-page-layout-summary"]')!.textContent ?? '';
+  const toggle = (root: HTMLElement): HTMLButtonElement =>
+    dd(root).querySelector<HTMLButtonElement>('[data-pkc-action="toggle-page-layout"]')!;
+
+  it('🔴 選択欄・切替・戻すボタンは閉じた箱の中、外には要約 1 行と「変える」', () => {
+    const { root, inspector } = mount();
+    inspector.render(boot([meta('n1')], 'n1', '本文'));
+    expect(box(root).hidden, '開いたまま出ている').toBe(true);
+    for (const sel of ['select[data-pkc-action="set-note-layout"]', '[data-pkc-action="reset-note-layout"]', '[data-pkc-field="inspector-print-layout"]'])
+      expect(box(root).querySelector(sel), sel).not.toBeNull();
+    expect(summary(root)).toBe('アプリの設定に従う');
+    expect(toggle(root).textContent).toBe('変える');
+    expect(toggle(root).getAttribute('aria-expanded')).toBe('false');
+    expect(toggle(root).getAttribute('aria-controls')).toBe(box(root).id);
+    expect(toggle(root).title).not.toBe('');
+  });
+
+  it('🔴 要約はノートに書いた項目だけを、選択欄と同じ字で並べる', () => {
+    const { root, inspector } = mount();
+    inspector.render(boot([meta('n1')], 'n1', '---\npage_format: a4-landscape\npage_columns: 2\n---\n本文'));
+    expect(summary(root)).toBe('用紙 A4 横・段組み 2 段');
+  });
+
+  it('🔴 開いた状態は描き直しても保つ(押した意図を描き直しで消さない)', () => {
+    const { root, inspector } = mount();
+    inspector.render(boot([meta('n1')], 'n1', '本文'));
+    box(root).hidden = false;
+    inspector.render(boot([meta('n1')], 'n1', '---\npage_font: mono\n---\n本文'));
+    expect(box(root).hidden).toBe(false);
+    expect(select(root, 'pageFont').value).toBe('mono');
+  });
+});

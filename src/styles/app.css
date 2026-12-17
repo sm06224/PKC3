@@ -19043,17 +19043,40 @@ h6:hover > .pkc-heading-anchor,
 [data-pkc-region='inspector'] > dl[data-pkc-card='page-layout'] > :is(dt, dd) {
   grid-column: 1 / -1;
 }
-[data-pkc-field='inspector-page-layout'] > button {
+[data-pkc-field='inspector-page-layout-box'] > button {
   max-width: 100%;
   white-space: normal;
   text-align: start;
 }
-[data-pkc-field='inspector-page-layout'] {
+:is([data-pkc-field='inspector-page-layout'], [data-pkc-field='inspector-page-layout-box']) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--s2);
   min-width: 0;
+}
+[data-pkc-field='inspector-page-layout-box'] {
+  width: 100%;
+}
+[data-pkc-field='inspector-page-layout-box'][hidden] {
+  display: none;
+}
+/* 閉じているときの 1 行(要約 + 「変える」)── 要約は長くても折り返し、ボタンは右端に固定 */
+[data-pkc-field='inspector-page-layout-head'] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  width: 100%;
+  min-width: 0;
+}
+[data-pkc-field='inspector-page-layout-summary'] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+[data-pkc-field='inspector-page-layout-head'] > button {
+  flex: 0 0 auto;
 }
 [data-pkc-field='inspector-note-layout'] {
   display: grid;

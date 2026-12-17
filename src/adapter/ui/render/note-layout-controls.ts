@@ -108,3 +108,65 @@ export function paintNoteLayoutControls(
   const resetTip = locked ? withNote(resetBase) : resetBase;
   if (c.reset.title !== resetTip) c.reset.title = resetTip;
 }
+
+/**
+ * 🔴 **閉じているときに 1 行で見せる中身**(情報ペインの「ページ設定」は既定で閉じる ── 気づいた点 2)。
+ * - ノート個別の指定が無ければ「アプリの設定に従う」。
+ * - 在れば「用紙 A4 横・余白 狭い」のように、指定した項目だけを並べる。
+ * - 印刷レイアウト表示の入切は添えない ── 入の間は本文の操作のバーに解除できる表示が出る(`print-layout-chip`)。
+ * ⚠ 選択肢の字は選択欄と同じ表(`noteLayoutChoices` + `plainChoiceLabel`)から引く ── 字を写さない。
+ */
+export function noteLayoutSummary(spec: NoteLayoutSpec): string {
+  const parts: string[] = [];
+  for (const f of NOTE_LAYOUT_FIELDS) {
+    const v = spec[f];
+    if (v === null) continue;
+    const c = noteLayoutChoices(f).find((x) => x.id === v);
+    parts.push(`${NOTE_LAYOUT_LABELS[f]} ${c === undefined ? v : plainChoiceLabel(c.label)}`);
+  }
+  return parts.length === 0 ? 'アプリの設定に従う' : parts.join('・');
+}
+
+/** 「ページ設定」を開閉するボタンの `data-pkc-action`。 */
+export const TOGGLE_PAGE_LAYOUT_ACTION = 'toggle-page-layout';
+const PAGE_LAYOUT_OPEN_LABEL = '変える';
+const PAGE_LAYOUT_CLOSE_LABEL = '閉じる';
+
+/**
+ * 🔴 情報ペインの「ページ設定」の器(要約の 1 行 + 開閉ボタン + 閉じた箱)を、無いときだけ組む。
+ * ⚠ 箱(`inspector-page-layout-box`)の `hidden` は組んだときだけ `true` にする ── 描き直しで閉じ直さない。
+ */
+export function ensurePageLayoutFold(dd: HTMLElement): { summary: HTMLElement; box: HTMLElement } {
+  const summary0 = dd.querySelector<HTMLElement>('[data-pkc-field="inspector-page-layout-summary"]');
+  const box0 = dd.querySelector<HTMLElement>('[data-pkc-field="inspector-page-layout-box"]');
+  if (summary0 !== null && box0 !== null) return { summary: summary0, box: box0 };
+  const doc = dd.ownerDocument;
+  dd.textContent = '';
+  const head = doc.createElement('span');
+  head.setAttribute('data-pkc-field', 'inspector-page-layout-head');
+  const summary = doc.createElement('span');
+  summary.setAttribute('data-pkc-field', 'inspector-page-layout-summary');
+  const toggle = doc.createElement('button');
+  toggle.type = 'button';
+  toggle.setAttribute('data-pkc-action', 'toggle-page-layout'); // = TOGGLE_PAGE_LAYOUT_ACTION(字のまま書く ── 出口の全数検査が綴りで追う)
+  head.append(summary, toggle);
+  const box = doc.createElement('div');
+  box.setAttribute('data-pkc-field', 'inspector-page-layout-box');
+  box.id = 'pkc-inspector-page-layout-box';
+  box.hidden = true;
+  toggle.setAttribute('aria-controls', box.id);
+  setPageLayoutToggle(toggle, false);
+  dd.append(head, box);
+  return { summary, box };
+}
+
+/** 開閉ボタンの字・説明・`aria-expanded` を開閉の状態に合わせる(組むときと押したときの 1 か所)。 */
+export function setPageLayoutToggle(toggle: HTMLElement, open: boolean): void {
+  toggle.textContent = open ? PAGE_LAYOUT_CLOSE_LABEL : PAGE_LAYOUT_OPEN_LABEL;
+  const tip = open
+    ? 'ページ設定を閉じます'
+    : 'このノートの用紙・余白・段組み・字体と、印刷レイアウト表示の切り替えを開きます';
+  toggle.title = tip;
+  toggle.setAttribute('aria-label', open ? 'ページ設定を閉じる' : 'ページ設定を変える');
+  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
