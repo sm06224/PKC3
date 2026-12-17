@@ -252,6 +252,7 @@ import {
 } from '@adapter/ui/render/bar-overflow';
 import { setContainerRepairToggle } from '@adapter/ui/render/commands';
 import { setPageLayoutToggle } from '@adapter/ui/render/note-layout-controls';
+import { toggleNoticesList } from '@adapter/ui/render/notices';
 import { isIconName } from '@features/icon/symbols';
 import {
   insertBlockText,
@@ -18906,6 +18907,10 @@ const ACTIONS: Record<string, ActionHandler> = {
   },
   'dismiss-notices': (_dispatcher, _target, services) => {
     services.dismissNotices?.();
+  },
+  // 🔴 **件数の多い取り込み結果は 1 行のバーで出し、押して開く**(#2216 の 8)── 開閉は描く側(`notices.ts`)の 1 か所
+  'toggle-notices': (_dispatcher, target) => {
+    toggleNoticesList(target.closest<HTMLElement>('[data-pkc-region="notices"]'));
   },
   // 🔴 **直前の取込を取り消す**(#535 ②)── 消す規則も件数も実体側(`import-undo.ts`)
   'undo-import': (_dispatcher, _target, services) => {

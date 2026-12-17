@@ -22,6 +22,7 @@ export function showNotices(
 ): void {
   region.textContent = '';
   region.removeAttribute(JOB_PANEL_ATTR);
+  region.removeAttribute('data-pkc-notices-expanded');
   /**
    * ⚠ **操作が在るときは、注意が 0 件でも出す**(#535 ②)── 取り込みの戻り道は
    *   「注意が出たときだけ在る」ものではない。⚠ 逆に**どちらも無ければ出さない**
@@ -57,14 +58,8 @@ export function showNotices(
     head.append(btn);
   }
 
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.setAttribute('data-pkc-action', 'dismiss-notices');
-  close.textContent = '結果の欄を閉じる';
-  // ⚠ **閉じるは最後** ── 押し慣れた場所(いちばん右)を動かさない
-  head.append(close);
-
   const list = document.createElement('ul');
+  list.id = NOTICES_LIST_ID;
   for (const n of notes) {
     const li = document.createElement('li');
     li.setAttribute('data-pkc-notice', '');
@@ -72,14 +67,59 @@ export function showNotices(
     list.append(li);
   }
 
+  /**
+   * 🔴 **件数が多いときは 1 行のバーで出す**(#2216 の 8。実機の評価「お知らせと取り込み結果のバーが積み重なり、追記欄を押し上げる」)。
+   * ⚠ 一覧は 30vh まで伸びるので、お知らせのバーと重なると本文の領域を大きく削る ──
+   *   お知らせ(#2159 §7)と同じく、見出しの行(件数・操作・閉じる)だけを既定で出し、中身は「詳しく見る」で開く。
+   * 🔑 2 件までは開いたまま出し、開閉のボタンも置かない(1〜2 行なら畳んでも高さが変わらず、押す手間だけが増える)。
+   */
+  if (notes.length > NOTICES_OPEN_MAX) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.setAttribute('data-pkc-action', 'toggle-notices');
+    toggle.setAttribute('data-pkc-field', 'notices-toggle');
+    toggle.setAttribute('aria-controls', NOTICES_LIST_ID);
+    head.append(toggle);
+    setNoticesExpanded(region, toggle, list, false);
+  }
+
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.setAttribute('data-pkc-action', 'dismiss-notices');
+  close.textContent = '結果の欄を閉じる';
+  // ⚠ **閉じるは最後** ── 押し慣れた場所(いちばん右)を動かさない
+  head.append(close);
+
   region.append(head, list);
   region.hidden = false;
+}
+
+/** 結果の一覧を開いたまま出す上限(これを超えたら 1 行のバーで出す)。 */
+export const NOTICES_OPEN_MAX = 2;
+const NOTICES_LIST_ID = 'pkc-notices-list';
+
+function setNoticesExpanded(region: HTMLElement, toggle: HTMLElement, list: HTMLElement, open: boolean): void {
+  list.hidden = !open;
+  region.setAttribute('data-pkc-notices-expanded', open ? 'true' : 'false');
+  toggle.textContent = open ? 'たたむ' : '詳しく見る';
+  toggle.title = open ? '結果の一覧をたたみます' : '結果の一覧を開きます';
+  toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+/** 結果の一覧を開く / たたむ(`toggle-notices` の受け口)。欄が無い・一覧が無いときは何もしない。 */
+export function toggleNoticesList(region: HTMLElement | null): void {
+  if (region === null) return;
+  const toggle = region.querySelector<HTMLElement>('[data-pkc-field="notices-toggle"]');
+  const list = region.querySelector<HTMLElement>('ul');
+  if (toggle === null || list === null) return;
+  setNoticesExpanded(region, toggle, list, list.hidden !== false);
 }
 
 /** 閉じる(次の取込で再び出る)。 */
 export function clearNotices(region: HTMLElement): void {
   region.textContent = '';
   region.removeAttribute(JOB_PANEL_ATTR);
+  region.removeAttribute('data-pkc-notices-expanded');
   region.hidden = true;
 }
 
@@ -96,6 +136,7 @@ export function showJobPanel(
   panel: { title: string; cancel: string | null; hint: string },
 ): void {
   region.textContent = '';
+  region.removeAttribute('data-pkc-notices-expanded');
   const head = document.createElement('div');
   head.setAttribute('data-pkc-field', 'notices-title');
   head.textContent = panel.title;

@@ -11974,6 +11974,17 @@ mark[data-pkc-diff-char='del'] {
   margin: 0;
   padding-left: 1.2em;
 }
+/* 🔴 **件数の多い結果は 1 行のバー**(#2216 の 8)── お知らせの畳んだバー(#2159 §7)と同じ詰め方。
+ * ⚠ 一覧は `hidden` で畳む(場所を取らない)。見出しの下の余白も消して、バーの丈を 1 行に揃える。 */
+[data-pkc-region='notices'][data-pkc-notices-expanded='false'] {
+  padding-block: var(--s1);
+}
+[data-pkc-region='notices'][data-pkc-notices-expanded='false'] [data-pkc-field='notices-title'] {
+  margin-bottom: 0;
+}
+[data-pkc-region='notices'] ul[hidden] {
+  display: none;
+}
 [data-pkc-region='update'] {
   display: flex;
   align-items: center;

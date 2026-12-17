@@ -640,6 +640,11 @@ test('注意が複数あるとき **全件**が画面に出る(1 行の status �
   for (const lid of lids) {
     await expect(notices.filter({ hasText: `${lid}.text.zip` })).toHaveCount(1);
   }
+  // 🔴 3 件以上は一覧を畳んだ 1 行のバーで出し、「詳しく見る」で開く(#2216 の 8)
+  await expect(notices.first(), '件数が多いのに一覧が開いたまま').toBeHidden();
+  await clickReal(page, '[data-pkc-action="toggle-notices"]');
+  await expect(notices.first()).toBeVisible();
+  await expect(page.locator('[data-pkc-action="toggle-notices"]')).toHaveAttribute('aria-expanded', 'true');
 
   // 閉じられる(画面を占有し続けない)
   await clickReal(page, '[data-pkc-action="dismiss-notices"]');

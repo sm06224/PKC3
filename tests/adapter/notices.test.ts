@@ -8,7 +8,12 @@
  * 出口が 1 行のままでは設計が空振りする ── だから出口の側を pin する。
  */
 import { describe, expect, it } from 'vitest';
-import { showNotices, clearNotices } from '../../src/adapter/ui/render/notices';
+import {
+  showNotices,
+  clearNotices,
+  toggleNoticesList,
+  NOTICES_OPEN_MAX,
+} from '../../src/adapter/ui/render/notices';
 
 const region = (): HTMLElement => document.createElement('section');
 const items = (r: HTMLElement): string[] =>
@@ -80,5 +85,50 @@ describe('showNotices', () => {
     showNotices(r, 't', ['<img src=x onerror=alert(1)>.text.zip: 壊れています']);
     expect(r.querySelector('img')).toBeNull();
     expect(items(r)[0]).toContain('<img src=x onerror=alert(1)>');
+  });
+
+  /**
+   * 🔴 **件数の多い結果は 1 行のバーで出す**(#2216 の 8)。
+   * ⚠ 一覧が開いたままだと 30vh まで伸び、お知らせのバーと積み重なって追記欄を押し上げる。
+   */
+  it('🔴 3 件以上は一覧を畳み、「詳しく見る」で開いて「たたむ」で戻る', () => {
+    const r = region();
+    const notes = Array.from({ length: NOTICES_OPEN_MAX + 1 }, (_, i) => `n${i}`);
+    showNotices(r, '取り込みの結果', notes);
+    const list = r.querySelector('ul')!;
+    const toggle = r.querySelector<HTMLElement>('[data-pkc-action="toggle-notices"]')!;
+    // 空振り防止 ── 一覧の中身は畳んでも全件在る(読み上げ・検索で拾える)
+    expect(items(r)).toEqual(notes);
+    expect(toggle, '開く押し所が無い').not.toBeNull();
+    expect(list.hidden, '件数が多いのに一覧が開いたまま').toBe(true);
+    expect(r.getAttribute('data-pkc-notices-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-controls')).toBe(list.id);
+    expect(toggle.textContent).toBe('詳しく見る');
+    // 🔑 閉じるは最後のまま(押し慣れた場所を動かさない)
+    const head = r.querySelector('[data-pkc-field="notices-title"]')!;
+    expect(head.lastElementChild?.getAttribute('data-pkc-action')).toBe('dismiss-notices');
+    toggleNoticesList(r);
+    expect(list.hidden).toBe(false);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.textContent).toBe('たたむ');
+    toggleNoticesList(r);
+    expect(list.hidden).toBe(true);
+  });
+
+  it('🔑 2 件までは開いたまま出し、開閉のボタンも置かない(畳んでも高さが変わらず、押す手間だけが増える)', () => {
+    const r = region();
+    showNotices(r, 't', Array.from({ length: NOTICES_OPEN_MAX }, (_, i) => `n${i}`));
+    expect(items(r)).toHaveLength(NOTICES_OPEN_MAX);
+    expect(r.querySelector('ul')!.hidden).toBe(false);
+    expect(r.hasAttribute('data-pkc-notices-expanded')).toBe(false);
+    expect(r.querySelector('[data-pkc-action="toggle-notices"]')).toBeNull();
+  });
+
+  it('注意が 0 件で操作だけのときは開閉の押し所を出さない', () => {
+    const r = region();
+    showNotices(r, '取り込みました', [], { action: 'undo-import', label: '取り消す', title: 't' });
+    expect(r.hidden).toBe(false);
+    expect(r.querySelector('[data-pkc-action="toggle-notices"]')).toBeNull();
   });
 });
