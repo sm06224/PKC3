@@ -793,7 +793,7 @@
   --read-w: 42rem;
 
   /**
-   * 🔴 **本文の置き場所**(#722、2026-09-08)。⚠ **既定は中央 = いまのまま**。
+   * 🔴 **本文の置き場所**(#722、2026-09-08)。⚠ **既定は左**(user 指示 2026-12-17。それまでは中央)。
    *
    * `--prose-lead` = 散文の塊の `margin-inline` の**始まり側**、
    * `--prose-indent` = 表・図・コードの `margin-inline-start`。
@@ -805,8 +805,8 @@
    *   `tests/features/prose-align.test.ts` がこの CSS と表を突き合わせる
    *   (片方だけ足すと「選べるのに効かない」「効くのに選べない」が起きる)。
    */
-  --prose-lead: auto;
-  --prose-indent: max(0px, calc((100% - var(--read-w)) / 2));
+  --prose-lead: 0;
+  --prose-indent: 0px;
 
   /**
    * 🔴 **本文の中のタグの札**(#550 段③)。⚠ **既定はここ**(= 薄い灰色の下地の札)。
@@ -978,13 +978,13 @@
  *   `adapter/ui/render/page-format.ts` が選んだ 1 つだけを `<style>` に載せる。
  */
 /**
- * 🔴 **本文の置き場所を「左」にしたとき**(#722、2026-09-08)。
- * ⚠ **中央(既定)はここに書かない** ── 既定は上の `:root` が持っている
+ * 🔴 **本文の置き場所を「中央」にしたとき**(#722、2026-09-08)。
+ * ⚠ **左(既定。user 指示 2026-12-17)はここに書かない** ── 既定は上の `:root` が持っている
  *   (2 か所に既定を書くと、片方だけ直る日が来る)。
  */
-:root[data-pkc-prose-align='start'] {
-  --prose-lead: 0;
-  --prose-indent: 0px;
+:root[data-pkc-prose-align='center'] {
+  --prose-lead: auto;
+  --prose-indent: max(0px, calc((100% - var(--read-w)) / 2));
 }
 :root[data-pkc-page-format='a4-portrait'] {
   --read-w: 42rem;

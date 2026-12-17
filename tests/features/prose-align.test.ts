@@ -36,8 +36,8 @@ const APP = readFileSync('src/styles/app.css', 'utf8').replace(/\/\*[\s\S]*?\*\/
  * ⚠ 実装から引き写さない ── 引き写すと「実装を変えたら期待も変わる」ので何も守らない。
  */
 const EXPECTED: ReadonlyArray<readonly [string, string, string]> = [
-  ['center', 'auto', 'max(0px, calc((100% - var(--read-w)) / 2))'],
   ['start', '0', '0px'],
+  ['center', 'auto', 'max(0px, calc((100% - var(--read-w)) / 2))'],
 ];
 
 describe('本文の置き場所の表(#722)', () => {
@@ -47,41 +47,50 @@ describe('本文の置き場所の表(#722)', () => {
     );
   });
 
-  it('🔴 既定は中央 ── 選ばなければ 2026-09-06 の見え方のまま', () => {
-    expect(DEFAULT_PROSE_ALIGN).toBe('center');
-    expect(proseAlignSpec(DEFAULT_PROSE_ALIGN).lead).toBe('auto');
+  it('🔴 既定は左(user 指示 2026-12-17「デフォルトの本文位置はセンターではなく、左にすること」)', () => {
+    expect(DEFAULT_PROSE_ALIGN).toBe('start');
+    expect(proseAlignSpec(DEFAULT_PROSE_ALIGN).lead).toBe('0');
+    // 選べる側の先頭が既定(壊れた値はここへ落ちる)
+    expect(PROSE_ALIGNS[0].id).toBe(DEFAULT_PROSE_ALIGN);
   });
 
   it('⚠ 引き当てられない値は既定へ落ちる(壊れた設定で起動不能にしない)', () => {
     expect(isProseAlign('right')).toBe(false);
-    expect(proseAlignSpec('right').id).toBe('center');
-    expect(proseAlignSpec('').id).toBe('center');
+    expect(proseAlignSpec('right').id).toBe('start');
+    expect(proseAlignSpec('').id).toBe('start');
   });
 });
 
 describe('🔴 表と CSS が食い違っていない(#722)', () => {
-  it('既定(中央)の値は `:root` が持っている', () => {
+  it('既定(左)の値は `:root` が持っている', () => {
     // ⚠ `:root {` の中(最初のブロック)で見る ── 属性つきの規則に満たされない
     const root = /:root\s*\{([\s\S]*?)\}/.exec(TOKENS);
     expect(root, ':root ブロックを読めていない').not.toBeNull();
     const body = root![1]!;
-    expect(body, '既定の lead が :root に無い').toMatch(/--prose-lead:\s*auto\s*;/);
-    expect(body, '既定の indent が :root に無い').toContain(
-      '--prose-indent: max(0px, calc((100% - var(--read-w)) / 2));',
+    expect(body, '既定の lead が :root に無い').toMatch(/--prose-lead:\s*0\s*;/);
+    expect(body, '既定の indent が :root に無い').toMatch(/--prose-indent:\s*0px\s*;/);
+  });
+
+  it('「中央」の値は属性つきの規則が持っている', () => {
+    const re = /:root\[data-pkc-prose-align='center'\]\s*\{([\s\S]*?)\}/.exec(TOKENS);
+    expect(re, '中央寄せの規則が CSS に無い').not.toBeNull();
+    const body = re![1]!;
+    expect(body).toMatch(/--prose-lead:\s*auto\s*;/);
+    expect(body).toContain('--prose-indent: max(0px, calc((100% - var(--read-w)) / 2));');
+  });
+
+  it('⚠ 左(既定)の規則は CSS に**書かない**(既定を 2 か所に持たない)', () => {
+    expect(TOKENS, '左が属性つきでも書かれている ── 既定が 2 か所になる').not.toContain(
+      "data-pkc-prose-align='start'",
+    );
+    expect(APP, '左が属性つきでも書かれている ── 既定が 2 か所になる').not.toContain(
+      "data-pkc-prose-align='start'",
     );
   });
 
-  it('「左」の値は属性つきの規則が持っている', () => {
-    const re = /:root\[data-pkc-prose-align='start'\]\s*\{([\s\S]*?)\}/.exec(TOKENS);
-    expect(re, '左寄せの規則が CSS に無い').not.toBeNull();
-    const body = re![1]!;
-    expect(body).toMatch(/--prose-lead:\s*0\s*;/);
-    expect(body).toMatch(/--prose-indent:\s*0px\s*;/);
-  });
-
-  it('⚠ 中央の規則は CSS に**書かない**(既定を 2 か所に持たない)', () => {
-    expect(TOKENS, '中央が属性つきでも書かれている ── 既定が 2 か所になる').not.toContain(
-      "data-pkc-prose-align='center'",
+  it('🔴 紙面を上書きしたノートでも、表・図の左端を当て直すのは中央のときだけ', () => {
+    expect(APP).toMatch(
+      /:root\[data-pkc-prose-align='center'\] \[data-pkc-region='detail'\] > \[data-pkc-view-pane='detail'\]\[data-pkc-page-format\]\s*\{\s*--prose-indent: max\(0px, calc\(\(100% - var\(--read-w\)\) \/ 2\)\);\s*\}/,
     );
   });
 

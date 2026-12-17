@@ -3,6 +3,8 @@
  *
  * > user 指示 2026-08-28:「**正直変更はユーザーに委ねて欲しい**」
  * > user 裁定 2026-09-06(#722 P2-11):読み幅を列の**中央**に置く
+ * > 🔴 user 指示 2026-12-17:「デフォルトの本文位置はセンターではなく、左にすること」
+ * >   ── **既定を左へ改めた**(中央は選べる側に残す。選んで保存した人の値はそのまま)。
  *
  * ## なぜ「戻す口」が要るのか
  *
@@ -10,8 +12,7 @@
  * 「フル HD」(上限なし)にするしかなく、そうすると**読み幅の上限ごと外れる**。
  * つまり「**上限は欲しいが左寄せがよい**」人の行き場が無い。
  * 🔑 だから user が選べる形にする(2026-08-28「私が決めた見え方を配るより、
- *   user が変えられる設定を作る」)。⚠ **既定は中央 = いまのまま**なので、
- *   選ばなければ 1px も変わらない。
+ *   user が変えられる設定を作る」)。⚠ 既定は 2026-12-17 から**左**(上の user 指示)。
  *
  * ## ⚠ トークン 2 つで表す(規則を二重に書かない)
  *
@@ -40,25 +41,25 @@ export interface ProseAlignSpec {
 /**
  * 選べる置き場所。⚠ **id は `tokens.css` の `[data-pkc-prose-align='…']` と 1 対 1**。
  *
- * ⚠ `center` の値は**いまの規則そのまま**(既定を持ち込んでも見え方が変わらない)。
+ * ⚠ **既定(左)を先頭に置く** ── 引き当てられない値は先頭へ落ちる(`proseAlignSpec`)。
  * ⚠ `start` の `indent` を `0` ではなく `0px` にするのは、`margin-inline-start` が
  *   **単位なしの 0 でも通る**一方、突き合わせの test が値を字面で比べるためである
  *   (`0` と `0px` で割れると、片方だけ直す日が来る)。
  */
 export const PROSE_ALIGNS = [
+  { id: 'start', label: '左(既定)', lead: '0', indent: '0px' },
   {
     id: 'center',
-    label: '中央(既定)',
+    label: '中央',
     lead: 'auto',
     indent: 'max(0px, calc((100% - var(--read-w)) / 2))',
   },
-  { id: 'start', label: '左', lead: '0', indent: '0px' },
 ] as const satisfies readonly ProseAlignSpec[];
 
 export type ProseAlign = (typeof PROSE_ALIGNS)[number]['id'];
 
-/** 既定は **中央**(user 裁定 2026-09-06)── 選ばなければ見え方は動かない。 */
-export const DEFAULT_PROSE_ALIGN: ProseAlign = 'center';
+/** 既定は **左**(user 指示 2026-12-17。それまでは中央 = 2026-09-06 の裁定)。 */
+export const DEFAULT_PROSE_ALIGN: ProseAlign = 'start';
 
 /** 画面・書き出しの器に付ける印。⚠ CSS 側の綴りと 1 対 1。 */
 export const PROSE_ALIGN_ATTR = 'data-pkc-prose-align';
