@@ -20,6 +20,7 @@
  *   この 3 つの属性を持つ器の中身を原文に戻すので、残すと絵が消える。原文は `data-pkc-figure-src` に残す。
  */
 
+import { svgWithIntrinsicSize } from '../svg-intrinsic-size';
 import { fenceSizeFromAttrs, fenceWidthCss, isFenceSizeEmpty, type FenceSize } from '../markdown/fence-size';
 
 export interface FigureBakers {
@@ -104,7 +105,11 @@ async function bakeOne(
   if (kind === 'mermaid') {
     const svg = await bakers.vector('mermaid', source).catch(() => null);
     if (svg !== null && svg.trim() !== '') {
-      return `<img alt="図" src="data:image/svg+xml;base64,${utf8Base64(svg)}">`;
+      // 🔴 **実寸を書き込んでから埋め込む**(user 報告 2026-12-17「書き出しHTMLでマーメイド図が拡大されすぎて読みにくい」)。
+      //   mermaid の SVG は `width="100%"` なので、`<img>` は本来の幅を持たない ── `display:block` の `<img>` は
+      //   **本文の幅いっぱいに引き伸ばされ**、2〜3 個の箱の小さい図でも字が何倍にもなっていた。
+      //   viewBox の実寸を書けば、小さい図は実寸のまま、大きい図は `max-width:100%` で本文の幅に収まる(画面と同じ見え方)。
+      return `<img alt="図" src="data:image/svg+xml;base64,${utf8Base64(svgWithIntrinsicSize(svg))}">`;
     }
   }
   // グラフ(chart.js は canvas に描くのでベクタ源が無い)と、SVG にできなかった図は PNG で

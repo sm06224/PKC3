@@ -128,3 +128,47 @@ describe('閲覧用 HTML の図とグラフ(#1648)', () => {
     expect(whole).toContain('[data-pkc-figure-baked] img{max-width:100%');
   });
 });
+
+describe('閲覧用 HTML の図の大きさ(user 報告 2026-12-17「マーメイド図が拡大されすぎて読みにくい」)', () => {
+  /** mermaid が実際に吐く形 ── `width="100%"` + `style` の頭打ち + viewBox(小さい図 = 箱 2 つ)。 */
+  const SMALL =
+    '<svg aria-roledescription="flowchart-v2" viewBox="0 0 120.5 174" style="max-width: 120.5px;" width="100%"' +
+    ' xmlns="http://www.w3.org/2000/svg"><g><rect/></g></svg>';
+
+  /** ⚠ 実装の綴りを参照しない読み方 ── 埋め込まれた data: を戻して、DOM として根の属性を読む(`<img>` と同じ経路)。 */
+  const embeddedRoot = (html: string): Element => {
+    const m = /<img alt="図" src="data:image\/svg\+xml;base64,([^"]+)">/.exec(html);
+    expect(m, '図が SVG の img として埋め込まれていない').not.toBeNull();
+    const bytes = Uint8Array.from(atob(m![1]!), (c) => c.charCodeAt(0));
+    const svg = new TextDecoder().decode(bytes);
+    return new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
+  };
+
+  it('🔴 `width="100%"` の図は viewBox の実寸を書き込んで埋め込む(でないと本文の幅いっぱいに引き伸ばされる)', async () => {
+    // ⚠ 前提の検算 ── 産出器が返すのは本当に「% 指定」の SVG であること
+    expect(new DOMParser().parseFromString(SMALL, 'image/svg+xml').documentElement.getAttribute('width')).toBe('100%');
+    const { html } = await entryHtml(BODY, {
+      vector: async () => SMALL,
+      raster: async () => ({ blob: new Blob([new Uint8Array([137, 80, 78, 71])]), cssWidth: 720 }),
+    });
+    const root = embeddedRoot(html);
+    expect(root.getAttribute('width'), '幅が実寸になっていない ── 本文の幅いっぱいに引き伸ばされる').toBe('120.5');
+    expect(root.getAttribute('height')).toBe('174');
+    expect(root.getAttribute('viewBox'), 'viewBox を落としている').toBe('0 0 120.5 174');
+  });
+
+  it('🔴 大きい図は本文の幅で頭打ちにする規則(`max-width:100%;height:auto`)が書き出しの CSS に残っている', async () => {
+    const { whole } = await entryHtml(BODY, bakers([]));
+    const css = [...whole.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]!).join('\n');
+    expect(css).toMatch(/\[data-pkc-figure-baked\] img\{max-width:100%;height:auto\}/);
+  });
+
+  it('対照群:viewBox の読めない図は 1 バイトも触らずに埋め込む(壊すより渡す)', async () => {
+    const NO_BOX = '<svg xmlns="http://www.w3.org/2000/svg" width="100%"><g/></svg>';
+    const { html } = await entryHtml(BODY, {
+      vector: async () => NO_BOX,
+      raster: async () => ({ blob: new Blob([new Uint8Array([137, 80, 78, 71])]), cssWidth: 720 }),
+    });
+    expect(embeddedRoot(html).getAttribute('width')).toBe('100%');
+  });
+});
