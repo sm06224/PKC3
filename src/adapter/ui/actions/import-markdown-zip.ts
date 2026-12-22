@@ -21,7 +21,7 @@ import {
   planMarkdownZip,
   type MarkdownZipFile,
 } from '@features/import/markdown-zip';
-import { IMPORT_TEXT_MAX_BYTES, decodeImportText } from '@features/import/text-decode';
+import { IMPORT_TEXT_MAX_BYTES, SJIS_GUESS_NOTE, decodeImportTextInfo } from '@features/import/text-decode';
 import { extractMeta } from '@features/flavor';
 import type { EntryUpsert } from '@adapter/platform/storage/schema';
 import { assetKeyFromHash, identifyBytes } from '@adapter/platform/storage/asset-key';
@@ -53,6 +53,8 @@ export async function importMarkdownZip(
 ): Promise<number | null> {
   const files: MarkdownZipFile[] = [];
   const skipped: string[] = [];
+  /** 読み方の注意(Shift_JIS と判断して読んだファイル。#2227)。取り込みは済んでいる物なので `skipped` とは分ける。 */
+  const decodeNotes: string[] = [];
   let quotaHit = false;
   /** zip の中のフォルダの行(空のフォルダを作るため。#2229)。 */
   let dirEntries: string[] | undefined;
@@ -82,7 +84,10 @@ export async function importMarkdownZip(
           continue;
         }
         const bytes = new Uint8Array(await (await readZipEntry(file, e)).arrayBuffer());
-        files.push({ path: e.name, text: decodeImportText(bytes) });
+        // 🔴 Shift_JIS と推測して読んだら、1 件の取り込みと同じ注意を出す(#2227 / Q-004)── 化けても気づけるように
+        const read = decodeImportTextInfo(bytes);
+        if (read.used === 'sjis') decodeNotes.push(`「${e.name}」: ${SJIS_GUESS_NOTE}`);
+        files.push({ path: e.name, text: read.text });
         continue;
       }
       try {
@@ -163,7 +168,7 @@ export async function importMarkdownZip(
    * 🔴 **結果の面へ出すのは注意だけ**(実機評価 2026-12-17)── 件数の 1 行を面へ出すと、何も問題が無いのに
    *   「取り込み時の注意(1 件)」と出ていた(`importPanel` は行があれば題を「注意」にする)。件数は画面下の知らせで言う。
    */
-  deps.report?.([...skipped.map((s) => `取り込まなかった物: ${s}`), ...plan.warnings]);
+  deps.report?.([...skipped.map((s) => `取り込まなかった物: ${s}`), ...decodeNotes, ...plan.warnings]);
   clearProgress();
   deps.notify?.(
     `取り込み完了: フォルダ ${String(c.folders)} 件・ノート ${String(c.notes)} 件・添付 ${String(c.attachments)} 件` +
