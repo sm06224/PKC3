@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   countDotNamedFiles,
+  headingFragmentOf,
   isJunkZipPath,
   isOsJunkZipPath,
   looksLikeMarkdownZip,
@@ -214,5 +215,40 @@ describe('markdown-zip: 前書きの created_at / updated_at(#2226)', () => {
       NOW,
     );
     expect(plan.notes.find((n) => n.archetype === 'folder')?.updatedAt).toBe('2020-05-06 07:08:09');
+  });
+});
+
+/** 🔴 相対リンクの「#見出し」を見出しへの飛び先にする(#2228 / Q-005)。 */
+describe('markdown-zip: 相対リンクの #見出し(#2228)', () => {
+  it('宛先の # 以降を、PKC3 の見出しの id(章の参照をコピーと同じ形)にする', () => {
+    expect(headingFragmentOf('1日目/朝.md#起床')).toBe('#h/起床');
+    expect(headingFragmentOf('a.md#wake-up')).toBe('#h/wake-up');
+    expect(headingFragmentOf('a.md#Wake%20up')).toBe('#h/wake-up');
+    expect(headingFragmentOf('a.md?raw=1#top')).toBe('#h/top');
+    expect(headingFragmentOf('a.md#h/起床')).toBe('#h/起床');
+    expect(headingFragmentOf('a.md')).toBe('');
+    expect(headingFragmentOf('a.md#')).toBe('');
+    expect(headingFragmentOf('a.md#!!')).toBe('');
+  });
+
+  it('🔴 ノートへの相対リンクは見出しへ飛ぶ形になる。添付への参照と、添付に戻る .md へのリンクには付けない', () => {
+    const files: MarkdownZipFile[] = [
+      {
+        path: '計画.md',
+        text: '[次の朝へ](1日目/朝.md#起床) ![図](img/p.png#top) [添付](x.md#top) [先頭](1日目/朝.md)\n',
+      },
+      { path: '1日目/朝.md', text: '## 起床\n' },
+      { path: 'img/p.png', asset: asset('ast-p') },
+      { path: 'x.md', text: '---\ntitle: p.png\narchetype: attachment\nattachment.asset_key: k1\nattachment.name: p.png\n---\n' },
+      { path: 'assets/k1.png', asset: asset('ast-k1') },
+    ];
+    const plan = planMarkdownZip(files, ids());
+    const lidOf = (t: string) => plan.notes.find((n) => n.title === t)!.lid;
+    const body = plan.notes.find((n) => n.title === '計画')!.body;
+    expect(body).toContain(`[次の朝へ](entry:${lidOf('起床')}#h/起床)`);
+    expect(body).toContain(`[先頭](entry:${lidOf('起床')})`);
+    expect(body).toContain('![図](asset:ast-p)');
+    const att = plan.notes.find((n) => n.archetype === 'attachment' && n.title === 'p.png')!;
+    expect(body).toContain(`[添付](entry:${att.lid})`);
   });
 });
