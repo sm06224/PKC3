@@ -61,7 +61,10 @@ export interface MarkdownZipNote {
   readonly updatedAt?: string | null;
 }
 
-/** 前書きの日付(#2226 / Q-002)。前書きが無ければ読まない。 */
+/**
+ * 前書きの日付(#2226 / Q-002)。前書きが無ければ読まない。
+ * 🔴 前書きに日付が無いノートは**取り込んだ時刻**にする(user 裁定 2026-12-23「今のまま」)── zip の中のファイルの更新日時は使わない。
+ */
 function datesOf(text: string, nowMs: number): { createdAt: string | null; updatedAt: string | null } {
   if (!text.startsWith('---')) return { createdAt: null, updatedAt: null };
   const { meta } = parseFrontmatter(text);
