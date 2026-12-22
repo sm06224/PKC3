@@ -13,6 +13,8 @@
  *   - **どこからも参照されていない** → 置かれていたフォルダの中に**添付のノート**として置く(黙って捨てない)。
  * - ノートからノートへの相対リンク(`[次](../b.md)`)は `entry:<lid>` へ書き換える(取り込んだ後もつながる)。
  * - 中身が無くなったフォルダ(参照された画像だけが入っていた `images/` など)は作らない。
+ * - PKC3 の書き出しのフォルダ自身の `.md`(`F/F.md`、前書き `archetype: folder`)は、ディレクトリ `F` の
+ *   フォルダそのものにする(題名・本文はその `.md` から。#2225)── 別のノートにしない。
  * - OS が勝手に入れるゴミ(`__MACOSX/`・`.DS_Store`・`Thumbs.db`・`desktop.ini`・`.` で始まる名前)は無視する。
  *
  * ⚠ **本文は原文のまま**(1 件の取り込みと同じ規律)。書き換えるのは解決できたリンクの宛先だけ。
@@ -158,6 +160,8 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
   let ownAttachments = 0;
   const notes: MarkdownZipNote[] = [];
   const placed: Array<{ lid: string; dir: string }> = [];
+  /** ディレクトリ → そのフォルダ自身の `.md`(PKC3 の書き出し。#2225)。 */
+  const folderMeta = new Map<string, { lid: string; title: string; body: string }>();
   // 🔑 PKC3 自身の Markdown の zip の添付(`archetype: attachment` の .md + `assets/<旧key>.<ext>`)は、添付のノートへ戻す
   const byStem = new Map<string, MarkdownZipFile>();
   for (const f of sorted) {
@@ -205,8 +209,14 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
     const read = readPlainMarkdown(body, baseOf(f.path));
     for (const w of read.warnings) warnings.push(`「${f.path}」: ${w}`);
     const lid = notesByPath.get(f.path)!;
+    const dir = dirOf(f.path);
+    // 🔴 フォルダ自身の .md(#2225)── ディレクトリのフォルダの題名・本文にする。ほかのノートからのリンクも同じ lid で届く
+    if (read.archetype === 'folder' && dir !== '' && !folderMeta.has(dir)) {
+      folderMeta.set(dir, { lid, title: read.title, body: read.body });
+      continue;
+    }
     notes.push({ lid, title: read.title, archetype: read.archetype, body: read.body });
-    placed.push({ lid, dir: dirOf(f.path) });
+    placed.push({ lid, dir });
   }
 
   // ── 参照されなかったファイルは、置かれていたフォルダの中に添付のノートとして置く
@@ -230,14 +240,19 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
   for (const p of placed) {
     for (let d = p.dir; d !== ''; d = dirOf(d)) dirs.add(d);
   }
+  // フォルダ自身の .md があるフォルダは、中が空でも作る(PKC3 の書き出しの空のフォルダ)
+  for (const fd of folderMeta.keys()) {
+    for (let d = fd; d !== ''; d = dirOf(d)) dirs.add(d);
+  }
   const folderLid = new Map<string, string>();
   const folders: MarkdownZipNote[] = [];
   // 浅い順 → 名前順(親が子より先に並ぶ)
   const dirList = [...dirs].sort((a, b) => a.split('/').length - b.split('/').length || byName(a, b));
   for (const d of dirList) {
-    const lid = ids.genLid();
+    const meta = folderMeta.get(d);
+    const lid = meta?.lid ?? ids.genLid();
     folderLid.set(d, lid);
-    folders.push({ lid, title: importTitleOf(baseOf(d)), archetype: 'folder', body: '' });
+    folders.push({ lid, title: meta?.title ?? importTitleOf(baseOf(d)), archetype: 'folder', body: meta?.body ?? '' });
   }
   const relations: MarkdownZipPlan['relations'] = [];
   for (const d of dirList) {
@@ -255,7 +270,7 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
     relations,
     counts: {
       folders: folders.length,
-      notes: notesByPath.size - ownAttachments,
+      notes: notesByPath.size - ownAttachments - folderMeta.size,
       attachments: attachments + ownAttachments,
       linkedFiles: referenced.size - ownAttachments,
     },

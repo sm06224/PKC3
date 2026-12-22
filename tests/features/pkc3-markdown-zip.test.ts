@@ -17,8 +17,10 @@ import {
   writeMarkdownZip,
   slugForTitle,
   extForMime,
+  relativeZipPath,
   MD_FORMAT,
 } from '../../src/features/export/pkc3-markdown-zip';
+import { planMarkdownZip, type MarkdownZipFile } from '../../src/features/import/markdown-zip';
 import { readZipDirectory, readZipText, readZipEntry } from '../../src/features/import/zip-reader';
 import { parseFrontmatter } from '../../src/features/markdown/frontmatter';
 import type { ArchiveSource } from '../../src/features/export/pkc3-archive';
@@ -38,6 +40,8 @@ interface Fake {
   }>;
   assets?: Array<{ key: string; mime: string | null; bytes: Uint8Array }>;
   relations?: number;
+  /** フォルダ → 子 の入れ子のつながり(`structural`)。`[from, to]`。 */
+  structure?: Array<[string, string]>;
   revisionLids?: string[];
   batch?: number;
 }
@@ -74,8 +78,8 @@ function source(f: Fake): ArchiveSource {
         ...(last ? { next: { entryOrder: last.entry_order, lid: last.lid } } : {}),
       };
     },
-    listRelations: async () =>
-      Array.from({ length: f.relations ?? 0 }, (_, i) => ({
+    listRelations: async () => [
+      ...Array.from({ length: f.relations ?? 0 }, (_, i) => ({
         id: `r${i}`,
         from_lid: 'a',
         to_lid: 'b',
@@ -83,6 +87,15 @@ function source(f: Fake): ArchiveSource {
         created_at: null,
         updated_at: null,
       })),
+      ...(f.structure ?? []).map(([from, to], i) => ({
+        id: `s${i}`,
+        from_lid: from,
+        to_lid: to,
+        kind: 'structural',
+        created_at: null,
+        updated_at: null,
+      })),
+    ],
     listAssetMetas: async () =>
       (f.assets ?? []).map((a) => ({
         key: a.key,
@@ -521,5 +534,194 @@ describe('md ZIP — 添付の控え(過去の版)', () => {
     const out = await writeMarkdownZip(src, NOW);
     expect(out.counts.historyAssets).toBe(0);
     expect(out.warnings.some((w) => w.includes('控え')), '控えが無いのに言った').toBe(false);
+  });
+});
+
+/**
+ * 🔴 フォルダの入れ子をディレクトリで出す(#2225 / Q-001、user 裁定 2026-12-21「zip の中にフォルダの階層をそのまま作る」)。
+ * 直す前は全ノートが zip のいちばん上に平らに並び、外のビューアでも取り込み直しても、どのフォルダにあったか分からなかった。
+ */
+describe('md ZIP — フォルダの入れ子はディレクトリ(#2225)', () => {
+  const tree = (): Fake => ({
+    entries: [
+      { lid: 'F', title: '仕事', archetype: 'folder', body: 'フォルダの説明\n' },
+      { lid: 'n', title: '計画', body: '[次](entry:m) と [外](entry:r)\n' },
+      { lid: 'G', title: '1日目', archetype: 'folder', body: '' },
+      { lid: 'm', title: '朝', body: '[戻る](entry:r) ![図](asset:ast-1)\n' },
+      { lid: 'r', title: 'メモ', body: '[計画へ](entry:n)\n' },
+      { lid: 'E', title: '空', archetype: 'folder', body: '' },
+    ],
+    assets: [{ key: 'ast-1', mime: 'image/png', bytes: enc.encode('png') }],
+    structure: [
+      ['F', 'n'],
+      ['F', 'G'],
+      ['G', 'm'],
+    ],
+  });
+
+  it('🔴 フォルダはディレクトリ、フォルダ自身は中の同じ名前の .md、中のノートはその中', async () => {
+    const z = await open((await writeMarkdownZip(source(tree()), NOW)).blob);
+    expect(z.names.sort()).toEqual(
+      ['仕事/仕事.md', '仕事/計画.md', '仕事/1日目/1日目.md', '仕事/1日目/朝.md', 'メモ.md', '空/空.md', 'assets/ast-1.png', 'manifest.json'].sort(),
+    );
+    const folder = parseFrontmatter(await z.text('仕事/仕事.md'));
+    expect(folder.meta['archetype']).toBe('folder');
+    expect(folder.meta['title']).toBe('仕事');
+    expect(folder.body).toBe('フォルダの説明\n');
+  });
+
+  it('🔴 リンクと添付の参照は、そのノートのディレクトリからの相対パス', async () => {
+    const z = await open((await writeMarkdownZip(source(tree()), NOW)).blob);
+    const asa = await z.text('仕事/1日目/朝.md');
+    expect(asa).toContain(`](../../${encodeURI('メモ.md')})`);
+    expect(asa).toContain('](../../assets/ast-1.png)');
+    const keikaku = await z.text('仕事/計画.md');
+    expect(keikaku).toContain(`](${encodeURI('1日目/朝.md')})`);
+    expect(keikaku).toContain(`](../${encodeURI('メモ.md')})`);
+    expect(await z.text('メモ.md')).toContain(`](${encodeURI('仕事/計画.md')})`);
+  });
+
+  it('相対パスの組み立て', () => {
+    expect(relativeZipPath('', 'assets/a.png')).toBe('assets/a.png');
+    expect(relativeZipPath('F/G', 'assets/a.png')).toBe('../../assets/a.png');
+    expect(relativeZipPath('F/G', 'F/n.md')).toBe('../n.md');
+    expect(relativeZipPath('F', 'F/G/m.md')).toBe('G/m.md');
+    expect(relativeZipPath('F', 'F/x.md')).toBe('x.md');
+  });
+
+  it('別のフォルダの同じ題名は番号なしで並ぶ。同じフォルダの中だけ番号で分ける', async () => {
+    const z = await open(
+      (
+        await writeMarkdownZip(
+          source({
+            entries: [
+              { lid: 'F', title: 'A', archetype: 'folder', body: '' },
+              { lid: 'G', title: 'B', archetype: 'folder', body: '' },
+              { lid: 'x', title: 'memo', body: '1' },
+              { lid: 'y', title: 'memo', body: '2' },
+              { lid: 'z', title: 'Memo', body: '3' },
+            ],
+            structure: [
+              ['F', 'x'],
+              ['G', 'y'],
+              ['G', 'z'],
+            ],
+          }),
+          NOW,
+        )
+      ).blob,
+    );
+    expect(z.names).toContain('A/memo.md');
+    expect(z.names).toContain('B/memo.md');
+    expect(z.names).toContain('B/Memo-2.md');
+  });
+
+  it('いちばん上の「assets」という名前のフォルダは添付の置き場と分ける', async () => {
+    const z = await open(
+      (
+        await writeMarkdownZip(
+          source({
+            entries: [
+              { lid: 'F', title: 'assets', archetype: 'folder', body: '' },
+              { lid: 'n', title: 'n', body: '![](asset:ast-1)' },
+            ],
+            assets: [{ key: 'ast-1', mime: 'image/png', bytes: enc.encode('png') }],
+            structure: [['F', 'n']],
+          }),
+          NOW,
+        )
+      ).blob,
+    );
+    expect(z.names).toContain('assets-2/n.md');
+    expect(z.names).toContain('assets/ast-1.png');
+    expect(await z.text('assets-2/n.md')).toContain('](../assets/ast-1.png)');
+  });
+
+  it('🔴 ディレクトリで表したフォルダのつながりは「落ちる」に数えない(ほかのつながりは数える)', async () => {
+    const out = await writeMarkdownZip(source({ ...tree(), relations: 2 }), NOW);
+    expect(out.dropped.relations).toBe(2);
+    expect(out.warnings).toContain('つながり 2 件は markdown では表せないので落ちます');
+    expect(await (await open(out.blob)).manifest()).toMatchObject({
+      folder_count: 3,
+      dropped: { relations: 2, revision_entries: 0 },
+    });
+  });
+
+  it('2 つ以上のフォルダに入っているノートは 1 つ目にだけ置き、言う(ほかのつながりは落ちるに数える)', async () => {
+    const out = await writeMarkdownZip(
+      source({
+        entries: [
+          { lid: 'F', title: 'F', archetype: 'folder', body: '' },
+          { lid: 'G', title: 'G', archetype: 'folder', body: '' },
+          { lid: 'n', title: 'n', body: 'x' },
+        ],
+        structure: [
+          ['F', 'n'],
+          ['G', 'n'],
+        ],
+      }),
+      NOW,
+    );
+    const z = await open(out.blob);
+    expect(z.names).toContain('F/n.md');
+    expect(z.names).not.toContain('G/n.md');
+    expect(out.warnings).toContain('2 つ以上のフォルダに入っているノート 1 件は、1 つ目のフォルダにだけ置きました');
+    expect(out.dropped.relations).toBe(1);
+  });
+
+  it('入れ子が輪になっていても止まらず、全部書き出す', async () => {
+    const out = await writeMarkdownZip(
+      source({
+        entries: [
+          { lid: 'F', title: 'F', archetype: 'folder', body: '' },
+          { lid: 'G', title: 'G', archetype: 'folder', body: '' },
+        ],
+        structure: [
+          ['F', 'G'],
+          ['G', 'F'],
+        ],
+      }),
+      NOW,
+    );
+    const names = (await open(out.blob)).names.filter((n) => n.endsWith('.md'));
+    expect(names).toHaveLength(2);
+  });
+
+  it('フォルダの無いデータでは、これまでと同じ平らな形', async () => {
+    const z = await open(
+      (await writeMarkdownZip(source({ entries: [{ lid: 'a', title: 'a', body: 'x' }, { lid: 'b', title: 'a', body: 'y' }] }), NOW)).blob,
+    );
+    expect(z.names.sort()).toEqual(['a-2.md', 'a.md', 'manifest.json']);
+  });
+
+  it('🔴 取り込み直すとフォルダの入れ子が戻る(空のフォルダも、フォルダの題名・本文も)', async () => {
+    const z = await open((await writeMarkdownZip(source(tree()), NOW)).blob);
+    const files: MarkdownZipFile[] = [];
+    for (const name of z.names) {
+      if (!name.endsWith('.md')) continue;
+      files.push({ path: name, text: await z.text(name) });
+    }
+    let n = 0;
+    const plan = planMarkdownZip(files, { genLid: () => `L${++n}`, genRelationId: () => `R${++n}` });
+    const byTitle = new Map(plan.notes.map((x) => [x.title, x]));
+    expect(plan.counts.folders).toBe(3);
+    expect(plan.counts.notes).toBe(3);
+    expect(byTitle.get('仕事')?.archetype).toBe('folder');
+    expect(byTitle.get('仕事')?.body).toContain('フォルダの説明');
+    expect(byTitle.get('空')?.archetype).toBe('folder');
+    const parentOf = (title: string): string | undefined => {
+      const lid = byTitle.get(title)?.lid;
+      const rel = plan.relations.find((r) => r.toLid === lid);
+      return rel === undefined ? undefined : plan.notes.find((x) => x.lid === rel.fromLid)?.title;
+    };
+    expect(parentOf('計画')).toBe('仕事');
+    expect(parentOf('1日目')).toBe('仕事');
+    expect(parentOf('朝')).toBe('1日目');
+    expect(parentOf('メモ')).toBeUndefined();
+    expect(parentOf('空')).toBeUndefined();
+    // フォルダ自身の .md は別のノートにならない(同じ題名のノートが 2 つにならない)
+    expect(plan.notes.filter((x) => x.title === '仕事')).toHaveLength(1);
+    // 相対リンクは取り込んだ後もつながる
+    expect(byTitle.get('朝')?.body).toContain(`](entry:${byTitle.get('メモ')?.lid})`);
   });
 });
