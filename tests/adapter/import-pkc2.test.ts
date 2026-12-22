@@ -2776,6 +2776,20 @@ describe('フォルダごとの Markdown の zip(user 指示 2026-12-17「pkc3 �
     expect(h.notices.at(-1) ?? '').toMatch(/フォルダ 2 件・ノート 1 件・添付 0 件/);
   });
 
+  it('🔴 前書きの updated_at を取り込んだノートの更新日にする(#2226 / Q-002)', async () => {
+    const h = harness();
+    const zip = await buildZip([
+      { name: 'old.md', bytes: bytesOf('---\ntitle: 古いメモ\ncreated_at: 2020-01-02 03:04:05\nupdated_at: 2020-01-02 03:04:05\n---\n本文\n') },
+      { name: 'plain.md', bytes: bytesOf('# 前書きなし\n') },
+    ]);
+    expect(await importPkc2File(h.d, h.deps, new File([zip], 'x.zip'))).toBe(2);
+    const old = h.written.find((w) => w.title === '古いメモ')!;
+    expect(old.createdAt).toBe('2020-01-02 03:04:05');
+    expect(old.updatedAt).toBe('2020-01-02 03:04:05');
+    const plain = h.written.find((w) => w.title === '前書きなし')!;
+    expect(plain.updatedAt ?? null).toBeNull();
+  });
+
   it('開くのは一番浅いノート(奥のフォルダのノートが先に並んでも)', async () => {
     const h = harness();
     const focused: string[] = [];

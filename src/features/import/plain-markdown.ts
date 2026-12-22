@@ -82,6 +82,23 @@ export function stampOfFileTime(lastModifiedMs: number, nowMs: number): string |
   return new Date(lastModifiedMs).toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/**
+ * 🔴 **前書きの `created_at` / `updated_at` を、ノートの日付の刻みにする**(#2226 / Q-002)。
+ *
+ * PKC3 の Markdown の書き出しは前書きに日付を書く(DB の形 `YYYY-MM-DD HH:MM:SS`、UTC)のに、zip の取り込みは
+ * 読まなかった ── 取り込み直すと全部が「いま」になり、更新日順の一覧の先頭に並んだ。
+ * - DB の形(`Z` も `T` も無い)は **UTC として**読む(`Date.parse` に渡すと手元の時刻として読まれてずれる)。
+ * - それ以外(ISO 8601 など)は `Date.parse` に任せる。
+ * ⚠ 読めない・未来の値は `null`(「いま」に倒す。`stampOfFileTime` と同じ門)。
+ */
+export function stampOfMeta(v: unknown, nowMs: number): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v.trim();
+  if (t === '') return null;
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(t);
+  return stampOfFileTime(m ? Date.parse(`${m[1]!}T${m[2]!}Z`) : Date.parse(t), nowMs);
+}
+
 /** 拡張子で md か判定する。⚠ 中身では判定しない ── **どんなテキストも md として妥当**。 */
 export function isMarkdownFileName(fileName: string): boolean {
   const lower = fileName.toLowerCase();
