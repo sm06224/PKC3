@@ -55,7 +55,7 @@ export async function importMarkdownZip(
   const skipped: string[] = [];
   let quotaHit = false;
   /** zip の中のフォルダの行(空のフォルダを作るため。#2229)。 */
-  let dirEntries: string[] = [];
+  let dirEntries: string[] | undefined;
   try {
     const raw = await readZipDirectory(file);
     // 🔑 PKC3 の書き出しは、いちばん上に目録(manifest.json)がある形 ── 包んだフォルダ(展開して zip にし直した物)は剥がす。
@@ -119,7 +119,7 @@ export async function importMarkdownZip(
     );
   }
 
-  const plan = planMarkdownZip(files, { genLid: deps.genLid, genRelationId: deps.genRelationId }, dirEntries);
+  const plan = planMarkdownZip(files, { genLid: deps.genLid, genRelationId: deps.genRelationId }, dirEntries ?? []);
   if (plan.notes.length === 0) return fail(`「${markName(file.name)}」から取り込めるノートが 1 件も入っていませんでした`);
 
   let order = deps.orderBase();
