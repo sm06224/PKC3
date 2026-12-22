@@ -26,7 +26,7 @@ type E = { lid: string; title: string; archetype?: string; body?: string };
 type R = [from: string, to: string, kind?: string];
 
 const meta = (e: E) => ({ lid: e.lid, title: e.title, archetype: e.archetype ?? 'text' });
-const rel = ([from_lid, to_lid, kind]: R) => ({ from_lid, to_lid, kind: kind ?? 'structural' });
+const rel = (r: readonly string[]) => ({ from_lid: r[0]!, to_lid: r[1]!, kind: r[2] ?? 'structural' });
 
 function source(entries: E[], relations: R[], assets: Array<{ key: string; mime: string }> = []): ArchiveSource {
   const rows = entries.map((e, i) => ({ ...meta(e), body: e.body ?? '', entry_order: i + 1 }));
