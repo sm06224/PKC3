@@ -14,7 +14,9 @@ import { errorText, isQuotaFailure } from '@features/error-text';
 import { markName } from '@features/message/message-log';
 import { readZipDirectory, readZipEntry, unwrapSingleTopDir, ZipReadError } from '@features/import/zip-reader';
 import {
+  countDotNamedFiles,
   isImportableZipFile,
+  isJunkZipPath,
   isNoteFilePath,
   planMarkdownZip,
   type MarkdownZipFile,
@@ -52,6 +54,8 @@ export async function importMarkdownZip(
   const files: MarkdownZipFile[] = [];
   const skipped: string[] = [];
   let quotaHit = false;
+  /** zip の中のフォルダの行(空のフォルダを作るため。#2229)。 */
+  let dirEntries: string[] | undefined;
   try {
     const raw = await readZipDirectory(file);
     // 🔑 PKC3 の書き出しは、いちばん上に目録(manifest.json)がある形 ── 包んだフォルダ(展開して zip にし直した物)は剥がす。
@@ -59,6 +63,12 @@ export async function importMarkdownZip(
     //    ほかの zip は**一番上のフォルダも 1 段のフォルダとして残す**(「X を圧縮」した zip は「X」フォルダになる)
     const dir = ownExport ? unwrapSingleTopDir(raw).entries : raw;
     const targets = dir.filter((e) => !e.isDirectory && isImportableZipFile(e.name, ownExport));
+    dirEntries = dir.filter((e) => e.isDirectory && !isJunkZipPath(e.name)).map((e) => e.name);
+    // 🔴 `.` で始まる名前で除いた物を黙って消さない(#2229 / Q-006)。除くのは今のまま(設定の置き場とみなす)
+    const dotNamed = countDotNamedFiles(dir);
+    if (dotNamed > 0) {
+      skipped.push(`「.」で始まる名前のファイル ${String(dotNamed)} 件は、設定などの置き場とみなして取り込みませんでした`);
+    }
     if (targets.length > MARKDOWN_ZIP_MAX_FILES) {
       return fail(
         `「${markName(file.name)}」はファイルが多すぎます(${String(MARKDOWN_ZIP_MAX_FILES)} 個まで。ノートは 1 件も追加されていません)`,
@@ -109,7 +119,7 @@ export async function importMarkdownZip(
     );
   }
 
-  const plan = planMarkdownZip(files, { genLid: deps.genLid, genRelationId: deps.genRelationId });
+  const plan = planMarkdownZip(files, { genLid: deps.genLid, genRelationId: deps.genRelationId }, dirEntries ?? []);
   if (plan.notes.length === 0) return fail(`「${markName(file.name)}」から取り込めるノートが 1 件も入っていませんでした`);
 
   let order = deps.orderBase();

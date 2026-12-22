@@ -16,6 +16,8 @@
  * - PKC3 の書き出しのフォルダ自身の `.md`(`F/F.md`、前書き `archetype: folder`)は、ディレクトリ `F` の
  *   フォルダそのものにする(題名・本文はその `.md` から。#2225)── 別のノートにしない。
  * - OS が勝手に入れるゴミ(`__MACOSX/`・`.DS_Store`・`Thumbs.db`・`desktop.ini`・`.` で始まる名前)は無視する。
+ *   ⚠ OS のゴミ以外の `.` で始まる名前(`.obsidian/` など)は、除いた件数を結果に出す(#2229 / Q-006)。
+ * - zip の中の**空のフォルダ**(フォルダの行だけがある物)もフォルダにする(#2229 / Q-006、user 裁定 2026-12-21)。
  *
  * ⚠ **本文は原文のまま**(1 件の取り込みと同じ規律)。書き換えるのは解決できたリンクの宛先だけ。
  */
@@ -81,6 +83,31 @@ export function isJunkZipPath(path: string): boolean {
   return base === 'thumbs.db' || base === 'desktop.ini';
 }
 
+/**
+ * OS が勝手に入れる物か(`__MACOSX/`・`.DS_Store`・AppleDouble の `._*`・`Thumbs.db`・`desktop.ini`)。
+ * ⚠ `isJunkZipPath` の一部 ── こちらは除いても**数えない**(user が入れた物ではない)。
+ */
+export function isOsJunkZipPath(path: string): boolean {
+  const parts = path.split('/').filter((p) => p !== '');
+  if (parts.length === 0) return true;
+  if (parts[0] === '__MACOSX') return true;
+  const base = parts[parts.length - 1]!.toLowerCase();
+  return base === '.ds_store' || base.startsWith('._') || base === 'thumbs.db' || base === 'desktop.ini';
+}
+
+/**
+ * 🔴 **`.` で始まる名前で除いたファイルの数**(#2229 / Q-006)。OS のゴミとフォルダの行は数えない。
+ * 直す前は `.hidden/秘密.md` のようなノートが、結果の欄にも件数にも出ずに消えていた。
+ */
+export function countDotNamedFiles(entries: ReadonlyArray<{ readonly name: string; readonly isDirectory: boolean }>): number {
+  let n = 0;
+  for (const e of entries) {
+    if (e.isDirectory || e.name.endsWith('/')) continue;
+    if (isJunkZipPath(e.name) && !isOsJunkZipPath(e.name)) n++;
+  }
+  return n;
+}
+
 /** ノートにするファイルか(1 件の取り込みと同じ判定)。 */
 export function isNoteFilePath(path: string): boolean {
   return isMarkdownFileName(path) || isPlainTextFileName(path);
@@ -144,7 +171,12 @@ const byName = (a: string, b: string): number =>
  *
  * @param files ゴミを除いたファイル(フォルダの行は含めない)。`text` か `asset` のどちらかを持つ
  */
-export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: MarkdownZipIds): MarkdownZipPlan {
+export function planMarkdownZip(
+  files: readonly MarkdownZipFile[],
+  ids: MarkdownZipIds,
+  /** zip の中のフォルダの行(`a/b/`)。**中に何も無い**物だけをフォルダとして足す(#2229)。ゴミのパスは無視する。 */
+  dirEntries: readonly string[] = [],
+): MarkdownZipPlan {
   const warnings: string[] = [];
   const sorted = [...files].sort((a, b) => byName(a.path, b.path));
   const notesByPath = new Map<string, string>(); // path → lid(md / txt)
@@ -239,6 +271,17 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
   const dirs = new Set<string>();
   for (const p of placed) {
     for (let d = p.dir; d !== ''; d = dirOf(d)) dirs.add(d);
+  }
+  // 🔴 zip の中の空のフォルダ(フォルダの行だけ)も作る(#2229 / Q-006、user 裁定 2026-12-21「空フォルダも作る」)。
+  //    ⚠ 中にファイルがある行は足さない ── 参照された画像だけが入っていた `img/` を作らない規則を崩さない
+  if (dirEntries.length > 0) {
+    const occupied = new Set<string>();
+    for (const f of files) for (let x = dirOf(f.path); x !== ''; x = dirOf(x)) occupied.add(x);
+    for (const raw of dirEntries) {
+      const d = raw.replace(/\/+$/, '');
+      if (d === '' || isJunkZipPath(`${d}/`) || occupied.has(d)) continue;
+      for (let x = d; x !== ''; x = dirOf(x)) dirs.add(x);
+    }
   }
   // フォルダ自身の .md があるフォルダは、中が空でも作る(PKC3 の書き出しの空のフォルダ)
   for (const fd of folderMeta.keys()) {

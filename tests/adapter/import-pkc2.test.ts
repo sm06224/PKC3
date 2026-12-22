@@ -2756,6 +2756,26 @@ describe('フォルダごとの Markdown の zip(user 指示 2026-12-17「pkc3 �
     expect(h.notices.at(-1) ?? '').toMatch(/フォルダ 2 件・ノート 2 件・添付 1 件/);
   });
 
+  it('🔴 空のフォルダも作り、「.」で始まる名前で除いたファイルは結果に出す(#2229 / Q-006)', async () => {
+    const h = harness();
+    const zip = await buildZip([
+      { name: '旅行/', bytes: new Uint8Array(0) },
+      { name: '旅行/空/', bytes: new Uint8Array(0) },
+      { name: '旅行/計画.md', bytes: bytesOf('# 計画\n') },
+      { name: '.hidden/秘密.md', bytes: bytesOf('# 秘密\n') },
+      { name: '旅行/.DS_Store', bytes: bytesOf('junk') },
+    ]);
+    expect(await importPkc2File(h.d, h.deps, new File([zip], '旅行.zip'))).toBe(3);
+    const byTitle = new Map(h.written.map((w) => [w.title, w] as const));
+    expect([...byTitle.keys()].sort()).toEqual(['旅行', '空', '計画'].sort());
+    expect(byTitle.get('空')!.archetype).toBe('folder');
+    expect(h.relations.find((r) => r.toLid === byTitle.get('空')!.lid && r.kind === 'structural')?.fromLid).toBe(
+      byTitle.get('旅行')!.lid,
+    );
+    expect(h.reportedNotes().join('\n')).toContain('「.」で始まる名前のファイル 1 件は、設定などの置き場とみなして取り込みませんでした');
+    expect(h.notices.at(-1) ?? '').toMatch(/フォルダ 2 件・ノート 1 件・添付 0 件/);
+  });
+
   it('開くのは一番浅いノート(奥のフォルダのノートが先に並んでも)', async () => {
     const h = harness();
     const focused: string[] = [];
