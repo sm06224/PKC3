@@ -17,7 +17,7 @@ import {
   currentProseAlign,
   initialProseAlign,
 } from '../../src/adapter/ui/render/prose-align';
-import { PROSE_ALIGNS } from '../../src/features/prose-align';
+import { DEFAULT_PROSE_ALIGN, PROSE_ALIGNS } from '../../src/features/prose-align';
 import { SettingsRenderer } from '../../src/adapter/ui/render/settings';
 import { initialState } from '../../src/adapter/state/app-state';
 import { bindActions } from '../../src/adapter/ui/actions/binder';
@@ -103,6 +103,25 @@ describe('設定画面との配線(#722)', () => {
     applyProseAlign(html(), 'start');
     settings.render(initialState);
     expect(pressed(), '組み済みの器へ映していない(古い値が見える)').toBe('start');
+    root.remove();
+  });
+
+  it('🔴 説明文の「既定は…」が **いまの既定** を言う(#2224: 左へ変えた後も「既定は中央」が出ていた)', () => {
+    const root = document.createElement('div');
+    document.body.append(root);
+    new SettingsRenderer(root, new JobMonitor()).render(initialState);
+    const row = root.querySelector(`[data-pkc-field="${FIELD}"]`);
+    const note = row?.closest('dd')?.querySelector('[data-pkc-field="settings-note"]');
+    expect(note, '置き場所の説明文が見つからない').not.toBeNull();
+    const def = PROSE_ALIGNS.find((a) => a.id === DEFAULT_PROSE_ALIGN);
+    expect(def?.label).toMatch(/\(既定\)$/);
+    const name = (def?.label ?? '').replace(/\(既定\)$/, '');
+    expect(name).not.toBe('');
+    expect(note?.textContent).toContain(`既定は${name}`);
+    // 既定でない側の名前を「既定」と言っていない(対照群)
+    for (const other of PROSE_ALIGNS.filter((a) => a.id !== DEFAULT_PROSE_ALIGN)) {
+      expect(note?.textContent).not.toContain(`既定は${other.label}`);
+    }
     root.remove();
   });
 

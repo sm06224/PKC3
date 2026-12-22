@@ -5,11 +5,12 @@
  *   左寄せに戻すには紙面を「フル HD」にするしかなく、そうすると
  *   **読み幅の上限ごと外れる**。「上限は欲しいが左寄せがよい」人の行き場が無い。
  * 🔑 user 指示 2026-08-28「**私が決めた見え方を配るより、user が変えられる
- *   設定を作る**」に沿って選べる形にした。⚠ **既定は中央 = いまのまま**。
+ *   設定を作る**」に沿って選べる形にした。⚠ 既定は 2026-12-17 から**左**
+ *   (`DEFAULT_PROSE_ALIGN`)。説明文の「既定は…」もそこから作る(#2224: 字で書いて腐っていた)。
  * ⚠ ここ「表示」に置く ── 紙面・文字の大きさと同じ「見え方の好み」である。
  * (#1382 で `settings.ts` から移した。中身は変えていない。)
  */
-import { PROSE_ALIGNS } from '@features/prose-align';
+import { DEFAULT_PROSE_ALIGN, PROSE_ALIGNS } from '@features/prose-align';
 import { buildChoiceRow, syncChoiceRow } from '../choice-buttons';
 import { currentProseAlign } from '../prose-align';
 import { buildSettingsNote } from './note';
@@ -39,7 +40,9 @@ export function createProseAlignSection(region: HTMLElement): SettingsSection {
         '書き出した HTML は、書き出したときの置き場所のまま表示されます。';
       pad.append(paRow);
       pad.append(
-        buildSettingsNote('ウィンドウが読み幅より広いとき、本文をペインの中央か左端に置きます(既定は中央)。'),
+        buildSettingsNote(
+          `ウィンドウが読み幅より広いとき、本文をペインの左端か中央に置きます(既定は${defaultProseAlignName()})。`,
+        ),
       );
       return [pat, pad];
     },
@@ -57,4 +60,13 @@ export function createProseAlignSection(region: HTMLElement): SettingsSection {
       );
     },
   };
+}
+
+/**
+ * 説明文に出す既定の名前(#2224)。⚠ 既定を字で書くと、既定を変えた日に説明だけが古いまま残る
+ * (2026-12-17 に左へ変えた後も「既定は中央」が出ていた)。選択肢の名前から「(既定)」を外して使う。
+ */
+export function defaultProseAlignName(): string {
+  const spec = PROSE_ALIGNS.find((a) => a.id === DEFAULT_PROSE_ALIGN) ?? PROSE_ALIGNS[0];
+  return spec.label.replace(/\(既定\)$/, '');
 }
