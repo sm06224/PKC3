@@ -12,6 +12,7 @@
  *     本文の参照を `asset:<key>` へ書き換える(画面で画像がそのまま出る)。
  *   - **どこからも参照されていない** → 置かれていたフォルダの中に**添付のノート**として置く(黙って捨てない)。
  * - ノートからノートへの相対リンク(`[次](../b.md)`)は `entry:<lid>` へ書き換える(取り込んだ後もつながる)。
+ *   見出しを指す `b.md#起床` は、PKC3 自身の見出しリンクと同じ `entry:<lid>#h/起床` にする(#2228 / Q-005)。
  * - 中身が無くなったフォルダ(参照された画像だけが入っていた `images/` など)は作らない。
  * - PKC3 の書き出しのフォルダ自身の `.md`(`F/F.md`、前書き `archetype: folder`)は、ディレクトリ `F` の
  *   フォルダそのものにする(題名・本文はその `.md` から。#2225)── 別のノートにしない。
@@ -32,6 +33,7 @@ import { attachmentBody } from '../flavor/attachment-flavor';
 import { foldBreaks, importTitleOf } from './fold-breaks';
 import { parseFrontmatter } from '../markdown/frontmatter';
 import { STRUCTURAL } from '../relation/kinds';
+import { slugifyHeading } from '../markdown/markdown-toc';
 
 /** zip の中の 1 ファイル(フォルダの行は渡さない)。 */
 export interface MarkdownZipFile {
@@ -174,6 +176,28 @@ export function resolveZipRef(fromPath: string, dest: string): string | null {
   return out.length === 0 ? null : out.join('/');
 }
 
+/**
+ * 🔴 **リンクの宛先の `#…` を、PKC3 の見出しへの飛び先(`#h/<見出しの id>`)にする**(#2228 / Q-005)。
+ * 直す前は `other.md#見出し` の `#` 以降が黙って落ち、リンクは相手のノートの先頭へ飛んでいた。
+ * 見出しの id は画面の「章の参照をコピー」と同じ `slugifyHeading`(`## 起床` → `起床`、`## Wake up` → `wake-up`)。
+ * 外のアプリが書く `#wake-up`(GitHub の形)も、見出しの字そのもの(`#Wake up`)も同じ id になる。
+ * 飛び先が無い・作れないなら `''`(先頭へ飛ぶ。今までと同じ)。
+ */
+export function headingFragmentOf(dest: string): string {
+  const i = dest.indexOf('#');
+  if (i < 0) return '';
+  let frag = dest.slice(i + 1).trim();
+  try {
+    frag = decodeURIComponent(frag);
+  } catch {
+    /* 戻せない書き方は字のまま */
+  }
+  // PKC3 自身の形(`#h/…`)は中身だけを取り直す
+  if (frag.startsWith('h/')) frag = frag.slice(2);
+  const id = slugifyHeading(frag);
+  return id === '' ? '' : `#h/${id}`;
+}
+
 /** 並べ方: 名前順(数字は数として)。⚠ 大小を区別しない。 */
 const byName = (a: string, b: string): number =>
   a.localeCompare(b, 'ja', { numeric: true, sensitivity: 'base' });
@@ -219,10 +243,13 @@ export function planMarkdownZip(
     const dot = base.lastIndexOf('.');
     byStem.set(dot > 0 ? base.slice(0, dot) : base, f);
   }
+  // PKC3 自身の書き出しの添付の .md は先に見分ける ── 添付のノートへ戻るので、見出しの飛び先は付けない(#2228)
+  const ownOf = new Map<string, ReturnType<typeof ownAttachmentOf>>();
+  for (const f of sorted) if (f.text !== undefined) ownOf.set(f.path, ownAttachmentOf(f.text, byStem));
   for (const f of sorted) {
     if (f.text === undefined) continue;
     const text = f.text;
-    const own = ownAttachmentOf(text, byStem);
+    const own = ownOf.get(f.path) ?? null;
     if (own !== null) {
       referenced.add(own.file.path);
       const lid = notesByPath.get(f.path)!;
@@ -254,7 +281,9 @@ export function planMarkdownZip(
             const lid = notesByPath.get(hit.path);
             // ⚠ 画像として置かれたノート(`![](a.md)`)は書き換えない ── 埋め込みの意味が変わる
             if (lid === undefined || site.image) return undefined;
-            return `entry:${lid}`;
+            // 🔴 見出しを指していたら、その見出しへ飛ぶ形にする(#2228)。添付に戻る .md には付けない
+            const isOwnAttachment = (ownOf.get(hit.path) ?? null) !== null;
+            return `entry:${lid}${isOwnAttachment ? '' : headingFragmentOf(site.dest)}`;
           });
     const read = readPlainMarkdown(body, baseOf(f.path));
     for (const w of read.warnings) warnings.push(`「${f.path}」: ${w}`);
