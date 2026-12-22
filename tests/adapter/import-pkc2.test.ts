@@ -20,6 +20,7 @@ import type { EncodedChainInput } from '../../src/adapter/platform/storage/proto
 import type { RevisionChain } from '../../src/features/import/pkc2-convert';
 import { readAttachmentMeta } from '../../src/features/flavor/attachment-flavor';
 import { buildZip, bytesOf } from '../features/zip-fixture';
+import { SJIS_GUESS_NOTE } from '../../src/features/import/text-decode';
 import { SECTION_DRAFT_NOTE } from '../../src/adapter/state/app-state';
 import { readTags } from '../../src/features/flavor/tags';
 import { writeArchive, type ArchiveSource } from '../../src/features/export/pkc3-archive';
@@ -2788,6 +2789,20 @@ describe('フォルダごとの Markdown の zip(user 指示 2026-12-17「pkc3 �
     expect(old.updatedAt).toBe('2020-01-02 03:04:05');
     const plain = h.written.find((w) => w.title === '前書きなし')!;
     expect(plain.updatedAt ?? null).toBeNull();
+  });
+
+  it('🔴 Shift_JIS と判断して読んだファイルは、1 件の取り込みと同じ注意を出す(#2227 / Q-004)', async () => {
+    const h = harness();
+    // 「# SJIS検証」+ 改行 を Shift_JIS で(S=53 J=4A I=49 S=53 検=8C 9F 証=8F D8)
+    const sjis = new Uint8Array([0x23, 0x20, 0x53, 0x4a, 0x49, 0x53, 0x8c, 0x9f, 0x8f, 0xd8, 0x0a]);
+    const zip = await buildZip([
+      { name: 'sjis-note.md', bytes: sjis },
+      { name: 'utf8.md', bytes: bytesOf('# UTF-8\n') },
+    ]);
+    expect(await importPkc2File(h.d, h.deps, new File([zip], 'x.zip'))).toBe(2);
+    expect(h.written.map((w) => w.title).sort()).toEqual(['SJIS検証', 'UTF-8'].sort());
+    const notes = h.reportedNotes();
+    expect(notes.filter((n) => n.includes(SJIS_GUESS_NOTE))).toEqual([`「sjis-note.md」: ${SJIS_GUESS_NOTE}`]);
   });
 
   it('開くのは一番浅いノート(奥のフォルダのノートが先に並んでも)', async () => {
