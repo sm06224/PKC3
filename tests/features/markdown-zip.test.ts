@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  countDotNamedFiles,
   isJunkZipPath,
+  isOsJunkZipPath,
   looksLikeMarkdownZip,
   planMarkdownZip,
   resolveZipRef,
@@ -122,5 +124,46 @@ describe('markdown-zip: 階層・リンク・添付', () => {
     // 本体を 2 回(添付のノート + 参照されないファイル)作らない。assets/ フォルダも作らない
     expect(plan.notes.filter((n) => n.archetype === 'attachment')).toHaveLength(1);
     expect(plan.counts).toEqual({ folders: 0, notes: 1, attachments: 1, linkedFiles: 1 });
+  });
+});
+
+/** 🔴 空のフォルダと「.」で始まる名前(#2229 / Q-006、user 裁定 2026-12-21)。 */
+describe('markdown-zip: 空のフォルダと「.」で始まる名前(#2229)', () => {
+  const files: MarkdownZipFile[] = [
+    { path: 'X/a.md', text: '![図](img/p.png)\n' },
+    { path: 'X/img/p.png', asset: asset('ast-p') },
+  ];
+
+  it('🔴 中に何も無いフォルダの行はフォルダにする(入れ子も)。中にファイルがある行は今までどおり', () => {
+    const plan = planMarkdownZip(files, ids(), ['X/', 'X/空/', 'X/空/その下/', 'X/img/', '.hidden/', '__MACOSX/X/']);
+    const folders = plan.notes.filter((n) => n.archetype === 'folder');
+    expect(folders.map((n) => n.title).sort()).toEqual(['X', 'その下', '空'].sort());
+    expect(plan.counts.folders).toBe(3);
+    const lidOf = (t: string) => folders.find((n) => n.title === t)!.lid;
+    const parentOf = (t: string) => plan.relations.find((r) => r.toLid === lidOf(t))?.fromLid;
+    expect(parentOf('空')).toBe(lidOf('X'));
+    expect(parentOf('その下')).toBe(lidOf('空'));
+  });
+
+  it('対照群: フォルダの行を渡さなければ、これまでどおり空のフォルダは作らない', () => {
+    const plan = planMarkdownZip(files, ids());
+    expect(plan.notes.filter((n) => n.archetype === 'folder').map((n) => n.title)).toEqual(['X']);
+  });
+
+  it('OS のゴミは数えず、それ以外の「.」で始まる名前のファイルだけを数える', () => {
+    for (const p of ['__MACOSX/a/._b.md', 'x/.DS_Store', 'x/._a.md', 'Thumbs.db', 'x/desktop.ini']) {
+      expect(isOsJunkZipPath(p), p).toBe(true);
+    }
+    for (const p of ['.hidden/秘密.md', '.obsidian/app.json', 'a.md']) expect(isOsJunkZipPath(p), p).toBe(false);
+    expect(
+      countDotNamedFiles([
+        { name: '.hidden/', isDirectory: true },
+        { name: '.hidden/秘密.md', isDirectory: false },
+        { name: '.obsidian/app.json', isDirectory: false },
+        { name: 'x/.DS_Store', isDirectory: false },
+        { name: '__MACOSX/x/._a.md', isDirectory: false },
+        { name: 'a.md', isDirectory: false },
+      ]),
+    ).toBe(2);
   });
 });
