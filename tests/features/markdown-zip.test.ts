@@ -167,3 +167,52 @@ describe('markdown-zip: 空のフォルダと「.」で始まる名前(#2229)', 
     ).toBe(2);
   });
 });
+
+/** 🔴 前書きの日付を引き継ぐ(#2226 / Q-002)。 */
+describe('markdown-zip: 前書きの created_at / updated_at(#2226)', () => {
+  const NOW = Date.parse('2026-12-22T00:00:00Z');
+
+  it('🔴 PKC3 の書き出しの形(DB の形)も ISO 8601 も、取り込んだノートの日付になる', () => {
+    const plan = planMarkdownZip(
+      [
+        { path: 'a.md', text: '---\ntitle: A\ncreated_at: 2020-01-02 03:04:05\nupdated_at: 2021-06-07 08:09:10\n---\n本文\n' },
+        { path: 'b.md', text: '---\ntitle: B\ncreated_at: "2020-01-02T03:04:05.000Z"\nupdated_at: "2020-01-02T03:04:05.000Z"\n---\n本文\n' },
+      ],
+      ids(),
+      [],
+      NOW,
+    );
+    const byTitle = new Map(plan.notes.map((n) => [n.title, n]));
+    expect(byTitle.get('A')?.createdAt).toBe('2020-01-02 03:04:05');
+    expect(byTitle.get('A')?.updatedAt).toBe('2021-06-07 08:09:10');
+    expect(byTitle.get('B')?.createdAt).toBe('2020-01-02 03:04:05');
+    expect(byTitle.get('B')?.updatedAt).toBe('2020-01-02 03:04:05');
+  });
+
+  it('前書きが無い・読めない・未来の日付は null(取り込んだ時刻になる)', () => {
+    const plan = planMarkdownZip(
+      [
+        { path: 'none.md', text: '# 前書きなし\n' },
+        { path: 'bad.md', text: '---\ntitle: bad\nupdated_at: きのう\n---\nx\n' },
+        { path: 'future.md', text: '---\ntitle: future\nupdated_at: 2099-01-01 00:00:00\n---\nx\n' },
+      ],
+      ids(),
+      [],
+      NOW,
+    );
+    for (const n of plan.notes) {
+      expect(n.createdAt ?? null, n.title).toBeNull();
+      expect(n.updatedAt ?? null, n.title).toBeNull();
+    }
+  });
+
+  it('フォルダ自身の .md の日付はフォルダに付く(#2225 の形)', () => {
+    const plan = planMarkdownZip(
+      [{ path: 'F/F.md', text: '---\ntitle: F\narchetype: folder\nupdated_at: 2020-05-06 07:08:09\n---\n' }],
+      ids(),
+      [],
+      NOW,
+    );
+    expect(plan.notes.find((n) => n.archetype === 'folder')?.updatedAt).toBe('2020-05-06 07:08:09');
+  });
+});

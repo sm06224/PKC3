@@ -131,6 +131,9 @@ export async function importMarkdownZip(
       archetype: n.archetype,
       body: n.body,
       entryOrder: ++order,
+      // 🔴 前書きの日付(#2226)。無ければ null で、DB が取り込んだ時刻を刻む
+      createdAt: n.createdAt ?? null,
+      updatedAt: n.updatedAt ?? null,
       status: ext.status,
       date: ext.date,
       archived: ext.archived,

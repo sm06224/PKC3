@@ -26,6 +26,7 @@ import {
   isMarkdownFileName,
   isPlainTextFileName,
   readPlainMarkdown,
+  stampOfMeta,
 } from './plain-markdown';
 import { attachmentBody } from '../flavor/attachment-flavor';
 import { foldBreaks, importTitleOf } from './fold-breaks';
@@ -52,6 +53,17 @@ export interface MarkdownZipNote {
   readonly title: string;
   readonly archetype: string;
   readonly body: string;
+  /** 前書きの `created_at`(DB の形)。無い・読めないなら `null`(取り込んだ時刻になる)。#2226 */
+  readonly createdAt?: string | null;
+  /** 前書きの `updated_at`(DB の形)。無い・読めないなら `null`(取り込んだ時刻になる)。#2226 */
+  readonly updatedAt?: string | null;
+}
+
+/** 前書きの日付(#2226 / Q-002)。前書きが無ければ読まない。 */
+function datesOf(text: string, nowMs: number): { createdAt: string | null; updatedAt: string | null } {
+  if (!text.startsWith('---')) return { createdAt: null, updatedAt: null };
+  const { meta } = parseFrontmatter(text);
+  return { createdAt: stampOfMeta(meta['created_at'], nowMs), updatedAt: stampOfMeta(meta['updated_at'], nowMs) };
 }
 
 export interface MarkdownZipPlan {
@@ -176,6 +188,8 @@ export function planMarkdownZip(
   ids: MarkdownZipIds,
   /** zip の中のフォルダの行(`a/b/`)。**中に何も無い**物だけをフォルダとして足す(#2229)。ゴミのパスは無視する。 */
   dirEntries: readonly string[] = [],
+  /** いまの時刻(前書きの日付が未来なら捨てる。#2226)。 */
+  nowMs: number = Date.now(),
 ): MarkdownZipPlan {
   const warnings: string[] = [];
   const sorted = [...files].sort((a, b) => byName(a.path, b.path));
@@ -193,7 +207,10 @@ export function planMarkdownZip(
   const notes: MarkdownZipNote[] = [];
   const placed: Array<{ lid: string; dir: string }> = [];
   /** ディレクトリ → そのフォルダ自身の `.md`(PKC3 の書き出し。#2225)。 */
-  const folderMeta = new Map<string, { lid: string; title: string; body: string }>();
+  const folderMeta = new Map<
+    string,
+    { lid: string; title: string; body: string; createdAt: string | null; updatedAt: string | null }
+  >();
   // 🔑 PKC3 自身の Markdown の zip の添付(`archetype: attachment` の .md + `assets/<旧key>.<ext>`)は、添付のノートへ戻す
   const byStem = new Map<string, MarkdownZipFile>();
   for (const f of sorted) {
@@ -215,6 +232,7 @@ export function planMarkdownZip(
         title: importTitleOf(own.title),
         archetype: 'attachment',
         body: attachmentBody({ name: own.name, mime: a.mime, size: a.size, assetKey: a.key, hash: a.hash }),
+        ...datesOf(text, nowMs),
       });
       placed.push({ lid, dir: dirOf(f.path) });
       ownAttachments++;
@@ -244,10 +262,11 @@ export function planMarkdownZip(
     const dir = dirOf(f.path);
     // 🔴 フォルダ自身の .md(#2225)── ディレクトリのフォルダの題名・本文にする。ほかのノートからのリンクも同じ lid で届く
     if (read.archetype === 'folder' && dir !== '' && !folderMeta.has(dir)) {
-      folderMeta.set(dir, { lid, title: read.title, body: read.body });
+      folderMeta.set(dir, { lid, title: read.title, body: read.body, ...datesOf(text, nowMs) });
       continue;
     }
-    notes.push({ lid, title: read.title, archetype: read.archetype, body: read.body });
+    // 🔴 前書きの日付を引き継ぐ(#2226 / Q-002)── 取り込み直しで全部が「いま」にならない
+    notes.push({ lid, title: read.title, archetype: read.archetype, body: read.body, ...datesOf(text, nowMs) });
     placed.push({ lid, dir });
   }
 
@@ -295,7 +314,14 @@ export function planMarkdownZip(
     const meta = folderMeta.get(d);
     const lid = meta?.lid ?? ids.genLid();
     folderLid.set(d, lid);
-    folders.push({ lid, title: meta?.title ?? importTitleOf(baseOf(d)), archetype: 'folder', body: meta?.body ?? '' });
+    folders.push({
+      lid,
+      title: meta?.title ?? importTitleOf(baseOf(d)),
+      archetype: 'folder',
+      body: meta?.body ?? '',
+      createdAt: meta?.createdAt ?? null,
+      updatedAt: meta?.updatedAt ?? null,
+    });
   }
   const relations: MarkdownZipPlan['relations'] = [];
   for (const d of dirList) {
