@@ -238,15 +238,17 @@ class NameAllocator {
   private readonly taken = new Set<string>();
   private readonly next = new Map<string, number>();
 
+  /** `ext` が空なら拡張子なし(フォルダの名前)。 */
   claim(base: string, ext: string): string {
-    const key = fold(`${base}.${ext}`);
+    const dot = ext === '' ? '' : `.${ext}`;
+    const key = fold(`${base}${dot}`);
     if (!this.taken.has(key)) {
       this.taken.add(key);
-      return `${base}.${ext}`;
+      return `${base}${dot}`;
     }
     let n = this.next.get(fold(base)) ?? 2;
     for (;;) {
-      const name = `${base}-${n}.${ext}`;
+      const name = `${base}-${n}${dot}`;
       n++;
       if (!this.taken.has(fold(name))) {
         this.taken.add(fold(name));
@@ -255,6 +257,139 @@ class NameAllocator {
       }
     }
   }
+}
+
+/**
+ * 🔴 **zip の中のフォルダの階層**(#2225 / #2229、user 裁定 2026-12-21「zip の中にフォルダの階層をそのまま作る」
+ * 「空のフォルダも作る」)。
+ *
+ * ⚠ 以前は全ノートを zip のいちばん上に平らに置き、フォルダも中身の無い `題名.md` として出していた ──
+ *   外で開いても取り込み直しても、どのノートがどのフォルダにあったかが分からなかった。
+ * 🔑 フォルダ(`archetype: folder`)はディレクトリにし、ノートはフォルダの親子(`structural`)を辿って
+ *   いちばん近いフォルダのディレクトリに置く。名前の一意性はディレクトリごと(別フォルダの同名は番号が要らない)。
+ * - いちばん上の `assets/` と `manifest.json` は書き出しが使うので、同じ名前のフォルダには番号を付ける。
+ * - フォルダ自身の本文が空でなければ、そのディレクトリの中に `<フォルダ名>.md` として出す(落とさない)。
+ * - 親が複数あれば、つながりの並びで最初の親に置く。輪になっていれば輪に入った所でいちばん上に置く。
+ * ⚠ pure(I/O なし)。名前を配るのはここだけ ── 書き出しの途中で同じ規則を別に持たない。
+ */
+export interface MarkdownLayout {
+  /** フォルダでないノート → zip の中のパス(`a/b/題名.md`)。 */
+  readonly fileOf: ReadonlyMap<string, string>;
+  /** フォルダ → ディレクトリのパス(末尾の `/` なし)。 */
+  readonly dirOf: ReadonlyMap<string, string>;
+  /** フォルダ → 本文が空でないときに使う `.md` のパス(ディレクトリの中)。 */
+  readonly folderFileOf: ReadonlyMap<string, string>;
+  /** 全フォルダのディレクトリ(親が先)。空のフォルダも含む。 */
+  readonly dirs: readonly string[];
+  /** ディレクトリの入れ子で表せたつながり(フォルダ → 中身)の数。 */
+  readonly placed: number;
+  /** 親が 2 つ以上あったノートの数(最初の親に置いた)。 */
+  readonly multiParent: number;
+  /** 同じディレクトリに、もう 1 つ名前を配る(同じ lid を 2 度返す源のため)。 */
+  claimAgain(path: string): string;
+}
+
+export function planMarkdownLayout(
+  metas: readonly { readonly lid: string; readonly title: string; readonly archetype: string }[],
+  relations: readonly { readonly from_lid: string; readonly to_lid: string; readonly kind: string }[],
+): MarkdownLayout {
+  const isFolder = new Map(metas.map((m) => [m.lid, m.archetype === 'folder'] as const));
+  const titleOf = new Map(metas.map((m) => [m.lid, m.title] as const));
+  const parentOf = new Map<string, string>();
+  const parentCount = new Map<string, number>();
+  for (const r of relations) {
+    if (r.kind !== 'structural' || r.from_lid === r.to_lid) continue;
+    if (!isFolder.has(r.from_lid) || !isFolder.has(r.to_lid)) continue;
+    parentCount.set(r.to_lid, (parentCount.get(r.to_lid) ?? 0) + 1);
+    if (!parentOf.has(r.to_lid)) parentOf.set(r.to_lid, r.from_lid);
+  }
+  /** いちばん近い祖先のフォルダ(無ければ `undefined`)。輪は切る。 */
+  const folderAbove = (lid: string): string | undefined => {
+    const seen = new Set<string>([lid]);
+    for (let cur = parentOf.get(lid); cur !== undefined; cur = parentOf.get(cur)) {
+      if (seen.has(cur)) return undefined;
+      seen.add(cur);
+      if (isFolder.get(cur)) return cur;
+    }
+    return undefined;
+  };
+  const alloc = new Map<string, NameAllocator>();
+  const allocOf = (dir: string): NameAllocator => {
+    let a = alloc.get(dir);
+    if (!a) {
+      a = new NameAllocator();
+      if (dir === '') {
+        a.claim(ASSET_DIR.slice(0, -1), '');
+        a.claim('manifest', 'json');
+      }
+      alloc.set(dir, a);
+    }
+    return a;
+  };
+  const join = (dir: string, name: string): string => (dir === '' ? name : `${dir}/${name}`);
+
+  const dirOf = new Map<string, string>();
+  const resolving = new Set<string>();
+  const dirFor = (lid: string): string => {
+    const known = dirOf.get(lid);
+    if (known !== undefined) return known;
+    // ⚠ 輪(A の親が B、B の親が A)は folderAbove が切るが、念のため再入も止める
+    if (resolving.has(lid)) return '';
+    resolving.add(lid);
+    const up = folderAbove(lid);
+    const parentDir = up === undefined ? '' : dirFor(up);
+    const path = join(parentDir, allocOf(parentDir).claim(slugForTitle(titleOf.get(lid) ?? ''), ''));
+    dirOf.set(lid, path);
+    resolving.delete(lid);
+    return path;
+  };
+  for (const m of metas) if (m.archetype === 'folder') dirFor(m.lid);
+
+  const fileOf = new Map<string, string>();
+  let placed = 0;
+  for (const m of metas) {
+    if (m.archetype === 'folder') continue;
+    const up = folderAbove(m.lid);
+    const dir = up === undefined ? '' : dirOf.get(up)!;
+    if (up !== undefined) placed++;
+    fileOf.set(m.lid, join(dir, allocOf(dir).claim(slugForTitle(m.title), 'md')));
+  }
+  const folderFileOf = new Map<string, string>();
+  for (const m of metas) {
+    if (m.archetype !== 'folder') continue;
+    const dir = dirOf.get(m.lid)!;
+    if (folderAbove(m.lid) !== undefined) placed++;
+    folderFileOf.set(m.lid, join(dir, allocOf(dir).claim(slugForTitle(m.title), 'md')));
+  }
+  const dirs = [...dirOf.values()].sort((a, b) => a.split('/').length - b.split('/').length || (a < b ? -1 : a > b ? 1 : 0));
+  let multiParent = 0;
+  for (const n of parentCount.values()) if (n > 1) multiParent++;
+  return {
+    fileOf,
+    dirOf,
+    folderFileOf,
+    dirs,
+    placed,
+    multiParent,
+    claimAgain(path: string): string {
+      const i = path.lastIndexOf('/');
+      const dir = i < 0 ? '' : path.slice(0, i);
+      const base = (i < 0 ? path : path.slice(i + 1)).replace(/\.md$/, '');
+      return join(dir, allocOf(dir).claim(base, 'md'));
+    },
+  };
+}
+
+/**
+ * `from`(zip の中のファイルのパス)から `to`(zip の中のパス)への相対パス。
+ * 例: `a/b/n.md` → `a/c/m.md` は `../c/m.md`、`a/n.md` → `assets/x.png` は `../assets/x.png`。
+ */
+export function relativeZipPath(from: string, to: string): string {
+  const f = from.split('/').slice(0, -1);
+  const t = to.split('/');
+  let i = 0;
+  while (i < f.length && i < t.length - 1 && f[i] === t[i]) i++;
+  return [...Array.from({ length: f.length - i }, () => '..'), ...t.slice(i)].join('/');
 }
 
 /** PKC3 側が正とするメタ(最小)。値のあるものだけ書く(`null` を刻まない)。 */
@@ -381,12 +516,16 @@ export async function writeMarkdownTo(
   const pathOf = new Map(
     assetMetas.map((a) => [a.key, ASSET_DIR + names.claim(a.key, extForAsset(a.mime, fileNameOf.get(a.key)))]),
   );
-  const mdNames = new NameAllocator();
   /**
    * 🔴 **書き出す .md の名前は先に配る**(#1163 依頼 116-3)── ノート同士のリンクを、リンク先のファイル名へ書き換えるため。
-   * ⚠ 配る順は一覧の順(本文を読む順と同じ)。同じ題名の番号(`-2`)の付き方は変えない。
+   * ⚠ 配る順は一覧の順(本文を読む順と同じ)。同じディレクトリでの同じ題名の番号(`-2`)の付き方は変えない。
+   * 🔴 **フォルダはディレクトリにする**(#2225 / #2229)── 置き場所は `planMarkdownLayout` の 1 本で決める。
    */
-  const mdNameOf = new Map(metas.map((m) => [m.lid, mdNames.claim(slugForTitle(m.title), 'md')]));
+  const allRelations = await src.listRelations();
+  const layout = planMarkdownLayout(metas, allRelations);
+  const isFolderLid = new Set(metas.filter((m) => m.archetype === 'folder').map((m) => m.lid));
+  // ⚠ ディレクトリは**先に**作る(空のフォルダも残す。#2229)。zip では末尾 `/` の行になる
+  for (const d of layout.dirs) await w.add(`${d}/`, []);
   const written = new Set<string>();
   const used = new Set<string>();
   /** 控え(`attachment.history` に載っている過去の版)の key。#213 の内訳に使う。 */
@@ -397,6 +536,8 @@ export async function writeMarkdownTo(
   /** ファイルへのリンクに書き換えた数 / 題名の字だけにした数(#1163 依頼 116-3)。 */
   let linksToFile = 0;
   let linksToText = 0;
+  /** 本文があったので、ディレクトリの中に `<フォルダ名>.md` を出したフォルダの数。 */
+  let folderBodies = 0;
   let after: { entryOrder: number; lid: string } | undefined;
 
   for (;;) {
@@ -497,11 +638,24 @@ export async function writeMarkdownTo(
       // 「残骸は原文の suffix」という長さ演算が CRLF の本文で崩れ、
       // 切り出し位置がずれて**本文に 1 文字混入した**(実測で踏んだ)。
       // 宛先限定の書き換えなら frontmatter 部分を通しても実害が無い
-      const asset = rewriteAssetLinks(r.body, (key) => pathOf.get(key));
+      // 🔑 このノートを置く場所。フォルダは本文が空でなければディレクトリの中の `<フォルダ名>.md`
+      const isFolder = isFolderLid.has(r.lid);
+      const ownPath = isFolder ? layout.folderFileOf.get(r.lid)! : layout.fileOf.get(r.lid)!;
+      const rel = (p: string): string => relativeZipPath(ownPath, p);
+      const asset = rewriteAssetLinks(r.body, (key) => {
+        const p = pathOf.get(key);
+        return p === undefined ? undefined : rel(p);
+      });
       const { openFence } = asset;
       // 🔴 ノート同士のリンクは、書き出したファイルへのリンクに書き換える(書き出さなかったノートは題名の字だけ)。
       //    触らなかった物(`![](entry:…)` の埋め込みなど)だけを「開けないリンク」として数える
-      const noteRewrite = rewriteNoteLinks(asset.text, (lid) => mdNameOf.get(lid));
+      //    フォルダへのリンクはディレクトリへ(本文のあるフォルダはその .md へ ── 書くかどうかは本文を読むまで決まらないので、ディレクトリに揃える)
+      const noteRewrite = rewriteNoteLinks(asset.text, (lid) => {
+        const file = layout.fileOf.get(lid);
+        if (file !== undefined) return rel(file);
+        const dir = layout.dirOf.get(lid);
+        return dir === undefined ? undefined : `${rel(`${dir}/x`).slice(0, -1)}`;
+      });
       const text = noteRewrite.text;
       noteLinkCount += noteRewrite.untouched;
       linksToFile += noteRewrite.toFile;
@@ -525,7 +679,7 @@ export async function writeMarkdownTo(
       // 外で開いて中身に辿り着けるよう、参照行を 1 本だけ足す
       const extra: string[] = [];
       for (const ref of fmRefs) {
-        const p = pathOf.get(ref.key)!;
+        const p = rel(pathOf.get(ref.key)!);
         if (text.includes(p) || extra.some((l) => l.includes(p))) continue;
         extra.push(formatAssetRef(ref.label, p, isImageAssetMime(mimeOf.get(ref.key))));
       }
@@ -540,8 +694,15 @@ export async function writeMarkdownTo(
       }
       doc = spliceFrontmatterKeys(doc, mine);
 
+      // 🔴 フォルダはディレクトリとして出してある。本文(前書きを除く)が空なら .md は作らない
+      if (isFolder && parsed.body.trim() === '') {
+        written.add(r.lid);
+        entryCount++;
+        continue;
+      }
+      if (isFolder) folderBodies++;
       // 同じ lid を 2 度返す source でも名前が衝突しない(2 度目は新しい名前を配る ── 前進しないカーソルの検めへ届かせる)
-      await w.add(written.has(r.lid) ? mdNames.claim(slugForTitle(m.title), 'md') : mdNameOf.get(r.lid)!, [doc]);
+      await w.add(written.has(r.lid) ? layout.claimAgain(ownPath) : ownPath, [doc]);
       written.add(r.lid);
       entryCount++;
     }
@@ -607,9 +768,16 @@ export async function writeMarkdownTo(
   }
 
   // ── 落ちるものを刻む(§3-2)
-  const relations = (await src.listRelations()).length;
+  // 🔑 フォルダの入れ子はディレクトリで表せた ── 落ちるのはそれ以外のつながり(#2225)
+  const relations = Math.max(0, allRelations.length - layout.placed);
   const revisionEntries = (await src.listRevisionLids()).length;
-  if (relations > 0) warnings.push(`つながり ${relations} 件は markdown では表せないので落ちます`);
+  if (folderBodies > 0) {
+    warnings.push(`本文のあるフォルダ ${folderBodies} 件は、フォルダの中に同じ名前の .md として出しました`);
+  }
+  if (layout.multiParent > 0) {
+    warnings.push(`2 つ以上のフォルダに入っていたノート ${layout.multiParent} 件は、最初のフォルダにだけ置きました`);
+  }
+  if (relations > 0) warnings.push(`フォルダの入れ子以外のつながり ${relations} 件は markdown では表せないので落ちます`);
   if (revisionEntries > 0) {
     warnings.push(`履歴を持つノート ${revisionEntries} 件の履歴は落ちます`);
   }
@@ -626,6 +794,9 @@ export async function writeMarkdownTo(
         title: src.title,
         // 🔴 「戻せない」を**機械可読に**刻む。後から見分けられない形にしない
         reversible: false,
+        // 🔴 フォルダはディレクトリ、ノートはその中(#2225)。旧い書き出しにはこのキーが無い(平らな形)
+        layout: 'folders',
+        folder_count: layout.dirs.length,
         note: 'PKC3 から外へ出すための、PKC3 へ取り込み直せない形式です。つながり・履歴は含まれません。',
         entry_count: entryCount,
         asset_count: assetCount,

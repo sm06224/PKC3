@@ -14,6 +14,7 @@ import { errorText, isQuotaFailure } from '@features/error-text';
 import { markName } from '@features/message/message-log';
 import { readZipDirectory, readZipEntry, unwrapSingleTopDir, ZipReadError } from '@features/import/zip-reader';
 import {
+  isHiddenZipFile,
   isImportableZipFile,
   isNoteFilePath,
   planMarkdownZip,
@@ -50,14 +51,23 @@ export async function importMarkdownZip(
   clearProgress: () => void,
 ): Promise<number | null> {
   const files: MarkdownZipFile[] = [];
+  /** zip の中のディレクトリの行(空のフォルダも作るため。#2229)。 */
+  const dirRows: string[] = [];
   const skipped: string[] = [];
   let quotaHit = false;
   try {
     const raw = await readZipDirectory(file);
-    // 🔑 PKC3 の書き出しは平らな形 ── 包んだフォルダ(展開して zip にし直した物)は剥がす。
+    // 🔑 PKC3 の書き出しはいちばん上に `manifest.json` を置く ── 包んだフォルダ(展開して zip にし直した物)は剥がす。
+    //    (2026-12-22 #2225 から、フォルダはディレクトリとして出る。古い書き出しは平らな形)
     //    ほかの zip は**一番上のフォルダも 1 段のフォルダとして残す**(「X を圧縮」した zip は「X」フォルダになる)
     const dir = ownExport ? unwrapSingleTopDir(raw).entries : raw;
     const targets = dir.filter((e) => !e.isDirectory && isImportableZipFile(e.name, ownExport));
+    for (const e of dir) if (e.isDirectory) dirRows.push(e.name);
+    // 🔴 `.` で始まる名前は今までどおり除くが、黙って消さない(#2229)
+    const hidden = dir.filter((e) => !e.isDirectory && isHiddenZipFile(e.name)).length;
+    if (hidden > 0) {
+      skipped.push(`「.」で始まる名前のファイル ${String(hidden)} 件(隠しファイルや設定の置き場)は取り込みませんでした`);
+    }
     if (targets.length > MARKDOWN_ZIP_MAX_FILES) {
       return fail(
         `「${markName(file.name)}」はファイルが多すぎます(${String(MARKDOWN_ZIP_MAX_FILES)} 個まで。ノートは 1 件も追加されていません)`,
@@ -108,7 +118,7 @@ export async function importMarkdownZip(
     );
   }
 
-  const plan = planMarkdownZip(files, { genLid: deps.genLid, genRelationId: deps.genRelationId });
+  const plan = planMarkdownZip(files, { genLid: deps.genLid, genRelationId: deps.genRelationId }, dirRows);
   if (plan.notes.length === 0) return fail(`「${markName(file.name)}」から取り込めるノートが 1 件も入っていませんでした`);
 
   let order = deps.orderBase();

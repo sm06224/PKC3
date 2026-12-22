@@ -79,6 +79,19 @@ export function isJunkZipPath(path: string): boolean {
   return base === 'thumbs.db' || base === 'desktop.ini';
 }
 
+/**
+ * 🔴 **`.` で始まる名前で除いたファイル**か(#2229)── 除くのは今のままだが、件数と理由を結果に出す。
+ * ⚠ OS が足す物(`__MACOSX/`・`.DS_Store`・`._` で始まる AppleDouble・`Thumbs.db`・`desktop.ini`)は数えない。
+ */
+export function isHiddenZipFile(path: string): boolean {
+  if (path.endsWith('/')) return false;
+  const parts = path.split('/').filter((p) => p !== '');
+  if (parts.length === 0 || parts[0] === '__MACOSX') return false;
+  const base = parts[parts.length - 1]!;
+  if (base === '.DS_Store' || base.startsWith('._')) return false;
+  return parts.some((p) => p.startsWith('.'));
+}
+
 /** ノートにするファイルか(1 件の取り込みと同じ判定)。 */
 export function isNoteFilePath(path: string): boolean {
   return isMarkdownFileName(path) || isPlainTextFileName(path);
@@ -104,6 +117,18 @@ const dirOf = (path: string): string => {
   return i < 0 ? '' : path.slice(0, i);
 };
 const baseOf = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
+const stemOf = (name: string): string => {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+};
+/** 参照されたファイルが置かれていたディレクトリ(とその祖先)。 */
+const referencedDirs = (referenced: ReadonlySet<string>): Set<string> => {
+  const out = new Set<string>();
+  for (const p of referenced) for (let d = dirOf(p); d !== ''; d = dirOf(d)) out.add(d);
+  return out;
+};
+const hasPlacedUnder = (placed: readonly { dir: string }[], d: string): boolean =>
+  placed.some((p) => p.dir === d || p.dir.startsWith(`${d}/`));
 
 /**
  * 本文の相対参照を、zip の中のパスへ解く。解けない(外部 URL・絶対パス・zip の外へ出る)なら `null`。
@@ -141,8 +166,14 @@ const byName = (a: string, b: string): number =>
  * zip の中身から、作るフォルダ・ノート・添付と、そのつながりを決める。
  *
  * @param files ゴミを除いたファイル(フォルダの行は含めない)。`text` か `asset` のどちらかを持つ
+ * @param emptyDirs zip の中のディレクトリの行(末尾の `/` は有っても無くてもよい)。🔴 **空のフォルダも作る**
+ *   (#2229、user 裁定 2026-12-21)── 中身の無いディレクトリの行からもフォルダを作る。ゴミ(`.` で始まる名前など)は除く。
  */
-export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: MarkdownZipIds): MarkdownZipPlan {
+export function planMarkdownZip(
+  files: readonly MarkdownZipFile[],
+  ids: MarkdownZipIds,
+  emptyDirs: readonly string[] = [],
+): MarkdownZipPlan {
   const warnings: string[] = [];
   const sorted = [...files].sort((a, b) => byName(a.path, b.path));
   const notesByPath = new Map<string, string>(); // path → lid(md / txt)
@@ -158,6 +189,8 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
   let ownAttachments = 0;
   const notes: MarkdownZipNote[] = [];
   const placed: Array<{ lid: string; dir: string }> = [];
+  /** ディレクトリ → そのフォルダ自身の本文(PKC3 の書き出しの `<フォルダ>/<フォルダ名>.md`)。 */
+  const folderOwn = new Map<string, { lid: string; title: string; body: string }>();
   // 🔑 PKC3 自身の Markdown の zip の添付(`archetype: attachment` の .md + `assets/<旧key>.<ext>`)は、添付のノートへ戻す
   const byStem = new Map<string, MarkdownZipFile>();
   for (const f of sorted) {
@@ -205,6 +238,13 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
     const read = readPlainMarkdown(body, baseOf(f.path));
     for (const w of read.warnings) warnings.push(`「${f.path}」: ${w}`);
     const lid = notesByPath.get(f.path)!;
+    // 🔑 PKC3 の書き出しは、本文のあるフォルダを `<フォルダ>/<フォルダ名>.md`(`archetype: folder`)で出す(#2225)。
+    //    フォルダの中のノートにせず、そのフォルダ自身の本文に戻す(同じ lid をフォルダに使うので、リンクも切れない)
+    const dir = dirOf(f.path);
+    if (read.archetype === 'folder' && dir !== '' && stemOf(baseOf(f.path)) === baseOf(dir) && !folderOwn.has(dir)) {
+      folderOwn.set(dir, { lid, title: read.title, body: read.body });
+      continue;
+    }
     notes.push({ lid, title: read.title, archetype: read.archetype, body: read.body });
     placed.push({ lid, dir: dirOf(f.path) });
   }
@@ -225,19 +265,32 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
     attachments++;
   }
 
-  // ── フォルダ: 中身(ノート・添付)を持つフォルダと、その祖先だけを作る
+  // ── フォルダ: 中身(ノート・添付)を持つフォルダと、その祖先を作る。
+  //    🔴 zip にディレクトリの行として在る空のフォルダも作る(#2229)。
+  //    ⚠ 参照された画像だけが入っていた `images/` のような、**行の無い**中身の無くなったディレクトリは今までどおり作らない
   const dirs = new Set<string>();
-  for (const p of placed) {
-    for (let d = p.dir; d !== ''; d = dirOf(d)) dirs.add(d);
+  const addDir = (dir: string): void => {
+    for (let d = dir; d !== ''; d = dirOf(d)) dirs.add(d);
+  };
+  for (const p of placed) addDir(p.dir);
+  for (const d of folderOwn.keys()) addDir(d);
+  const refDirs = referencedDirs(referenced);
+  for (const raw of emptyDirs) {
+    const d = raw.replace(/\/+$/, '');
+    if (d === '' || isJunkZipPath(`${d}/`)) continue;
+    // 参照された画像だけが入っていたディレクトリ(中身は添付として本文に入った)は作らない
+    if (refDirs.has(d) && !hasPlacedUnder(placed, d)) continue;
+    addDir(d);
   }
   const folderLid = new Map<string, string>();
   const folders: MarkdownZipNote[] = [];
   // 浅い順 → 名前順(親が子より先に並ぶ)
   const dirList = [...dirs].sort((a, b) => a.split('/').length - b.split('/').length || byName(a, b));
   for (const d of dirList) {
-    const lid = ids.genLid();
+    const own = folderOwn.get(d);
+    const lid = own?.lid ?? ids.genLid();
     folderLid.set(d, lid);
-    folders.push({ lid, title: importTitleOf(baseOf(d)), archetype: 'folder', body: '' });
+    folders.push({ lid, title: own?.title ?? importTitleOf(baseOf(d)), archetype: 'folder', body: own?.body ?? '' });
   }
   const relations: MarkdownZipPlan['relations'] = [];
   for (const d of dirList) {
@@ -255,7 +308,7 @@ export function planMarkdownZip(files: readonly MarkdownZipFile[], ids: Markdown
     relations,
     counts: {
       folders: folders.length,
-      notes: notesByPath.size - ownAttachments,
+      notes: notesByPath.size - ownAttachments - folderOwn.size,
       attachments: attachments + ownAttachments,
       linkedFiles: referenced.size - ownAttachments,
     },

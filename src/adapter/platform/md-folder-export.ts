@@ -117,9 +117,11 @@ export function folderSink(dir: WritableDirLike): FolderSink {
       let cur = dir;
       let file = path;
       let created = false;
+      // 🔴 末尾 `/` はディレクトリの行(空のフォルダも残す。#2229)── ディレクトリだけ作り、ファイルは作らない
+      const dirOnly = path.endsWith('/');
       try {
-        const segs = path.split('/');
-        file = segs.pop()!;
+        const segs = (dirOnly ? path.slice(0, -1) : path).split('/');
+        file = dirOnly ? '' : segs.pop()!;
         let k = '';
         for (const seg of segs) {
           k += `${seg}/`;
@@ -130,6 +132,7 @@ export function folderSink(dir: WritableDirLike): FolderSink {
           }
           cur = next;
         }
+        if (dirOnly) return;
         const fh = await cur.getFileHandle(file, { create: true });
         created = true;
         const w = await fh.createWritable();

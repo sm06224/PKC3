@@ -440,6 +440,17 @@ describe('レビュー指摘の直し(#1455 (b))', () => {
     expect(last).toContain(d.tail);
   });
 
+  it('🔴 末尾 / の行はディレクトリだけ作る(空のフォルダも残す。#2229)', async () => {
+    const dir = new FakeDir('x');
+    const sink = folderSink(dir);
+    await sink.add('上/下/', []);
+    expect(dir.dirs.get('上')?.dirs.get('下')).toBeDefined();
+    expect(dir.dirs.get('上')?.dirs.get('下')?.files.size).toBe(0);
+    expect(sink.written).toBe(0);
+    await sink.add('上/下/n.md', ['a']);
+    expect(sink.written).toBe(1);
+  });
+
   it('🔴 同じ path(大文字小文字・正規化違いを含む)を 2 度書かない', async () => {
     const dir = new FakeDir('x');
     const sink = folderSink(dir);

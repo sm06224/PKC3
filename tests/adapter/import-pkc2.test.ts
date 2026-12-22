@@ -2769,6 +2769,24 @@ describe('フォルダごとの Markdown の zip(user 指示 2026-12-17「pkc3 �
     expect(focused).toEqual([plan.lid]);
   });
 
+  it('🔴 空のフォルダも作り、. で始まる名前で除いたファイルは件数と理由を結果に出す(#2229)', async () => {
+    const h = harness();
+    const zip = await buildZip([
+      { name: 'a.md', bytes: bytesOf('# a\n') },
+      { name: '空フォルダ/', bytes: new Uint8Array(0) },
+      { name: '.hidden/秘密.md', bytes: bytesOf('x') },
+      { name: '.obsidian/app.json', bytes: bytesOf('{}') },
+      { name: '__MACOSX/._a.md', bytes: bytesOf('junk') },
+      { name: '.DS_Store', bytes: bytesOf('junk') },
+    ]);
+    expect(await importPkc2File(h.d, h.deps, new File([zip], 'x.zip'))).toBe(2);
+    expect(h.written.map((w) => [w.title, w.archetype]).sort()).toEqual([['a', 'text'], ['空フォルダ', 'folder']].sort());
+    expect(h.reportedNotes()).toEqual([
+      '取り込まなかった物: 「.」で始まる名前のファイル 2 件(隠しファイルや設定の置き場)は取り込みませんでした',
+    ]);
+    expect(h.notices.at(-1) ?? '').toMatch(/フォルダ 1 件・ノート 1 件/);
+  });
+
   it('対照群: .md の無い zip は従来どおり断り、何も書かない', async () => {
     const h = harness();
     const zip = await buildZip([{ name: 'X/a.png', bytes: bytesOf('x') }]);
