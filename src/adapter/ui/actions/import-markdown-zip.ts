@@ -54,7 +54,8 @@ export async function importMarkdownZip(
   let quotaHit = false;
   try {
     const raw = await readZipDirectory(file);
-    // 🔑 PKC3 の書き出しは平らな形 ── 包んだフォルダ(展開して zip にし直した物)は剥がす。
+    // 🔑 PKC3 の書き出しは、いちばん上に目録(manifest.json)がある形 ── 包んだフォルダ(展開して zip にし直した物)は剥がす。
+    //    PKC3 の書き出しのフォルダはディレクトリで入っている(#2225)ので、剥がした後はほかの zip と同じに読む。
     //    ほかの zip は**一番上のフォルダも 1 段のフォルダとして残す**(「X を圧縮」した zip は「X」フォルダになる)
     const dir = ownExport ? unwrapSingleTopDir(raw).entries : raw;
     const targets = dir.filter((e) => !e.isDirectory && isImportableZipFile(e.name, ownExport));

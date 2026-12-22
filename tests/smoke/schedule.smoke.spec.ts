@@ -54,9 +54,12 @@ function inMonth(day: number): string {
   const d = new Date(TARGET_MONTH.getFullYear(), TARGET_MONTH.getMonth(), day);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
-/** 札の「いつまでか」の字(`MM/DD`)。 */
+/**
+ * 札の「いつまでか」の字。⚠ 画面と同じ規則(`formatListDate`): 今年なら `MM/DD`、ほかの年なら `YYYY/MM/DD`。
+ * ⚠ 12 月 21 日以降は翌月(= 翌年の 1 月)で組むので年が付く ── `MM/DD` 決め打ちで 2026-12-22 に赤くなった。
+ */
 function mmdd(key: string): string {
-  return key.slice(5).replace('-', '/');
+  return Number(key.slice(0, 4)) === AT.getFullYear() ? key.slice(5).replace('-', '/') : key.replace(/-/g, '/');
 }
 const D0 = inMonth(BASE_DAY);
 const D2 = inMonth(BASE_DAY + 2);
