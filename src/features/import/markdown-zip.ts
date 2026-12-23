@@ -303,7 +303,6 @@ export function planMarkdownZip(
   }
 
   // ── 参照されなかったファイルは、置かれていたフォルダの中に添付のノートとして置く
-  let attachments = 0;
   for (const f of sorted) {
     if (f.asset === undefined || referenced.has(f.path)) continue;
     const lid = ids.genLid();
@@ -315,7 +314,6 @@ export function planMarkdownZip(
       body: attachmentBody({ name, mime: f.asset.mime, size: f.asset.size, assetKey: f.asset.key, hash: f.asset.hash }),
     });
     placed.push({ lid, dir: dirOf(f.path) });
-    attachments++;
   }
 
   // ── フォルダ: 中身(ノート・添付)を持つフォルダと、その祖先だけを作る
