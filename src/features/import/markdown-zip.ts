@@ -303,7 +303,6 @@ export function planMarkdownZip(
   }
 
   // ── 参照されなかったファイルは、置かれていたフォルダの中に添付のノートとして置く
-  let attachments = 0;
   for (const f of sorted) {
     if (f.asset === undefined || referenced.has(f.path)) continue;
     const lid = ids.genLid();
@@ -315,7 +314,6 @@ export function planMarkdownZip(
       body: attachmentBody({ name, mime: f.asset.mime, size: f.asset.size, assetKey: f.asset.key, hash: f.asset.hash }),
     });
     placed.push({ lid, dir: dirOf(f.path) });
-    attachments++;
   }
 
   // ── フォルダ: 中身(ノート・添付)を持つフォルダと、その祖先だけを作る
@@ -369,10 +367,15 @@ export function planMarkdownZip(
   return {
     notes: [...folders, ...notes],
     relations,
+    /**
+     * 🔴 **件数は出来上がった物の種類から数える**(#2245 / Q-008)。直す前はパスの数から引いていたので、
+     *   フォルダ自身の .md にならなかった `archetype: folder` の .md(いちばん上に置かれた物・同じディレクトリの 2 つ目)が、
+     *   フォルダとして作られるのにノートに数えられていた(通知「フォルダ 0 件・ノート 2 件」で実際はフォルダ 1・ノート 1)。
+     */
     counts: {
-      folders: folders.length,
-      notes: notesByPath.size - ownAttachments - folderMeta.size,
-      attachments: attachments + ownAttachments,
+      folders: folders.length + notes.filter((n) => n.archetype === 'folder').length,
+      notes: notes.filter((n) => n.archetype !== 'folder' && n.archetype !== 'attachment').length,
+      attachments: notes.filter((n) => n.archetype === 'attachment').length,
       linkedFiles: referenced.size - ownAttachments,
     },
     warnings,
