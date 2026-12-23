@@ -373,7 +373,8 @@ import {
 import { formatLineDate, readLineDate } from '@features/schedule/line-date';
 import { formatAssetRef, isImageAssetMime } from '@features/asset/asset-ref-format';
 import { findImageRefs, type ImageAlign, type ImageAttrs } from '@features/markdown/image-attrs';
-import { isBackupFileName } from '@features/export/archive-kind';
+import { isBackupFileName, isMarkdownExportFileName } from '@features/export/archive-kind';
+import { isPptxFileName } from '@features/import/pptx-board';
 import { directoryDropMessage, droppedDirectoryNames } from './dropped-directories';
 import {
   adoptableUrls,
@@ -24860,7 +24861,11 @@ export function bindActions(
           isIcsFileName(f.name) ||
           // 🔴 バックアップ(`.pkc3-full.zip` など)も(#1632)── 添付にすると「元に戻したつもりが zip が増えただけ」
           //    になり、成功したように見える。取り込みには確認(取り込む / やめる)が出るので、落としただけでは入れ替わらない
-          isBackupFileName(f.name),
+          isBackupFileName(f.name) ||
+          // 🔴 `.pptx` と PKC3 の Markdown の書き出し(`.md.zip`)も(#2244 / Q-009、user 裁定 2026-12-23)── 「取り込む」で選べば
+          //    板・ノートになるのに、落とすと添付になっていた。ふつうの名前の zip は今までどおり添付(上の #1632 の仕様)
+          isPptxFileName(f.name) ||
+          isMarkdownExportFileName(f.name),
       )
     ) {
       services.importFiles([...files]);

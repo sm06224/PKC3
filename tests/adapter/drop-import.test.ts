@@ -155,6 +155,35 @@ describe('落とした file の行き先(#535 ①)', () => {
     expect(calls.attach, 'まだ添付へ回している').toHaveLength(0);
   });
 
+  it.each(['スライド.pptx', 'SLIDE.PPTX', 'PKC3-20261223.md.zip', 'メモ.MD.ZIP'])(
+    '🔴 %s を落とすと、「取り込む」で選んだときと同じく**取り込む**(#2244 / Q-009、user 裁定 2026-12-23)',
+    (name) => {
+      const { outside, calls } = setup();
+      outside.dispatchEvent(dropEvent([file(name, 'application/zip')]));
+      expect(calls.imported, '取込へ行っていない').toHaveLength(1);
+      expect(calls.imported[0]?.[0]?.name).toBe(name);
+      expect(calls.attach, 'まだ添付へ回している').toHaveLength(0);
+    },
+  );
+
+  it('🔴 対照群: .pptx・.md.zip でも画像と混ざっていたら、これまでどおり添付(#2244)', () => {
+    for (const name of ['スライド.pptx', 'x.md.zip']) {
+      const { outside, calls } = setup();
+      outside.dispatchEvent(dropEvent([file(name), file('photo.png', 'image/png')]));
+      expect(calls.attach, name).toHaveLength(1);
+      expect(calls.imported, name).toHaveLength(0);
+    }
+  });
+
+  it('🔴 対照群: 名前が .md.zip でない zip(md.zip だけ・.md.zip.bak など)は、これまでどおり添付(#2244)', () => {
+    for (const name of ['md.zip', 'x.md.zip.bak', 'x.mdzip', 'x.md-zip']) {
+      const { outside, calls } = setup();
+      outside.dispatchEvent(dropEvent([file(name, 'application/zip')]));
+      expect(calls.attach, name).toHaveLength(1);
+      expect(calls.imported, name).toHaveLength(0);
+    }
+  });
+
   it('🔴 対照群: ふつうの zip / HTML は、これまでどおり**添付**(添付したい人の動きを変えない)', () => {
     for (const name of ['写真.zip', 'page.html', 'x.pkc3.zip.bak', 'notpkc3.zip']) {
       const { outside, calls } = setup();
