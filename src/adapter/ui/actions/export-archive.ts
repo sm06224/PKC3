@@ -13,7 +13,7 @@ import { errorText } from '@features/error-text';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { exportBlockedNote } from '@adapter/state/app-state';
 import { writeArchive, type ArchiveSource } from '@features/export/pkc3-archive';
-import { archiveFileName, SITE_PACKAGE_SUFFIX, type ArchiveKind } from '@features/export/archive-kind';
+import { archiveFileName, MARKDOWN_EXPORT_SUFFIX, SITE_PACKAGE_SUFFIX, type ArchiveKind } from '@features/export/archive-kind';
 import { CORRUPT_REFUSAL, looksCorrupt } from '@features/storage/db-corruption';
 import {
   rescueArchiveDetail,
@@ -661,7 +661,7 @@ export async function exportArchive(
         if (kind === 'markdown') {
           const md = await writeMarkdownZip(src, iso);
           out = md;
-          name = `${base}.md.zip`;
+          name = `${base}${MARKDOWN_EXPORT_SUFFIX}`;
           detail = `${md.counts.entries} 件(${describeMarkdownExport(md).assets})${describeMarkdownExport(md).tail}`;
         } else {
           out = await writeArchive(src, iso);

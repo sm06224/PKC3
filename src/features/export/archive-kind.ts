@@ -92,6 +92,23 @@ export const ASSET_PACK_ARCHIVE_SUFFIX = '.pkc3-assets.zip';
  */
 export const SITE_PACKAGE_SUFFIX = '.pkc3-site.zip';
 
+/**
+ * 🔴 **PKC3 の Markdown の書き出し**(`.md.zip`)の末尾(#2244 / Q-009)。⚠ バックアップでは**ない**(取り込み直しても
+ * つながり・履歴は戻らない)ので `ARCHIVE_SUFFIXES` にも `isBackupFileName` にも入れない。
+ * 書き出す側(`export-archive.ts`)と、落としたとき取り込みの道へ送る判定(`isMarkdownExportFileName`)が同じ字を見る。
+ */
+export const MARKDOWN_EXPORT_SUFFIX = '.md.zip';
+
+/**
+ * 🔴 **名前で PKC3 の Markdown の書き出しと分かる file か**(#2244 / Q-009、user 裁定 2026-12-23)。
+ * 「取り込む」で選べばフォルダの形のまま取り込める(#2212)のに、落とすと添付になり食い違っていた。
+ * `isBackupFileName` と同じく**名前だけ**で決め(中身は読まない)、大小は区別しない。
+ * ⚠ ふつうの名前の zip(`写真.zip` など)は含めない ── 添付したい人の動きを変えない(#1632 の明示の仕様)。
+ */
+export function isMarkdownExportFileName(name: string): boolean {
+  return name.toLowerCase().endsWith(MARKDOWN_EXPORT_SUFFIX);
+}
+
 /** 🔴 PKC3 入り HTML(`.pkc3.html`)の末尾。⚠ 書き出す側は `export-portable.ts`(同じ字)。 */
 export const PORTABLE_HTML_SUFFIX = '.pkc3.html';
 
