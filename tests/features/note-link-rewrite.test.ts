@@ -4,21 +4,35 @@
  * `:::if{format=…}` の値の読み方(依頼 282 = A)。
  *
  * 守る主張:
- * - 書き出すノートへのリンクは、そのファイル名(日本語・空白は %xx)を指す。章への飛び先は落ちる
+ * - 書き出すノートへのリンクは、そのファイル名(日本語・空白は %xx)を指す。章への飛び先は `#<見出しの id>` で残す(#2243)
  * - 書き出さないノートへのリンクは、リンクの字だけになる(コード・fence の中は触らない)
  * - 埋め込み `![](entry:…)` と、定義行・HTML は「字にしない」(数えて言うだけ)
  */
 import { describe, expect, it } from 'vitest';
-import { fileNameToLinkDest, rewriteNoteLinks } from '../../src/features/export/note-link-rewrite';
+import { fileNameToLinkDest, headingAnchorOf, rewriteNoteLinks } from '../../src/features/export/note-link-rewrite';
 import { ifFormatList, ifFormatMatches, ifFormatOf } from '../../src/features/markdown/if-format';
 
 const files: Record<string, string> = { a: 'ノート A.md', b: 'b.md' };
 const fileOf = (lid: string): string | undefined => files[lid];
 
 describe('rewriteNoteLinks', () => {
-  it('🔴 書き出すノートへのリンクは、ファイル名を指す(空白・日本語は %xx、章への飛び先は落ちる)', () => {
+  it('🔴 見出しへの飛び先の作り方(#2243): #h/<id> だけを残し、ほかは今までどおり落とす', () => {
+    expect(headingAnchorOf('#h/wake-up')).toBe('#wake-up');
+    expect(headingAnchorOf('#h/目的地見出し')).toBe(`#${encodeURI('目的地見出し')}`);
+    expect(headingAnchorOf('#h/11-第一章-概要')).toBe(`#${encodeURI('11-第一章-概要')}`);
+    expect(headingAnchorOf('#h/')).toBe('');
+    expect(headingAnchorOf('#top')).toBe('');
+    expect(headingAnchorOf(undefined)).toBe('');
+  });
+
+  it('🔴 同じノートの見出しへのリンクも、自分のファイル名 + #<見出しの id> になる(#2243)', () => {
+    const r = rewriteNoteLinks('[ここ](entry:b#h/自分の見出し) と [先頭](entry:b)', fileOf);
+    expect(r.text).toBe(`[ここ](b.md#${encodeURI('自分の見出し')}) と [先頭](b.md)`);
+  });
+
+  it('🔴 書き出すノートへのリンクは、ファイル名を指す(空白・日本語は %xx、章への飛び先は #<見出しの id> で残す。#2243)', () => {
     const r = rewriteNoteLinks('[A](entry:a) と [章](entry:b#h/見出し)', fileOf);
-    expect(r.text).toBe(`[A](${encodeURI('ノート A.md')}) と [章](b.md)`);
+    expect(r.text).toBe(`[A](${encodeURI('ノート A.md')}) と [章](b.md#${encodeURI('見出し')})`);
     expect(r.text).toContain('%E3%83%8E');
     expect(r).toMatchObject({ toFile: 2, toText: 0, untouched: 0 });
   });
