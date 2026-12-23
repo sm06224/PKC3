@@ -169,7 +169,7 @@ export function noticeDate(id: string): string {
 export const NOTICES: readonly Notice[] = [
   {
     id: '2026-12-23-drop-pptx-mdzip',
-    title: 'PowerPoint と Markdown の書き出しの zip を落としても取り込むようにしました',
+    title: 'PowerPoint と Markdown の書き出しの zip をドロップしても取り込むようにしました',
     items: [
       '.pptx と、PKC3 の Markdown の書き出し(名前が .md.zip)を PKC3 のウィンドウへドロップしたり貼り付けたりすると、「取り込む」で選んだときと同じく板・ノートとして取り込みます。これまでは添付になっていました。',
       'ふつうの名前の zip は、これまでどおり添付になります。画像と混ざっているときと編集中も、これまでどおり添付です。',

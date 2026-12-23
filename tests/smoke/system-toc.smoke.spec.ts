@@ -698,7 +698,7 @@ test('🔴 「システム」の目次: お知らせが読め、押すと移動�
    * ⚠ 2026-12-23(#2243)に `2026-12-23-md-export-heading-links` を先頭へ足したので、ここも 1 段新しい題名へ直した。
    * ⚠ 2026-12-23(#2244)に `2026-12-23-drop-pptx-mdzip` を先頭へ足したので、ここも 1 段新しい題名へ直した。
    */
-  ).toContain('PowerPoint と Markdown の書き出しの zip を落としても取り込むようにしました');
+  ).toContain('PowerPoint と Markdown の書き出しの zip をドロップしても取り込むようにしました');
   await dismissAnnounce(page);
 
   // 「システム」を開く

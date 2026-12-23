@@ -355,9 +355,15 @@ describe('マニュアルと実装の突合', () => {
     // ⚠ 「どれがバックアップか」を取り違えると、**戻せない形を保存し続ける**
     const src = readFileSync('src/adapter/ui/actions/export-archive.ts', 'utf-8');
     for (const ext of ['.md.zip', '.html']) {
-      expect(src, `実装が ${ext} を作らない`).toContain(`}${ext}\``);
       expect(MANUAL, `マニュアルに ${ext} が無い`).toContain(ext);
     }
+    expect(src, '実装が .html を作らない').toContain('}.html`');
+    /**
+     * 🔴 `.md.zip` の末尾は `archive-kind.ts` の `MARKDOWN_EXPORT_SUFFIX` から引く(#2244)。
+     * ⚠ ドロップ・貼り付けの取り込み側(`binder.ts`)も同じ定数で見分けるので、
+     *   書き出す側の名前と取り込む側の判定が別々にずれない。
+     */
+    expect(src, '実装が .md.zip を作らない').toContain('${MARKDOWN_EXPORT_SUFFIX}`');
     /**
      * 🔴 **アーカイブの末尾は `archive-kind.ts` から引く**(#1017 段④b)。
      * ⚠ `export-archive.ts` は `archiveFileName()` を呼ぶだけで、末尾の
@@ -365,6 +371,9 @@ describe('マニュアルと実装の突合', () => {
      *   探すと空振りする(CLAUDE.md §1「救い手が変わっただけ」)。
      */
     const kindSrc = readFileSync('src/features/export/archive-kind.ts', 'utf-8');
+    expect(kindSrc, 'archive-kind.ts の MARKDOWN_EXPORT_SUFFIX が .md.zip でない').toContain(
+      "export const MARKDOWN_EXPORT_SUFFIX = '.md.zip';",
+    );
     for (const ext of ['.pkc3-full.zip', '.pkc3-notes.zip', '.pkc3-part.zip', '.pkc3.zip']) {
       expect(kindSrc, `archive-kind.ts が ${ext} を持たない`).toContain(ext);
       expect(MANUAL, `マニュアルに ${ext} が無い`).toContain(ext);
