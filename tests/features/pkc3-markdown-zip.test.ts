@@ -725,3 +725,38 @@ describe('md ZIP — フォルダの入れ子はディレクトリ(#2225)', () =
     expect(byTitle.get('朝')?.body).toContain(`](entry:${byTitle.get('メモ')?.lid})`);
   });
 });
+
+/** 🔴 見出しへのリンクは書き出しでも残り、取り込み直すと見出しへ飛ぶ(#2243 / Q-011)。 */
+describe('md ZIP — 見出しへのリンクの往復(#2243)', () => {
+  const fake = (): Fake => ({
+    entries: [
+      { lid: 'A', title: '先', body: '埋め草\n\n## 目的地見出し\n本文\n' },
+      {
+        lid: 'B',
+        title: '入口',
+        body: '[ア](entry:A) [イ](entry:A#h/目的地見出し) [ウ](entry:B#h/自分の見出し)\n\n## 自分の見出し\n',
+      },
+    ],
+  });
+
+  it('🔴 書き出した .md の中で、見出しへのリンクは ファイル名#見出しの id になる(相手のノートも自分のノートも)', async () => {
+    const z = await open((await writeMarkdownZip(source(fake()), NOW)).blob);
+    const text = await z.text('入口.md');
+    expect(text).toContain(`[ア](${encodeURI('先.md')})`);
+    expect(text).toContain(`[イ](${encodeURI('先.md')}#${encodeURI('目的地見出し')})`);
+    expect(text).toContain(`[ウ](${encodeURI('入口.md')}#${encodeURI('自分の見出し')})`);
+  });
+
+  it('🔴 取り込み直すと、写しどうしで見出しへの飛び先(entry:<新しい lid>#h/<id>)に戻る', async () => {
+    const z = await open((await writeMarkdownZip(source(fake()), NOW)).blob);
+    const files: MarkdownZipFile[] = [];
+    for (const name of z.names) if (name.endsWith('.md')) files.push({ path: name, text: await z.text(name) });
+    let n = 0;
+    const plan = planMarkdownZip(files, { genLid: () => `L${++n}`, genRelationId: () => `R${++n}` });
+    const lidOf = (t: string): string => plan.notes.find((x) => x.title === t)!.lid;
+    const body = plan.notes.find((x) => x.title === '入口')!.body;
+    expect(body).toContain(`[ア](entry:${lidOf('先')})`);
+    expect(body).toContain(`[イ](entry:${lidOf('先')}#h/目的地見出し)`);
+    expect(body).toContain(`[ウ](entry:${lidOf('入口')}#h/自分の見出し)`);
+  });
+});
