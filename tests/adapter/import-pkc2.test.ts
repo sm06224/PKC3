@@ -2787,7 +2787,10 @@ describe('フォルダごとの Markdown の zip(user 指示 2026-12-17「pkc3 �
     const old = h.written.find((w) => w.title === '古いメモ')!;
     expect(old.createdAt).toBe('2020-01-02 03:04:05');
     expect(old.updatedAt).toBe('2020-01-02 03:04:05');
+    // 🔴 前書きに日付が無いノートは取り込んだ時刻(DB が今で刻む)── user 裁定 2026-12-23「今のまま」。
+    //    zip の中のファイルの更新日時は使わない
     const plain = h.written.find((w) => w.title === '前書きなし')!;
+    expect(plain.createdAt ?? null).toBeNull();
     expect(plain.updatedAt ?? null).toBeNull();
   });
 
