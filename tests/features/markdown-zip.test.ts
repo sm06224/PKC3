@@ -252,3 +252,53 @@ describe('markdown-zip: 相対リンクの #見出し(#2228)', () => {
     expect(body).toContain(`[添付](entry:${att.lid})`);
   });
 });
+
+/** 🔴 取り込みの件数は、出来上がった物の種類から数える(#2245 / Q-008)。 */
+describe('markdown-zip: 件数(#2245)', () => {
+  const kinds = (plan: ReturnType<typeof planMarkdownZip>) => ({
+    folders: plan.notes.filter((n) => n.archetype === 'folder').length,
+    notes: plan.notes.filter((n) => n.archetype !== 'folder' && n.archetype !== 'attachment').length,
+    attachments: plan.notes.filter((n) => n.archetype === 'attachment').length,
+  });
+
+  it('🔴 例 1: いちばん上の archetype: folder の .md(直す前の平らな書き出し)はフォルダに数える', () => {
+    const plan = planMarkdownZip(
+      [
+        { path: 'F3.md', text: '---\ntitle: F3\narchetype: folder\n---\n' },
+        { path: 'n3.md', text: '---\ntitle: n3\narchetype: text\n---\n本文\n' },
+      ],
+      ids(),
+    );
+    expect(plan.counts).toMatchObject({ folders: 1, notes: 1, attachments: 0 });
+    expect(plan.counts).toMatchObject(kinds(plan));
+  });
+
+  it('🔴 例 2: 同じディレクトリの 2 つ目の archetype: folder の .md もフォルダに数える', () => {
+    const plan = planMarkdownZip(
+      [
+        { path: 'F/F.md', text: '---\ntitle: F\narchetype: folder\n---\n' },
+        { path: 'F/G.md', text: '---\ntitle: G\narchetype: folder\n---\n' },
+      ],
+      ids(),
+    );
+    expect(plan.counts).toMatchObject({ folders: 2, notes: 0, attachments: 0 });
+    expect(plan.counts).toMatchObject(kinds(plan));
+  });
+
+  it('対照群: 今の書き出しの形(F/F.md が 1 つ)・添付・ふつうのノートの混ざった zip でも、件数は種類別の数と一致する', () => {
+    const plan = planMarkdownZip(
+      [
+        { path: 'F/F.md', text: '---\ntitle: F\narchetype: folder\n---\n' },
+        { path: 'F/a.md', text: '# a\n![](p.png)\n' },
+        { path: 'F/p.png', asset: asset('ast-p') },
+        { path: 'F/doc.pdf', asset: asset('ast-pdf', 'application/pdf') },
+        { path: 'x.md', text: '---\narchetype: attachment\nattachment.asset_key: k1\nattachment.name: k.png\n---\n' },
+        { path: 'assets/k1.png', asset: asset('ast-k1') },
+      ],
+      ids(),
+      ['空/'],
+    );
+    expect(plan.counts).toMatchObject({ folders: 2, notes: 1, attachments: 2 });
+    expect(plan.counts).toMatchObject(kinds(plan));
+  });
+});
