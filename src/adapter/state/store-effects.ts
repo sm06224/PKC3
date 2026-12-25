@@ -2391,6 +2391,8 @@ export function connectStoreEffects(
               dispatcher.dispatch({
                 type: 'SYS_ERROR',
                 error: bodySaveErrorText(e),
+                // 🔴 書けなかったノート(#2319)── 先に「作りました / コピーしました」と言った側が取り下げる
+                lids: [ev.entry.lid],
                 ...(editingError === null ? {} : { keepEditing: { editingError } }),
               });
             }
@@ -2410,6 +2412,8 @@ export function connectStoreEffects(
               dispatcher.dispatch({
                 type: 'OP_FAILED',
                 error: `ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): ${errorText(e)}`,
+                // 🔴 先に出した「ゴミ箱へ移しました」と「元に戻す」を取り下げる手がかり(#2319)
+                lids: [ev.lid],
               });
           }
         });
@@ -2434,6 +2438,7 @@ export function connectStoreEffects(
               dispatcher.dispatch({
                 type: 'OP_FAILED',
                 error: `フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): ${errorText(e)}`,
+                lids: [ev.lid],
               });
             }
             return;
@@ -2581,6 +2586,8 @@ export function connectStoreEffects(
               dispatcher.dispatch({
                 type: 'OP_FAILED',
                 error: `名前を保存できませんでした(再読み込みすると元の名前に戻ります): ${errorText(e)}`,
+                // 🔴 先に出した「題名を…に変えました」と「元に戻す」を取り下げる手がかり(#2319)
+                lids: [ev.lid],
               });
           }
         });
@@ -2654,6 +2661,7 @@ export function connectStoreEffects(
                 dispatcher.dispatch({
                   type: 'OP_FAILED',
                   error: `並べ替え: ノートが見つかりません(${row.lid})`,
+                  lids: ev.entries.map((r) => r.lid),
                 });
                 return; // 残りの行は試さない(片側だけ載せない)
               }
@@ -2664,6 +2672,8 @@ export function connectStoreEffects(
                 dispatcher.dispatch({
                   type: 'OP_FAILED',
                   error: `並べ替えを保存できませんでした: ${errorText(e)}`,
+                  // 🔴 先に出した「並べ替えました」を取り下げる手がかり(#2319)
+                  lids: ev.entries.map((r) => r.lid),
                 });
               return; // 残りの行は試さない(片側だけ載せない)
             }

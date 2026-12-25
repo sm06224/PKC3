@@ -21,6 +21,7 @@
  */
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
+import { watchRefusedWrite } from './refusal-watch';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ ゴミ箱の `TRASH_OFFER_MS` と同じ。 */
 export const DUAL_MOVE_OFFER_MS = 7000;
@@ -141,7 +142,17 @@ export function offerDualCopyUndo(
   message: string,
 ): void {
   if (created.length === 0) return;
-  begin({ moves: [], created, message, dispatcher, timer: null });
+  const p: Pending = { moves: [], created, message, dispatcher, timer: null };
+  begin(p);
+  /**
+   * 🔴 **保存側に断られたコピーの「コピーしました」と「元に戻す」は引っ込める**(#2319)。
+   * ⚠ 直す前は断られた後も残り、「元に戻す」を押すと書けていない複製をゴミ箱へ入れようとして
+   *   「コピーした 1 件をゴミ箱へ入れました(ゴミ箱から戻せます)」と言った(ゴミ箱には何も無い。開発版の形の実ブラウザで確認)。
+   */
+  if (pending === p)
+    p.unwatch = watchRefusedWrite(dispatcher, created, () => {
+      if (pending === p) clearDualMoveOffer(true);
+    });
 }
 
 function begin(p: Pending): void {

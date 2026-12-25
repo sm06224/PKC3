@@ -2465,6 +2465,12 @@ export interface AppState {
    */
   errorSeq: number;
   /**
+   * 🔴 **いまのエラーが、どのノートの書込を断ったか**(#2319)。保存側の断り(`OP_FAILED` / `SYS_ERROR` の `lids`)だけが置く。
+   * 先に「…しました」と言って「元に戻す」を出した側(`trash-undo.ts` 等)が、自分の書いたノートが断られたかを見る
+   * (`refusal-watch.ts`)── `seq` が `errorSeq` と同じ間だけ、いまのエラーの物(古い断りの控えで別のエラーを読まない)。
+   */
+  errorAbout: { readonly seq: number; readonly lids: readonly string[] } | null;
+  /**
    * 🔴 **未読のメッセージ(注意 / 問題)の数**(設計 doc §7、段②a)。
    *
    * ⚠ **`entryMetas` から数え直さない** ── メッセージのノートは system 領域で
@@ -2653,6 +2659,7 @@ export const initialState: AppState = {
   lockGen: 0,
   error: null,
   errorSeq: 0,
+  errorAbout: null,
   messagesUnread: 0,
 };
 
@@ -4161,10 +4168,14 @@ export type SystemCommand =
        *  再操作が retry になる。fatal(SYS_ERROR)と混ぜない(P3-6b review #1)。 */
       type: 'OP_FAILED';
       error: string;
+      /** 🔴 書けなかったノート(#2319)── 先に出した「…しました」と「元に戻す」を取り下げる手がかり(`errorAbout`)。 */
+      lids?: readonly string[];
     }
   | {
       type: 'SYS_ERROR';
       error: string;
+      /** 🔴 書けなかったノート(#2319。`OP_FAILED` の `lids` と同じ)。 */
+      lids?: readonly string[];
       /**
        * 🔴 **空き容量が足りずに本文の保存が断られたとき、編集の画面へ戻す**(台帳 #1852 束 S1、依頼 104-1 B)。
        * 直す前は「保存に失敗した」状態で止まり、空きを作る方法が無かった(保存し直しも断られる)。

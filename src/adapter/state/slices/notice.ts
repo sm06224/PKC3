@@ -86,7 +86,10 @@ export function reduceNotice(state: AppState, action: NoticeAction): ReduceResul
     case 'OP_FAILED':
       // 非致命: 通知のみ。phase は動かさない(kanban 等の操作性を殺さない)
       // 🔴 同じ字の 2 回目も新しい出来事として数える(#2259)── 出す側が `errorSeq` の進みを見る
-      return { state: { ...state, error: action.error, errorSeq: state.errorSeq + 1 }, events: [] };
+      return {
+        state: { ...state, error: action.error, errorSeq: state.errorSeq + 1, ...errorAboutOf(state.errorSeq + 1, action.lids) },
+        events: [],
+      };
     case 'SYS_ERROR': {
       // エラーは state 駆動(表示は state.error を読む)── event 通知は廃止。
       // - editing 中の着弾は editing 維持(draft 破壊防止 ── P3-6b review #3)
@@ -116,6 +119,7 @@ export function reduceNotice(state: AppState, action: NoticeAction): ReduceResul
             ...state,
             phase: 'editing',
             ...raised(state, action.keepEditing.editingError),
+            ...errorAboutOf(state.errorSeq + 1, action.lids),
             openBody: { lid: ob.lid, body: ob.baseline, baseline: ob.persisted, persisted: ob.persisted, diskAhead: false },
             revisionPanel: null,
             revisionPreview: null,
@@ -127,7 +131,16 @@ export function reduceNotice(state: AppState, action: NoticeAction): ReduceResul
       }
       const phase =
         state.phase === 'editing' ? 'editing' : protecting ? 'error' : state.phase;
-      return { state: { ...state, phase, ...raised(state, action.error) }, events: [] };
+      const r = raised(state, action.error);
+      return { state: { ...state, phase, ...r, ...errorAboutOf(r.errorSeq, action.lids) }, events: [] };
     }
   }
+}
+
+/** 🔴 断られた書込のノートを、そのエラーの番号と対で控える(#2319)。`lids` が無ければ触らない(番号がずれるので古い控えは効かない)。 */
+function errorAboutOf(
+  seq: number,
+  lids: readonly string[] | undefined,
+): { errorAbout: { seq: number; lids: readonly string[] } } | Record<string, never> {
+  return lids === undefined || lids.length === 0 ? {} : { errorAbout: { seq, lids } };
 }
