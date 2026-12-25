@@ -1219,6 +1219,11 @@ export function connectStoreEffects(
   const lateSaved = (what: string): void => {
     dispatcher.dispatch({ type: 'OP_NOTICE', message: `${what}を保存しました(メインのタブから遅れて返事が来ました)` });
   };
+  /**
+   * 🔴 **ノートごとの、保存にあると分かっている居場所と、返事を待っている移動の数**(Q-049)。`REQUEST_SET_PARENT` だけが使う。
+   * 待ちが 0 になったら消す(ふだんは空)。
+   */
+  const parentTracks = new Map<string, { onDisk: Relation[]; orderOnDisk: number | undefined; waiting: number }>();
   const stamp = (lid: string, s: EntryStamps): void => {
     if (disposed) return;
     void persistOnce.ensure().then(tellPersist);
@@ -2438,14 +2443,47 @@ export function connectStoreEffects(
         break;
       case 'REQUEST_SET_PARENT': {
         const title = (): string => dispatcher.getState().entryMetas.get(ev.lid)?.title ?? '';
+        /**
+         * 🔴 **同じノートを続けて移した時は、保存の結果で画面を決める**(#2327 の続き、外部レビュー Q-049)。
+         * ⚠ 直す前は、断られた移動が**その移動の 1 つ前の居場所**へ画面を戻していた ── 続けて 2 回移して 1 回目だけ断られると、
+         *   画面は最初の場所、保存は 2 回目の場所。両方断られると、画面は 1 回目の場所、保存は最初の場所、と食い違った。
+         * 🔑 ノートごとに「保存にあると分かっている居場所」と「返事を待っている移動の数」を持つ。断られた時、あとの移動が
+         *   まだ返事待ちなら画面は動かさない(あとの移動の結果で決まる)。待ちが無ければ、保存にある居場所へ戻す。
+         */
+        const st0 = dispatcher.getState();
+        const after = st0.relations.filter((r) => r.kind === 'structural' && r.toLid === ev.lid);
+        const orderAfter = st0.entryMetas.get(ev.lid)?.entryOrder;
+        let track = parentTracks.get(ev.lid);
+        if (track === undefined) {
+          track = { onDisk: [...(ev.previous ?? [])], orderOnDisk: ev.previousOrder ?? orderAfter, waiting: 0 };
+          parentTracks.set(ev.lid, track);
+        }
+        const tr = track;
+        tr.waiting += 1;
+        const settle = (): void => {
+          tr.waiting -= 1;
+          if (tr.waiting <= 0 && parentTracks.get(ev.lid) === tr) parentTracks.delete(ev.lid);
+        };
+        const written = (): void => {
+          tr.onDisk = after;
+          tr.orderOnDisk = orderAfter;
+          settle();
+        };
         // 🔴 画面の移動を元に戻して、赤い字だけを出す(台帳 #1852 N1 / 依頼 115-4 A)。直す前は画面だけ先に移ったままだった
         const refuse = (why: string): void => {
+          settle();
+          if (tr.waiting > 0) {
+            // あとの移動がまだ返事待ち ── 画面はそのまま(あとの移動の結果で決める)
+            dispatcher.dispatch({ type: 'OP_FAILED', error: moveRefusedText(title(), why, false) });
+            return;
+          }
+          const nowOrder = dispatcher.getState().entryMetas.get(ev.lid)?.entryOrder;
           dispatcher.dispatch({
             type: 'ROLLBACK_ENTRY_PARENT',
             lid: ev.lid,
-            previous: ev.previous ?? [],
+            previous: tr.onDisk,
             // 🔴 並びも戻す(#2261)── 末尾へ並べた分は disk へ書いていない(下の `reorder` は居場所が書けてから)
-            ...(ev.previousOrder !== undefined ? { previousOrder: ev.previousOrder } : {}),
+            ...(tr.orderOnDisk !== undefined && tr.orderOnDisk !== nowOrder ? { previousOrder: tr.orderOnDisk } : {}),
           });
           dispatcher.dispatch({
             type: 'OP_FAILED',
@@ -2493,6 +2531,7 @@ export function connectStoreEffects(
                 refuse(r.error);
                 return;
               }
+              written();
               lateSaved(`「${title()}」の移動`);
               enqueue(writeOrder);
             });
@@ -2500,6 +2539,7 @@ export function connectStoreEffects(
             refuse(errorText(e));
             return;
           }
+          written();
           await writeOrder();
         });
         break;
