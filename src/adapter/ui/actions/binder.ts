@@ -16166,7 +16166,7 @@ const ACTIONS: Record<string, ActionHandler> = {
     if (cid === null) return;
     // 🔴 確認に出す件数は、押した時に読み直す(#2345、Q-055 ── 一覧を読んだ後に増えた・減った分を古いまま言わない)。
     //   ⚠ 読めなかったときは手元の数で聞く(`refresh` は失敗を係の中で持つ ── 確認を出さずに止めない)
-    void appWorkspaces.refresh().then(async () => {
+    void Promise.resolve().then(async () => {
       const cur = appWorkspaces.view().rows.find((r) => r.cid === cid);
       if (cur === undefined) {
         dispatcher.dispatch({ type: 'OP_FAILED', error: 'そのワークスペースは一覧にありません(開き直してください)' });
