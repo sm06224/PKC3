@@ -248,6 +248,23 @@ export function refreshPlaceInlineNote(el: HTMLElement, key: string): void {
   if (was !== undefined && was !== key) showPlaceInlineNote(el, null);
 }
 
+/**
+ * 🔴 **保存の結果を待つ間、欄を読むだけにする**(#2284、外部レビュー Q-035)。字は見せたまま、打つのと Enter を止める
+ *   (Enter は `data-pkc-busy` で止まる)。`false` で戻す。「やめる」と Esc は効く(本人がやめるのは止めない)。
+ */
+export function setPlaceInlineSaving(el: HTMLElement, saving: boolean): void {
+  const input = el.querySelector<HTMLTextAreaElement>(`[data-pkc-field="${PLACE_INLINE_INPUT_FIELD}"]`);
+  if (saving) {
+    el.setAttribute('data-pkc-busy', '');
+    el.setAttribute('aria-busy', 'true');
+    if (input !== null) input.readOnly = true;
+  } else {
+    el.removeAttribute('data-pkc-busy');
+    el.removeAttribute('aria-busy');
+    if (input !== null) input.readOnly = false;
+  }
+}
+
 /** 欄の中の字。 */
 export function placeInlineText(el: HTMLElement): string {
   return el.querySelector<HTMLTextAreaElement>(`[data-pkc-field="${PLACE_INLINE_INPUT_FIELD}"]`)?.value ?? '';
