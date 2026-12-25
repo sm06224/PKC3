@@ -289,6 +289,7 @@ import type { StatusOptions } from '@adapter/ui/render/status-notice';
 import {
   resolveAppendAt,
   sectionAt,
+  sectionIdentityOf,
   headingRefAt,
   resolveHeadingRef,
   headingLine,
@@ -5487,7 +5488,8 @@ function sameDraftIdentity(a: PartialDraft, b: PartialDraft): boolean {
   if (isCodeDraft(a) && isCodeDraft(b)) {
     return a.line === b.line && a.openLine === b.openLine && a.quote === b.quote;
   }
-  return !isCodeDraft(a) && !isCodeDraft(b) && a.heading === b.heading;
+  // 🔴 同じ字の見出しが 2 つ以上あるときは、何番目かも同じでなければ別の章(#2255 段 2)
+  return !isCodeDraft(a) && !isCodeDraft(b) && a.heading === b.heading && a.index === b.index;
 }
 
 /**
@@ -5649,7 +5651,14 @@ function startSectionEditAt(
     const pressed = sectionAt(body, line + frontmatterLineCount(body));
     // ⚠ **コード枠の欄が開いているときは「同じ見出し」に当たらない**(#1044 段3)──
     //   `isCodeDraft` を先に見ないと `draft.heading` が narrow できない(tsc が守る)。
-    if (!isCodeDraft(draft) && pressed !== null && pressed.text === draft.heading) {
+    // 🔴 同じ字の見出しが 2 つ以上あるときは、何番目かも見る(#2255 段 2 ── 別の「### 予定」は別の章)
+    const pressedAt = pressed === null ? null : sectionIdentityOf(body, pressed.slug);
+    if (
+      !isCodeDraft(draft) &&
+      pressed !== null &&
+      pressed.text === draft.heading &&
+      (draft.index === undefined || pressedAt?.index === draft.index)
+    ) {
       // ① 同じ見出し ── 開き直さず、箱にフォーカスを戻すだけ
       root.querySelector<HTMLTextAreaElement>(`[data-pkc-field="${SECTION_BOX_INPUT_FIELD}"]`)?.focus();
       return;

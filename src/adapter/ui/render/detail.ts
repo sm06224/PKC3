@@ -125,7 +125,7 @@ import { captureCellInput, reopenCellInput } from './cell-input';
 import { installSectionBox, syncSectionBoxSaving } from './section-box';
 import { installCodeBox, syncCodeBoxSaving } from './code-box';
 import { locateCodeFence } from '@features/markdown/code-fence-edit';
-import { listAppendTargets, sectionRange } from '@features/markdown/append-target';
+import { locateSection, sectionRange } from '@features/markdown/append-target';
 import {
   LIVE_BODY_TRANSFORM_EVENT,
   RowSwap,
@@ -1521,9 +1521,10 @@ export class DetailRenderer {
       if (box !== null) this.sectionBoxFor = pending.key;
       return;
     }
-    const matches = listAppendTargets(body).filter((h) => h.text === draft.heading);
-    if (matches.length !== 1) return;
-    const range = sectionRange(body, matches[0]!.slug);
+    // 🔴 保存・控えと同じ決め方で探す(同じ字の見出しの数と何番目か。#2255 段 2)
+    const located = locateSection(body, draft);
+    if (!located.ok) return;
+    const range = sectionRange(body, located.slug);
     if (range === null) return;
     const box = installSectionBox(host, {
       from: range.start - fm,
@@ -1912,7 +1913,8 @@ export class DetailRenderer {
       draft !== null && draftLid !== null && draft.lid === draftLid
         ? isCodeDraft(draft)
           ? `${draft.lid}\u0000code\u0000${draft.line}\u0000${draft.quote}\u0000${draft.openLine}`
-          : `${draft.lid}\u0000section\u0000${draft.heading}`
+          : // 🔴 同じ字の見出しの章どうしは、何番目かで分ける(#2255 段 2)
+            `${draft.lid}\u0000section\u0000${draft.heading}\u0000${String(draft.index ?? '')}`
         : null;
     if (boxKey !== this.sectionBoxFor) {
       this.sectionBoxFor = null;

@@ -41,7 +41,14 @@ export const DRAFT_LIVE_FALLBACK_MS = 30_000;
  *   `original` = 開いたときのその章 / 枠の原文。戻すとき、いまの本文のその場所と比べる。
  */
 export type DraftPart =
-  | { readonly kind: 'section'; readonly heading: string; readonly original: string }
+  | {
+      readonly kind: 'section';
+      readonly heading: string;
+      readonly original: string;
+      /** 🔴 開いたときの同じ字の見出しの数・何番目か(#2255 段 2)。省略 = 古い控え(同じ字がちょうど 1 つのときだけ戻す)。 */
+      readonly count?: number;
+      readonly index?: number;
+    }
   | {
       readonly kind: 'code';
       readonly line: number;
@@ -59,7 +66,9 @@ export type DraftPart =
 
 /** 身元が同じ欄か。 */
 export function sameDraftPart(a: DraftPart, b: DraftPart): boolean {
-  if (a.kind === 'section' && b.kind === 'section') return a.heading === b.heading;
+  // 🔴 同じ字の見出しが 2 つ以上あるときは、何番目かも同じでなければ別の章(#2255 段 2)
+  if (a.kind === 'section' && b.kind === 'section')
+    return a.heading === b.heading && (a.index === undefined || b.index === undefined || a.index === b.index);
   if (a.kind === 'code' && b.kind === 'code') {
     return a.line === b.line && a.openLine === b.openLine && a.quote === b.quote;
   }
@@ -71,7 +80,12 @@ export function isDraftPart(v: unknown): v is DraftPart {
   if (typeof v !== 'object' || v === null) return false;
   const r = v as Record<string, unknown>;
   if (typeof r.original !== 'string') return false;
-  if (r.kind === 'section') return typeof r.heading === 'string';
+  if (r.kind === 'section')
+    return (
+      typeof r.heading === 'string' &&
+      (r.count === undefined || typeof r.count === 'number') &&
+      (r.index === undefined || typeof r.index === 'number')
+    );
   if (r.kind === 'code') {
     const opt = (k: string, t: 'number' | 'string'): boolean => r[k] === undefined || typeof r[k] === t;
     return (
