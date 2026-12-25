@@ -209,6 +209,9 @@ export function reducePlaces(state: AppState, action: PlacesAction): ReduceResul
         const openLine = placeOpenLineOf(shown, action.line);
         const before = placeTextOf(shown, action.line);
         if (openLine === null || before === null) return null;
+        // 🔴 欄を開いたときの開き行と字が来ていれば、それで書く(#2256)── 別の付箋がその行に来ていれば書く側が断る
+        if (action.openLine !== undefined && action.openLine !== openLine) return null;
+        if (action.before !== undefined && action.before !== before) return null;
         return { kind: 'place-text', line: action.line, openLine, before, text: action.text };
       });
     case 'RAISE_PLACE':

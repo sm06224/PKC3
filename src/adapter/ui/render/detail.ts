@@ -59,6 +59,7 @@ import { applyTitleLinks } from './title-links';
 import { applyPlaceLayout } from './place-board';
 import { syncBoardView } from './canvas-viewport';
 import { PlaceEmbeds } from './place-embed';
+import { placeInlineOf } from './place-inline';
 import { SectionEmbeds } from './section-embed';
 import { placeFramed } from '@features/markdown/place-embed';
 import { knownAppGroupNames, placeBodiesOf } from '@adapter/state/app-state';
@@ -605,6 +606,15 @@ export class DetailRenderer {
    * いまは題名・操作・本文の器を残し、**本文だけ差分で**当てる。
    */
   private skeletonLid: string | null = null;
+  /**
+   * 🔴 **器を作り直す間、付箋の字の欄を預かる**(#2258、外部レビュー Q-029)。
+   * ⚠ 章の欄を閉じると、同じノートでも本文の器ごと作り直す ── 器の直下に重ねた付箋の欄が、古い器と一緒に
+   *   捨てられ、打っていた字が控えもなく消えていた(設計の文書 `board-edit-in-place-design-2026-10.md` 5 節
+   *   「欄が開いている間に付箋が描き直されても、打ちかけを保つ」と合わない)。
+   * 🔑 同じノートの器を作り直すときだけ預かり、描き終えた後(板を置く前)に新しい器へ戻す。
+   *   書く相手を取り違えないのは、欄が開いたときの付箋の字と開き行で確かめるから(#2256)。
+   */
+  private carriedPlaceInline: HTMLElement | null = null;
   private titleEl: HTMLElement | null = null;
   private readingTimeEl: HTMLElement | null = null;
   private barSlot: HTMLElement | null = null;
@@ -2024,6 +2034,10 @@ export class DetailRenderer {
       //    (`scroll-memory.ts` の「順番が本体」と同じ罠)
       if (this.skeletonLid !== null && this.skeletonLid !== lid)
         this.rememberReadPosition(this.skeletonLid);
+      // 🔴 同じノートの付箋の字の欄は預かる(#2258)── 別のノートへ移るときは預からない
+      const inline = this.bodyHost === null ? null : placeInlineOf(this.bodyHost);
+      this.carriedPlaceInline = inline !== null && inline.getAttribute('data-pkc-entry') === lid ? inline : null;
+      this.carriedPlaceInline?.remove();
       if (adopted === null) {
         this.disposeLends(); // 前の表示が借りた URL はここで寿命終端
         this.region.textContent = '';
@@ -2565,6 +2579,12 @@ export class DetailRenderer {
          * ⚠ 描画のたびに呼ぶ(冪等)── 塊が差し替わると掴む口と題名の札が
          *   消えるため(見出しの畳みと同じ理由)。
          */
+        // 🔴 預かった付箋の字の欄を新しい器へ戻す(#2258)── 板を置く(`layoutPlace`)が欄の位置も付箋から引き直す
+        const carried = this.carriedPlaceInline;
+        this.carriedPlaceInline = null;
+        if (carried !== null && carried.getAttribute('data-pkc-entry') === lid && placeInlineOf(host) === null) {
+          host.append(carried);
+        }
         this.layoutPlace(host, body);
         /**
          * 🔴 **置いたノートの中身**(#529 W3-①)── 題名の帯の下に、読み取り専用で描く。

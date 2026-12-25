@@ -982,3 +982,41 @@ describe('箱が開いている間、別経路の本文更新で打ちかけが�
     expect(sectionInput(root)!.value, '打ちかけの字が消えた').toBe('## 決定事項\n\n打ちかけ');
   });
 });
+
+/**
+ * 🔴 #2258(外部レビュー Q-029): 付箋の字の欄に打っている途中で章の欄を開いて閉じると、本文の器ごと
+ *   作り直され、付箋の欄が打った字ごと消えていた(控えも無い)。同じノートなら欄を新しい器へ移す。
+ */
+describe('章の欄を閉じても、付箋の字の欄と打った字は残る(#2258)', () => {
+  const BOARD_DOC = ['# 板', '', '## メモ', '', 'めも', '', ':::format{#p1 .pkc-place x=10 y=20 w=200 h=100}', '', ':::', ''].join('\n');
+
+  it('🔴 付箋に打つ → 章の編集を開く → 章の編集をやめる: 付箋の欄と打った字はそのまま', async () => {
+    const s = setup();
+    s.disk.n1 = BOARD_DOC;
+    s.d.dispatch({ type: 'SELECT_ENTRY', lid: 'n2' });
+    await tick();
+    s.d.dispatch({ type: 'SELECT_ENTRY', lid: 'n1' });
+    await tick();
+    const body = (): HTMLElement => s.root.querySelector<HTMLElement>('[data-pkc-field="detail-body"]')!;
+    const sticky = body().querySelector<HTMLElement>('#p1');
+    if (sticky === null) throw new Error('前提が崩れている: 付箋が描けていない');
+    sticky.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+    const field = (): HTMLTextAreaElement | null =>
+      s.root.querySelector<HTMLTextAreaElement>('[data-pkc-field="place-inline-input"]');
+    if (field() === null) throw new Error('前提が崩れている: 付箋の字の欄が開かない');
+    field()!.value = '付箋の打ちかけ';
+    const head = [...body().querySelectorAll<HTMLElement>('h2')].find((h) => h.textContent === 'メモ');
+    if (head === undefined) throw new Error('前提が崩れている: 見出しが描けていない');
+    rightClick(head);
+    s.root.querySelector<HTMLElement>(`${MENU} [data-pkc-action="edit-section"]`)!.click();
+    await tick();
+    expect(s.d.getState().sectionDraft, '前提が崩れている: 章の欄が開かない').not.toBeNull();
+    s.root.querySelector<HTMLElement>('[data-pkc-action="cancel-section-draft"]')!.click();
+    await tick();
+    await tick();
+    expect(s.d.getState().sectionDraft, '前提が崩れている: 章の欄が閉じない').toBeNull();
+    expect(field(), '章の欄を閉じたら、付箋の欄が消えた').not.toBeNull();
+    expect(field()!.value, '打った字が消えた').toBe('付箋の打ちかけ');
+    expect(field()!.closest('[data-pkc-field="detail-body"]'), '欄が新しい器へ移っていない').toBe(body());
+  });
+});
