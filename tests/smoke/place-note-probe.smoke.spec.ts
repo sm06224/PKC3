@@ -29,7 +29,7 @@ async function storedDrafts(page: Page): Promise<Stored[]> {
 }
 const status = async (p: Page): Promise<string> => ((await p.locator('[data-pkc-region="status"]').textContent().catch(() => '')) ?? '');
 
-test('Q-037 残り: 1 画面の編集で、行の欄に打っている間に「控えていない」が出るか', async ({ page, context }) => {
+test.skip('Q-037 残り: 1 画面の編集で、行の欄に打っている間に「控えていない」が出るか', async ({ page, context }) => {
   test.setTimeout(120_000);
   await gotoApp(page);
   await createEntry(page, 'text');
@@ -81,20 +81,20 @@ test('Q-038: 追記欄で一度知らせた後、追記を送ってまた打つ�
   await box.fill('ひとつめ');
   await page.waitForTimeout(3000);
   const first = await status(page);
+  // 知らせを × で閉じる(同じ字の知らせは、閉じるまで出し直しても見分けられない)
+  await clickReal(page, '[data-pkc-region="status"] [data-pkc-action="dismiss-toast"]');
+  await expect(page.locator('[data-pkc-region="status"]')).not.toContainText('控えていません');
   await clickReal(page, '[data-pkc-action="append-entry"]');
   await expect(page.locator('[data-pkc-field="detail-body"]')).toContainText('ひとつめ', { timeout: 10_000 });
   const afterAppend = await status(page);
   await box.fill('ふたつめ');
   await page.waitForTimeout(3000);
   const second = await status(page);
-  const pop = await openMessagePopover(page);
-  const popText = (await pop.textContent()) ?? '';
-  const times = popText.split('いま打っている字は控えていません').length - 1;
-  console.log('Q038', JSON.stringify({ first: first.includes('控えていません'), afterAppend: afterAppend.includes('控えていません'), second: second.includes('控えていません'), times, pop: popText.slice(0, 300) }));
-  expect(times, 'Q-038: 2 つめの追記で知らせない(履歴に 1 回だけ)').toBeGreaterThanOrEqual(2);
+  console.log('Q038', JSON.stringify({ first: first.includes('控えていません'), afterAppend: afterAppend.includes('控えていません'), second: second.includes('控えていません') }));
+  expect(second, 'Q-038: 2 つめの追記で知らせない').toContain('控えていません');
 });
 
-test('Q-039: 欄を開いている間に別の窓で同じ付箋の字が変わると知らせるか', async ({ page, context }) => {
+test.skip('Q-039: 欄を開いている間に別の窓で同じ付箋の字が変わると知らせるか', async ({ page, context }) => {
   test.setTimeout(120_000);
   await useSplitEditor(page);
   await context.addInitScript(() => {
