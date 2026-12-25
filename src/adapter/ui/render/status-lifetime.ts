@@ -255,7 +255,7 @@ export function createErrorAutoHide(deps: {
   readonly setTimer?: (fn: () => void, ms: number) => unknown;
   readonly clearTimer?: (h: unknown) => void;
   readonly ms?: number;
-}): { track(errorLine: string): void } {
+}): { track(errorLine: string, occurrence?: number): void } {
   const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
   const clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   const ms = deps.ms ?? STATUS_PROBLEM_VISIBLE_MS;
@@ -265,23 +265,66 @@ export function createErrorAutoHide(deps: {
     if (timer !== null) clearTimer(timer);
     timer = null;
   };
-  const arm = (line: string): void => {
+  const arm = (k: string, line: string): void => {
     timer = setTimer(() => {
       timer = null;
-      if (key !== line) return;
+      if (key !== k) return;
       if (deps.isHeld()) {
-        arm(line);
+        arm(k, line);
         return;
       }
       deps.onExpire(line);
     }, ms);
   };
   return {
-    track(errorLine) {
-      if (errorLine === key) return;
+    /**
+     * @param occurrence 何回目の出来事か({@link ErrorOccurrence})。🔴 同じ字でも回が進めば時計を掛け直す(#2259)──
+     *   字だけで比べると、2 回目のエラーは降りずに出たままになっていた(10 秒の時計が掛からない)。
+     */
+    track(errorLine, occurrence = 0) {
+      const k = `${String(occurrence)}\u0000${errorLine}`;
+      if (k === key) return;
       stop();
-      key = errorLine;
-      if (errorLine !== '') arm(errorLine);
+      key = k;
+      if (errorLine !== '') arm(k, errorLine);
     },
   };
+}
+
+/** 同じ字の失敗を、別の操作として数え直すまでの間(ms)。1 つの操作の中で続けて届いた知らせは 1 回に畳む。 */
+export const ERROR_REPEAT_GAP_MS = 1000;
+
+/**
+ * 🔴 **エラーを「何回目の出来事か」で数える**(#2259、外部レビュー Q-027)。
+ * ⚠ 字だけで比べると、前と同じ理由で 2 回目に断られたとき、札・記録・時計のどれも「前と同じ」と読んで
+ *   何も出さなかった。`state.errorSeq`(`OP_FAILED` のたびに進む)が進めば、同じ字でも新しい出来事とする。
+ * 🔑 **操作 1 回に 1 つ**: 5 件まとめて移して 5 件とも断られると知らせは 5 回届く ── 続けて届いた分
+ *   (前の進みから {@link ERROR_REPEAT_GAP_MS} 未満)は同じ出来事に畳む(1 行の記録を 5 行にしない)。
+ * ⚠ `OP_FAILED` を通らず、reducer が直に `error` を置く断りは、まだ字で比べる(次の段で同じ数え方に寄せる)。
+ */
+export class ErrorOccurrence {
+  private text: string | null = null;
+  private seq = 0;
+  private at = Number.NEGATIVE_INFINITY;
+  private no = 0;
+
+  /** いまの `error` と `errorSeq` を見る。`fresh` = 新しい出来事(記録に積み、札を出し直す)。`no` = 何回目か。 */
+  observe(error: string | null, seq: number, now: number): { readonly no: number; readonly fresh: boolean } {
+    const advanced = seq !== this.seq;
+    const gapOk = now - this.at >= ERROR_REPEAT_GAP_MS;
+    if (advanced) {
+      this.seq = seq;
+      this.at = now;
+    }
+    if (error === null) {
+      this.text = null;
+      return { no: this.no, fresh: false };
+    }
+    const fresh = error !== this.text || (advanced && gapOk);
+    if (fresh) {
+      this.no += 1;
+      this.text = error;
+    }
+    return { no: this.no, fresh };
+  }
 }
