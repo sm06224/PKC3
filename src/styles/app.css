@@ -1059,18 +1059,6 @@ input:is([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type
  *   字の左の余白は 8px(`textarea` の `padding`)なので、線は字に触れない。
  * 🔑 背景なので版面を動かさず、`background-attachment: local` で**スクロールに合わせて動く**(欄の外へははみ出さない)。
  * ⚠ 欄の `background-color`(`--surface`)の上に重なる。字は背景の上に描かれるので、字の対比は変わらない。 */
-/* 🔴 線の位置と高さは**子孫へ継承させない**(#2267)── 継承する変数だと、値が変わるたびに欄の中の全ての行
- *   (欄の内側の要素、5000 行なら 5000 個)の見た目を計算し直す(新しい Chromium で 1 回 60〜120ms)。 */
-@property --pkc-cl-top {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-@property --pkc-cl-h {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
 textarea[data-pkc-current-line] {
   background-image:
     linear-gradient(var(--accent), var(--accent)),
