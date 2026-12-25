@@ -99,6 +99,14 @@ export function readAfterSettle(
   };
 }
 
+/**
+ * 🔴 **控えていないことを知らせる字**(#2289、外部レビュー Q-037)。答えていない控えがあるノートは、書き手が上書きしない
+ *   (わざと ── `draft-recovery-2026-10.md`)。直す前は、その間に打った字が控えられていないことがどこにも出ず、
+ *   落ちたり閉じたりすると新しく打った字を戻せなかった。控えの決まりは変えず、知らせるだけ(1 回の編集で 1 度)。
+ */
+export const DRAFT_NOT_KEPT_NOTICE =
+  'このノートには答えていない前の書きかけの控えがあるため、いま打っている字は控えていません(保存すれば字は残ります。控えるには、編集をやめて前の控えに「戻す」か「消す」で答えてください)';
+
 export interface DraftWriter {
   /** 待っている書込が全部済むまで待つ(test 用)。 */
   settled(): Promise<void>;
@@ -178,14 +186,25 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     chain = chain.then(job).catch(() => {});
   };
 
+  /** 控えていないと知らせたノート(1 回の編集で 1 度。編集が終わったら忘れる)。 */
+  const warnedNotKept = new Set<string>();
+  const warnNotKept = (lid: string): void => {
+    if (warnedNotKept.has(lid)) return;
+    warnedNotKept.add(lid);
+    dispatcher.dispatch({ type: 'OP_NOTICE', message: DRAFT_NOT_KEPT_NOTICE });
+  };
+
   /** 章の欄 / コード枠の欄の控えを書く(#1728)。 */
   const writePart = (): void => {
     const st = dispatcher.getState();
     const ps = partSession;
     if (ps === null || st.sectionDraft == null || st.sectionDraft.lid !== ps.lid) return;
-    // 🔴 答えていない控えが在るノートは触らない(全文編集と同じ)
-    if (deps.isPending?.(ps.lid) === true) return;
     const text = deps.readPartText?.() ?? ps.lastText;
+    // 🔴 答えていない控えが在るノートは触らない(全文編集と同じ)── 打った字があれば、控えていないと知らせる(#2289)
+    if (deps.isPending?.(ps.lid) === true) {
+      if (text !== null && text !== ps.part.original) warnNotKept(ps.lid);
+      return;
+    }
     if (text === null) return;
     ps.lastText = text;
     if (text === ps.part.original || !fitsDraft(text, '')) {
@@ -211,8 +230,11 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     const p = appendPending;
     if (p === null) return;
     appendPending = null;
-    // 🔴 答えていない追記の控えが在るノートは触らない(全文編集と同じ)
-    if (deps.isPending?.(p.lid, true) === true) return;
+    // 🔴 答えていない追記の控えが在るノートは触らない(全文編集と同じ)── 打った字があれば知らせる(#2289)
+    if (deps.isPending?.(p.lid, true) === true) {
+      if (p.text !== '') warnNotKept(p.lid);
+      return;
+    }
     if (p.text === '' || !fitsDraft(p.text, '')) {
       // 空にした / 大きすぎる ── 古い控えを残すと「戻す」で新しい字が失われて見える。
       // ⚠ 戻した控えは別のタブが書いた物 ── 自分の字を消した回は誰の控えでも消す
@@ -247,8 +269,12 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     if (session === null || st.phase !== 'editing' || !st.openBody) return;
     if (st.openBody.lid !== session.lid) return;
     const lid = session.lid;
-    // 🔴 答えていない控えが在るノートは触らない(古い控えを残す)
-    if (deps.isPending?.(lid) === true) return;
+    // 🔴 答えていない控えが在るノートは触らない(古い控えを残す)── 打った字があれば、控えていないと知らせる(#2289)
+    if (deps.isPending?.(lid) === true) {
+      const title = deps.readTitle() ?? session.lastTitle;
+      if (st.openBody.body !== st.openBody.baseline || title !== session.startTitle) warnNotKept(lid);
+      return;
+    }
     // 🔴 行の欄に打ちかけがあれば、それを継ぎ足した本文を控える(#1163 依頼 248)
     // 🔴 行の欄の本文は frontmatter を外した物 ── 付け直さないと「戻す」→保存で前書きが消える(#2252)
     const row = deps.readRowBody?.() ?? null;
@@ -280,6 +306,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     if (session === null) return;
     const s = session;
     session = null;
+    warnedNotKept.delete(s.lid);
     throttle.cancel();
     // 🔴 待っていた書込が追記欄の分も運んでいたなら、取り消さずに予約し直す(依頼 330)
     if (appendPending !== null) throttle.touch();
@@ -360,6 +387,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     const ps = partSession;
     if (ps === null) return;
     partSession = null;
+    warnedNotKept.delete(ps.lid);
     throttle.cancel();
     // 🔴 待っていた書込が追記欄の分も運んでいたなら、取り消さずに予約し直す(依頼 330)
     if (appendPending !== null) throttle.touch();
