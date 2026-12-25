@@ -1636,6 +1636,9 @@ export interface CodeDraft {
   readonly count?: number;
   readonly index?: number;
   readonly path?: string;
+  /** 🔴 同じ見出しの道の(中身を問わない)枠の数・何番目か(#2262)。 */
+  readonly pathCount?: number;
+  readonly pathIndex?: number;
 }
 
 /**
