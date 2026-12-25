@@ -27,6 +27,7 @@ import { isAppendable } from '@features/flavor/append-spec';
 import { noteLayoutApplies, noteLayoutKeys, writeNoteLayout } from '@features/page-layout';
 import { applyBodyRewrite } from '@features/markdown/body-rewrite';
 import { BLOCK_MOVED_NOTICE, moveLinesWithInverse } from '@features/markdown/line-move';
+import { raised } from '../error-raise';
 
 export type BlockOpsAction = Extract<Dispatchable, { type: 'MOVE_BLOCK' | 'SPLIT_CHAPTER' | 'RESTORE_CHAPTER' | 'HANDOFF_BLOCK' | 'INSERT_LINES' | 'UNDO_MOVE' | 'SET_ENTRY_DATE' | 'SET_NOTE_LAYOUT' | 'TOGGLE_TODO_STATUS' | 'BODY_REWRITTEN' }>;
 
@@ -77,19 +78,19 @@ export function reduceBlockOps(state: AppState, action: BlockOpsAction): ReduceR
       const blocked =
         bodyWriteBlockReason(state, action.lid) ?? bodyWriteBlockReason(state, action.childLid);
       if (blocked !== null)
-        return { state: { ...state, error: blockedWithSuffix(blocked, '、章を元に戻してください') }, events: [] };
+        return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, '、章を元に戻してください')) }, events: [] };
       const into = state.entryMetas.get(action.lid);
       const child = state.entryMetas.get(action.childLid);
       if (!into || !child || action.lid === action.childLid) return { state, events: [] };
       // 🔴 本当にここから切り出した子だけ(つながりが在る)。種類が変わっていたら断る(#1439 レビュー ⚠4)
       if (!state.relations.some((r) => r.kind === 'provenance' && r.fromLid === action.childLid && r.toLid === action.lid))
         return {
-          state: { ...state, error: 'このノートから切り出した章ではないため、元に戻せません(つながりが見つかりません)' },
+          state: { ...state, ...raised(state, 'このノートから切り出した章ではないため、元に戻せません(つながりが見つかりません)') },
           events: [],
         };
       if (child.archetype !== 'text')
         return {
-          state: { ...state, error: '切り出した先の種類が変わっているため、元に戻せません(普通のノートに戻してから試してください)' },
+          state: { ...state, ...raised(state, '切り出した先の種類が変わっているため、元に戻せません(普通のノートに戻してから試してください)') },
           events: [],
         };
       const shown = screenBodyOf(state, action.lid);
@@ -129,7 +130,7 @@ export function reduceBlockOps(state: AppState, action: BlockOpsAction): ReduceR
         return {
           state: {
             ...state,
-            error: `${phaseBlockReason(state.phase)}、本文のブロックを別のノートへ移してください`,
+            ...raised(state, `${phaseBlockReason(state.phase)}、本文のブロックを別のノートへ移してください`),
           },
           events: [],
         };
@@ -252,7 +253,7 @@ export function reduceBlockOps(state: AppState, action: BlockOpsAction): ReduceR
         return {
           state: {
             ...state,
-            error: blockedWithSuffix(blocked, action.date === null ? 'ノートの日付を外してください' : 'ノートに日付を付けてください'),
+            ...raised(state, blockedWithSuffix(blocked, action.date === null ? 'ノートの日付を外してください' : 'ノートに日付を付けてください')),
           },
           events: [],
         };
@@ -290,7 +291,7 @@ export function reduceBlockOps(state: AppState, action: BlockOpsAction): ReduceR
     case 'SET_NOTE_LAYOUT': {
       const blocked = noteLayoutBlockReason(state, action.lid);
       if (blocked !== null)
-        return { state: { ...state, error: blockedWithSuffix(blocked, 'ページ設定を変えてください') }, events: [] };
+        return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, 'ページ設定を変えてください')) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta || !noteLayoutApplies(meta.lid, meta.archetype)) return { state, events: [] };
       /**
@@ -325,7 +326,7 @@ export function reduceBlockOps(state: AppState, action: BlockOpsAction): ReduceR
     case 'TOGGLE_TODO_STATUS': {
       const blocked = bodyWriteBlockReason(state, action.lid);
       if (blocked !== null)
-        return { state: { ...state, error: blockedWithSuffix(blocked, `状態を切り替えてください`) }, events: [] };
+        return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `状態を切り替えてください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta || meta.archetype !== 'todo') return { state, events: [] };
       const nextStatus = meta.status === 'done' ? 'open' : 'done';

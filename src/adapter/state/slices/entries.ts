@@ -26,6 +26,7 @@ import { kindChangeTarget } from '@features/flavor/kind-change';
 import { STRUCTURAL } from '@features/relation/kinds';
 import { reorderSibling, structuralParentsLookup, wouldMakeCycle } from '@features/relation/tree';
 import { SMART_ARCHETYPE } from '@features/smart/smart-spec';
+import { raised } from '../error-raise';
 
 export type EntriesAction = Extract<Dispatchable, { type: 'CREATE_ENTRY' | 'DELETE_ENTRY' | 'DELETE_ENTRIES' | 'RENAME_ENTRY_TITLE' | 'SET_ENTRY_ARCHETYPE' | 'SET_ENTRY_PARENT' | 'SET_ENTRY_ORDER' | 'MOVE_ENTRY_ORDER' | 'ADD_RELATION' | 'SET_ENTRY_ARCHETYPE_ROLLBACK' | 'ROLLBACK_ENTRY_PARENT' | 'ROLLBACK_RELATION' | 'REMOVE_RELATION' | 'BULK_TAG' | 'RENAME_SMART_TAG' | 'LINK_MENTIONS' | 'CARRY_OVER_TASKS' }>;
 
@@ -40,7 +41,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       if (state.entryMetas.has(action.lid)) {
         return {
           // ⚠ 英語の内部文と ID を画面に出さない(#1087)── 新しい ID は押すたびに作り直すので、もう一度で通る
-          state: { ...state, error: 'ノートを作れませんでした(同じ番号のノートがすでにありました)。もう一度押してください' },
+          state: { ...state, ...raised(state, 'ノートを作れませんでした(同じ番号のノートがすでにありました)。もう一度押してください') },
           events: [],
         };
       }
@@ -282,7 +283,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       // 編集中は変えない ── 開いている下書きの種類(追記・見出しの扱い)が途中で変わる。理由を言う(黙って断らない)
       if (state.phase !== 'ready') {
         return {
-          state: { ...state, error: `${phaseBlockReason(state.phase) ?? ''}種類を変えてください` },
+          state: { ...state, ...raised(state, `${phaseBlockReason(state.phase) ?? ''}種類を変えてください`) },
           events: [],
         };
       }

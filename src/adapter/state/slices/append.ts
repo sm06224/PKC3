@@ -22,6 +22,7 @@ import {
   syncShownBodies,
 } from '../app-state';
 import { endsInsideOpenBlock } from '@features/markdown/place-notation';
+import { raised } from '../error-raise';
 
 export type AppendAction = Extract<Dispatchable, { type: 'APPEND_TO_ENTRY' | 'FORCE_RELEASE_LOCK' | 'ENTRY_APPENDED' | 'UNDO_APPEND' | 'UNDO_AGENT_APPEND' | 'APPEND_FAILED' }>;
 
@@ -51,7 +52,7 @@ export function reduceAppend(state: AppState, action: AppendAction): ReduceResul
     case 'APPEND_TO_ENTRY': {
       const blockedResult = bodyWriteBlockResult(state, action.lid, '追記してください');
       if (blockedResult !== null) return blockedResult;
-      if (state.writeLock) return { state: { ...state, error: APPEND_BUSY_NOTE }, events: [] };
+      if (state.writeLock) return { state: { ...state, ...raised(state, APPEND_BUSY_NOTE) }, events: [] };
       /**
        * 🔴 **章の欄が、この lid で開いていれば断る**(#1044 段2 2巡目の修理、R11)
        *   ── 上の門(`bodyWriteBlockResult`)がこれも見ている。
@@ -74,7 +75,7 @@ export function reduceAppend(state: AppState, action: AppendAction): ReduceResul
       if (action.target === null) {
         const shown = screenBodyOf(state, action.lid);
         if (shown !== null && endsInsideOpenBlock(shown))
-          return { state: { ...state, error: APPEND_OPEN_BLOCK_REFUSAL }, events: [] };
+          return { state: { ...state, ...raised(state, APPEND_OPEN_BLOCK_REFUSAL) }, events: [] };
       }
       return {
         state: { ...state, writeLock: { lid: action.lid }, revisionPanel: null, revisionPreview: null },
@@ -326,7 +327,7 @@ export function reduceAppend(state: AppState, action: AppendAction): ReduceResul
       if (action.gen !== state.lockGen) return { state, events: [] };
       // 失敗は非致命。理由は effect が OP_FAILED で別に出す(phase は落とさない)
       return {
-        state: { ...state, writeLock: null, error: action.error },
+        state: { ...state, writeLock: null, ...raised(state, action.error) },
         events: [
           { type: 'APPEND_SETTLED', lid: action.lid, gen: action.gen, ok: false, error: action.error },
         ],

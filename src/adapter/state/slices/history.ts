@@ -17,6 +17,7 @@ import {
   phaseBlockReason,
   sectionDraftBlockedResult,
 } from '../app-state';
+import { raised } from '../error-raise';
 
 export type HistoryAction = Extract<Dispatchable, { type: 'SHOW_HISTORY' | 'PREVIEW_REVISION' | 'HIDE_REVISION_PREVIEW' | 'REVISION_PREVIEW_LOADED' | 'SET_REVISION_COMPARE' | 'REVISION_COMPARE_LOADED' | 'HIDE_HISTORY' | 'REVISION_LIST_LOADED' | 'RESTORE_REVISION' | 'REIMPORT_BODY' }>;
 
@@ -177,7 +178,7 @@ export function reduceHistory(state: AppState, action: HistoryAction): ReduceRes
       // 🔴 編集中・保存に失敗して止まっている間は、声に出して断る(無言の操作拒否を作らない)
       if (state.phase !== 'ready') {
         return {
-          state: { ...state, error: `${phaseBlockReason(state.phase) ?? ''}取り込み直してください` },
+          state: { ...state, ...raised(state, `${phaseBlockReason(state.phase) ?? ''}取り込み直してください`) },
           events: [],
         };
       }
