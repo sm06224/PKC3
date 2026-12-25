@@ -37,6 +37,7 @@ import type { RepeatUnit } from '@features/schedule/repeat';
 import type { AppState, UserAction } from '@adapter/state/app-state';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { SHOWN_LINE_LOST, shownCardLine } from '@adapter/state/shown-line';
+import { errorMark, newErrorSince, type ErrorMark } from '@adapter/state/error-raise';
 
 export type MoveTarget =
   | { readonly kind: 'task'; readonly lid: string; readonly line: number }
@@ -95,7 +96,7 @@ interface Pending {
   readonly doc: Document;
   /** 本文への書込が届いて、知らせを出したか。 */
   armed: boolean;
-  readonly errorAtStart: string | null;
+  readonly errorAtStart: ErrorMark;
   unsub: (() => void) | null;
   timer: ReturnType<typeof setTimeout> | null;
   stop: (() => void) | null;
@@ -197,7 +198,7 @@ export function offerMoveUndo(root: HTMLElement, dispatcher: Dispatcher, offer: 
     dispatcher,
     doc: root.ownerDocument,
     armed: false,
-    errorAtStart: dispatcher.getState().error,
+    errorAtStart: errorMark(dispatcher.getState()),
     unsub: null,
     timer: null,
     stop: null,
@@ -207,7 +208,7 @@ export function offerMoveUndo(root: HTMLElement, dispatcher: Dispatcher, offer: 
     if (pending !== p || p.armed) return;
     const st = dispatcher.getState();
     // 書込が断られた / 失敗した(新しい失敗が出た)── 動いていないので出さない
-    if (st.error !== null && st.error !== p.errorAtStart) {
+    if (newErrorSince(st, p.errorAtStart) !== null) {
       clearMoveOffer();
       return;
     }
@@ -244,7 +245,7 @@ export function offerDoneUndo(root: HTMLElement, dispatcher: Dispatcher, done: D
     dispatcher,
     doc: root.ownerDocument,
     armed: false,
-    errorAtStart: dispatcher.getState().error,
+    errorAtStart: errorMark(dispatcher.getState()),
     unsub: null,
     timer: null,
     stop: null,
@@ -253,7 +254,7 @@ export function offerDoneUndo(root: HTMLElement, dispatcher: Dispatcher, done: D
   const evaluate = (): void => {
     if (pending !== p || p.armed) return;
     const st = dispatcher.getState();
-    if (st.error !== null && st.error !== p.errorAtStart) {
+    if (newErrorSince(st, p.errorAtStart) !== null) {
       clearMoveOffer();
       return;
     }

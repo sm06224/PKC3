@@ -1490,6 +1490,7 @@ import { appNoteLabels } from '@adapter/platform/note-label-store';
 import { isNoteLabelColor, NOTE_LABEL_NAMES } from '@features/note-label';
 import { appNotePins } from '@adapter/platform/note-pin-store';
 import { pinRefusal } from '@features/relation/note-pins';
+import { errorMark, newErrorSince } from '@adapter/state/error-raise';
 
 type ActionHandler = (
   dispatcher: Dispatcher,
@@ -9470,19 +9471,21 @@ export function makeShellOps(h: {
       const stop = stopped('ゴミ箱へ移');
       if (stop !== null) return fail(stop);
       const st = dispatcher.getState();
-      const errBefore = st.error;
+      // 🔴 断りは「控えの後に新しいエラーが出たか」で見る(同じ字の断りの 2 回目も拾う。#2259 段ウ)
+      const errBefore = errorMark(st);
       const rows = lids.map((l) => st.entryMetas.get(l)).filter((m): m is EntryMeta => m !== undefined);
       deleteFrom(dispatcher, services, root, rows, lids, null, () => {});
       // 別のタブの編集を確かめる間は非同期になる(`deleteFrom` の注記)── 消えるか、断りの理由が出るのを待つ
       await waitForState(
         dispatcher,
-        (s) => lids.every((l) => !s.entryMetas.has(l)) || (s.error !== errBefore && s.error !== null && s.error !== ''),
+        (s) => lids.every((l) => !s.entryMetas.has(l)) || newErrorSince(s, errBefore) !== null,
         4000,
       );
       const now = dispatcher.getState();
       if (lids.every((l) => !now.entryMetas.has(l))) return done(`${String(lids.length)} 件をゴミ箱へ入れました(「元に戻す」で戻せます)`);
       // 断りの理由が出ていれば失敗。出ていなければ、待ち時間を超えただけで失敗とは言えない
-      if (now.error !== errBefore && now.error !== null && now.error !== '') return fail(now.error);
+      const refused = newErrorSince(now, errBefore);
+      if (refused !== null) return fail(refused);
       return done('ゴミ箱へ入れる処理は、まだ終わっていません(別のタブの編集を確かめています)。一覧で確かめてください');
     },
     tag: async (lids, tags, mode) => {
