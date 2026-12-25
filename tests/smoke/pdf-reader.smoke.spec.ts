@@ -219,6 +219,21 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
   // 🔑 窓の大きさを決める ── 既定(1000x860)だと、上のバーに「注釈をページに書き込んで保存」が加わって折り返し、一覧が低くなって
   //    末尾の絵が「見える範囲の前後」の外に出る(一覧の絵は見える所の前後だけを描くので、10 枚が同時には揃わない)
   await win.setViewportSize({ width: 1400, height: 1000 });
+  // 🔑 窓の幅が変わると、読み手は 200 ミリ秒まとめてから幅に合わせ直し(`fitWidth` → `applyScale`)、前の倍率で描いた頁の絵を
+  //    返す(`cache.clear()`)── 外れた絵を返すのは正しい。CI の重い回では、窓を広げる前に既定の幅で頁が描かれ終わっていて、
+  //    ここで 3 枚が返る(枝 `claude/probe-pdf-revoke` で、返した所が `applyScale` だと記録した)。軽い回は描く前に広がるので 0 枚。
+  //    → 幅に合わせ終わるのを待ってから数え始める(待ちを延ばすのではなく、数え始める時点を「大きさが決まった後」に揃える)
+  await expect
+    .poll(
+      () =>
+        win.evaluate(() => {
+          const sc = document.getElementById('scroller');
+          const box = document.querySelector<HTMLElement>('.page');
+          return sc !== null && box !== null && box.style.width !== '' && Math.abs(box.offsetWidth - (sc.clientWidth - 24)) <= 1;
+        }),
+      { message: '窓を広げた後、頁が幅に合わせ直されない', timeout: 20_000 },
+    )
+    .toBe(true);
   const img = win.locator('[data-pkc-field="pdf-page-image"]');
   await expect(img.first(), '頁の絵が出ない(PKC3 の PDF ビューアで開いていない / 読めていない)').toBeAttached({
     timeout: 20_000,
@@ -255,12 +270,20 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
     );
   const revoked = (): Promise<number> =>
     win.evaluate(() => (window as unknown as { __revoked: string[] }).__revoked.length);
+  // 幅に合わせ直す前に描いた絵(前の倍率の分)は返っていてよい。いま出ている絵の URL は 1 つも返していない
+  const shownButRevoked = (): Promise<string[]> =>
+    win.evaluate(() => {
+      const gone = new Set((window as unknown as { __revoked: string[] }).__revoked);
+      return [...document.querySelectorAll<HTMLImageElement>('.page img')].map((i) => i.src).filter((u) => gone.has(u));
+    });
+  const revokedAtFit = await revoked();
 
   // 見えている頁の前後だけが絵になっている(10 頁全部を描いていない)
   const first = await livePages();
   expect(first, '先頭の頁が絵になっていない').toContain('1');
   expect(first, '見えていない遠い頁まで描いている(焼く範囲は前後 2 頁)').not.toContain(String(PAGES));
-  expect(await revoked(), '何も外れていないのに revoke している').toBe(0);
+  expect(await shownButRevoked(), '出ている頁の絵の URL を返している(絵が壊れる)').toEqual([]);
+  expect(await revoked(), '幅に合わせ直した後、何も外れていないのに revoke している').toBe(revokedAtFit);
 
   // ── ③′ ページの一覧(#275 段②-1a)── 窓の左に小さな絵が並び、押すとそのページへ移り、ボタンで出し入れできる ──
   const plist = win.locator('#plist');
