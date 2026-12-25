@@ -149,6 +149,8 @@ test('保存せずにタブを閉じて開き直すと 1 行出る。戻す → 
   const vp = next.viewportSize();
   for (const width of [390, vp?.width ?? 1280]) {
     await next.setViewportSize({ width, height: vp?.height ?? 800 });
+    // ⚠ スマホの幅ではお知らせが画面いっぱいに出る(`dismissAnnounce` の注釈)── 出ていれば畳んでから印を押す
+    if (await next.locator('[data-pkc-region="announce"]').isVisible()) await clickReal(next, '[data-pkc-action="dismiss-announce"]');
     await expect(mark, `幅 ${String(width)}: 印が消えた`).toBeAttached();
     await expect(save, `幅 ${String(width)}: 保存のボタンが見えない`).toBeVisible();
     const sb = await save.boundingBox();
