@@ -35,6 +35,7 @@ import {
 } from '@features/launcher/app-group-spec';
 import { planGroupMove } from '@features/launcher/group-order';
 import { applyTileWrites, isMovableTile, planTileMove } from '@features/launcher/tile-order';
+import { raised } from '../error-raise';
 
 export type LauncherAction = Extract<Dispatchable, { type: 'REFRESH_LAUNCHER_TILES' | 'PICK_APP_TILE' | 'SET_LAUNCHER_REORDER' | 'LAUNCHER_TILES_LOADED' | 'APP_GROUP_NOTES_LOADED' | 'MOVE_APP_GROUP' | 'RESET_APP_GROUP_ORDER' | 'RENAME_APP_GROUP' | 'SET_APP_GROUP_ICON' | 'APP_TILE_SAVED' | 'OFFICE_ASSET_SAVED' | 'ENTRY_BODY_REFRESHED' | 'SET_APP_TILE' | 'MOVE_APP_TILE' }>;
 
@@ -80,12 +81,12 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
       }
       const blocked = phaseBlockReason(state.phase);
       if (blocked !== null)
-        return { state: { ...state, error: `${blocked}並べ替えられます` }, events: [] };
+        return { state: { ...state, ...raised(state, `${blocked}並べ替えられます`) }, events: [] };
       if (normalizeQuery(state.filterQuery) !== '')
         return {
           state: {
             ...state,
-            error: '絞り込みを消してから並べ替えられます(いまは一部しか出ていません)',
+            ...raised(state, '絞り込みを消してから並べ替えられます(いまは一部しか出ていません)'),
           },
           events: [],
         };
@@ -124,12 +125,12 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
       // ⚠ 門は `MOVE_APP_TILE` と同じ 2 つ(保存中は触らせない / 絞り込み中は動かさない)
       // 🔴 断るときは理由を出す(#1087。黙って返すと、押したのに何も起きない)
       const moveRefusal = appGroupWriteRefusal(state, '並べ替えられます');
-      if (moveRefusal !== null) return { state: { ...state, error: moveRefusal }, events: [] };
+      if (moveRefusal !== null) return { state: { ...state, ...raised(state, moveRefusal) }, events: [] };
       if (normalizeQuery(state.filterQuery) !== '')
         return {
           state: {
             ...state,
-            error: '絞り込みを消してから並べ替えられます(いまは一部しか出ていません)',
+            ...raised(state, '絞り込みを消してから並べ替えられます(いまは一部しか出ていません)'),
           },
           events: [],
         };
@@ -202,7 +203,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
           return {
             state: {
               ...state,
-              error: '一覧が変わったため、並べ替えを保存しませんでした(もう一度押してください)',
+              ...raised(state, '一覧が変わったため、並べ替えを保存しませんでした(もう一度押してください)'),
             },
             events: [],
           };
@@ -264,7 +265,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
     case 'RESET_APP_GROUP_ORDER': {
       // 🔴 断るときは理由を出す(#1087)
       const resetRefusal = appGroupWriteRefusal(state, '名前順に戻せます');
-      if (resetRefusal !== null) return { state: { ...state, error: resetRefusal }, events: [] };
+      if (resetRefusal !== null) return { state: { ...state, ...raised(state, resetRefusal) }, events: [] };
       const rows: Array<{
         name: string;
         order: number | null;
@@ -317,7 +318,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
     case 'RENAME_APP_GROUP': {
       // 🔴 断るときは理由を出す(目印・並べ替えと同じ門 + タイル設定の書込中)
       const renameRefusal = appGroupWriteRefusal(state, '名前を変えられます');
-      if (renameRefusal !== null) return { state: { ...state, error: renameRefusal }, events: [] };
+      if (renameRefusal !== null) return { state: { ...state, ...raised(state, renameRefusal) }, events: [] };
       const from = appGroupName(action.from);
       const to = appGroupName(action.to);
       if (from === '' || to === from) return { state, events: [] };
@@ -332,7 +333,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
         };
       if (state.tileWrite)
         return {
-          state: { ...state, error: 'いまアプリの設定を保存しています。終わってから、もう一度押してください' },
+          state: { ...state, ...raised(state, 'いまアプリの設定を保存しています。終わってから、もう一度押してください') },
           events: [],
         };
       const tiles = state.launcherTiles;
@@ -343,7 +344,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
         return {
           state: {
             ...state,
-            error: 'このグループは名前を変えられません(最初から入っているアプリだけのグループです)',
+            ...raised(state, 'このグループは名前を変えられません(最初から入っているアプリだけのグループです)'),
           },
           events: [],
         };
@@ -357,7 +358,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
       for (const t of members) {
         const meta = state.entryMetas.get(t.lid);
         if (meta === undefined)
-          return { state: { ...state, error: '名前を変えられません(ノートが見つかりません)' }, events: [] };
+          return { state: { ...state, ...raised(state, '名前を変えられません(ノートが見つかりません)') }, events: [] };
         rows.push({
           lid: t.lid,
           updates: { 'attachment.app_group': to },
@@ -411,7 +412,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
       //    書き戻す操作なので、途中に別の書込が挟まると片方が消える)
       // 🔴 断るときは理由を出す(#1087)
       const iconRefusal = appGroupWriteRefusal(state, '目印を変えられます');
-      if (iconRefusal !== null) return { state: { ...state, error: iconRefusal }, events: [] };
+      if (iconRefusal !== null) return { state: { ...state, ...raised(state, iconRefusal) }, events: [] };
       const name = appGroupName(action.name);
       // ⚠ 名前の無い群は見出しを持たない ── 目印を置く場所がそもそも無い
       if (name === '') return { state, events: [] };
@@ -631,7 +632,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
       // 🔴 **断るときは理由を出す**(並べ替え `MOVE_APP_TILE` と同じ)── 黙って捨てると、
       //   欄には新しい値が残ったまま何も保存されない(押したのに効いていない)。
       const refusal = appTileRefusal(state, action.lid);
-      if (refusal !== null) return { state: { ...state, error: refusal }, events: [] };
+      if (refusal !== null) return { state: { ...state, ...raised(state, refusal) }, events: [] };
       if (!state.entryMetas.has(action.lid)) return { state, events: [] };
       const updates: Record<string, string | boolean | undefined> = {};
       // ⚠ **false は書かない**(PKC2 と同じ)── 既定値を明示的に持つと、
@@ -708,7 +709,7 @@ export function reduceLauncher(state: AppState, action: LauncherAction): ReduceR
        * ⚠ `SET_APP_TILE` は黙って落とすが、あちらは**押し直せば済む設定**である。
        *   並べ替えは**掴んで離した後**なので、黙って元へ戻ると「壊れている」に見える。
        */
-      const refuse = (error: string): ReduceResult => ({ state: { ...state, error }, events: [] });
+      const refuse = (error: string): ReduceResult => ({ state: { ...state, ...raised(state, error) }, events: [] });
       // ⚠ 組み込みは entry を持たない ── 掴ませない側でも止めるが、門は 2 枚置く
       if (!isMovableTile(moved)) return refuse('最初から入っているアプリは並べ替えられません');
       /**

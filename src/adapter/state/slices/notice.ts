@@ -8,6 +8,7 @@
  */
 
 import type { AppState, Dispatchable, ReduceResult } from '../app-state';
+import { raised } from '../error-raise';
 
 export type NoticeAction = Extract<Dispatchable, { type: 'NOTICE_EXPIRED' | 'OP_NOTICE' | 'ASK_TAG_SUGGESTIONS' | 'SET_TAG_SUGGESTIONS' | 'TAGS_REFUSED' | 'CLEAR_REFUSED_TAGS' | 'OP_FAILED' | 'SYS_ERROR' }>;
 
@@ -114,7 +115,7 @@ export function reduceNotice(state: AppState, action: NoticeAction): ReduceResul
           state: {
             ...state,
             phase: 'editing',
-            error: action.keepEditing.editingError,
+            ...raised(state, action.keepEditing.editingError),
             openBody: { lid: ob.lid, body: ob.baseline, baseline: ob.persisted, persisted: ob.persisted, diskAhead: false },
             revisionPanel: null,
             revisionPreview: null,
@@ -126,7 +127,7 @@ export function reduceNotice(state: AppState, action: NoticeAction): ReduceResul
       }
       const phase =
         state.phase === 'editing' ? 'editing' : protecting ? 'error' : state.phase;
-      return { state: { ...state, phase, error: action.error }, events: [] };
+      return { state: { ...state, phase, ...raised(state, action.error) }, events: [] };
     }
   }
 }

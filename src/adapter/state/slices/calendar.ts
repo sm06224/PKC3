@@ -15,6 +15,7 @@ import {
   bodyWriteBlockReason,
 } from '../app-state';
 import { isRealCalendarDate } from '@features/schedule/schedule-date';
+import { raised } from '../error-raise';
 
 export type CalendarAction = Extract<Dispatchable, { type: 'SET_CALENDAR_MONTH' | 'SET_SCHEDULE_MODE' | 'SET_SCHEDULE_NARROW_MODE' | 'SET_SCHEDULE_DAY' | 'TOGGLE_SHOW_ARCHIVED' | 'TOGGLE_SHOW_DONE_TASKS' | 'SET_ENTRY_OWNER' | 'SET_SCHEDULE_OWNER' | 'TOGGLE_SHOW_UNDATED_TASKS' | 'TOGGLE_SCHEDULE_NOTE' }>;
 
@@ -65,7 +66,7 @@ export function reduceCalendar(state: AppState, action: CalendarAction): ReduceR
         return {
           state: {
             ...state,
-            error: blockedWithSuffix(blocked, action.owner === null ? '担当を外してください' : '担当を付けてください'),
+            ...raised(state, blockedWithSuffix(blocked, action.owner === null ? '担当を外してください' : '担当を付けてください')),
           },
           events: [],
         };
