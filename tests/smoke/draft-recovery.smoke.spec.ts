@@ -149,6 +149,8 @@ test('保存せずにタブを閉じて開き直すと 1 行出る。戻す → 
   const vp = next.viewportSize();
   for (const width of [390, vp?.width ?? 1280]) {
     await next.setViewportSize({ width, height: vp?.height ?? 800 });
+    // ⚠ スマホの幅ではお知らせが画面いっぱいに出る(`dismissAnnounce` の注釈)── 出ていれば畳んでから印を押す
+    if (await next.locator('[data-pkc-region="announce"]').isVisible()) await clickReal(next, '[data-pkc-action="dismiss-announce"]');
     await expect(mark, `幅 ${String(width)}: 印が消えた`).toBeAttached();
     await expect(save, `幅 ${String(width)}: 保存のボタンが見えない`).toBeVisible();
     const sb = await save.boundingBox();
@@ -158,6 +160,16 @@ test('保存せずにタブを閉じて開き直すと 1 行出る。戻す → 
     expect(mb!.x, `幅 ${String(width)}: 印が保存のボタンの前に割り込んだ`).toBeGreaterThanOrEqual(sb!.x + sb!.width - 1);
     expect(bar!.height, `幅 ${String(width)}: 印でバーが 2 段になった`).toBeLessThanOrEqual(44);
     expect(sb!.width, `幅 ${String(width)}: 保存のボタンが押しつぶされた`).toBeGreaterThanOrEqual(36);
+    /**
+     * 🔴 #2307(Q-044): 印を押すと、理由と次の一手(編集をやめると答えられる)が画面の知らせに出る ──
+     *   スマホの幅ではアイコンだけで、ポインタを重ねた説明(title)は指では読めない。直す前は押しても何も出なかった。
+     */
+    await clickReal(next, `[data-pkc-bar="edit"] > ${KEEP_MARK}`);
+    await expect(next.locator('[data-pkc-region="status"]'), `幅 ${String(width)}: 印を押しても次の一手が出ない`).toContainText(
+      '編集をやめると、その 2 つのボタンが出て答えられます',
+      { timeout: 5000 },
+    );
+    await clickReal(next, '[data-pkc-region="status"] [data-pkc-action="dismiss-toast"]');
   }
   expect((await storedDrafts(next)).map((d) => [d.body, d.title]), '答えていない控えが上書きされた').toEqual([[TYPED, TITLE]]);
   await clickReal(next, '[data-pkc-action="cancel-edit"]');

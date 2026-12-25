@@ -10,7 +10,8 @@
  * - 知らせは理由ごとに 1 度(Q-041 の 2 つは注意の口で出す)。控えの決まりと 2 MB の上限は変えない(書かない物は書かない)
  * - 印は「保存」のボタンの並びの端に置き、同じ値なら動かさない
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { bindActions } from '../../src/adapter/ui/actions/binder';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
 import {
   connectDraftWriter,
@@ -23,6 +24,7 @@ import {
 import { MemoryDraftStore } from '../../src/adapter/platform/draft-store';
 import {
   DRAFT_KEEP_MARK_FIELD,
+  DRAFT_KEEP_MARK_NEXT,
   DRAFT_KEEP_MARK_TEXT,
   draftKeepMarkTitle,
   setDraftKeepMark,
@@ -261,7 +263,9 @@ describe('#2301 印の置き場(画面の側)', () => {
     expect(m.parentElement).toBe(bar);
     expect(bar.firstElementChild?.getAttribute('data-pkc-action'), '保存のボタンを押しのけた').toBe('commit-edit');
     expect(m.textContent).toBe(DRAFT_KEEP_MARK_TEXT);
-    expect(m.getAttribute('role')).toBe('status');
+    // 🔴 #2307: 押すと説明を出すボタン(指の端末では title が読めない)
+    expect(m.tagName).toBe('BUTTON');
+    expect(m.getAttribute('data-pkc-action')).toBe('explain-draft-not-kept');
     expect(m.getAttribute('aria-label')).toBe(draftKeepMarkTitle('too-big'));
     expect(m.title).toContain('2 MB');
     setDraftKeepMark(document, 'edit', 'failed');
@@ -293,11 +297,49 @@ describe('#2301 印の置き場(画面の側)', () => {
     expect(marks()).toEqual([]);
   });
 
+  it('🔴 #2307(Q-044): 答えていない控えが理由の編集の印だけ、次の一手(編集をやめると答えられる)を言う', () => {
+    expect(draftKeepMarkTitle('pending', 'edit')).toContain(DRAFT_KEEP_MARK_NEXT);
+    expect(draftKeepMarkTitle('pending'), '既定は編集の印').toContain(DRAFT_KEEP_MARK_NEXT);
+    // 追記欄では「戻す」「消す」の 1 行が見えている / 2 MB 超・書けなかったは、その 2 つでは片づかない
+    expect(draftKeepMarkTitle('pending', 'append')).not.toContain(DRAFT_KEEP_MARK_NEXT);
+    expect(draftKeepMarkTitle('too-big', 'edit')).not.toContain(DRAFT_KEEP_MARK_NEXT);
+    expect(draftKeepMarkTitle('failed', 'edit')).not.toContain(DRAFT_KEEP_MARK_NEXT);
+    // 印に載る字も同じ(置き場ごと)
+    const bar = editBar();
+    setDraftKeepMark(document, 'edit', 'pending');
+    expect(bar.querySelector(`[data-pkc-field="${DRAFT_KEEP_MARK_FIELD}"]`)?.getAttribute('title')).toContain(DRAFT_KEEP_MARK_NEXT);
+    const actions = document.createElement('span');
+    actions.setAttribute('data-pkc-field', 'append-actions');
+    document.body.append(actions);
+    setDraftKeepMark(document, 'append', 'pending');
+    expect(actions.querySelector(`[data-pkc-field="${DRAFT_KEEP_MARK_FIELD}"]`)?.getAttribute('title')).not.toContain(
+      DRAFT_KEEP_MARK_NEXT,
+    );
+  });
+
   it('説明の字: 答えていない控えだけが「戻す」「消す」を言う(2 MB 超・書けなかったは、その字では片づかない)', () => {
     expect(draftKeepMarkTitle('pending')).toContain('「戻す」か「消す」');
     expect(draftKeepMarkTitle('too-big')).not.toContain('「戻す」');
     expect(draftKeepMarkTitle('failed')).not.toContain('「戻す」');
     expect(DRAFT_TOO_BIG_NOTICE).not.toContain('「戻す」');
     expect(DRAFT_WRITE_FAILED_NOTICE).not.toContain('「戻す」');
+  });
+});
+
+describe('#2307 印を押すと説明を出す(Q-044)', () => {
+  it('🔴 押すと、理由と次の一手が画面の知らせに出る(積まない)── 指の端末では title が読めない', () => {
+    const root = document.createElement('div');
+    const bar = document.createElement('div');
+    bar.setAttribute('data-pkc-bar', 'edit');
+    root.append(bar);
+    document.body.append(root);
+    const showStatus = vi.fn();
+    bindActions(root, new Dispatcher(), { showStatus });
+    setDraftKeepMark(document, 'edit', 'pending');
+    const mark = bar.querySelector<HTMLElement>(`[data-pkc-field="${DRAFT_KEEP_MARK_FIELD}"]`)!;
+    // アイコンを押しても(子の要素)同じ
+    (mark.firstElementChild as HTMLElement).click();
+    expect(showStatus).toHaveBeenCalledWith(draftKeepMarkTitle('pending', 'edit'), { post: false });
+    expect(String(showStatus.mock.calls[0]?.[0])).toContain(DRAFT_KEEP_MARK_NEXT);
   });
 });
