@@ -23,6 +23,7 @@ import { listAppendTargets } from '@features/markdown/append-target';
 import { iconButton, markIconOnly, markPrimary } from './icons';
 import { APPEND_FILE_INPUT, APPEND_IMAGE_INPUT, APPEND_MENU_NAME, APPEND_MENU_TITLE } from './append-menu';
 import { DICTATION_NAME, DICTATION_TITLE, dictationSupported } from '@adapter/platform/dictation';
+import { APPEND_SWAPPED_EVENT } from '@adapter/platform/draft-writer';
 import { takeAppendFocus } from './focus-request';
 import { AppendSeasonLayer } from './append-season';
 import { refoldPeeked } from './pane-visibility';
@@ -422,6 +423,8 @@ export class AppendBoxRenderer {
       this.targetBody = null;
       this.targetSig = null;
       this.lastLid = mode.lid;
+      // 🔴 欄の字が別のノートのものになった ──「控えていません」の印を、いまのノートの字に合わせ直させる(#2303 Q-042)
+      this.input.dispatchEvent(new CustomEvent(APPEND_SWAPPED_EVENT, { bubbles: true, detail: { lid: mode.lid } }));
     }
     // 🔑 **通ったときだけ欄を空にする**。失敗・強制解放では打った内容を残す ──
     // 「押したら消えたが保存されていない」は、この機構で一番やってはいけない負け方。

@@ -30,6 +30,12 @@ import {
 import { withFrontmatterOf } from '@features/markdown/frontmatter';
 import { DRAFT_NOT_KEPT_NOTICE } from '@features/message/app-fixed-text';
 import type { DraftStore } from './draft-store';
+/**
+ * 🔴 **追記欄の字を、別のノートの預かりに入れ替えた**合図(#2303、外部レビュー Q-042)。撃つのは `append-box.ts`(`detail.lid` =
+ *   入れ替えた先のノート)。書き手はこれを聞いて、欄の字をそのノートの字として控え直す / 印を差し替える。
+ * ⚠ `input` にしない ── 打った扱いになり、空の欄で控えを消す道へ入る(移った先の控えを消す)。
+ */
+export const APPEND_SWAPPED_EVENT = 'pkc-append-swapped';
 
 export interface DraftWriterDeps {
   dispatcher: Dispatcher;
@@ -569,6 +575,27 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     }
   };
   doc.addEventListener('input', onInput, true);
+  /**
+   * 🔴 **追記欄の字がノートの移動で入れ替わった**(#2303、外部レビュー Q-042)。直す前は、印を出し入れするのが「打った後・
+   *   書けた後・追記が通った時」だけで、(1) 移った先の空の欄に前のノートの印が残り、(2) 移った先で打つと印が消え、元のノートへ
+   *   戻って欄に字が戻っても(控えは無いのに)印が出なかった。入れ替わった時に、欄の字をそのノートの字として決め直す。
+   * ⚠ 空の欄では控えを消さない(打って消したのではない ── 移った先の控えを消さない)。前のノートの待っている書込は先に書く。
+   */
+  const onAppendSwap = (ev: Event): void => {
+    const lid = (ev as CustomEvent<{ lid?: unknown }>).detail?.lid;
+    if (typeof lid !== 'string') return;
+    const text = deps.readAppendText?.() ?? null;
+    if (text === null) return;
+    if (appendPending !== null && appendPending.lid !== lid) writeAppend();
+    if (text === '') {
+      if (appendPending?.lid === lid) appendPending = null;
+      keepState('append', null);
+      return;
+    }
+    appendPending = { lid, text };
+    writeAppend();
+  };
+  doc.addEventListener(APPEND_SWAPPED_EVENT, onAppendSwap, true);
   const onHide = (): void => {
     if (doc.visibilityState === 'hidden') throttle.flush();
   };
@@ -587,6 +614,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
       off();
       throttle.cancel();
       doc.removeEventListener('input', onInput, true);
+      doc.removeEventListener(APPEND_SWAPPED_EVENT, onAppendSwap, true);
       doc.removeEventListener('visibilitychange', onHide);
       win.removeEventListener('pagehide', onPageHide);
     },
