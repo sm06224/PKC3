@@ -251,8 +251,10 @@ export function bindCurrentLine(root: HTMLElement, deps: CurrentLineDeps): () =>
     }
     const top = `${box.top.toFixed(1)}px`;
     const h = `${box.height.toFixed(1)}px`;
-    if (ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR) !== top) ta.style.setProperty(CURRENT_LINE_TOP_VAR, top);
-    if (ta.style.getPropertyValue(CURRENT_LINE_HEIGHT_VAR) !== h) ta.style.setProperty(CURRENT_LINE_HEIGHT_VAR, h);
+    const pos = `2px ${top}, 0px ${top}`;
+    const size = `3px ${h}, 100% ${h}`;
+    if (ta.style.backgroundPosition !== pos) ta.style.backgroundPosition = pos;
+    if (ta.style.backgroundSize !== size) ta.style.backgroundSize = size;
     if (!ta.hasAttribute(CURRENT_LINE_ATTR)) ta.setAttribute(CURRENT_LINE_ATTR, '');
   };
 
