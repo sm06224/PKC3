@@ -723,6 +723,41 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     }
   });
 
+  it('🔴 「元に戻す」で戻した移動が断られたら、「元の場所に戻しました」も札から取り下げる(#2319)', () => {
+    const t = mount();
+    const { toast, off } = mountToast(t);
+    try {
+      t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
+      t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
+      t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
+      t.click(undoButton(t.root));
+      expect(toast.noticeLine(), '前提: 戻した知らせが出ていない').toContain('元の場所に戻しました');
+      // 戻す移動(ルートへ)が保存側に断られた ── store-effects と同じ 2 つ(書けなかったノートつき)
+      const ask = t.events.filter((e) => e.type === 'REQUEST_SET_PARENT').at(-1) as { previous?: Relation[]; previousOrder?: number };
+      t.d.dispatch({ type: 'ROLLBACK_ENTRY_PARENT', lid: 'a', previous: ask.previous ?? [], previousOrder: ask.previousOrder });
+      t.d.dispatch({ type: 'OP_FAILED', error: 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): x', lids: ['a'] });
+      expect(toast.noticeLine(), '断られたのに「元の場所に戻しました」が札に残っている').toBe('');
+    } finally {
+      off();
+    }
+  });
+
+  it('⚠ 対照群 ── 「元に戻す」で戻せた時は「元の場所に戻しました」が残る / 別のノートの断りでは消さない(#2319)', () => {
+    const t = mount();
+    const { toast, off } = mountToast(t);
+    try {
+      t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
+      t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
+      t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
+      t.click(undoButton(t.root));
+      const said = toast.noticeLine();
+      t.d.dispatch({ type: 'OP_FAILED', error: '別のノートの断り', lids: ['b'] });
+      expect(toast.noticeLine()).toBe(said);
+    } finally {
+      off();
+    }
+  });
+
   it('⚠ 対照群 ── 書けたときは戻さない', async () => {
     const d = new Dispatcher();
     connectStoreEffects(d, {

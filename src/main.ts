@@ -121,6 +121,7 @@ import { buildSyncIndicatorModel, installSyncPopover, type SyncIndicatorModel } 
 import { installToastLift } from '@adapter/ui/render/toast-lift';
 import { createErrorAutoHide, createStatusNotices, ErrorOccurrence, type StatusNotices } from '@adapter/ui/render/status-lifetime';
 import { setNoticeWithdrawer } from '@adapter/ui/render/notice-withdraw';
+import { noticeUnlessRefused } from '@adapter/ui/render/refusal-watch';
 import {
   createStatusPoster,
   shouldPostNotice,
@@ -4026,6 +4027,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   const importUndo = createImportUndo({
     dispatch: (a) => dispatcher.dispatch(a),
     notify: (message) => showStatus(message),
+    notifyUnlessRefused: (lids, message) => noticeUnlessRefused(dispatcher, lids, message, () => showStatus(message)),
     clear: () => clearNotices(regions.notices),
     phase: () => dispatcher.getState().phase,
     fail: (error) => dispatcher.dispatch({ type: 'OP_FAILED', error }),
