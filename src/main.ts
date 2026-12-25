@@ -643,6 +643,7 @@ import { installNeonGlow, revalidateNeonGlow } from '@adapter/ui/render/neon-glo
 import { installRootScrollGuard } from '@adapter/ui/render/root-scroll-guard';
 import { bodyEmbedsLoading } from '@adapter/ui/render/fence-asset-hydrate';
 import { SECTION_LOADING_SELECTOR } from '@adapter/ui/render/section-embed';
+import { errorMark, newErrorSince } from '@adapter/state/error-raise';
 
 const DB_NAME = 'pkc3';
 /** container の題名(書出しのファイル名にも使う ── 1 箇所で決める)。 */
@@ -7565,10 +7566,11 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         widgetWrite(
           lid,
           () => {
-            const errBefore = dispatcher.getState().error;
+            const errBefore = errorMark(dispatcher.getState());
             off = dispatcher.onState((st) => {
               if (gone()) finish(true);
-              else if (st.error !== null && st.error !== errBefore) finish(false);
+              // 🔴 同じ字の断りの 2 回目も失敗と読む(#2259 段ウ)
+              else if (newErrorSince(st, errBefore) !== null) finish(false);
             });
             timer = setTimeout(() => finish(true), 10_000);
             dispatcher.dispatch({ type: 'SET_WIDGET_STATE', lid, widgetId, state: null });
