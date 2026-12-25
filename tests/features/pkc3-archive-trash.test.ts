@@ -129,9 +129,10 @@ describe('ゴミ箱のノートを書き出す', () => {
     expect(out.counts.trash).toBe(0);
     const dir = await readZipDirectory(out.blob);
     const m = JSON.parse(await (await readZipEntry(out.blob, dir.find((x) => x.name === 'manifest.json')!)).text()) as {
-      counts: Record<string, number>;
+      counts: Record<string, unknown>;
     };
-    expect(Object.keys(m.counts), 'ゴミ箱が無いときは概要も今までと同じ形').toEqual(['entries', 'relations', 'revisions', 'assets']);
+    // 🔑 `kinds` は種類ごとの内訳(#2339)── ゴミ箱とは別の足し物。ゴミ箱の鍵は無いまま
+    expect(Object.keys(m.counts), 'ゴミ箱が無いときは概要も今までと同じ形').toEqual(['entries', 'kinds', 'relations', 'revisions', 'assets']);
   });
 
   it('頭が全文でない(読めない)ゴミ箱のノートは、黙って落とさず注意に出す', async () => {

@@ -36,6 +36,7 @@ import {
 import { openPortableHtmlBlob, type LazyPortableAsset } from '@features/import/portable-html';
 import type { ReadableAssetSource } from '@features/import/zip-reader';
 import type { ImageArchiveData } from '@adapter/platform/storage/protocol';
+import { tallyKinds } from '@features/entry-kind-count';
 
 /** DB の画像 → バックアップの材料(worker に頼む口)。 */
 export type ReadImageArchive = (image: Uint8Array) => Promise<ImageArchiveData>;
@@ -102,7 +103,7 @@ export function portableArchive(
     // 🔑 開くまで復号しない添付は、そのまま遅延の在り処にする(確認の窓の前に Blob を作らない)
     sources.set(a.key, got instanceof Blob ? { blob: got } : { size: got.size, open: () => got.open() });
   }
-  const manifest: Pkc3Archive['manifest'] & { counts: Record<string, number> } = {
+  const manifest: Pkc3Archive['manifest'] & { counts: Record<string, unknown> } = {
     format: ARCHIVE_FORMAT,
     version: ARCHIVE_VERSION,
     exported_at: now.toISOString(),
@@ -110,6 +111,8 @@ export function portableArchive(
     title: data.title,
     counts: {
       entries: entries.length,
+      // 🔑 書き出し(`writeArchive`)と同じ内訳(#2339)── 同じ材料から同じ manifest にする
+      kinds: tallyKinds(entries),
       relations: data.relations.length - trashRelations.length,
       revisions: revisions.length,
       assets: data.assets.length,

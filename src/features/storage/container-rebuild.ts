@@ -902,7 +902,7 @@ export function rebuildExplainMessage(opts: {
     '',
     '残るもの',
     // 🔴 種類ごとに言う(#2339)── 全部を「ノート」と数えない
-    `・いま一覧に出ている ${kindPhrase(listed)}${listedTotalNote(listed)}(題名・本文・タグ・チェック)`,
+    `・いま一覧に出ている${kindPhrase(listed)}${listedTotalNote(listed)}(題名・本文・タグ・チェック)`,
     attach,
     '・設定・見た目・ショートカットキーの割り当て・読んだお知らせの記録',
     // 🔑 読めた分は戻す(#1087。2026-10-14 の実測で、索引だけ壊れた DB はこれらも読めた)

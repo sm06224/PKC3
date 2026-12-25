@@ -592,14 +592,14 @@ async function runImport(
     const blocked = phaseBlockReason(dispatcher.getState().phase);
     if (blocked !== null) {
       deps.notify?.(
-        `取り込みをやめました。ここまでに入れた ${kindPhrase(writtenKinds)}は残っています。${blocked}「取り込みを取り消す」を押してください`,
+        `取り込みをやめました。ここまでに入れた${kindPhrase(writtenKinds)}は残っています。${blocked}「取り込みを取り消す」を押してください`,
       );
       return null;
     }
     if (deps.undoImport !== undefined) deps.undoImport();
     else dispatcher.dispatch({ type: 'DELETE_ENTRIES', lids: [...writtenLids] });
     deps.notify?.(
-      `取り込みをやめました。ここまでに入れた ${kindPhrase(writtenKinds)}はゴミ箱へ移しました(ゴミ箱から戻せます)`,
+      `取り込みをやめました。ここまでに入れた${kindPhrase(writtenKinds)}はゴミ箱へ移しました(ゴミ箱から戻せます)`,
     );
     return null;
   };

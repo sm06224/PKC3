@@ -26,7 +26,7 @@ export interface WorkspaceDeps {
   create(title: string): Promise<string>;
   switchTo(cid: string): Promise<void>;
   rename(cid: string, title: string): Promise<void>;
-  remove(cid: string): Promise<{ removedNotes: number }>;
+  remove(cid: string): Promise<{ removed: KindTally }>;
   /** 書込の列に載せて走らせる(`StoreEffects.run`)。 */
   run<T>(job: () => Promise<T>): Promise<T>;
   /** 画面ごと読み込み直す。 */
