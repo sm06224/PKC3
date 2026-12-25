@@ -28,6 +28,8 @@ export function watchVisible(
   options?: IntersectionObserverInit,
 ): VisibleWatch {
   const io = new IntersectionObserver((entries) => {
+    const lg = (globalThis as { __ioLog?: unknown[] }).__ioLog;
+    if (lg !== undefined) lg.push({ t: performance.now(), es: entries.map((e) => ({ i: [...document.querySelectorAll('[data-pkc-region="editor-preview"] [data-pkc-mermaid-src]')].indexOf(e.target), x: e.isIntersecting, et: Math.round(e.time), top: Math.round(e.boundingClientRect.top) })) });
     for (const e of entries) {
       if (!e.isIntersecting) continue;
       const host = e.target as HTMLElement;

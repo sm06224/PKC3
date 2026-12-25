@@ -32,6 +32,7 @@ test('🔴 図は PNG の img で置かれ、SVG を DOM に残さない', async
   await page.setViewportSize({ width: 1280, height: 800 });
   await gotoApp(page);
   await createEntry(page, 'text');
+  await page.evaluate(() => { (globalThis as { __ioLog?: unknown[] }).__ioLog = []; });
   await page.locator('[data-pkc-field="editor-title"]').fill('図のノート');
   await page
     .locator('[data-pkc-field="editor-body"]')
@@ -1007,7 +1008,7 @@ test.only('🔴 打っている間は画面の外の図を先読みせず、止�
   // ② 🔴 打っている間(直前の打鍵から 1 秒未満)に、画面の外の図を焼き始めていない ── 製品の判定と同じ境界
   const typingAt = (t: number): boolean => log.keys.some((k) => k <= t && t - k < quietMs);
   const violations = log.starts.filter((s) => s.off && typingAt(s.t));
-  if (violations.length > 0) console.log('MERPROBE-V', JSON.stringify({ v: violations, keys: log.keys.slice(0, 3), all: log.starts.slice(0, 40) }));
+  if (violations.length > 0) console.log('MERPROBE-V', JSON.stringify({ v: violations, keys: log.keys.slice(0, 3), all: log.starts.slice(0, 6), io: await page.evaluate(() => ((globalThis as { __ioLog?: { t: number; es: { i: number }[] }[] }).__ioLog ?? []).map((c) => ({ ...c, es: c.es.filter((e) => e.i >= 0) })).filter((c) => c.es.length > 0).slice(-12)) }));
   expect(
     violations.length,
     `打っている間に、画面の外の図の先読みを始めた(${JSON.stringify(violations)} / 打鍵 ${JSON.stringify(log.keys)})`,
