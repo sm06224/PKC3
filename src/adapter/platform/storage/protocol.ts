@@ -17,6 +17,7 @@ import type { ContactScan } from '@features/contact/contact-card';
 import type { WorkLogScan } from '@features/timer/work-log';
 import type { SnippetScan } from '@features/snippet/snippet-table';
 import type { SearchDetailRow } from '@features/filter/search-snippet';
+import type { KindTally } from '@features/entry-kind-count';
 // 🔴 「これは何の file か」の正本は features 層に 1 つだけ在る(§7)
 import type { SqliteConvertGuestSource } from '@features/query/sql-guest-source';
 import type { SqliteExportedTable } from '@features/query/sqlite-ndjson';
@@ -1473,13 +1474,13 @@ export interface ResultMap {
    */
   listContainerIds: { containers: Array<{ cid: string; createdAt: string | null }> };
   listWorkspaces: {
-    workspaces: Array<{ cid: string; title: string; createdAt: string | null; notes: number }>;
+    workspaces: Array<{ cid: string; title: string; createdAt: string | null; kinds: KindTally }>;
     activeCid: string | null;
   };
   createWorkspace: { cid: string };
   switchWorkspace: null;
   renameWorkspace: null;
-  deleteWorkspace: { removedNotes: number };
+  deleteWorkspace: { removed: KindTally };
   listEntryMetas: EntryMetaRow[];
   listSystemEntries: EntryMetaRow[];
   /** 追記できたら `null`(設計 doc §7、段②a)。 */

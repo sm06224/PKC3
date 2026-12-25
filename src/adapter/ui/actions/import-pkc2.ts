@@ -78,6 +78,7 @@ import { portableHtmlToArchive, type ReadImageArchive } from './import-portable'
 import { createProgressThrottle } from './progress-throttle';
 import { NOT_PKC_ZIP_REFUSAL, isImportRefusal, unreadableZipMessage } from '@features/import/refusal-text';
 import { TOO_LARGE_TO_READ_REFUSAL, isTooLargeToRead } from '@features/import/too-large';
+import { EMPTY_KIND_TALLY, kindPhrase, tallyKinds, type KindTally } from '@features/entry-kind-count';
 
 export interface ImportDeps {
   /**
@@ -566,6 +567,8 @@ async function runImport(
   // 書込の到達点。失敗時に「どこまで書けたか」を user に言うために持つ ──
   // 「失敗しました」とだけ言って disk に残すと、素直な再取込が二重取込になる
   let entriesWritten = 0;
+  /** 🔴 書いた分の種類ごとの数(#2339)── 知らせで、フォルダや添付の行を「ノート」と数えない。 */
+  let writtenKinds: KindTally = EMPTY_KIND_TALLY;
   // 🔴 **disk に書けた lid だけ**(取り消しの対象)── 書けていない lid を消そうとしない。
   //   `bulkUpsertEntries` が返った後にだけ埋める(途中で落ちた bulk は、どこまで書けたか分からないので空のまま)
   let writtenLids: readonly string[] = [];
@@ -589,14 +592,14 @@ async function runImport(
     const blocked = phaseBlockReason(dispatcher.getState().phase);
     if (blocked !== null) {
       deps.notify?.(
-        `取り込みをやめました。ここまでに入れた ${entriesWritten} 件のノートは残っています。${blocked}「取り込みを取り消す」を押してください`,
+        `取り込みをやめました。ここまでに入れた${kindPhrase(writtenKinds)}は残っています。${blocked}「取り込みを取り消す」を押してください`,
       );
       return null;
     }
     if (deps.undoImport !== undefined) deps.undoImport();
     else dispatcher.dispatch({ type: 'DELETE_ENTRIES', lids: [...writtenLids] });
     deps.notify?.(
-      `取り込みをやめました。ここまでに入れた ${entriesWritten} 件のノートはゴミ箱へ移しました(ゴミ箱から戻せます)`,
+      `取り込みをやめました。ここまでに入れた${kindPhrase(writtenKinds)}はゴミ箱へ移しました(ゴミ箱から戻せます)`,
     );
     return null;
   };
@@ -1055,6 +1058,7 @@ async function runImport(
     try {
       await deps.bulkUpsertEntries(rows);
       entriesWritten = rows.length;
+      writtenKinds = tallyKinds(rows);
       writtenLids = rows.map((r) => r.lid);
       stop();
       if (result.relations.length > 0) {
@@ -1186,7 +1190,7 @@ async function runImport(
       if (entriesWritten > 0) deps.imported?.(writtenLids, undoOpts());
       return fail(
         entriesWritten > 0
-          ? `${entriesWritten} 件のノートまで取り込みました。${stage}の取り込みで失敗しました。もう一度取り込むと同じノートが二重になります(「取り込みを取り消す」で、取り込んだ分をゴミ箱へ入れられます): ${reason(e)}`
+          ? `${kindPhrase(writtenKinds)}まで取り込みました。${stage}の取り込みで失敗しました。もう一度取り込むと同じノートが二重になります(「取り込みを取り消す」で、取り込んだ分をゴミ箱へ入れられます): ${reason(e)}`
           : `取り込みに失敗しました(ノートは 1 件も追加されていません): ${reason(e)}`,
         entriesWritten > 0,
       );
@@ -1251,7 +1255,7 @@ async function runImport(
       await deps.reload().catch(() => {});
       deps.imported?.(writtenLids, undoOpts());
       return fail(
-        `${entriesWritten} 件のノートまで取り込みましたが、その後で失敗しました(もう一度取り込むと同じノートが二重になります。「取り込みを取り消す」で、取り込んだ分をゴミ箱へ入れられます): ${reason(e)}`,
+        `${kindPhrase(writtenKinds)}まで取り込みましたが、その後で失敗しました(もう一度取り込むと同じノートが二重になります。「取り込みを取り消す」で、取り込んだ分をゴミ箱へ入れられます): ${reason(e)}`,
         true,
       );
     }

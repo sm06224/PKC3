@@ -75,17 +75,28 @@ export const LINKED_FROM_MAYBE = 'ほかのノートからリンクされてい�
 export const TRASH_PLACE = 'ゴミ箱はフォルダの一覧のいちばん下にあります';
 
 /** ルートに出た中身の数。🔴 フォルダとノートを分けて数える(#2336、外部レビュー Q-052)。数だけならノートの数(従来の口)。 */
-export type LeftAtRoot = number | { readonly notes: number; readonly folders: number };
+export type LeftAtRoot =
+  | number
+  | { readonly notes: number; readonly folders: number; readonly attachments?: number; readonly smart?: number };
 
 /** 「中のノート 2 件とフォルダ 1 件は消えずにルートに出ています」(どちらも 0 なら空)。 */
 export function leftAtRootText(toRoot: LeftAtRoot): string {
-  const { notes, folders } = typeof toRoot === 'number' ? { notes: toRoot, folders: 0 } : toRoot;
+  const t = typeof toRoot === 'number' ? { notes: toRoot, folders: 0 } : toRoot;
+  const { notes, folders } = t;
+  const attachments = 'attachments' in t ? (t.attachments ?? 0) : 0;
+  const smart = 'smart' in t ? (t.smart ?? 0) : 0;
   /**
    * 🔴 **中のフォルダを「ノート」と数えない**(#2336、外部レビュー Q-052)。⚠ 直す前は中のフォルダも合わせて
    *   「中のノート N 件」と言っていた(フォルダ 1 つとノート 1 つなら「2 件」)。
    */
-  const parts = [...(notes > 0 ? [`ノート ${String(notes)} 件`] : []), ...(folders > 0 ? [`フォルダ ${String(folders)} 件`] : [])];
-  return parts.length === 0 ? '' : `中の${parts.join('と')}は消えずにルートに出ています`;
+  // 🔴 添付とスマートフォルダも分ける(#2339 ── 直す前は「ノート」に数えていた)。3 種類以上は「・」でつなぐ
+  const parts = [
+    ...(notes > 0 ? [`ノート ${String(notes)} 件`] : []),
+    ...(attachments > 0 ? [`添付 ${String(attachments)} 件`] : []),
+    ...(folders > 0 ? [`フォルダ ${String(folders)} 件`] : []),
+    ...(smart > 0 ? [`スマートフォルダ ${String(smart)} 件`] : []),
+  ];
+  return parts.length === 0 ? '' : `中の${parts.join(parts.length > 2 ? '・' : 'と')}は消えずにルートに出ています`;
 }
 
 export function trashMessage(titles: readonly string[], toRoot: LeftAtRoot = 0, linkedFrom = '', fellBack = ''): string {

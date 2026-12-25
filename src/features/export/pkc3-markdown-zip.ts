@@ -46,6 +46,7 @@ import { humanBytes } from '@features/human-bytes';
 import { noteLinkNotice } from './note-link-notice';
 import { rewriteNoteLinks } from './note-link-rewrite';
 import { STRUCTURAL } from '@features/relation/kinds';
+import { kindSlot, type KindTally } from '@features/entry-kind-count';
 
 export const MD_FORMAT = 'pkc3-markdown';
 export const MD_VERSION = 1;
@@ -77,6 +78,8 @@ export interface MarkdownWriteResult {
   warnings: string[];
   counts: {
     entries: number;
+    /** 🔴 `entries` の種類ごとの内訳(#2339)── 知らせで全部を「ノート」と数えないため。 */
+    kinds: KindTally;
     assets: number;
     /** うち**控え**(過去の版)の件数(#213 / 裁定 A)。⚠ `assets` に**含まれる**。 */
     historyAssets: number;
@@ -543,6 +546,7 @@ export async function writeMarkdownTo(
   /** 控え(`attachment.history` に載っている過去の版)の key。#213 の内訳に使う。 */
   const historyKeys = new Set<string>();
   let entryCount = 0;
+  const kinds = { notes: 0, attachments: 0, folders: 0, smart: 0 };
   /** 本文の中のノートへのリンク(`entry:…`)の数。外では開けないので最後に言う(#1087)。 */
   let noteLinkCount = 0;
   /** ファイルへのリンクに書き換えた数 / 題名の字だけにした数(#1163 依頼 116-3)。 */
@@ -698,6 +702,7 @@ export async function writeMarkdownTo(
       await w.add(written.has(r.lid) ? layout.claimAgain(r.lid, m.title) : mdNameOf.get(r.lid)!, [doc]);
       written.add(r.lid);
       entryCount++;
+      kinds[kindSlot(m.archetype)] += 1;
     }
     if (done || !next) break;
     if (
@@ -803,7 +808,7 @@ export async function writeMarkdownTo(
 
   return {
     warnings,
-    counts: { entries: entryCount, assets: assetCount, historyAssets: historyCount },
+    counts: { entries: entryCount, kinds, assets: assetCount, historyAssets: historyCount },
     dropped: { relations, revisionEntries },
   };
 }

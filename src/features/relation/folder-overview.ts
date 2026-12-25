@@ -13,7 +13,7 @@
  */
 import type { EntryMeta, Relation } from '@core/model/entry-meta';
 import { archetypeLabel } from '@features/flavor/archetype-label';
-import { SMART_ARCHETYPE } from '@features/smart/smart-spec';
+import { tallyKinds } from '@features/entry-kind-count';
 import type { EntrySort } from '@features/filter/entry-sort';
 import { filerRows } from './filer-list';
 
@@ -28,10 +28,14 @@ export const FOLDER_OVERVIEW_LIMIT = 100;
 export const hasFolderOverview = (archetype: string | undefined): boolean => archetype === 'folder';
 
 export interface FolderOverview {
-  /** 直下のノートの数(フォルダ以外の全部)。 */
+  /** 直下のノートの数(フォルダ・スマートフォルダ・添付のほか)。 */
   readonly notes: number;
-  /** 直下のフォルダの数(スマートフォルダを含む)。 */
+  /** 直下のフォルダの数。🔴 スマートフォルダは別(#2339 ── 左の一覧の種類の札と同じ分け方)。 */
   readonly folders: number;
+  /** 直下のスマートフォルダの数(#2339)。 */
+  readonly smart: number;
+  /** 直下の添付の数(#2339 ── 直す前は「ノート」に数えていた)。 */
+  readonly attachments: number;
   /** 先頭から `FOLDER_OVERVIEW_LIMIT` 件までの行(左の列と同じ並び)。 */
   readonly rows: readonly EntryMeta[];
   /** 上限で切れた残りの数(`0` = 切れていない)。 */
@@ -44,9 +48,6 @@ export interface FolderOverviewView {
   readonly sortDesc: boolean;
   readonly openedAt: ReadonlyMap<string, number>;
 }
-
-const isFolderLike = (archetype: string): boolean =>
-  archetype === 'folder' || archetype === SMART_ARCHETYPE;
 
 export function folderOverview(
   lid: string,
@@ -64,19 +65,27 @@ export function folderOverview(
     sortDesc: view.sortDesc,
     openedAt: view.openedAt,
   });
-  let folders = 0;
-  for (const m of all) if (isFolderLike(m.archetype)) folders += 1;
+  // 🔴 種類ごとに数える(#2339、Q-053 と同じ型)── 添付を「ノート」に、スマートフォルダを「フォルダ」に混ぜない
+  const t = tallyKinds(all);
   return {
-    notes: all.length - folders,
-    folders,
+    notes: t.notes,
+    folders: t.folders,
+    smart: t.smart,
+    attachments: t.attachments,
     rows: all.slice(0, FOLDER_OVERVIEW_LIMIT),
     more: Math.max(0, all.length - FOLDER_OVERVIEW_LIMIT),
   };
 }
 
 /** 件数の 1 行。⚠ 種類の名前は `archetype-label.ts` から引く(ここで綴らない)。 */
-export const overviewSummary = (o: Pick<FolderOverview, 'notes' | 'folders'>): string =>
-  `この中: ${archetypeLabel('text')} ${o.notes} 件 / ${archetypeLabel('folder')} ${o.folders} 件`;
+/** 🔑 ノートとフォルダはいつも言う(0 件でも)。添付とスマートフォルダは在るときだけ足す(無いフォルダの字は今までどおり)。 */
+export const overviewSummary = (
+  o: Pick<FolderOverview, 'notes' | 'folders'> & Partial<Pick<FolderOverview, 'smart' | 'attachments'>>,
+): string =>
+  `この中: ${archetypeLabel('text')} ${o.notes} 件` +
+  ((o.attachments ?? 0) > 0 ? ` / ${archetypeLabel('attachment')} ${o.attachments ?? 0} 件` : '') +
+  ` / ${archetypeLabel('folder')} ${o.folders} 件` +
+  ((o.smart ?? 0) > 0 ? ` / ${archetypeLabel('smart')} ${o.smart ?? 0} 件` : '');
 
 /** 上限で切れたときの 1 行(押せるボタンの字。押すと左のペインがこのフォルダの中へ移る)。 */
 export const overviewMore = (more: number): string => `ほか ${more} 件を左のペインで開く`;

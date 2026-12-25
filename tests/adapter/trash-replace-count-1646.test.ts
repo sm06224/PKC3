@@ -51,6 +51,15 @@ describe('🔴 #2336(Q-052): ルートに出た中身はノートとフォルダ
   });
 });
 
+describe('🔴 #2339(Q-053 と同じ型): 添付とスマートフォルダも「ノート」と数えない', () => {
+  it('添付・スマートフォルダは別に言い、3 種類以上は「・」でつなぐ', () => {
+    expect(trashMessage(['F'], { notes: 0, folders: 0, attachments: 2, smart: 0 })).toContain('(中の添付 2 件は消えずにルートに出ています / ');
+    expect(trashMessage(['F'], { notes: 1, folders: 1, attachments: 1, smart: 1 })).toContain(
+      '(中のノート 1 件・添付 1 件・フォルダ 1 件・スマートフォルダ 1 件は消えずにルートに出ています / ',
+    );
+  });
+});
+
 describe('② 「ゴミ箱を開く」は左の列をフォルダへ移してからゴミ箱を開く', () => {
   beforeEach(() => {
     document.body.innerHTML = '';

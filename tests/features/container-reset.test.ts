@@ -167,6 +167,19 @@ describe('押す前に読ませる字(#986 段③)', () => {
    *   「残ると言われた物が残らない」ではなく「**残るのに書いていない**」になり、
    *   user は消えたと思って入れ直す(93MB を取り直させる)。
    */
+  it('🔴 #2339(Q-053 と同じ型): 一覧に出ている数は種類ごとに言い、バックアップの数と比べられる合計を添える', () => {
+    const t = resetExplainMessage({
+      notes: { notes: 3, attachments: 0, folders: 5, smart: 0 },
+      keeps: KEEPS,
+      assetsOnDisk: 0,
+      rescued: { entries: 8, skipped: 0, empty: 0, bodyMissing: 0, assets: 0, assetBytes: 0, assetMissing: 0 },
+    });
+    expect(t).toContain('いま一覧に出ているノート 3 件・フォルダ 5 件、合わせて 8 件');
+    expect(t, '直す前の数え方').not.toContain('8 件のノート');
+    expect(t, 'バックアップの数をノートと言っている').not.toContain('入っているノートは');
+    expect(t).toContain('フォルダや添付の行も合わせて 8 件です');
+  });
+
   it('🔴 残るものは、渡された数だけ並ぶ', () => {
     const t = resetExplainMessage({ notes: 0, keeps: KEEPS, rescued: null, assetsOnDisk: 0 });
     for (const k of KEEPS) expect(t, `${k} が落ちた`).toContain(k);

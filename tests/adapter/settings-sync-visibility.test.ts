@@ -77,7 +77,7 @@ describe('保管先のサイズ・内訳と直近の同期(#2151)', () => {
     const p = m.panel();
     expect(p.hidden).toBe(false);
     expect(p.querySelector('[data-pkc-field="sync-breakdown"]')!.textContent).toBe(
-      '保管先の合計 1.8 MB(この端末 920.0 KB: ノート 42 件・添付 3 件 860.0 KB(差分・暗号化) / 相手 1 台 880.0 KB(確認待ち 1 台))',
+      '保管先の合計 1.8 MB(この端末 920.0 KB: ノート 42 件・添付のファイル 3 件 860.0 KB(差分・暗号化) / 相手 1 台 880.0 KB(確認待ち 1 台))',
     );
     const details = p.querySelector<HTMLDetailsElement>('details[data-pkc-field="sync-history"]')!;
     expect(details.open, '初期は閉じる(縦幅を取らない)').toBe(false);

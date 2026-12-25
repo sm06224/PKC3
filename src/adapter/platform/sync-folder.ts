@@ -1857,6 +1857,7 @@ export class SyncFolder {
         this.ownStats = {
           bytes: diffBytes,
           notes: built.counts.notes,
+          ...(built.kinds === undefined ? {} : { kinds: built.kinds }),
           assets: built.counts.assets,
           assetBytes: built.assetBytes,
           complete: built.complete,

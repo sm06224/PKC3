@@ -29,6 +29,7 @@ import { attrKeyTouchesReserved, isAttrKey } from './sync-attr';
 import { isNoteLabelColor } from '../note-label';
 import { isPeerKind, isValidPeerLabel, type PeerKind } from './sync-peers';
 import { isSha256Hex } from './sync-blob';
+import { kindSlot, type KindTally } from '../entry-kind-count';
 
 export { isReservedSyncLid, isSyncRelationKind };
 
@@ -185,15 +186,23 @@ export interface DiffWriteInput {
 
 const j = (v: unknown): string => JSON.stringify(v);
 
-/** 差分ファイルを書く。戻り = zip と、実体が見つからなかった添付の key。 */
-export async function writeDiffZip(input: DiffWriteInput): Promise<{ blob: Blob; counts: DiffManifest['counts']; missingAssets: string[] }> {
+/**
+ * 差分ファイルを書く。戻り = zip と、実体が見つからなかった添付の key。
+ * 🔴 `kinds` は `counts.notes` の種類ごとの内訳(#2339)── 知らせで、フォルダや添付の行を「ノート」と数えないため。
+ *   ⚠ manifest には書かない(ファイルの形を変えない)。
+ */
+export async function writeDiffZip(
+  input: DiffWriteInput,
+): Promise<{ blob: Blob; counts: DiffManifest['counts']; kinds: KindTally; missingAssets: string[] }> {
   const parts: ZipPart[] = ['{"notes":['];
   let notes = 0;
+  const kinds = { notes: 0, attachments: 0, folders: 0, smart: 0 };
   let chunk = '';
   let inChunk = 0;
   for await (const n of input.notes) {
     chunk += notes === 0 ? j(n) : `,${j(n)}`;
     notes++;
+    kinds[kindSlot(n.archetype)] += 1;
     inChunk++;
     if (inChunk >= NOTE_CHUNK) {
       parts.push(new Blob([chunk]));
@@ -239,7 +248,7 @@ export async function writeDiffZip(input: DiffWriteInput): Promise<{ blob: Blob;
   await w.add(MANIFEST, [j(head)]);
   await w.add(CONTAINER, parts);
   for (const b of blobs) await w.add(`${ASSET_PREFIX}${b.key}`, [b.blob]); // Blob をそのまま(コピーしない)
-  return { blob: w.finish(), counts, missingAssets };
+  return { blob: w.finish(), counts, kinds, missingAssets };
 }
 
 export interface DiffFile {

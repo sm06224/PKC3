@@ -261,7 +261,7 @@ describe('窓の字(#1006)', () => {
     const m = mount();
     m.run.click();
     await settle();
-    expect(m.body(), 'ノートの件数が窓に出ていない').toContain('3 件のノート');
+    expect(m.body(), 'ノートの件数が窓に出ていない').toContain('いま一覧に出ているノート 3 件');
   });
 });
 

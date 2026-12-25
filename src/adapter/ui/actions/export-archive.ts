@@ -78,6 +78,7 @@ import type { JobControl } from './job-control';
 import { isOperationCancelled, type CancelToken } from '@features/job-cancel';
 import { dayStamp } from '@features/datetime/date-math';
 import { assetRefsIn } from '@features/asset/asset-ref-scan';
+import { kindPhrase } from '@features/entry-kind-count';
 
 export interface ExportDeps {
   source: ArchiveSource;
@@ -868,7 +869,8 @@ export async function exportMarkdownToFolder(
     deps.report(md.warnings);
     const d = describeMarkdownExport(md);
     deps.notify?.(
-      `${md.counts.entries} 件のノートを『${sub}』に書き出しました(${d.assets})${d.tail}` +
+      // 🔴 種類ごとに言う(#2339)── フォルダや添付の行を「ノート」と数えない
+      `${kindPhrase(md.counts.kinds)}を『${sub}』に書き出しました(${d.assets})${d.tail}` +
         (md.warnings.length > 0 ? `(注意 ${md.warnings.length} 件)` : ''),
     );
     return md.counts.entries;

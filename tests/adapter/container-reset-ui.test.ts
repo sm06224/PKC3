@@ -217,7 +217,7 @@ describe('押しても、まだ消えない(#986 段③)', () => {
     const m = mount();
     m.run.click();
     await settle();
-    expect(m.body(), '拾えた件数が出ていない').toContain('バックアップに入っているノートは 0 件です');
+    expect(m.body(), '拾えた件数が出ていない').toContain('バックアップに入っているのは、フォルダや添付の行も合わせて 0 件です');
     expect(m.body(), '読めなかった数が出ていない').toContain('読み込めなかった箇所 7');
     expect(m.body(), '0 件なのに済んだ顔をしている').not.toContain('まだバックアップを取っていません');
   });
@@ -385,15 +385,15 @@ describe('ワークスペースが 2 つ以上のとき(#1455 レビュー 🔴1
       {
         list: async () => ({
           workspaces: [
-            { cid: 'c1', title: '仕事用', createdAt: null, notes: 3 },
-            { cid: 'c2', title: '個人用', createdAt: null, notes: 1 },
+            { cid: 'c1', title: '仕事用', createdAt: null, kinds: { notes: 3, attachments: 0, folders: 0, smart: 0 } },
+            { cid: 'c2', title: '個人用', createdAt: null, kinds: { notes: 1, attachments: 0, folders: 0, smart: 0 } },
           ],
           activeCid: 'c1',
         }),
         create: async () => 'c3',
         switchTo: async () => undefined,
         rename: async () => undefined,
-        remove: async () => ({ removedNotes: 0 }),
+        remove: async () => ({ removed: { notes: 0, attachments: 0, folders: 0, smart: 0 } }),
         run: (job) => job(),
         reload: () => undefined,
       },
@@ -408,11 +408,11 @@ describe('ワークスペースが 2 つ以上のとき(#1455 レビュー 🔴1
     // 対照群: 1 つに戻れば、同じ操作で説明の窓が出る
     appWorkspaces.attach(
       {
-        list: async () => ({ workspaces: [{ cid: 'c1', title: '仕事用', createdAt: null, notes: 3 }], activeCid: 'c1' }),
+        list: async () => ({ workspaces: [{ cid: 'c1', title: '仕事用', createdAt: null, kinds: { notes: 3, attachments: 0, folders: 0, smart: 0 } }], activeCid: 'c1' }),
         create: async () => 'c3',
         switchTo: async () => undefined,
         rename: async () => undefined,
-        remove: async () => ({ removedNotes: 0 }),
+        remove: async () => ({ removed: { notes: 0, attachments: 0, folders: 0, smart: 0 } }),
         run: (job) => job(),
         reload: () => undefined,
       },

@@ -25,15 +25,15 @@ import { answerDialog, openDialog } from './dialog-helper';
 function fake(over: Partial<WorkspaceDeps> = {}) {
   const calls: string[] = [];
   const table = [
-    { cid: 'c1', title: '仕事用', createdAt: null, notes: 12 },
-    { cid: 'c2', title: '個人用', createdAt: null, notes: 3 },
+    { cid: 'c1', title: '仕事用', createdAt: null, kinds: { notes: 12, attachments: 0, folders: 0, smart: 0 } },
+    { cid: 'c2', title: '個人用', createdAt: null, kinds: { notes: 3, attachments: 0, folders: 5, smart: 0 } },
   ];
   let active = 'c1';
   const deps: WorkspaceDeps = {
     list: async () => ({ workspaces: table.map((w) => ({ ...w })), activeCid: active }),
     create: async (title) => {
       calls.push(`create:${title}`);
-      table.push({ cid: `c${table.length + 1}`, title, createdAt: null, notes: 0 });
+      table.push({ cid: `c${table.length + 1}`, title, createdAt: null, kinds: { notes: 0, attachments: 0, folders: 0, smart: 0 } });
       return `c${table.length}`;
     },
     switchTo: async (cid) => {
@@ -48,9 +48,9 @@ function fake(over: Partial<WorkspaceDeps> = {}) {
     remove: async (cid) => {
       calls.push(`remove:${cid}`);
       const i = table.findIndex((x) => x.cid === cid);
-      const notes = table[i]?.notes ?? 0;
+      const kinds = table[i]?.kinds ?? { notes: 0, attachments: 0, folders: 0, smart: 0 };
       table.splice(i, 1);
-      return { removedNotes: notes };
+      return { removed: kinds };
     },
     run: async (job) => {
       calls.push('run');
@@ -76,10 +76,19 @@ describe('ワークスペースの係 #1455', () => {
     const w = new Workspaces();
     w.attach(f.deps, 'c1');
     await w.refresh();
-    expect(w.view().rows.map((r) => [r.title, r.notes, r.current])).toEqual([
+    expect(w.view().rows.map((r) => [r.title, r.kinds.notes, r.current])).toEqual([
       ['仕事用', 12, true],
       ['個人用', 3, false],
     ]);
+  });
+
+  it('🔴 #2339(Q-053): 削除の後の知らせも種類ごとに言う', async () => {
+    const f = fake();
+    const w = new Workspaces();
+    w.attach(f.deps, 'c1');
+    await w.refresh();
+    const r = await w.remove('c2');
+    expect(r.text).toBe('「個人用」を削除しました(ノート 3 件・フォルダ 5 件)');
   });
 
   it('切り替え: 書込の列に載せて印を書き、その後で読み込み直す(順番)', async () => {
@@ -190,7 +199,8 @@ describe('設定の節の描画と押し口 #1455(実 DOM)', () => {
     const rows = [...box.querySelectorAll<HTMLElement>('[data-pkc-field="workspace-row"]')];
     expect(rows.map((r) => r.querySelector('[data-pkc-field="workspace-name"]')?.textContent)).toEqual([
       '仕事用(ノート 12 件)',
-      '個人用(ノート 3 件)',
+      // 🔴 #2339(Q-053): フォルダを「ノート」と数えない(直す前は「ノート 8 件」)
+      '個人用(ノート 3 件・フォルダ 5 件)',
     ]);
     const acts = (r: HTMLElement): string[] =>
       [...r.querySelectorAll('button')].map((b) => b.getAttribute('data-pkc-action') ?? '');
@@ -234,6 +244,8 @@ describe('設定の節の描画と押し口 #1455(実 DOM)', () => {
     await flush();
     const dlg = openDialog();
     expect(dlg?.textContent ?? '').toContain('個人用');
+    // 🔴 #2339(Q-053): 消える数も種類ごと(直す前は「ノート 8 件ごと」)
+    expect(dlg?.textContent ?? '').toContain('中のノート 3 件・フォルダ 5 件ごと削除します');
     await answerDialog('cancel');
     await flush();
     expect(f.calls).toEqual([]);
@@ -376,7 +388,7 @@ describe('current と next が食い違う行(#1455 レビュー テストの穴
   /** 別のタブで切り替えた後: 開いている器(c1)と、次に開く器(c2)が違う。 */
   async function skewed(over: Partial<WorkspaceDeps> = {}) {
     const f = fake({ ...over });
-    f.table.push({ cid: 'c3', title: '三つ目', createdAt: null, notes: 0 });
+    f.table.push({ cid: 'c3', title: '三つ目', createdAt: null, kinds: { notes: 0, attachments: 0, folders: 0, smart: 0 } });
     await f.deps.switchTo('c2'); // 印だけ c2 へ(このタブは c1 を開いたまま)
     f.calls.length = 0;
     const w = new Workspaces();
@@ -402,7 +414,7 @@ describe('current と next が食い違う行(#1455 レビュー テストの穴
     const host = document.createElement('div');
     document.body.append(host);
     const f = fake();
-    f.table.push({ cid: 'c3', title: '三つ目', createdAt: null, notes: 0 });
+    f.table.push({ cid: 'c3', title: '三つ目', createdAt: null, kinds: { notes: 0, attachments: 0, folders: 0, smart: 0 } });
     await f.deps.switchTo('c2');
     appWorkspaces.attach(f.deps, 'c1');
     await appWorkspaces.refresh();

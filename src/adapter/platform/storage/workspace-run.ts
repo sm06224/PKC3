@@ -18,6 +18,7 @@
  * - 🔑 画面は `view()` を映すだけ。判断(押せるか・断る文)はここに 1 か所。
  */
 import type { ResultMap } from './protocol';
+import { kindPhrase, type KindTally } from '@features/entry-kind-count';
 
 export interface WorkspaceDeps {
   /** worker の `listWorkspaces`(読むだけ)。 */
@@ -25,7 +26,7 @@ export interface WorkspaceDeps {
   create(title: string): Promise<string>;
   switchTo(cid: string): Promise<void>;
   rename(cid: string, title: string): Promise<void>;
-  remove(cid: string): Promise<{ removedNotes: number }>;
+  remove(cid: string): Promise<{ removed: KindTally }>;
   /** 書込の列に載せて走らせる(`StoreEffects.run`)。 */
   run<T>(job: () => Promise<T>): Promise<T>;
   /** 画面ごと読み込み直す。 */
@@ -55,7 +56,8 @@ export const WORKSPACE_OPEN_UNCHECKED_TEXT =
 export interface WorkspaceRow {
   readonly cid: string;
   readonly title: string;
-  readonly notes: number;
+  /** 中の物の数(種類ごと。#2339 ── 全部を「ノート」と数えない)。 */
+  readonly kinds: KindTally;
   /** いま開いているワークスペースか(= このタブが書いているワークスペース)。 */
   readonly current: boolean;
   /** 次に開くワークスペースか(切り替えの印が指す先)。`current` と違うのは、切り替えて読み込み直す前の短い間だけ。 */
@@ -143,7 +145,7 @@ export class Workspaces {
       this.rows = list.workspaces.map((w) => ({
         cid: w.cid,
         title: w.title === '' ? '(名前なし)' : w.title,
-        notes: w.notes,
+        kinds: w.kinds,
         current: w.cid === this.currentCid,
         next: w.cid === list.activeCid,
       }));
@@ -201,7 +203,7 @@ export class Workspaces {
       if (d.isOpenElsewhere !== undefined && (await d.isOpenElsewhere(cid)))
         throw new Error(WORKSPACE_OPEN_ELSEWHERE_TEXT);
       const r = await d.run(() => d.remove(cid));
-      return `「${row.title}」を削除しました(ノート ${r.removedNotes} 件)`;
+      return `「${row.title}」を削除しました(${kindPhrase(r.removed)})`;
     });
   }
 

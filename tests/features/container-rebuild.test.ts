@@ -529,6 +529,12 @@ describe('🔴 拾った中身で、その場に建て直す(#1006)', () => {
    *   「押したら消えるのではないか」である ── 🔑 **先に手元へ落ちること**と
    *   **落とせなければ止まること**を、窓の字で言い切る。
    */
+  it('🔴 #2339(Q-053 と同じ型): 押す前の窓は、一覧に出ている数を種類ごとに言う', () => {
+    const m = rebuildExplainMessage({ notes: { notes: 3, attachments: 1, folders: 5, smart: 0 }, assetsOnDisk: 1 });
+    expect(m).toContain('いま一覧に出ているノート 3 件・添付 1 件・フォルダ 5 件、合わせて 9 件');
+    expect(m, '直す前の数え方').not.toContain('9 件のノート');
+  });
+
   it('🔴 押す前の窓が、順番と「落とせなければ止まる」を言う', () => {
     const m = rebuildExplainMessage({ notes: 12, assetsOnDisk: 4 });
     expect(m, '件数を言っていない').toContain('12 件');

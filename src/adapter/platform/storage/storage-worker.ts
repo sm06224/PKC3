@@ -41,6 +41,7 @@ import { contentHash64Hex } from './content-hash';
 import { fixReservedLock, type ReservedLockOutcome, type ReservedLockSqlite } from './reserved-lock';
 // 🔑 メッセージの本文の形は features 層が持つ(判断を 1 か所に。設計 doc §7、段②a)
 import { errorText } from '@features/error-text';
+import { EMPTY_KIND_TALLY, kindTallyFromRow, kindTallySql, type KindTally } from '@features/entry-kind-count';
 import { cyclePath, TRASH_CYCLE_REASON, wouldMakeCycle } from '@features/relation/tree';
 import {
   SYSTEM_JOB_LID,
@@ -5037,21 +5038,29 @@ const handlers: Handlers = {
       })),
   }),
   /**
-   * 🔴 **ワークスペースの一覧**(#1455)。ノートの数は user の領域の数(システムのメッセージは数えない)。
+   * 🔴 **ワークスペースの一覧**(#1455)。数は user の領域の数(システムのメッセージは数えない)を種類ごとに。
    */
   listWorkspaces: () => {
     const database = need();
     const rows = database.selectObjects(
-      `SELECT c.cid AS cid, c.title AS title, c.created_at AS created_at,
-              (SELECT count(*) FROM entries e WHERE e.cid = c.cid AND e.${USER_REALM_SQL}) AS notes
+      `SELECT c.cid AS cid, c.title AS title, c.created_at AS created_at
          FROM containers c ORDER BY c.created_at, c.cid`,
     );
+    /**
+     * 🔴 **数は種類ごと**(#2339、外部レビュー Q-053)。⚠ 直す前は user の領域の行を全部「ノート」と数え、
+     *   フォルダ 5 件・ノート 3 件のワークスペースが「ノート 8 件」と出ていた。分け方は `kindSlot` と同じ。
+     */
+    const tallies = new Map<string, KindTally>();
+    for (const r of database.selectObjects(
+      `SELECT e.cid AS cid, ${kindTallySql('e.archetype')} FROM entries e WHERE e.${USER_REALM_SQL} GROUP BY e.cid`,
+    ))
+      tallies.set(String(r['cid']), kindTallyFromRow(r));
     return {
       workspaces: rows.map((r) => ({
         cid: String(r['cid']),
         title: typeof r['title'] === 'string' ? r['title'] : '',
         createdAt: typeof r['created_at'] === 'string' ? r['created_at'] : null,
-        notes: Number(r['notes'] ?? 0),
+        kinds: tallies.get(String(r['cid'])) ?? EMPTY_KIND_TALLY,
       })),
       activeCid: activeContainerCid(database) ?? null,
     };
@@ -5103,10 +5112,12 @@ const handlers: Handlers = {
     }
     const has = database.selectValue('SELECT count(*) FROM containers WHERE cid = ?', [req.cid]) as number;
     if (!has) throw new Error('そのワークスペースは見つかりません');
-    const removedNotes = database.selectValue(
-      `SELECT count(*) FROM entries WHERE cid = ? AND ${USER_REALM_SQL}`,
-      [req.cid],
-    ) as number;
+    // 🔴 消える数も種類ごとに言う(#2339)── 「ノート N 件」にフォルダと添付を混ぜない
+    const removed = kindTallyFromRow(
+      database.selectObjects(`SELECT ${kindTallySql('archetype')} FROM entries WHERE cid = ? AND ${USER_REALM_SQL}`, [
+        req.cid,
+      ])[0] ?? {},
+    );
     database.exec('BEGIN IMMEDIATE');
     try {
       deleteContainerRows(database, req.cid);
@@ -5115,7 +5126,7 @@ const handlers: Handlers = {
       database.exec('ROLLBACK');
       throw e;
     }
-    return { removedNotes };
+    return { removed };
   },
   resolveContainer: (req) => {
     const database = need();
