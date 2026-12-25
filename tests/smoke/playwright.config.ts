@@ -152,7 +152,7 @@ export function perfTeardownWanted(argv: readonly string[]): boolean {
 export default defineConfig({
   testDir: '.',
   testMatch: '**/mermaid.smoke.spec.ts',
-  repeatEach: 10,
+  repeatEach: 30,
   timeout: 30_000,
   retries: 0,
   /**

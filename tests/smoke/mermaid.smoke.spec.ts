@@ -1007,7 +1007,7 @@ test.only('🔴 打っている間は画面の外の図を先読みせず、止�
   // ② 🔴 打っている間(直前の打鍵から 1 秒未満)に、画面の外の図を焼き始めていない ── 製品の判定と同じ境界
   const typingAt = (t: number): boolean => log.keys.some((k) => k <= t && t - k < quietMs);
   const violations = log.starts.filter((s) => s.off && typingAt(s.t));
-  console.log('MERPROBE', JSON.stringify({ v: violations, k0: log.keys[0], starts: log.starts.filter((s) => s.off).slice(0, 30) }));
+  if (violations.length > 0) console.log('MERPROBE-V', JSON.stringify({ v: violations, keys: log.keys.slice(0, 3), all: log.starts.slice(0, 40) }));
   expect(
     violations.length,
     `打っている間に、画面の外の図の先読みを始めた(${JSON.stringify(violations)} / 打鍵 ${JSON.stringify(log.keys)})`,
