@@ -111,6 +111,14 @@ function setup() {
 const tick = async (): Promise<void> => {
   for (let i = 0; i < 10; i += 1) await new Promise((r) => setTimeout(r, 5));
 };
+/** 保存側が書けた知らせ(store-effects の BODY_REWRITTEN)を、頼まれた書換で返す(#2284)。 */
+const saved = (s: ReturnType<typeof setup>, base = BOARD): void => {
+  const ev = s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').at(-1) as { rewrite: BodyRewrite } | undefined;
+  if (ev === undefined) throw new Error('書換が頼まれていない');
+  const body = applyBodyRewrite(base, ev.rewrite);
+  if (body === null) throw new Error('書換が当たらない');
+  s.d.dispatch({ type: 'BODY_REWRITTEN', lid: 'n1', body, rewrite: ev.rewrite, status: null, date: null, archived: false } as never);
+};
 const key = (el: Element, k: string, shift = false): void =>
   void el.dispatchEvent(new KeyboardEvent('keydown', { key: k, shiftKey: shift, bubbles: true, cancelable: true }));
 
@@ -129,7 +137,11 @@ describe('付箋をダブルクリックして字を入れる(#1662 1)', () => {
     const rw = (ev as { rewrite: BodyRewrite }).rewrite;
     expect(rw).toMatchObject({ kind: 'place-text', line: 5, text: 'りんご' });
     expect(applyBodyRewrite(BOARD, rw)).toContain(':::format{#p2 .pkc-place x=460 y=40 w=240 h=120}\nりんご\n:::');
-    expect(s.field(), '確定したのに欄が残っている').toBeNull();
+    // 🔑 保存が済むまでは字を見せたまま待つ(#2284)── 済んだら閉じる
+    expect(s.field()?.value, '保存を待たずに欄を閉じた').toBe('りんご');
+    expect(s.field()!.readOnly, '待つ間に打てる').toBe(true);
+    saved(s);
+    expect(s.field(), '保存が済んだのに欄が残っている').toBeNull();
   });
 
   it('字の入った付箋は、いまの字が入った欄が開く / Shift+Enter は確定せず改行の口', async () => {
@@ -210,6 +222,7 @@ describe('付箋の字の欄は、開いた付箋にだけ書く・断られて�
     key(s.field()!, 'Enter');
     await tick();
     expect(s.events.some((e) => e.type === 'REQUEST_BODY_REWRITE')).toBe(true);
+    saved(s);
     expect(s.field()).toBeNull();
   });
 
@@ -281,6 +294,8 @@ describe('打ちかけの付箋の字を黙って消さない(#2274 Q-032 / #227
     const after = applyBodyRewrite(shifted, rw);
     expect(after).toContain(':::format{#p2 .pkc-place x=460 y=40 w=240 h=120}\nうっている\n:::');
     expect(after, '別の付箋(p1)を書き換えた').toContain('買い出し\n- 牛乳');
+    saved(s, shifted);
+    expect(s.field(), '保存が済んだのに欄が残っている').toBeNull();
   });
 
   it('🔴 付箋そのものが無くなっても、打ちかけの字があれば欄を閉じず理由を出す / 打っていなければ閉じる(#2275)', () => {
@@ -346,5 +361,69 @@ describe('欄の下の断りは、理由が無くなったら消す(#2281 Q-033)
 
   it('🔴 本文が動いて断られたときの字は、ダブルクリックより先に「やめる」を案内する(#2282)', () => {
     expect(PLACE_INLINE_MOVED_NOTE).toContain('「やめる」を押し、付箋をもう一度ダブルクリック');
+  });
+});
+
+describe('付箋の字は、保存が済んでから欄を閉じる(#2284 Q-035)', () => {
+  const enter = async (s: ReturnType<typeof setup>, text: string): Promise<void> => {
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = text;
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.some((e) => e.type === 'REQUEST_BODY_REWRITE'), '前提が崩れている: 書換が頼まれていない').toBe(true);
+  };
+  const note = (s: ReturnType<typeof setup>): string | null | undefined =>
+    s.host.querySelector('[data-pkc-field="place-inline-note"]')?.textContent;
+  for (const [name, why] of [
+    ['ノートの行が無い', 'このノートはもう見つかりません'],
+    ['本文が画面と違う', '本文が変わっているため反映できませんでした(開き直してください)'],
+    ['別のウィンドウが先に書いた', '別のタブまたはウィンドウがこのノートを書き換えたため、反映できませんでした(もう一度押してください)'],
+    ['保存そのものの失敗', 'QuotaExceededError'],
+  ] as const) {
+    it(`🔴 頼んだ後に保存側で断られても(${name})、欄と打った字が残り、理由が欄の下に出て、また打てる`, async () => {
+      const s = setup();
+      await enter(s, 'りんご');
+      expect(note(s), '待つ間の知らせが出ていない').toBe('保存しています…');
+      s.d.dispatch({ type: 'OP_FAILED', error: why });
+      expect(s.field(), '断られたのに欄が閉じた').not.toBeNull();
+      expect(s.field()!.value, '打った字が消えた').toBe('りんご');
+      expect(s.field()!.readOnly, '断られた後も打てない').toBe(false);
+      expect(note(s)).toBe(why);
+    });
+  }
+  it('🔴 同じ字のエラーが前から出ていても、2 回目の断りとして読む(エラーの数で見る)', async () => {
+    const s = setup();
+    s.d.dispatch({ type: 'OP_FAILED', error: 'QuotaExceededError' });
+    await enter(s, 'りんご');
+    s.d.dispatch({ type: 'OP_FAILED', error: 'QuotaExceededError' });
+    expect(s.field()?.value, '打った字が消えた').toBe('りんご');
+    expect(note(s)).toBe('QuotaExceededError');
+  });
+  it('🔴 待つ間に別のウィンドウの書き換え(別の字)が届いても閉じない ── こちらの結果を待つ', async () => {
+    const s = setup();
+    await enter(s, 'りんご');
+    const other = BOARD.replace('買い出し', '買い物');
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: other });
+    expect(s.field()?.value, '別の字が届いただけで閉じた').toBe('りんご');
+    s.d.dispatch({ type: 'OP_FAILED', error: '別のタブまたはウィンドウがこのノートを書き換えたため、反映できませんでした(もう一度押してください)' });
+    expect(s.field()?.value).toBe('りんご');
+  });
+  it('待つ間は Enter をもう一度押しても 2 回目を頼まない / 「やめる」相当の Esc は効く', async () => {
+    const s = setup();
+    await enter(s, 'りんご');
+    const n = s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length;
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length, '待つ間に 2 回目を頼んだ').toBe(n);
+    key(s.field()!, 'Escape');
+    await tick();
+    expect(s.field(), 'Esc で閉じない').toBeNull();
+  });
+  it('対照: 編集中に保存が済んでも(画面は下書きのまま)、保存済みの本文に字が入れば閉じる', async () => {
+    const s = setup();
+    await enter(s, 'りんご');
+    s.d.dispatch({ type: 'START_EDIT' });
+    saved(s);
+    expect(s.field(), '保存が済んだのに欄が残っている').toBeNull();
   });
 });
