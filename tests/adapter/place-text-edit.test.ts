@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
 import { initialState, type AppState, type DomainEvent } from '../../src/adapter/state/app-state';
-import { bindActions, PLACE_INLINE_MOVED_NOTE } from '../../src/adapter/ui/actions/binder';
+import { bindActions, PLACE_INLINE_CHANGED_NOTE, PLACE_INLINE_MOVED_NOTE } from '../../src/adapter/ui/actions/binder';
 import { applyPlaceLayout } from '../../src/adapter/ui/render/place-board';
 import { placeInlineDirtyNote, PLACE_INLINE_LOST_NOTE, PLACE_INLINE_TEXT_LABEL } from '../../src/adapter/ui/render/place-inline';
 import { applyBodyRewrite, type BodyRewrite } from '../../src/features/markdown/body-rewrite';
@@ -359,6 +359,25 @@ describe('欄の下の断りは、理由が無くなったら消す(#2281 Q-033)
     expect(note(s.host)!.hidden, '理由が続いているのに断りの字が消えた').toBe(false);
   });
 
+  it('🔴 理由が無くなった時に欄が画面から外れていても(章の編集の描き直しで預かり中)、戻った後に断りの字は消えている(#2287)', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'りんご';
+    s.d.dispatch({ type: 'START_EDIT' });
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(note(s.host)!.hidden, '前提: 断りが出ていない').toBe(false);
+    // 描き直しの間、欄は器から外されて預かられる(detail.ts の carriedPlaceInline、#2258)
+    const box = s.host.querySelector<HTMLElement>('[data-pkc-field="place-inline"]')!;
+    box.remove();
+    s.d.dispatch({ type: 'CANCEL_EDIT' });
+    s.host.append(box);
+    expect(note(s.host)!.hidden, '欄が外れている間に理由が無くなると、戻った後も断りの字が残る').toBe(true);
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.some((e) => e.type === 'REQUEST_BODY_REWRITE'), '理由が無くなったのに書けない').toBe(true);
+  });
+
   it('🔴 本文が動いて断られたときの字は、ダブルクリックより先に「やめる」を案内する(#2282)', () => {
     expect(PLACE_INLINE_MOVED_NOTE).toContain('「やめる」を押し、付箋をもう一度ダブルクリック');
   });
@@ -425,5 +444,53 @@ describe('付箋の字は、保存が済んでから欄を閉じる(#2284 Q-035)
     s.d.dispatch({ type: 'START_EDIT' });
     saved(s);
     expect(s.field(), '保存が済んだのに欄が残っている').toBeNull();
+  });
+});
+
+describe('保存を断られた後に別の窓の字が届いても、理由を消さない(#2288 Q-036)', () => {
+  const note = (s: ReturnType<typeof setup>): HTMLElement | null =>
+    s.host.querySelector<HTMLElement>('[data-pkc-field="place-inline-note"]');
+  const CONFLICT = '別のタブまたはウィンドウがこのノートを書き換えたため、反映できませんでした(もう一度押してください)';
+  const refused = async (s: ReturnType<typeof setup>): Promise<void> => {
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'りんご';
+    key(s.field()!, 'Enter');
+    await tick();
+    s.d.dispatch({ type: 'OP_FAILED', error: CONFLICT });
+    expect(note(s)!.textContent, '前提: 保存側の断りが出ていない').toBe(CONFLICT);
+  };
+  const other = (p2: string): string => BOARD.replace('h=120}\n\n:::', `h=120}\n${p2}\n:::`);
+  it('🔴 同じ付箋の字が別の窓から届くと、理由は「別の窓で変わりました」に替わり、消えない。字は欄に残り、Enter でも上書きしない', async () => {
+    const s = setup();
+    await refused(s);
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: other('みかん') });
+    expect(note(s)!.hidden, '相手の字が届いたら理由が消えた').toBe(false);
+    expect(note(s)!.textContent).toBe(PLACE_INLINE_CHANGED_NOTE);
+    expect(s.field()!.value).toBe('りんご');
+    const n = s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length;
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length, '相手の字を上書きしに行った').toBe(n);
+    expect(note(s)!.textContent).toBe(PLACE_INLINE_CHANGED_NOTE);
+  });
+  it('対照: 別の窓が別の付箋だけを変えたなら、理由は消え、Enter で書ける', async () => {
+    const s = setup();
+    await refused(s);
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: BOARD.replace('- 牛乳', '- 卵') });
+    expect(note(s)!.hidden, 'もう書けるのに理由が残る').toBe(true);
+    const n = s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length;
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length).toBe(n + 1);
+  });
+  it('別の窓が同じ付箋を打った字と同じ字にしていたら、Enter で黙って閉じる(書く物が無い)', async () => {
+    const s = setup();
+    await refused(s);
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: other('りんご') });
+    const n = s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length;
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.field(), '同じ字なのに閉じない').toBeNull();
+    expect(s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length).toBe(n);
   });
 });
