@@ -279,13 +279,21 @@ export function listAppendTargets(body: string): readonly AppendTarget[] {
  *   数える見出しは追記の入り先と同じ(`scanHeadings` の 1 本。囲みの中・コメントの中は数えない)。
  */
 export function headingPathAt(body: string, line: number): string {
-  const stack: { readonly level: number; readonly text: string }[] = [];
-  for (const h of scanHeadings(body)) {
-    if (h.line >= line) break;
-    while (stack.length > 0 && stack[stack.length - 1]!.level >= h.level) stack.pop();
-    stack.push({ level: h.level, text: h.text });
-  }
-  return stack.map((h) => `${'#'.repeat(h.level)} ${h.text}`).join('\n');
+  return headingPathsAt(body, [line])[0]!;
+}
+
+/** {@link headingPathAt} を、見出しを 1 度だけ読んで複数の行へ(`lines` は昇順でなくてよい)。 */
+export function headingPathsAt(body: string, lines: readonly number[]): string[] {
+  const heads = scanHeadings(body);
+  return lines.map((line) => {
+    const stack: { readonly level: number; readonly text: string }[] = [];
+    for (const h of heads) {
+      if (h.line >= line) break;
+      while (stack.length > 0 && stack[stack.length - 1]!.level >= h.level) stack.pop();
+      stack.push({ level: h.level, text: h.text });
+    }
+    return stack.map((h) => `${'#'.repeat(h.level)} ${h.text}`).join('\n');
+  });
 }
 
 /** 章の原文の行範囲(0 起点)。`start` は見出し自身、`end` は**含まない**。 */

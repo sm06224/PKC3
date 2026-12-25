@@ -30,6 +30,7 @@ import {
   draftKey,
   fingerprint,
   judgeAppendDraft,
+  countLineBlock,
   type DraftClock,
   type DraftRecord,
 } from '../../src/features/draft/draft-recovery';
@@ -334,12 +335,20 @@ describe('追記欄の控え(依頼 330)', () => {
     expect(store.map.size).toBe(0);
   });
 
-  it('judgeAppendDraft:ノートが無い=gone / 空・もう本文に入っている=same / それ以外=plain', () => {
-    const r: DraftRecord = { cid: CID, lid: 'n1', body: '牛乳', title: '', base: '', at: 1, tab: 'X', append: true };
+  it('judgeAppendDraft:ノートが無い=gone / 空・控えた後に行として本文に入った=same / それ以外=plain', () => {
+    const r: DraftRecord = { cid: CID, lid: 'n1', body: '牛乳', title: '', base: '', at: 1, tab: 'X', append: true, seen: 0 };
     expect(judgeAppendDraft(r, null)).toBe('gone');
     expect(judgeAppendDraft({ ...r, body: '  ' }, DISK)).toBe('same');
-    expect(judgeAppendDraft(r, DISK), '本文に入っている字を「保存していない」と聞いた').toBe('same');
+    expect(judgeAppendDraft(r, DISK), '本文に入った字を「保存していない」と聞いた').toBe('same');
     expect(judgeAppendDraft({ ...r, body: 'パン' }, DISK)).toBe('plain');
+    // 🔴 #2263(外部レビュー Q-021): 控えた時点から本文に在った行は「送った」証拠にならない
+    expect(judgeAppendDraft({ ...r, seen: 1 }, DISK), '送っていないのに片付けた').toBe('plain');
+    // 🔴 字の一部(「牛乳プリンを買った」の「牛乳」)は行の一致ではない
+    expect(judgeAppendDraft(r, '# 買い物\n牛乳プリンを買った\n'), '字の一部の一致で片付けた').toBe('plain');
+    // 物差しの無い古い控えは、済んだかを決めない(残す側)
+    const { seen: _seen, ...old } = r;
+    void _seen;
+    expect(judgeAppendDraft(old, DISK)).toBe('plain');
   });
 });
 
@@ -433,7 +442,7 @@ describe('追記欄の控えを戻す(draft-offer)', () => {
 
   it('もう本文に入っている追記の控えは、聞かずに片付ける。自分のタブの打ちかけは聞かない(対照群)', async () => {
     const { store, region, offer } = setup(async () => true);
-    store.map.set(draftKey(CID, 'n1', true), ap({ body: '牛乳' })); // DISK に入っている
+    store.map.set(draftKey(CID, 'n1', true), ap({ body: '牛乳', seen: 0 })); // 控えた後に DISK に入った
     await offer.present();
     expect(region.hidden).toBe(true);
     expect(store.map.has(draftKey(CID, 'n1', true))).toBe(false);
@@ -483,3 +492,13 @@ describe('ペインの幅と畳み方は窓ごとに別(依頼 209)', () => {
     }
   });
 });
+
+describe('countLineBlock(#2263)', () => {
+  it('行がまるごと同じ塊だけを数える(字の一部・行の終わりの空白は見ない)', () => {
+    expect(countLineBlock('牛乳プリンを買った\n', '牛乳')).toBe(0);
+    expect(countLineBlock('a\n牛乳  \nb\n牛乳\n', '牛乳')).toBe(2);
+    expect(countLineBlock('x\nパン\n牛乳\ny\n', 'パン\n牛乳')).toBe(1);
+    expect(countLineBlock('x\n', '  ')).toBe(0);
+  });
+});
+
