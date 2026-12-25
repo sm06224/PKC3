@@ -6,7 +6,7 @@
  *   枠は身元(`locateCodeFence`)で探す。
  * ⚠ 行は **frontmatter を剥がした側**で返す ── `OPEN_SECTION_DRAFT` / `OPEN_CODE_DRAFT` が受ける行と同じ規約。
  */
-import { listAppendTargets, sectionRange } from '../markdown/append-target';
+import { locateSection, sectionRange } from '../markdown/append-target';
 import { locateCodeFence, ownFenceHolds } from '../markdown/code-fence-edit';
 import { frontmatterLineCount } from '../markdown/frontmatter';
 import type { DraftPart, DraftRecord } from './draft-recovery';
@@ -22,10 +22,10 @@ export function locateDraftPart(body: string, part: DraftPart): PartLocation {
     const located = locateCodeFence(body, part);
     return located.ok ? { ok: true, line: located.fence.start - fm } : { ok: false, reason: located.reason };
   }
-  const matches = listAppendTargets(body).filter((h) => h.text === part.heading);
-  if (matches.length === 0) return { ok: false, reason: 'missing' };
-  if (matches.length > 1) return { ok: false, reason: 'ambiguous' };
-  const range = sectionRange(body, matches[0]!.slug);
+  // 🔴 欄・保存と同じ決め方(同じ字の見出しの数と何番目か。#2255 段 2)
+  const located = locateSection(body, part);
+  if (!located.ok) return { ok: false, reason: located.reason };
+  const range = sectionRange(body, located.slug);
   if (range === null) return { ok: false, reason: 'missing' };
   const current = body.split(/\r?\n/).slice(range.start, range.end).join('\n');
   if (current !== part.original) return { ok: false, reason: 'mismatch' };

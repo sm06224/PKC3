@@ -4328,7 +4328,10 @@ export function connectStoreEffects(
               | { readonly ok: true; readonly stamps: EntryStamps; readonly newBody: string; readonly ext: FlavorExtract }
               | { readonly ok: false; readonly reason: 'missing' | 'ambiguous' | 'mismatch' }
             > => {
-              const replaced = replaceSectionByHeading(base, ev.heading, ev.original, ev.text);
+              const replaced = replaceSectionByHeading(base, ev.heading, ev.original, ev.text, {
+                count: ev.count,
+                index: ev.index,
+              });
               if (!replaced.ok) return { ok: false, reason: replaced.reason };
               const ext = extractMeta(ev.archetype, replaced.body);
               const stamps = await store.persistEntry(

@@ -17,7 +17,6 @@ import {
   endEditRefusal,
   isCodeDraft,
   phaseBlockReason,
-  sectionDuplicateHeadingNote,
   refreshSmartHits,
   refreshTaskCards,
   removeEntryFromState,
@@ -28,7 +27,7 @@ import {
 import { seedBodyFor } from '@features/flavor';
 import { SNIPPET_ARCHETYPE } from '@features/snippet/snippet-table';
 import { foldAttachmentHead, joinHiddenHead } from '@features/flavor/attachment-edit-fold';
-import { listAppendTargets, sectionAt, sectionRange } from '@features/markdown/append-target';
+import { sectionAt, sectionIdentityOf, sectionRange } from '@features/markdown/append-target';
 import { replaceAll, replacedNotice } from '@features/markdown/body-replace';
 import { applyBodyRewrite } from '@features/markdown/body-rewrite';
 import { openCodeFenceAt } from '@features/markdown/code-fence-edit';
@@ -397,16 +396,13 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
         };
       }
       /**
-       * 🔴 **同じ字の見出しが 2 つ以上あれば、開かずに理由を言う**(#2255、外部レビュー Q-017)。
-       * ⚠ 直す前は、ここで下書きを作り終えてから、欄を出す所(`detail.ts` の `installPendingSectionBox`)が
-       *   見出しの**字**で探し直して 1 個でなければ黙って戻っていた ── 「章を編集中」だけが残り、欄も
-       *   ボタンも理由も出ない行き止まりだった(抜け道は読み込み直しか、別のノートへ移ることだけ)。
-       * 🔑 欄を出す所・保存(`replaceSectionByHeading`)・控え(`locateDraftPart`)の 3 か所とも見出しの字で
-       *   探すので、同じ字が 2 つ在る章は今は開けない。開けるようにする段は別に決める(#2255)。
+       * 🔴 **同じ字の見出しが 2 つ以上あっても開ける**(#2255 段 2、外部レビュー Q-017)。
+       * ⚠ 1 段目(#2268)は、欄を出す所・保存・控えの 3 か所が見出しの**字だけ**で探していたので、開かずに理由を言っていた
+       *   (週報の「### 予定」のような章を開けなかった)。いまは開いたときの「同じ字の見出しの数と何番目か」を持ち、
+       *   3 か所とも同じ決め方(`locateSection`)で探し直す。数が変わっていれば決められないので、保存は断る。
        */
-      if (listAppendTargets(body).filter((h) => h.text === sec.text).length > 1) {
-        return { state: { ...state, ...raised(state, sectionDuplicateHeadingNote(sec.text)) }, events: [] };
-      }
+      const ident = sectionIdentityOf(body, sec.slug);
+      const at = ident !== null && ident.count > 1 ? { count: ident.count, index: ident.index } : {};
       const lines = body.split(/\r?\n/);
       const original = lines.slice(range.start, range.end).join('\n');
       /**
@@ -418,7 +414,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
       return {
         state: {
           ...state,
-          sectionDraft: { lid, heading: sec.text, original, saving: false },
+          sectionDraft: { lid, heading: sec.text, original, saving: false, ...at },
           ...clearedSectionDraftAdvisory(state),
         },
         events: [],
@@ -490,6 +486,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
             heading: draft.heading,
             original: draft.original,
             text: action.text,
+            ...(draft.count !== undefined && draft.index !== undefined ? { count: draft.count, index: draft.index } : {}),
           },
         ],
       };
