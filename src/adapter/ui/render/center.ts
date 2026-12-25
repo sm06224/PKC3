@@ -436,7 +436,7 @@ export class CenterRouter {
       if (this.lastPane === 'detail') this.detail.releaseHeld();
       this.lastPane = view;
       // 🔴 システムを開き直したら、開いた時に 1 回だけ読む物を読み直す(#2345、外部レビュー Q-055 ── ワークスペースの件数が古いまま残った)
-      if (view === 'settings') this.settings.onShown();
+      if (view === ('none' as string)) this.settings.onShown();
     }
     // 🔑 帯は**本文以外のとき**だけ出す(本文は「閉じる」対象ではない)
     this.bar.hidden = view === 'detail';

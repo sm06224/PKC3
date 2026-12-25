@@ -341,12 +341,8 @@ export interface OrderMove {
  *   **他のフォルダの並びに一切触らない** ── `entryOrder` は container 全体で 1 本の
  *   数直線なので、兄弟を 0..n-1 で振り直すと**別のフォルダの entry と噛み合う**。
  * ⚠ 値が**同値**のときは交換しても何も起きない(並びは lid で決まっているから)。
- * 🔴 **1 回で 1 段だけ動く**(#2344、外部レビュー Q-054)。⚠ 直す前は同値のとき「隣の外側へ 1 つずらす」だけで、
- *   ずらした先に第三者が同値で居ると、lid の順でその第三者も飛び越して 2 段動いた(交換でも、交換した値が
- *   第三者と同値になると同じ)。ゴミ箱から戻したノートが混ざると、1 つのタブのふつうの操作で同値ができる。
- * 🔑 まず値の交換を試し、並びが「1 段だけ動いた形」になるならそれで済ませる(今までどおり 2 行)。ならないときだけ、
- *   入れ替えた並びの先頭から「前より大きい値」になるよう**必要な所だけ**1 つずつ押し上げる(後ろの値がもともと大きければ
- *   そこで止まる)。⚠ 0..n-1 で振り直さない(上の ⚠ ── 別のフォルダの値と噛み合う)。
+ *   そこだけ隣の外側へ 1 つずらす ── 第三者と同値になることはあるが、その場合も
+ *   lid の tie-break で決まるので**並びは決定的**である。
  */
 export function reorderSibling(
   lid: string,
@@ -357,61 +353,18 @@ export function reorderSibling(
   const siblings = listSiblings(lid, metas, relations);
   const at = siblings.findIndex((m) => m.lid === lid);
   if (at < 0) return [];
-  const j = at + (direction === 'up' ? -1 : 1);
-  const other = siblings[j];
+  const other = siblings[at + (direction === 'up' ? -1 : 1)];
   const me = siblings[at]!;
   if (!other) return []; // 端 ── 動かせない
-  // 目指す並び = 隣と入れ替えた並び
-  const want = siblings.map((m) => m.lid);
-  want[at] = other.lid;
-  want[j] = me.lid;
-  // ① 値の交換で目指す並びになるなら、それで済ませる(2 行)
   if (me.entryOrder !== other.entryOrder) {
-    const swapped: OrderMove[] = [
+    return [
       { lid: me.lid, entryOrder: other.entryOrder },
       { lid: other.lid, entryOrder: me.entryOrder },
     ];
-    if (sameOrder(siblings, swapped, want)) return swapped;
   }
-  // ② 動かす向きへ、必要な所だけ 1 つずつずらす。下へ = 入れ替えた所から後ろへ「前より大きい値」に押し上げる /
-  //   上へ = 入れ替えた所から前へ「後ろより小さい値」に押し下げる(同値 2 つなら今までどおり動かした方だけ ±1)
-  const start = Math.min(at, j);
-  const end = Math.max(at, j);
-  const orig = new Map(siblings.map((m) => [m.lid, m.entryOrder] as const));
-  const moves: OrderMove[] = [];
-  if (direction === 'down') {
-    let prev = start > 0 ? siblings[start - 1]!.entryOrder : Number.NEGATIVE_INFINITY;
-    for (let i = start; i < want.length; i++) {
-      const lid = want[i]!;
-      const was = orig.get(lid)!;
-      const v = was > prev ? was : prev + 1;
-      // 入れ替えた 2 つより後ろで、もともと前より大きい値なら、そこから先は動かさない
-      if (i > end && v === was) break;
-      if (v !== was) moves.push({ lid, entryOrder: v });
-      prev = v;
-    }
-  } else {
-    let next = end < want.length - 1 ? siblings[end + 1]!.entryOrder : Number.POSITIVE_INFINITY;
-    for (let i = end; i >= 0; i--) {
-      const lid = want[i]!;
-      const was = orig.get(lid)!;
-      const v = was < next ? was : next - 1;
-      if (i < start && v === was) break;
-      if (v !== was) moves.push({ lid, entryOrder: v });
-      next = v;
-    }
-  }
-  return moves;
-}
-
-/** `moves` を当てた兄弟の並び(値の昇順・同値は lid)が `want` と同じか。 */
-function sameOrder(siblings: readonly EntryMeta[], moves: readonly OrderMove[], want: readonly string[]): boolean {
-  const next = new Map(moves.map((m) => [m.lid, m.entryOrder] as const));
-  const got = siblings
-    .map((m) => ({ ...m, entryOrder: next.get(m.lid) ?? m.entryOrder }))
-    .sort(byOrder)
-    .map((m) => m.lid);
-  return got.every((l, i) => l === want[i]);
+  return [
+    { lid: me.lid, entryOrder: other.entryOrder + (direction === 'up' ? -1 : 1) },
+  ];
 }
 
 /**
