@@ -2428,12 +2428,33 @@ export function connectStoreEffects(
                 type: 'ROLLBACK_ENTRY_PARENT',
                 lid: ev.lid,
                 previous: ev.previous ?? [],
+                // 🔴 並びも戻す(#2261)── 末尾へ並べた分は disk へ書いていない(下の `reorder` は居場所が書けてから)
+                ...(ev.previousOrder !== undefined ? { previousOrder: ev.previousOrder } : {}),
               });
               dispatcher.dispatch({
                 type: 'OP_FAILED',
                 error: `フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): ${errorText(e)}`,
               });
             }
+            return;
+          }
+          /**
+           * 🔴 **居場所が書けてから、移し先の末尾への並びを書く**(#2261、外部レビュー Q-026)。
+           * ⚠ 直す前は並びを別の依頼で書いていて、居場所を断られても並びだけ書けた(動かなかった物が一覧の終わりへ)。
+           */
+          const row = ev.reorder;
+          if (row === undefined || disposed) return;
+          try {
+            const stamps = await store.reorderEntry(row.lid, row.entryOrder);
+            if (disposed) return;
+            if (stamps === null) {
+              dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替え: ノートが見つかりません(${row.lid})` });
+              return;
+            }
+            stamp(row.lid, stamps);
+          } catch (e) {
+            if (!disposed)
+              dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替えを保存できませんでした: ${errorText(e)}` });
           }
         });
         break;

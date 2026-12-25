@@ -2193,16 +2193,14 @@ const moveEntries = (
         continue;
       }
       const before = st.relations;
-      dispatcher.dispatch({ type: 'SET_ENTRY_PARENT', lid, parentLid, relationId: generateLid() });
-      if (dispatcher.getState().relations !== before) {
-        moved += 1;
-        /**
-         * 🔴 **移したノートは、移し先の末尾に並べる**(台帳 #1852 N1 / 依頼 154 ②。Gemini 回答 = 推薦どおり)。
-         * ⚠ 直す前は移したノートが、作った順番に応じた**途中の位置**に入り、たくさんのノートに紛れてどこに入ったか分からないことがあった。
-         *   パソコンのファイル画面で移したときと同じ感覚にする。移し先の末尾 = 全体の末尾(並びの値は全体で 1 本)。
-         */
-        dispatcher.dispatch({ type: 'SET_ENTRY_ORDER', lid, entryOrder: 'end' });
-      }
+      /**
+       * 🔴 **移したノートは、移し先の末尾に並べる**(台帳 #1852 N1 / 依頼 154 ②。Gemini 回答 = 推薦どおり)。
+       * ⚠ 直す前は移したノートが、作った順番に応じた**途中の位置**に入り、たくさんのノートに紛れてどこに入ったか分からないことがあった。
+       *   パソコンのファイル画面で移したときと同じ感覚にする。移し先の末尾 = 全体の末尾(並びの値は全体で 1 本)。
+       * 🔴 並びは居場所と同じ 1 つの依頼(`toEnd`)で頼む ── 居場所が書けてから並びを書き、断られたら両方戻す(#2261)。
+       */
+      dispatcher.dispatch({ type: 'SET_ENTRY_PARENT', lid, parentLid, relationId: generateLid(), toEnd: true });
+      if (dispatcher.getState().relations !== before) moved += 1;
     }
   });
   const refused = lids.length - moved - same;
