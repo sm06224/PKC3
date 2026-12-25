@@ -135,7 +135,12 @@ export function partOf(d: PartialDraft): DraftPart {
         ...(d.pathCount !== undefined ? { pathCount: d.pathCount } : {}),
         ...(d.pathIndex !== undefined ? { pathIndex: d.pathIndex } : {}),
       }
-    : { kind: 'section', heading: d.heading, original: d.original };
+    : {
+        kind: 'section',
+        heading: d.heading,
+        original: d.original,
+        ...(d.count !== undefined && d.index !== undefined ? { count: d.count, index: d.index } : {}),
+      };
 }
 
 interface PartSession {

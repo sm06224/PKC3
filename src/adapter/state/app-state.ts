@@ -1222,14 +1222,6 @@ export const CODE_SAVE_NOT_FOUND_NOTE = partialDraftNotFoundNote('code');
 export const SECTION_SAVE_ANOTHER_WINDOW_NOTE =
   '別のタブまたはウィンドウがこのノートを書き換えたため、保存できませんでした(もう一度押してください)';
 
-/**
- * 🔴 **同じ字の見出しが本文に 2 つ以上あるので、章の編集を開かない**ときの字(#2255)。
- * ⚠ 何をすればよいか(全文の編集で開く)まで言う ── 理由の無い行き止まりにしない。
- */
-export function sectionDuplicateHeadingNote(heading: string): string {
-  return `同じ字の見出し「${heading}」が本文に 2 つ以上あるため、この章だけは開けません(「ノートを編集する」で開いて直してください)`;
-}
-
 /** {@link replaceSectionByHeading} の失敗理由 → user に見せる字。 */
 export function sectionSaveFailureNote(reason: 'missing' | 'ambiguous' | 'mismatch'): string {
   return reason === 'ambiguous' ? SECTION_SAVE_AMBIGUOUS_NOTE : SECTION_SAVE_MISMATCH_NOTE;
@@ -1601,6 +1593,12 @@ export interface SectionDraft {
   readonly heading: string;
   /** 開いたときに控えた、この章の原文(見出し行を含む)。保存時の一致判定に使う。 */
   readonly original: string;
+  /**
+   * 🔴 **開いたときの、同じ字の見出しの数と何番目か**(#2255 段 2、外部レビュー Q-017)。保存・欄・控えが同じ決め方で
+   * 章を探し直す(`locateSection`)。省略 = 同じ字がちょうど 1 つのときだけ当たる(従来どおり)。
+   */
+  readonly count?: number;
+  readonly index?: number;
   /**
    * 🔴 **保存の要求を disk へ出してから、ack が返るまで**(#1044 段2 3巡目の修理、S1)。
    *
@@ -4824,6 +4822,9 @@ export type DomainEvent =
       original: string;
       /** 箱に打たれていた新しい中身(見出し行を含む)。 */
       text: string;
+      /** 🔴 同じ字の見出しの数と何番目か(#2255 段 2)。 */
+      count?: number;
+      index?: number;
     }
   | {
       /**

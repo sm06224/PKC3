@@ -21,13 +21,13 @@ import {
   SECTION_DRAFT_CLOSED_BY_SYSTEM_NOTICE,
   SECTION_DRAFT_NOTE,
   SECTION_SAVE_MISMATCH_NOTE,
-  sectionDuplicateHeadingNote,
   unsavedTypingLidOf,
   type AppState,
   type Dispatchable,
   type SectionDraft,
 } from '../../src/adapter/state/app-state';
 import { readReducerSource } from '../helpers/reducer-source';
+import { replaceSectionByHeading } from '../../src/features/markdown/append-target';
 
 /**
  * このファイルは章の下書きだけを組む(#1044 段3 でコード枠も同じ field を
@@ -109,18 +109,42 @@ describe('OPEN_SECTION_DRAFT(#1044 段2)', () => {
 
   /**
    * 🔴 #2255(外部レビュー Q-017): 同じ字の見出しが 2 つあると、下書きだけ作って欄が出ない行き止まりだった。
-   *   開かずに理由を言う(欄を出す所・保存・控えは見出しの字で探し直すので、今は開けない)。
+   *   1 段目は開かずに理由を言った。2 段目(いま)は、同じ字の見出しの数と何番目かを持って開く。
    */
-  it('🔴 同じ字の見出しが 2 つ以上ある章は、開かずに理由を言う。対照: 字が違えば開く(#2255)', () => {
+  it('🔴 同じ字の見出しが 2 つ以上ある章も開け、何番目の章かを持つ(#2255 段 2)。対照: 字が 1 つなら番号を持たない', () => {
     const weekly = ['# 週報', '', '## 1週目', '', '### 予定', '', '会議A', '', '## 2週目', '', '### 予定', '', '会議B', ''].join('\n');
     const s = reduce(booted(weekly), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 10 }).state;
-    expect(s.sectionDraft, '欄の出ない下書きを作った(行き止まり)').toBeNull();
-    expect(s.error).toBe(sectionDuplicateHeadingNote('予定'));
-    expect(s.error).toContain('「ノートを編集する」');
+    const d = sectionDraftOf(s);
+    expect(d.heading).toBe('予定');
+    expect(d.original, '2 つ目の章ではない章を開いた').toBe(['### 予定', '', '会議B', ''].join('\n'));
+    expect([d.count, d.index]).toEqual([2, 1]);
+    expect(s.error ?? '').toBe('');
+    const first = sectionDraftOf(reduce(booted(weekly), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 4 }).state);
+    expect(first.original).toBe(['### 予定', '', '会議A', ''].join('\n'));
+    expect([first.count, first.index]).toEqual([2, 0]);
     const renamed = weekly.replace('## 2週目\n\n### 予定', '## 2週目\n\n### 別名');
     const ok = reduce(booted(renamed), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 10 }).state;
     expect(sectionDraftOf(ok).heading).toBe('別名');
     expect(ok.sectionDraft!.original).toBe(['### 別名', '', '会議B', ''].join('\n'));
+    expect(sectionDraftOf(ok).count, '同じ字が 1 つなのに番号を持った(古い控えと同じ形でよい)').toBeUndefined();
+  });
+
+  it('🔴 同じ字の見出しの 2 つ目の章を保存すると、2 つ目だけが書き換わる。数が変わっていたら断る(#2255 段 2)', () => {
+    const weekly = ['# 週報', '', '## 1週目', '', '### 予定', '', '会議A', '', '## 2週目', '', '### 予定', '', '会議B', ''].join('\n');
+    const orig = ['### 予定', '', '会議B', ''].join('\n');
+    const r = replaceSectionByHeading(weekly, '予定', orig, '### 予定\n\n会議B(変更)\n', { count: 2, index: 1 });
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.body).toContain('会議A');
+      expect(r.body).toContain('会議B(変更)');
+      expect(r.body.indexOf('会議A'), '1 つ目の章が動いた').toBe(weekly.indexOf('会議A'));
+    }
+    // 番号を持たない(古い)身元は、今までどおり断る
+    expect(replaceSectionByHeading(weekly, '予定', orig, 'x').ok).toBe(false);
+    // 開いた後に同じ字の見出しが増えた ── どれか決められないので断る
+    const more = `${weekly}\n## 3週目\n\n### 予定\n\n会議C\n`;
+    const amb = replaceSectionByHeading(more, '予定', orig, 'x', { count: 2, index: 1 });
+    expect(amb).toEqual({ ok: false, reason: 'ambiguous' });
   });
 
   it('🔴 phase が ready でなければ開かない(無言で何もしない)', () => {
