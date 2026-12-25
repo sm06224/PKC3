@@ -32,6 +32,20 @@ import { judgePartDraft, locateDraftPart, type PartLocation } from '@features/dr
 import { frontmatterLineCount } from '@features/markdown/frontmatter';
 import type { DraftStore } from '../../platform/draft-store';
 
+/**
+ * 🔴 **「消す」で答えた後に、追記欄の字を控え直させる**(#2304、外部レビュー Q-043。`rekeepAppend` の中身)。
+ *   そのノートを開いていて、追記欄に字があれば `input` を撃つ(打ったのと同じ道で、書き手が控え直し、印も片づく)。
+ * ⚠ 空の欄では撃たない ── 空にした扱いで控えを消す道へ入る(作る物も無い)。⚠ 別のノートを開いているなら撃たない
+ *   (欄の字はそのノートの物。戻ったときは追記欄の入れ替わりの合図で控え直す ── #2303)。
+ * @returns 撃ったか
+ */
+export function rekeepAppendBox(doc: Document, selectedLid: string | null, lid: string): boolean {
+  const ta = doc.querySelector<HTMLTextAreaElement>('[data-pkc-field="append-input"]');
+  if (ta === null || ta.value === '' || selectedLid !== lid) return false;
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  return true;
+}
+
 export interface DraftOfferDeps {
   region: HTMLElement;
   dispatcher: Dispatcher;
@@ -67,6 +81,12 @@ export interface DraftOfferDeps {
    * ⚠ 欄が出なかった(`false`)ときは「戻しました」と言わない ── 控えを残して理由を言う。
    */
   setAppendText?(lid: string, text: string): Promise<boolean>;
+  /**
+   * 🔴 **追記の控えに「消す」と答えた後、そのノートの追記欄に字があれば控え直させる**(#2304、外部レビュー Q-043)。
+   *   直す前は「消す」が書き手に知らせず、もう 1 字打つまで欄の字が控えられなかった(「控えていません」も残った)。
+   *   省略 = 何もしない(test 用)。
+   */
+  rekeepAppend?(lid: string): void;
   say(message: string): void;
   /** 編集に入れるまで待つ長さ(ms)。省略 = 10 秒。 */
   waitMs?: number;
@@ -476,6 +496,8 @@ export function createDraftOffer(deps: DraftOfferDeps): DraftOffer {
       void store.remove(cid, head.draft.lid, undefined, head.draft.append === true).catch(() => {});
       queue = queue.slice(1);
       paint();
+      // ⚠ 答えた後(`has` が偽になった後)に呼ぶ ── 書き手は控えを上書きしてよいかを `has` で見る
+      if (head.draft.append === true) deps.rekeepAppend?.(head.draft.lid);
     },
     text: () => shown,
     has: (lid, append = false) =>

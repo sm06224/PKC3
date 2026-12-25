@@ -308,7 +308,7 @@ import { createJobControl } from '@adapter/ui/actions/job-control';
 import { createImportUndo, importFailurePanel, importPanel } from '@adapter/ui/actions/import-undo';
 import { createUpdatePrompt } from '@adapter/ui/render/update-card';
 import { createAnnounce, announceServices } from '@adapter/ui/render/announce';
-import { createDraftOffer, type DraftOffer } from '@adapter/ui/render/draft-offer';
+import { createDraftOffer, rekeepAppendBox, type DraftOffer } from '@adapter/ui/render/draft-offer';
 import { BODY_HOST_SELECTOR } from '@adapter/ui/render/detail';
 import { SECTION_BOX_INPUT_FIELD, sectionBoxText } from '@adapter/ui/render/section-box';
 import { CODE_BOX_INPUT_FIELD, codeBoxText } from '@adapter/ui/render/code-box';
@@ -8154,6 +8154,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
             };
             window.setTimeout(() => put(40), 0);
           }),
+        // 🔴 追記の控えに「消す」と答えた ── そのノートの追記欄に字があれば、打ったのと同じく控え直させる(#2304 Q-043)。
+        rekeepAppend: (lid) => void rekeepAppendBox(document, dispatcher.getState().selectedLid, lid),
         setTitle: (title) => {
           const set = (): void => {
             const el = document.querySelector<HTMLInputElement>('[data-pkc-field="editor-title"]');
