@@ -179,3 +179,16 @@ export function moveRefusedText(title: string, reason: string): string {
   const name = t.length === 0 ? '' : `「${t.length > MOVE_REFUSED_TITLE_MAX ? `${t.slice(0, MOVE_REFUSED_TITLE_MAX).join('')}…` : t.join('')}」を`;
   return `${name}フォルダへ移せませんでした(画面は元の場所に戻しました): ${reason}`;
 }
+
+/**
+ * 🔴 **書けたかまだ分からない時の字**(#2326、外部レビュー Q-046)── 2 枚目のタブで、メインのタブの返事が上限までに来なかった時。
+ * ⚠ 「変えられませんでした」とは言わない(頼んだ物はメインのタブに並んでいて、後から実行される)。画面は戻さず、返事が来たら合わせる。
+ * @param what 何の操作か(「「題名」の移動」など)
+ * @param vacuum 本体のタブが保存領域を縮めている最中か(終わると保存されると言い切れる。依頼 359)
+ */
+export function notYetSavedText(what: string, vacuum: boolean): string {
+  const why = vacuum
+    ? '本体のタブで保存領域を縮めています。終わると保存されます'
+    : 'メインのタブから応答がありません。画面はこのままにして、返事が来たら合わせます';
+  return `${what}は、まだ保存を確かめられていません(${why})`;
+}
