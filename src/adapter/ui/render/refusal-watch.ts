@@ -41,9 +41,20 @@ export function watchRefusedWrite(dispatcher: Dispatcher, lids: readonly string[
   };
 }
 
+/** 書けた時だけ残す知らせの控え(`noticeUnlessRefused`)。⚠ 見張りの購読は張らない ── 照らし合わせは `settleRefusedNotices` が 1 か所で。 */
+interface HeldNotice {
+  readonly lids: readonly string[];
+  readonly message: string;
+  readonly seq0: number;
+  readonly until: number;
+}
+let held: HeldNotice[] = [];
+
 /**
  * 🔴 **書けた時だけ残る知らせ**: `say` で知らせを出し、`lids` の書込が断られたら札から取り下げる(状態の知らせも降ろす)。
- * 「元に戻す」を持たない知らせ(並べ替え・元に戻した後の知らせ等)の口。見張りは `keepMs` で外す(札の寿命より長く)。
+ * 「元に戻す」を持たない知らせ(並べ替え・元に戻した後の知らせ・作った / 足した 等)の口。控えは `keepMs` で捨てる(札の寿命より長く)。
+ * ⚠ 知らせごとに状態の購読を張らない(1 つの知らせのために 35 秒、全部の状態変化を聞くことになる)── 照らし合わせは
+ *   `main.ts` の状態の購読が `settleRefusedNotices` を呼ぶ 1 か所で行う。
  * @param message `say` が出す字(取り下げは札がいまその字を出している時だけ)
  */
 export function noticeUnlessRefused(
@@ -52,16 +63,41 @@ export function noticeUnlessRefused(
   message: string,
   say: () => void,
   keepMs = 35_000,
+  now: number = Date.now(),
 ): void {
-  if (lids.length === 0) {
-    say();
-    return;
-  }
-  const off = watchRefusedWrite(dispatcher, lids, () => {
-    clearTimeout(timer);
-    if (dispatcher.getState().notice === message) dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message });
-    withdrawShownNotice(message);
-  });
-  const timer = setTimeout(off, keepMs);
+  if (lids.length > 0) held.push({ lids, message, seq0: dispatcher.getState().errorSeq, until: now + keepMs });
   say();
+}
+
+/**
+ * 🔴 **状態が動いたたびに呼ぶ 1 か所**(`main.ts` の状態の購読)── 控えた知らせのうち、書いたノートが断られた物を取り下げる。
+ * 控えが無ければ何もしない(ふだんは空)。⚠ 控えの期限が過ぎた物は捨てる。
+ */
+export function settleRefusedNotices(
+  st: RefusalView & { readonly notice: string | null },
+  dispatch: (action: { type: 'NOTICE_EXPIRED'; message: string }) => void,
+  now: number = Date.now(),
+): void {
+  if (held.length === 0) return;
+  const keep: HeldNotice[] = [];
+  const refused: HeldNotice[] = [];
+  for (const h of held) {
+    if (h.until < now) continue;
+    (refusedSince(st, h.seq0, h.lids) ? refused : keep).push(h);
+  }
+  held = keep;
+  for (const h of refused) {
+    if (st.notice === h.message) dispatch({ type: 'NOTICE_EXPIRED', message: h.message });
+    withdrawShownNotice(h.message);
+  }
+}
+
+/** 控えている知らせの数(test の観測点)。 */
+export function heldNoticeCount(): number {
+  return held.length;
+}
+
+/** 控えを全部捨てる(test の後始末)。 */
+export function clearHeldNotices(): void {
+  held = [];
 }
