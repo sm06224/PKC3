@@ -574,6 +574,11 @@ export type StorageRequest =
    * ⚠ 抽出列(status / date / archived)も本文由来なので触らない。
    */
   | { op: 'reorderEntry'; cid: string; lid: string; entryOrder: number }
+  /**
+   * 🔴 **並べ替えの何行かを 1 つの tx でまとめて書く**(#2335、外部レビュー Q-051 の残り)。1 行でもノートが無ければ 1 行も書かない。
+   * ⚠ 直す前は 1 行ずつ別の依頼で書いていたので、返事の遅れ・別のタブの並べ替えが間に挟まると、片側だけ・古い側だけが載った。
+   */
+  | { op: 'reorderEntries'; cid: string; rows: Array<{ lid: string; entryOrder: number }> }
   | { op: 'bulkUpsertEntries'; cid: string; entries: EntryUpsert[] }
   | {
       /**
@@ -627,6 +632,11 @@ export type StorageRequest =
       oldTitle: string;
       newTitle: string;
       skipLids: string[];
+      /**
+       * 🔴 **改名したノートの題名がいまこれの時だけ書き換える**(#2335)── 別のタブが後から改名していたら、古い題名へ揃えない。
+       * ⚠ 旧い worker は知らずに無視する(今までどおり書く)。
+       */
+      onlyIfTitle?: string;
       keepLatest?: number;
     }
   | {
@@ -669,6 +679,11 @@ export type StorageRequest =
        * ⚠ 旧い holder は知らずに無視する(1 本目だけ張られる = 従来の動き)。
        */
       alsoIn?: Array<{ parentLid: string; relationId: string }>;
+      /**
+       * 🔴 **同じ tx で並びも書く**(#2335)── 移し先の末尾へ並べた値。省略 = 並びに触らない。
+       * ⚠ 旧い worker は知らずに無視する ── 書いたときだけ `orderWritten` を返すので、呼び側は無ければ別に書く。
+       */
+      entryOrder?: number;
     }
   | {
       /**
@@ -1613,12 +1628,15 @@ export interface ResultMap {
   renameEntry: EntryStamps | null;
   /** ⚠ 行が無ければ `null`(消えたノートの並べ替えを「成功」と言わない)。 */
   reorderEntry: EntryStamps | null;
+  /** 1 行でもノートが無ければ `missing` にその lid(何も書いていない)。書けたら行ごとの刻み(頼んだ順)。 */
+  reorderEntries: { stamps: EntryStamps[]; missing: null } | { stamps: null; missing: string };
   bulkUpsertEntries: null;
   deleteEntry: null;
   listRelations: RelationRow[];
   bulkUpsertRelations: null;
   deleteRelation: null;
-  setEntryParent: null;
+  /** 並びも書いたら `{ orderWritten: true }`。⚠ 旧い worker は `null`(並びは書いていない)。 */
+  setEntryParent: { orderWritten: true } | null;
   importRevisionChains: ImportRevisionsResult;
   exportRevisionChain: EncodedRevisionRow[];
   restoreRevisionChains: ImportRevisionsResult;

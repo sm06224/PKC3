@@ -124,6 +124,8 @@ export const MUTATING_OPS: ReadonlySet<StorageRequest['op']> = new Set([
   'renameEntry',
   // ⚠ 同じ理由 ── 足し忘れると、他タブの一覧が**古い並び**のままになる
   'reorderEntry',
+  // 🔴 まとめて書く並べ替え(#2335)── 足し忘れると、他タブの一覧が古い並びのまま
+  'reorderEntries',
   'bulkUpsertEntries',
   'deleteEntry',
   'setEntryParent',
@@ -265,6 +267,8 @@ function changedLids(req: StorageRequest): string[] | null {
       return [req.lid];
     case 'bulkUpsertEntries':
       return req.entries.map((e) => e.lid);
+    case 'reorderEntries':
+      return req.rows.map((r) => r.lid);
     // 言及をリンクに包むのは、包んだ 1 冊の本文だけ(#1966 4-1)
     case 'linkMentions':
       return [req.sourceLid];

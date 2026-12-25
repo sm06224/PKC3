@@ -67,6 +67,7 @@ export const CORRUPT_BLOCKED_OPS: readonly string[] = [
   'bulkUpsertEntries',
   'renameEntry',
   'reorderEntry',
+  'reorderEntries',
   'deleteEntry',
   'setEntryParent',
   'bulkUpsertRelations',

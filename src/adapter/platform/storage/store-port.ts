@@ -182,6 +182,9 @@ export function createStorePort(client: StoreClientLike, cid: string): StorePort
      */
     reorderEntry: (lid, entryOrder) =>
       client.request({ op: 'reorderEntry', cid, lid, entryOrder }),
+    /** 🔴 並べ替えの何行かを 1 つの tx で(#2335)。 */
+    reorderEntries: (rows) =>
+      client.request({ op: 'reorderEntries', cid, rows: rows.map((r) => ({ lid: r.lid, entryOrder: r.entryOrder })) }),
     /**
      * 🔴 **添付の実体を差し替え、参照を書き換える**(#205 / #178 の残り / #212)。
      * ⚠ 改名 / 並べ替えと**同じ理由** ── 直す前は主スレッドが全本文を読んでから
@@ -209,6 +212,7 @@ export function createStorePort(client: StoreClientLike, cid: string): StorePort
         oldTitle: input.oldTitle,
         newTitle: input.newTitle,
         skipLids: [...input.skipLids],
+        ...(input.onlyIfTitle !== undefined ? { onlyIfTitle: input.onlyIfTitle } : {}),
         keepLatest: REVISION_KEEP_LATEST,
       }),
     persistEntry: (entry, opts) =>
@@ -244,14 +248,16 @@ export function createStorePort(client: StoreClientLike, cid: string): StorePort
         ...(opts?.untouched === true ? { untouched: true } : {}),
       });
     },
-    setEntryParent: async (lid, parentLid, relationId, alsoIn) => {
-      await client.request({
+    setEntryParent: async (lid, parentLid, relationId, alsoIn, entryOrder) => {
+      return client.request({
         op: 'setEntryParent',
         cid,
         lid,
         parentLid,
         relationId,
         ...(alsoIn !== undefined && alsoIn.length > 0 ? { alsoIn: [...alsoIn] } : {}),
+        // 🔴 並びも同じ tx で(#2335)
+        ...(entryOrder !== undefined ? { entryOrder } : {}),
       });
     },
     listRelations: () => client.request({ op: 'listRelations', cid }),
