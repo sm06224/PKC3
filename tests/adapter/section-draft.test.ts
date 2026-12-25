@@ -586,7 +586,7 @@ describe('章の欄を離れる遷移を reduce() の外側で止める(#1044 �
     const s0 = draftOpened();
     const r = reduce(s0, action);
     // 🔑 変わってよいのは `error` だけ(丸ごと断る = 押す前の state + 断り文)
-    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, sectionAdvisory: SECTION_DRAFT_NOTE });
+    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, errorSeq: s0.errorSeq + 1, sectionAdvisory: SECTION_DRAFT_NOTE });
     expect(r.state.sectionDraft, '断ったのに下書きが消えた').not.toBeNull();
     expect(r.events, '断ったのに副作用が飛んだ').toEqual([]);
   });
@@ -765,7 +765,7 @@ describe('章の欄が開いたまま届く system command は、自身の断り
     const s0 = failedSave();
     const r = reduce(s0, { type: 'DESELECT_ENTRY' });
     // 🔑 「丸ごと断る」形(error だけ SECTION_DRAFT_NOTE に置き換わる)は変わらない
-    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, sectionAdvisory: SECTION_DRAFT_NOTE });
+    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, errorSeq: s0.errorSeq + 1, sectionAdvisory: SECTION_DRAFT_NOTE });
   });
 });
 
@@ -884,7 +884,7 @@ describe('guardSectionDraftTransition: entryGone 単独の枝(#1044 段2 2巡目
       { state: afterState, events: [] },
     );
     // 🔑 断る = 押す前の state + 断り文(entryMetas の消えも戻す)
-    expect(result.state).toEqual({ ...before, error: SECTION_DRAFT_NOTE, sectionAdvisory: SECTION_DRAFT_NOTE });
+    expect(result.state).toEqual({ ...before, error: SECTION_DRAFT_NOTE, errorSeq: before.errorSeq + 1, sectionAdvisory: SECTION_DRAFT_NOTE });
     expect(result.state.entryMetas.has('n1'), '断ったのに消えた結果を受け入れた').toBe(true);
     expect(result.events).toEqual([]);
   });
@@ -928,7 +928,7 @@ describe('RESTORE_TRASH / RESTORE_REVISION は起点で断る(#1044 段2 2巡目
   it('🔴 RESTORE_TRASH ── 章の欄が開いていれば断る(state は 1 バイトも動かない)', () => {
     const s0 = reduce(booted(), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 4 }).state;
     const r = reduce(s0, { type: 'RESTORE_TRASH', entryLid: 'trashed-1', revId: 'rev-1' });
-    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, sectionAdvisory: SECTION_DRAFT_NOTE });
+    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, errorSeq: s0.errorSeq + 1, sectionAdvisory: SECTION_DRAFT_NOTE });
     expect(r.state.sectionDraft, '断ったのに下書きが消えた').not.toBeNull();
     expect(r.events, '断ったのに REQUEST_TRASH_RESTORE が飛んだ').toEqual([]);
   });
@@ -943,7 +943,7 @@ describe('RESTORE_TRASH / RESTORE_REVISION は起点で断る(#1044 段2 2巡目
   it('🔴 RESTORE_REVISION ── 章の欄が開いていれば断る(state は 1 バイトも動かない)', () => {
     const s0 = reduce(booted(), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 4 }).state;
     const r = reduce(s0, { type: 'RESTORE_REVISION', revId: 'rev-1' });
-    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, sectionAdvisory: SECTION_DRAFT_NOTE });
+    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, errorSeq: s0.errorSeq + 1, sectionAdvisory: SECTION_DRAFT_NOTE });
     expect(r.state.sectionDraft, '断ったのに下書きが消えた').not.toBeNull();
     expect(r.events, '断ったのに REQUEST_RESTORE が飛んだ').toEqual([]);
   });
@@ -984,7 +984,7 @@ describe('元に戻す 2 つと外部画像の取り込みも、章の欄のノ�
       const s0 = arm(reduce(booted(), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 4 }).state);
       expect(s0.sectionDraft, '前提: 章の欄が開いていない').not.toBeNull();
       const r = reduce(s0, action);
-      expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, sectionAdvisory: SECTION_DRAFT_NOTE });
+      expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, errorSeq: s0.errorSeq + 1, sectionAdvisory: SECTION_DRAFT_NOTE });
       expect(r.events, '断ったのに書換が飛んだ').toEqual([]);
     });
   }
@@ -1011,7 +1011,7 @@ describe('file を落とした本文の書込も断る(#1044 段2 2巡目の修�
       heading: null,
       target: null,
     });
-    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, sectionAdvisory: SECTION_DRAFT_NOTE });
+    expect(r.state).toEqual({ ...s0, error: SECTION_DRAFT_NOTE, errorSeq: s0.errorSeq + 1, sectionAdvisory: SECTION_DRAFT_NOTE });
     expect(r.state.sectionDraft, '断ったのに下書きが消えた').not.toBeNull();
     expect(r.events, '断ったのに REQUEST_APPEND が飛んだ').toEqual([]);
   });
