@@ -226,7 +226,12 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
   win.on('pageerror', (e) => winErrors.push(e.message));
   // 🔑 窓の大きさを決める ── 既定(1000x860)だと、上のバーに「注釈をページに書き込んで保存」が加わって折り返し、一覧が低くなって
   //    末尾の絵が「見える範囲の前後」の外に出る(一覧の絵は見える所の前後だけを描くので、10 枚が同時には揃わない)
+  // 🔬 probe: 窓の大きさが決まる前に頁が描かれた回を、わざと作る(CI の重い回の順番)
+  await expect(win.locator('[data-pkc-field="pdf-page-image"]').first()).toBeAttached({ timeout: 20_000 });
+  await win.waitForTimeout(1500);
+  console.log('PDFREV-BEFORE', JSON.stringify(await win.evaluate(() => [innerWidth, (window as unknown as { __revoked: string[] }).__revoked.length, document.querySelectorAll('.page img').length])));
   await win.setViewportSize({ width: 1400, height: 1000 });
+  await win.waitForTimeout(1500);
   const img = win.locator('[data-pkc-field="pdf-page-image"]');
   await expect(img.first(), '頁の絵が出ない(PKC3 の PDF ビューアで開いていない / 読めていない)').toBeAttached({
     timeout: 20_000,
