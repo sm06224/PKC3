@@ -84,7 +84,8 @@ export function reduceNotice(state: AppState, action: NoticeAction): ReduceResul
     }
     case 'OP_FAILED':
       // 非致命: 通知のみ。phase は動かさない(kanban 等の操作性を殺さない)
-      return { state: { ...state, error: action.error }, events: [] };
+      // 🔴 同じ字の 2 回目も新しい出来事として数える(#2259)── 出す側が `errorSeq` の進みを見る
+      return { state: { ...state, error: action.error, errorSeq: state.errorSeq + 1 }, events: [] };
     case 'SYS_ERROR': {
       // エラーは state 駆動(表示は state.error を読む)── event 通知は廃止。
       // - editing 中の着弾は editing 維持(draft 破壊防止 ── P3-6b review #3)

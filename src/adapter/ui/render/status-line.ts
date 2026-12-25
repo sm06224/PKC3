@@ -222,6 +222,14 @@ export class ToastDismissal {
     };
   }
 
+  /**
+   * 🔴 **同じ字のエラーが、新しい出来事としてまた届いた**(#2259)── 降ろした字でも、もう一度出す。
+   * ⚠ 字だけで隠していたので、10 秒で降ろした後に同じ理由で断られると、札が出なかった。
+   */
+  revealError(): void {
+    this.error = null;
+  }
+
   /** 時間が来て、エラーの浮き札を降ろす(保存先の警告は触らない)。消してはいけない物なら何もしない。 */
   dismissError(errorLine: string): boolean {
     if (errorLine === '' || !isToastDismissible(errorLine)) return false;
