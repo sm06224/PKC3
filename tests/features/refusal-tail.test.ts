@@ -2,7 +2,7 @@
  * 🔴 前置きの後ろに付いたアプリの断りの理由は、詳細メッセージ画面でも切らない(#2309、外部レビュー Q-025)。
  *
  * 守るもの:
- * - 「フォルダへの所属を変えられませんでした(…): 」+ ゴミ箱を通る輪の断り(85 字)が、全文のままメッセージに残る(直す前は 80 字で切れた)
+ * - 「フォルダへ移せませんでした(…): 」+ ゴミ箱を通る輪の断り(80 字超)が、全文のままメッセージに残る(直す前は 80 字で切れた)
  * - 対照: 上限と括弧の潰しは外さない ── 前置きの題名(user の字)は伏せる / 生の例外の字は今までどおり切る /
  *   理由の途中で終わる字・後ろに字が続く字は通さない
  * - 抜けの見張り: worker 側で投げる、差し込みの無い日本語の断りのうち 44 字以上は全部表に載っている
@@ -10,11 +10,11 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { APP_REFUSAL_REASONS, fixedHeadOfOpError, fixedTailOfOpError } from '../../src/features/message/caution-events';
+import { APP_REFUSAL_REASONS, fixedHeadOfOpError, fixedTailOfOpError, moveRefusedText } from '../../src/features/message/caution-events';
 import { MAX_MESSAGE_TEXT_LENGTH, sanitizeMessageText } from '../../src/features/message/message-log';
 import { TRASH_CYCLE_REASON } from '../../src/features/relation/tree';
 
-const MOVE_PREFIX = 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): ';
+const MOVE_PREFIX = 'フォルダへ移せませんでした(画面は元の場所に戻しました): ';
 
 /** `main.ts` の OP_FAILED の積み口と同じ組み立て(頭の表 → 終わりの表)。 */
 const stored = (error: string): string => sanitizeMessageText(error, fixedHeadOfOpError(error), fixedTailOfOpError(error) ?? '');
@@ -39,6 +39,15 @@ describe('#2309 前置きの後ろの断りの理由(Q-025)', () => {
     const after = `${MOVE_PREFIX}${TRASH_CYCLE_REASON}(生の例外 SQLITE_ERROR near "秘密の題名": syntax error)`;
     expect(fixedTailOfOpError(after)).toBeUndefined();
     expect(Array.from(stored(after)).length).toBeLessThanOrEqual(MAX_MESSAGE_TEXT_LENGTH + 1);
+  });
+
+  it('🔴 #2323(Q-048): 移動の断りの頭の題名は、記録では「…」に伏せ、次にすることは最後まで残す', () => {
+    const error = moveRefusedText('とても長い題名のフォルダでして二十四字を超えてしまうもの', TRASH_CYCLE_REASON);
+    expect(error.startsWith('「とても長い題名のフォルダでして二十四字を超えてし…」をフォルダへ移せませんでした')).toBe(true);
+    const kept = stored(error);
+    expect(kept.startsWith('「…」をフォルダへ移せませんでした'), '記録に題名が残っている').toBe(true);
+    expect(kept).toContain('移せるようになります');
+    expect(moveRefusedText('', 'x'), '題名が空なら題名を置かない').toBe('フォルダへ移せませんでした(画面は元の場所に戻しました): x');
   });
 
   it('🔴 対照: 生の例外の字は今までどおり切る(表に無い字)', () => {
