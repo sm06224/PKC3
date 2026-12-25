@@ -29,7 +29,7 @@
  */
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
-import { watchRefusedWrite } from './refusal-watch';
+import { noticeUnlessRefused, watchRefusedWrite } from './refusal-watch';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ 予定の `MOVE_OFFER_MS` と同じ(画面下の知らせの寿命より少し長く)。 */
 export const TRASH_OFFER_MS = 7000;
@@ -150,7 +150,11 @@ export function offerTrashUndo(
   };
   pending = p;
   p.timer = setTimeout(() => {
-    if (pending === p) clearTrashOffer();
+    if (pending !== p) return;
+    // 🔴 7 秒で「元に戻す」は降ろすが、断りの見張りは札が消えるまで続ける(#2326、Q-024 の残り)── 断りが遅れて
+    //    (2 枚目のタブで返事が 10 秒遅れた時など)届くと、直す前は「…しました」だけの札が残った
+    noticeUnlessRefused(dispatcher, p.lids, p.message, () => {});
+    clearTrashOffer();
   }, ms);
   p.unwatch = watchRefusedWrite(dispatcher, p.lids, (refused) => {
     if (pending !== p) return;

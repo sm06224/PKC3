@@ -22,7 +22,7 @@
  */
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
-import { watchRefusedWrite } from './refusal-watch';
+import { noticeUnlessRefused, watchRefusedWrite } from './refusal-watch';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ ゴミ箱の `TRASH_OFFER_MS` と同じ。 */
 export const DUAL_MOVE_OFFER_MS = 7000;
@@ -216,7 +216,12 @@ function begin(p: Pending, ms: number): void {
   pending = p;
   p.until = Date.now() + ms;
   p.timer = setTimeout(() => {
-    if (pending === p) clearDualMoveOffer();
+    if (pending !== p) return;
+    // 🔴 7 秒で「元に戻す」は降ろすが、断りの見張りは札が消えるまで続ける(#2326、Q-024 の残り)── 断りが遅れて
+    //    (2 枚目のタブで返事が 10 秒遅れた時など)届くと、直す前は「…しました」だけの札が残った
+    const lids = p.moves.length > 0 ? p.moves.map((m) => m.lid) : p.created;
+    noticeUnlessRefused(p.dispatcher, lids, p.message, () => {});
+    clearDualMoveOffer();
   }, ms);
   p.dispatcher.dispatch({ type: 'OP_NOTICE', message: p.message });
 }

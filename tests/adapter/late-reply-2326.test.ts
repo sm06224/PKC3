@@ -6,7 +6,9 @@
  *   「まだ確かめられていません」と言い、返事で決める(書けたらそのまま・断られたらその時に戻す)。
  * ⚠ 本物の ProxyStoreClient を fake の放送路で繋ぎ、メインのタブは手で演じる(返事を出す時を test が決める)。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { clearDualMoveOffer, currentDualMoveOffer, DUAL_MOVE_OFFER_MS, offerDualMoveUndo } from '../../src/adapter/ui/render/dual-move-undo';
+import { clearHeldNotices, heldNoticeCount, settleRefusedNotices } from '../../src/adapter/ui/render/refusal-watch';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
 import { connectStoreEffects } from '../../src/adapter/state/store-effects';
 import {
@@ -194,5 +196,34 @@ describe('notYetSavedText(純関数)', () => {
       '「あ」の移動は、まだ保存を確かめられていません(本体のタブで保存領域を縮めています。終わると保存されます)',
     );
     expect(notYetSavedText('「あ」の移動', false)).not.toContain('できませんでした');
+  });
+});
+
+describe('「元に戻す」が 7 秒で消えた後に届いた断り(#2326、Q-024 の残り)', () => {
+  it('🔴 7 秒で「元に戻す」を降ろした後も、断りが届けば「移しました」を取り下げる / 対照: 別のノートの断りでは取り下げない', () => {
+    vi.useFakeTimers();
+    try {
+      clearHeldNotices();
+      const d = new Dispatcher();
+      d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [meta('f', 1, 'はこ', 'folder'), meta('a', 2, 'あ'), meta('b', 3, 'い')], relations: [] });
+      d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: 'f', relationId: 'ra' });
+      offerDualMoveUndo(d, [{ lid: 'a', from: null, to: 'f' }], '1 件を「はこ」へ移しました');
+      vi.advanceTimersByTime(DUAL_MOVE_OFFER_MS + 1);
+      expect(currentDualMoveOffer(), '前提: 7 秒で「元に戻す」が降りていない').toBeNull();
+      expect(heldNoticeCount(), '「元に戻す」が降りた後、断りの見張りをやめた').toBe(1);
+      const expired: string[] = [];
+      d.dispatch({ type: 'OP_NOTICE', message: '1 件を「はこ」へ移しました' }); // 札にまだ出ている(30 秒)
+      d.dispatch({ type: 'OP_FAILED', error: '別の断り', lids: ['b'] });
+      settleRefusedNotices(d.getState(), (a) => expired.push(a.message));
+      expect(expired, '別のノートの断りで取り下げた').toEqual([]);
+      d.dispatch({ type: 'ROLLBACK_ENTRY_PARENT', lid: 'a', previous: [] });
+      d.dispatch({ type: 'OP_FAILED', error: '「あ」をフォルダへ移せませんでした(画面は元の場所に戻しました): 輪', lids: ['a'] });
+      settleRefusedNotices(d.getState(), (a) => expired.push(a.message));
+      expect(expired, '遅れて届いた断りで「移しました」を取り下げていない').toEqual(['1 件を「はこ」へ移しました']);
+      clearDualMoveOffer();
+    } finally {
+      clearHeldNotices();
+      vi.useRealTimers();
+    }
   });
 });

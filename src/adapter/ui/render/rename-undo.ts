@@ -22,7 +22,7 @@
  */
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
-import { watchRefusedWrite } from './refusal-watch';
+import { noticeUnlessRefused, watchRefusedWrite } from './refusal-watch';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ ゴミ箱の `TRASH_OFFER_MS` と同じ。 */
 export const RENAME_OFFER_MS = 7000;
@@ -95,7 +95,11 @@ export function renameOfferingUndo(
   const p: Pending = { lid, from, to, withFile, message, dispatcher, timer: null };
   pending = p;
   p.timer = setTimeout(() => {
-    if (pending === p) clearRenameOffer();
+    if (pending !== p) return;
+    // 🔴 7 秒で「元に戻す」は降ろすが、断りの見張りは札が消えるまで続ける(#2326、Q-024 の残り)── 断りが遅れて
+    //    (2 枚目のタブで返事が 10 秒遅れた時など)届くと、直す前は「…しました」だけの札が残った
+    noticeUnlessRefused(dispatcher, [p.lid], p.message, () => {});
+    clearRenameOffer();
   }, RENAME_OFFER_MS);
   // 🔴 保存側に断られたら「変えました」と「元に戻す」を引っ込める(#2319)── 画面の題名は新しいまま(再読み込みで戻る)なので、
   //   赤い字(「名前を保存できませんでした(再読み込みすると元の名前に戻ります)」)だけを残す
