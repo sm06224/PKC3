@@ -3180,7 +3180,15 @@ export type UserAction =
    * 🔴 **ふつうの付箋の中の字を、その場で書く**(#1662 1)── 開き行と閉じの間だけを書く。同じ門。
    * `before` = 欄を開いた時点の中身(別の窓が先に直していれば書かない)。
    */
-  | { type: 'SET_PLACE_TEXT'; lid: string; line: number; text: string }
+  | {
+      type: 'SET_PLACE_TEXT';
+      lid: string;
+      line: number;
+      text: string;
+      /** 🔴 欄を開いたときの付箋の開き行と字(#2256)。渡されたら、いまの本文ではなくこれと一致するかを書く側が検める。 */
+      openLine?: string;
+      before?: string;
+    }
   /**
    * 板の形を変える(#530 案 A。user 裁定 2026-09-14)── 開き行の `shape=` を書く。同じ門。
    * ⚠ 綴りは `PlaceShape` に閉じる ── 知らない字は reducer で断る(`slices/places.ts` の `SET_PLACE_SHAPE`)。
