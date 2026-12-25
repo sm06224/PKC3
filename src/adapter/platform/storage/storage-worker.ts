@@ -41,7 +41,7 @@ import { contentHash64Hex } from './content-hash';
 import { fixReservedLock, type ReservedLockOutcome, type ReservedLockSqlite } from './reserved-lock';
 // 🔑 メッセージの本文の形は features 層が持つ(判断を 1 か所に。設計 doc §7、段②a)
 import { errorText } from '@features/error-text';
-import { wouldMakeCycle } from '@features/relation/tree';
+import { cyclePath, TRASH_CYCLE_REASON, wouldMakeCycle } from '@features/relation/tree';
 import {
   SYSTEM_JOB_LID,
   SYSTEM_MESSAGE_LID,
@@ -2781,16 +2781,25 @@ function addParentEdge(
    * ⚠ 親が移す物自身のとき(自分の中へ)も、辿りの始点で当たるので同じ門で断る。
    */
   // 🔴 辿るのは**親の辺すべて**(多重親の別の鎖に自分が居ても輪)── 判定は画面側と同じ `wouldMakeCycle`
-  if (
-    wouldMakeCycle(lid, parentLid, (child) =>
-      (
-        database.selectObjects(
-          `SELECT from_lid FROM relations WHERE cid = ? AND to_lid = ? AND kind = 'structural'`,
-          [cid, child],
-        ) as Array<{ from_lid: string }>
-      ).map((r) => r.from_lid),
-    )
-  ) {
+  const parentsOf = (child: string): string[] =>
+    (
+      database.selectObjects(
+        `SELECT from_lid FROM relations WHERE cid = ? AND to_lid = ? AND kind = 'structural'`,
+        [cid, child],
+      ) as Array<{ from_lid: string }>
+    ).map((r) => r.from_lid);
+  if (wouldMakeCycle(lid, parentLid, parentsOf)) {
+    /**
+     * 🔴 **道の途中にゴミ箱のフォルダが居るなら、そう言う**(#2264、外部レビュー Q-022)。
+     * ⚠ 直す前は「別のウィンドウで先に移されたかもしれません」「読み込み直して」と言っていた ── 画面では
+     *   無関係に並んで見えるのに断られ、読み込み直しても直らなかった。本当の理由は、ゴミ箱に居るフォルダ
+     *   (`entries` に居ない物)を通るつながりが残っていること。断るのは変えない(2 つのタブの輪を止める守り)。
+     */
+    const path = cyclePath(lid, parentLid, parentsOf) ?? [];
+    const inTrash = path
+      .slice(1, -1)
+      .some((x) => database.selectValue(`SELECT 1 FROM entries WHERE cid = ? AND lid = ?`, [cid, x]) === undefined);
+    if (inTrash) throw new Error(TRASH_CYCLE_REASON);
     throw new Error(
       '移そうとした先が、移すフォルダの中に入っています(別のウィンドウで先に移されたかもしれません)。' +
         '画面を読み込み直してから、もう一度お試しください。',
