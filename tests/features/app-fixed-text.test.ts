@@ -17,6 +17,7 @@ import {
   APP_FIXED_TEXTS,
   APPEND_OPENED_NOTE,
   fixedPartsOfAppText,
+  DRAFT_NOT_KEPT_NOTICE,
   LAUNCH_GRANT_REVOKED_NOTICE,
   SYNC_ON_NOTICE,
   TRASH_PURGE_TAIL,
@@ -50,6 +51,7 @@ describe('#2084 ① 表の字は src の知らせの字と一致する', () => {
     // 表から import して使う 2 つは、使っている側の名前で見る
     if (t === SYNC_ON_NOTICE) expect(corpus).toContain('SYNC_ON_NOTICE');
     else if (t === LAUNCH_GRANT_REVOKED_NOTICE) expect(corpus).toContain('LAUNCH_GRANT_REVOKED_NOTICE');
+    else if (t === DRAFT_NOT_KEPT_NOTICE) expect(corpus).toContain('DRAFT_NOT_KEPT_NOTICE');
     else expect(corpus, `知らせの字が表と違う: ${t}`).toContain(t);
   });
   it.each(APP_FIXED_TAILS.map((t) => [t]))('終わり: %s', (t) => {
@@ -73,6 +75,10 @@ describe('#2084 ① 表の字は src の知らせの字と一致する', () => {
     expect(main).toContain("showStatus(on ? SYNC_ON_NOTICE : '端末間の同期をオフにしました')");
     expect(main).toContain('showStatus(LAUNCH_GRANT_REVOKED_NOTICE)');
   });
+  it('🔴 「控えていません」は main.ts が「注意」で出す(#2297 Q-040 ── 結果だと約 6 秒で消え、未読に数えない)', () => {
+    const main = readFileSync('src/main.ts', 'utf8');
+    expect(main).toContain("notifyNotKept: (text) => showStatus(text, { kind: 'caution' })");
+  });
 });
 
 describe('#2084 ② / ③ 伏せる字と残す字', () => {
@@ -83,6 +89,10 @@ describe('#2084 ② / ③ 伏せる字と残す字', () => {
     );
     const saved = '検索を保存しました: 「取引先 2026 秘密」(名前は「名前を直す」で変えられます)';
     expect(sanitizeMessageText(saved, ...head(saved))).toBe('検索を保存しました: 「…」(名前は「名前を直す」で変えられます)');
+  });
+
+  it('🔴 「控えていません」(#2297): ボタン名の「戻す」「消す」がメッセージでも読める', () => {
+    expect(sanitizeMessageText(DRAFT_NOT_KEPT_NOTICE, ...head(DRAFT_NOT_KEPT_NOTICE))).toBe(DRAFT_NOT_KEPT_NOTICE);
   });
 
   it('🔴 対照: 表が無ければ(直す前)ボタン名も伏せられていた ── この test は直す前に赤い', () => {

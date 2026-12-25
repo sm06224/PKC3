@@ -8056,6 +8056,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       // 答えていない控えがあるノートは上書きしない / 編集が終わったことを 1 行へ伝える(#1376)
       isPending: (lid, append) => draftOfferRef?.has(lid, append === true) === true,
       onEnded: (lid, committed) => draftOfferRef?.editEnded(lid, committed),
+      // 🔴 「控えていません」は注意で出す(#2297 Q-040)── 未読に数え、札も約 10 秒残る
+      notifyNotKept: (text) => showStatus(text, { kind: 'caution' }),
       // 章の欄 / コード枠の欄に打っている字も控える(#1728)。欄の字は state に無いので欄から読む
       readPartText: () => {
         const host = document.querySelector<HTMLElement>(BODY_HOST_SELECTOR);
