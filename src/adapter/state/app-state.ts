@@ -2454,6 +2454,15 @@ export interface AppState {
   lockGen: number;
   error: string | null;
   /**
+   * 🔴 **失敗の知らせ(`OP_FAILED`)を受けた回数**(#2259、外部レビュー Q-027)。
+   * ⚠ `error` は字だけなので、**前と同じ字で 2 回目に断られても**、画面の下の札・メッセージの記録・
+   *   10 秒で降ろす時計の 3 か所とも「前と同じ」と読み、2 回目からは何も出なかった(押しても無反応 /
+   *   「移しました」だけが残って成功に見える)。字が同じでも、この数が進めば新しい出来事として出す。
+   * 🔑 「操作 1 回に 1 つ」に寄せるのは出す側(`main.ts`)── 5 件まとめて移して 5 件とも断られると、
+   *   ここは 5 進む(1 つの操作の 5 回を 5 行に積まない)。
+   */
+  errorSeq: number;
+  /**
    * 🔴 **未読のメッセージ(注意 / 問題)の数**(設計 doc §7、段②a)。
    *
    * ⚠ **`entryMetas` から数え直さない** ── メッセージのノートは system 領域で
@@ -2641,6 +2650,7 @@ export const initialState: AppState = {
   launcherReorder: false,
   lockGen: 0,
   error: null,
+  errorSeq: 0,
   messagesUnread: 0,
 };
 
