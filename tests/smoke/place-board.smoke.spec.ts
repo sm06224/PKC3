@@ -1986,7 +1986,9 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await expect(boardHeading, '台の前提: 章の見出しが描かれていない').toHaveCount(1, { timeout: 5000 });
   const headBox = (await boardHeading.boundingBox())!;
   await boardHeading.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: headBox.x + 5, clientY: headBox.y + 5 });
-  await page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]').click({ timeout: 5000 });
+  await expect(page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]'), '見出しの右クリックに「章を編集」が出ない').toHaveCount(1, { timeout: 5000 });
+  // 送った右クリックには座標が無いので、メニューは画面の外に出る ── 項目そのものへ押下を送る(押す先の身元は項目が持つ)
+  await page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]').dispatchEvent('click');
   await expect(page.locator('[data-pkc-field="section-draft-input"]'), '章の欄が開かない').toBeVisible({ timeout: 5000 });
   await inline.focus();
   await page.keyboard.press('Enter');
