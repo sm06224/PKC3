@@ -35,6 +35,7 @@ import type { AudioTrimResult } from '@adapter/platform/audio/audio-codec';
 import type { VideoCutResult, VideoScanResult } from '@adapter/platform/video/video-codec';
 import type { AttachItem, AttachedOne } from './attach';
 import { canWriteBody } from './writable-queue';
+import { errorMark, newErrorSince } from '@adapter/state/error-raise';
 
 /**
  * 🔴 **いま本文に書き込めないときの断り文**(#683 段②a、着地前の動線レビュー 欠陥 2)。
@@ -259,7 +260,7 @@ export function createCaptureTrimmer(deps: CaptureTrimDeps): CaptureTrimmer {
          *   **「空き容量が足りません」が user の目に一度も触れずに消える**。
          * 🔑 だから**撃つ前の値を控え**、変わっていたら**そちらを残す**。
          */
-        const errorBefore = deps.dispatcher.getState().error;
+        const errorBefore = errorMark(deps.dispatcher.getState());
         /**
          * 🔴 **置き場は元の録音と同じフォルダ**(台帳 #1852 O1 / 依頼 355 A)。⚠ 直す前は、フォルダの中にある録音を切り出すと
          *   切り出した物は**ルート**に作られた(画像の描き込みや PDF の「別の PDF として保存」は元と同じフォルダに作られる)。
@@ -277,7 +278,7 @@ export function createCaptureTrimmer(deps: CaptureTrimDeps): CaptureTrimmer {
         );
         if (attached === null) {
           // 🔑 具体的な理由が既に出ていれば、それを残す(汎用の字で塗り潰さない)
-          if (deps.dispatcher.getState().error === errorBefore) {
+          if (newErrorSince(deps.dispatcher.getState(), errorBefore) === null) {
             // ⚠ 切っている間に編集へ入られると、ここで捨てられる ── 原因を言い分ける
             fail(canWriteBody(deps.dispatcher) ? '切り出したものを保存できませんでした。' : BUSY_BODY_TEXT);
           }

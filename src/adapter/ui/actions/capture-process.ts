@@ -22,6 +22,7 @@ import type { CaptureItem } from '@features/capture/capture-item';
 import { canProcess, processedCaptureName, processToolOf, type ProcessTool } from '@features/capture/capture-process';
 import type { AttachItem, AttachedOne } from './attach';
 import { canWriteBody, createWritableQueue } from './writable-queue';
+import { errorMark, newErrorSince } from '@adapter/state/error-raise';
 
 /** 道具が返す結果。⚠ 断る・何も作らないは**値で返る**(例外にしない。例外は想定外の失敗)。 */
 export type ProcessOutput =
@@ -182,7 +183,7 @@ export function createCaptureProcessor(deps: CaptureProcessDeps): CaptureProcess
           for (const made of out.items) {
             const name = processedCaptureName(item.name, made.tag, made.ext);
             // ⚠ 空き容量が足りない等の理由は `attachOne` が先に出す ── 撃つ前の値を控え、変わっていたら残す
-            const errorBefore = deps.dispatcher.getState().error;
+            const errorBefore = errorMark(deps.dispatcher.getState());
             const attached = await deps.attach(
               {
                 name,
@@ -193,7 +194,7 @@ export function createCaptureProcessor(deps: CaptureProcessDeps): CaptureProcess
               { parentLid, keepSelection: true },
             );
             if (attached === null) {
-              if (deps.dispatcher.getState().error === errorBefore) {
+              if (newErrorSince(deps.dispatcher.getState(), errorBefore) === null) {
                 fail(canWriteBody(deps.dispatcher) ? '結果を保存できませんでした。' : BUSY_BODY_TEXT);
               }
               return;
