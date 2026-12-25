@@ -17,6 +17,7 @@ import {
   endEditRefusal,
   isCodeDraft,
   phaseBlockReason,
+  sectionDuplicateHeadingNote,
   refreshSmartHits,
   refreshTaskCards,
   removeEntryFromState,
@@ -27,7 +28,7 @@ import {
 import { seedBodyFor } from '@features/flavor';
 import { SNIPPET_ARCHETYPE } from '@features/snippet/snippet-table';
 import { foldAttachmentHead, joinHiddenHead } from '@features/flavor/attachment-edit-fold';
-import { sectionAt, sectionRange } from '@features/markdown/append-target';
+import { listAppendTargets, sectionAt, sectionRange } from '@features/markdown/append-target';
 import { replaceAll, replacedNotice } from '@features/markdown/body-replace';
 import { applyBodyRewrite } from '@features/markdown/body-rewrite';
 import { openCodeFenceAt } from '@features/markdown/code-fence-edit';
@@ -393,6 +394,17 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
           state: { ...state, error: '章の範囲を読めませんでした(本文を開き直してください)' },
           events: [],
         };
+      }
+      /**
+       * 🔴 **同じ字の見出しが 2 つ以上あれば、開かずに理由を言う**(#2255、外部レビュー Q-017)。
+       * ⚠ 直す前は、ここで下書きを作り終えてから、欄を出す所(`detail.ts` の `installPendingSectionBox`)が
+       *   見出しの**字**で探し直して 1 個でなければ黙って戻っていた ── 「章を編集中」だけが残り、欄も
+       *   ボタンも理由も出ない行き止まりだった(抜け道は読み込み直しか、別のノートへ移ることだけ)。
+       * 🔑 欄を出す所・保存(`replaceSectionByHeading`)・控え(`locateDraftPart`)の 3 か所とも見出しの字で
+       *   探すので、同じ字が 2 つ在る章は今は開けない。開けるようにする段は別に決める(#2255)。
+       */
+      if (listAppendTargets(body).filter((h) => h.text === sec.text).length > 1) {
+        return { state: { ...state, error: sectionDuplicateHeadingNote(sec.text) }, events: [] };
       }
       const lines = body.split(/\r?\n/);
       const original = lines.slice(range.start, range.end).join('\n');
