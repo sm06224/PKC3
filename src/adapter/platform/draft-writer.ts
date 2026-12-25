@@ -121,7 +121,17 @@ interface Session {
 /** 開いている欄の身元(控えに書く物)。 */
 export function partOf(d: PartialDraft): DraftPart {
   return isCodeDraft(d)
-    ? { kind: 'code', line: d.line, openLine: d.openLine, quote: d.quote, original: d.original }
+    ? {
+        kind: 'code',
+        line: d.line,
+        openLine: d.openLine,
+        quote: d.quote,
+        original: d.original,
+        // 🔴 どの枠かを確かめる物差しも控える(#2253)── 古い版で開いた欄(持たない)はそのまま省く
+        ...(d.count !== undefined ? { count: d.count } : {}),
+        ...(d.index !== undefined ? { index: d.index } : {}),
+        ...(d.path !== undefined ? { path: d.path } : {}),
+      }
     : { kind: 'section', heading: d.heading, original: d.original };
 }
 

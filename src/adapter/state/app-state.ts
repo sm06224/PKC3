@@ -1624,6 +1624,10 @@ export interface CodeDraft {
   readonly openLine: string;
   /** 引用の深さ(0 = 引用の外)。 */
   readonly quote: number;
+  /** 🔴 開いたときの同じ身元の枠の数・何番目か・上の見出しの道(#2253、`openCodeFenceAt` が埋める)。 */
+  readonly count?: number;
+  readonly index?: number;
+  readonly path?: string;
 }
 
 /**
@@ -4798,6 +4802,10 @@ export type DomainEvent =
       openLine: string;
       original: string;
       quote: number;
+      /** 🔴 どの枠かを確かめる物差し(#2253)。 */
+      count?: number;
+      index?: number;
+      path?: string;
       /** 箱に打たれていた新しい中身(引用の前置き・開き・閉じの行は含まない)。 */
       text: string;
     }

@@ -23,6 +23,7 @@
  * 🔑 **pure module**。DOM も state も知らない。
  */
 import { allFences, quoteLead, type FenceSpan } from './source-blocks';
+import { headingPathAt } from './append-target';
 import { detectEol } from './line-eol';
 
 /** 開いたときに控える身元(#1044 段3、§9)。 */
@@ -35,6 +36,15 @@ export interface CodeFenceIdentity {
   readonly original: string;
   /** 引用の深さ(0 = 引用の外)。 */
   readonly quote: number;
+  /**
+   * 🔴 開いたとき、同じ身元(開きの行の字 + 中身 + 引用の深さ)の枠が本文に何個あったか(#2253)。
+   * ⚠ 省略 = この欄を持たない古い控え(#2253 より前に端末へ置かれた物)。
+   */
+  readonly count?: number;
+  /** そのうち何番目だったか(0 起点、本文の上から)。`count` と組で持つ。 */
+  readonly index?: number;
+  /** その枠より上の見出しの道({@link headingPathAt})。 */
+  readonly path?: string;
 }
 
 /**
@@ -66,11 +76,19 @@ export function openCodeFenceAt(body: string, line: number): CodeFenceIdentity |
     if (lead === null) return null;
     inner.push(raw.slice(lead));
   }
-  return {
+  const base = {
     line: fence.start,
     openLine: openRaw.slice(openLead),
     original: inner.join('\n'),
     quote: fence.quote,
+  };
+  // 🔴 同じ身元の枠が何個あり、これは何番目か(#2253)── 行がずれても「どの枠か」をこれで確かめる
+  const same = fences.filter((f) => fenceMatchesIdentity(lines, f, base));
+  return {
+    ...base,
+    count: same.length,
+    index: same.findIndex((f) => f.start === fence.start),
+    path: headingPathAt(body, fence.start),
   };
 }
 
@@ -114,22 +132,35 @@ export type LocateCodeFenceResult =
  * **同じ探し方**(2 本目の規則を作らない)── 差し替えずに「いまどこに在るか」だけ
  * 知りたい呼び手(binder の「別の枠を開き直す」)のために分けてある。
  *
- * 🔑 手順(§9 の再掲):①**開いたときの行**に、いまも同じ身元の枠が在るかを見る
- * (行がずれていなければ、これで決まる)②居なければ、**同じ身元**(開きの行の字 +
- * 中身 + 引用の深さ)の枠を本文全体から探す ── 1 個ならそれに決まる、0 個 /
- * 2 個以上は断る。
+ * 🔑 手順:**同じ身元**(開きの行の字 + 中身 + 引用の深さ)の枠を本文全体から集め、開いたときの
+ * 「数 + 何番目か + 上の見出しの道」で 1 つに決める(#2253。下の本体のコメント)。0 個 / 決まらないときは断る。
+ * ⚠ 行番号は使わない(§9 の手順①「開いたときの行を先に見る」は #2253 でやめた)。
  */
 export function locateCodeFence(body: string, id: CodeFenceIdentity): LocateCodeFenceResult {
   const lines = body.split(/\r?\n/);
-  const fences = allFences(body);
-  const direct = fences.find((f) => f.start === id.line);
-  if (direct !== undefined && fenceMatchesIdentity(lines, direct, id)) {
-    return { ok: true, fence: direct };
-  }
-  const matches = fences.filter((f) => fenceMatchesIdentity(lines, f, id));
+  const matches = allFences(body).filter((f) => fenceMatchesIdentity(lines, f, id));
   if (matches.length === 0) return { ok: false, reason: 'missing' };
-  if (matches.length > 1) return { ok: false, reason: 'ambiguous' };
-  return { ok: true, fence: matches[0]! };
+  /**
+   * 🔴 **「開いたときの行に同じ身元の枠が在れば、それに決める」はやめた**(#2253 / #2254)。
+   * ⚠ 同じ中身の枠が 2 つ在ると、上に行が足されて**もう 1 つの枠がちょうど開いたときの行に来た**だけで、
+   *   別の枠へ書いていた(外部レビュー Q-018、開発版で再現)。行は「どの枠か」の証拠にならない。
+   * 🔑 代わりに、開いたときの「同じ身元の枠の数 + 何番目か + 上の見出しの道」で確かめる:
+   *   - 開いたときも今も 1 個 → それ(行や見出しがずれても戻せる。Q-019)
+   *   - 数が開いたときと同じ → その何番目。ただし上の見出しの道が違えば断る(入れ替わりを見分ける)
+   *   - 数が変わった → 断る(増えた = どれか決まらない / 減った = どれかが書き換えられた)
+   * ⚠ `count` を持たない古い控えは、1 個のときだけ決める(行では決めない)。
+   */
+  if (id.count === undefined || id.index === undefined) {
+    return matches.length === 1 ? { ok: true, fence: matches[0]! } : { ok: false, reason: 'ambiguous' };
+  }
+  if (id.count === 1 && matches.length === 1) return { ok: true, fence: matches[0]! };
+  if (matches.length !== id.count) {
+    return { ok: false, reason: matches.length > id.count ? 'ambiguous' : 'missing' };
+  }
+  const fence = matches[id.index];
+  if (fence === undefined) return { ok: false, reason: 'missing' };
+  if (id.path !== undefined && headingPathAt(body, fence.start) !== id.path) return { ok: false, reason: 'ambiguous' };
+  return { ok: true, fence };
 }
 
 export type ReplaceCodeFenceResult =
