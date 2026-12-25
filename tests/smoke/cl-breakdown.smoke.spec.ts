@@ -46,7 +46,7 @@ test('#2267 内訳', async ({ page }) => {
   await cdp.send('Tracing.start', {
     transferMode: 'ReturnAsStream',
     traceConfig: {
-      includedCategories: ['toplevel', 'blink.user_timing', 'devtools.timeline', 'disabled-by-default-devtools.timeline', 'blink', 'cc', 'gpu'],
+      includedCategories: ['toplevel', 'blink.user_timing', 'devtools.timeline', 'disabled-by-default-devtools.timeline', 'disabled-by-default-devtools.timeline.invalidationTracking', 'blink', 'cc', 'gpu'],
       excludedCategories: ['*'],
     },
   });
@@ -68,7 +68,7 @@ test('#2267 内訳', async ({ page }) => {
     parts.push(chunk.base64Encoded === true ? Buffer.from(chunk.data, 'base64').toString('utf8') : chunk.data);
     if (chunk.eof) break;
   }
-  type Ev = { name?: string; ph?: string; ts?: number; dur?: number; tdur?: number; pid?: number; tid?: number; cat?: string };
+  type Ev = { name?: string; ph?: string; ts?: number; dur?: number; tdur?: number; pid?: number; tid?: number; cat?: string; args?: Record<string, unknown> };
   const parsed = JSON.parse(parts.join('')) as Ev[] | { traceEvents?: Ev[] };
   const events = Array.isArray(parsed) ? parsed : (parsed.traceEvents ?? []);
   const table: Record<string, Record<string, number>> = {};
@@ -93,6 +93,28 @@ test('#2267 内訳', async ({ page }) => {
     }
     by['(ほかのスレッドの合計)'] = other;
     table[w] = by;
+  }
+  // 🔍 窓ごとに、長い仕事の上位と、見た目の再計算の理由(invalidationTracking)を数える
+  for (const w of ['off1', 'on1', 'off2', 'on2']) {
+    const b = events.find((e) => e.name === `${w}:b`);
+    const e2 = events.find((e) => e.name === `${w}:e`);
+    if (!b || !e2) continue;
+    const inWin = events.filter((e) => (e.ts ?? -1) >= b.ts! && (e.ts ?? Infinity) <= e2.ts! && e.pid === b.pid);
+    const recalcs = inWin
+      .filter((e) => e.name === 'UpdateLayoutTree' && e.ph === 'X')
+      .sort((x, y) => (y.dur ?? 0) - (x.dur ?? 0))
+      .slice(0, 4)
+      .map((e) => `${((e.dur ?? 0) / 1000).toFixed(1)}ms@${(((e.ts ?? 0) - b.ts!) / 1000).toFixed(0)} ${JSON.stringify(e.args ?? {}).slice(0, 160)}`);
+    console.log(`CL-RECALC ${w} ${recalcs.join(' || ')}`);
+    const reasons: Record<string, number> = {};
+    for (const e of inWin) {
+      if (!String(e.cat ?? '').includes('invalidationTracking')) continue;
+      const d = (e.args?.data ?? {}) as Record<string, unknown>;
+      const k = `${e.name}:${String(d.reason ?? d.invalidationSet ?? '')}:${String(d.nodeName ?? '').slice(0, 40)}`;
+      reasons[k] = (reasons[k] ?? 0) + 1;
+    }
+    const top = Object.entries(reasons).sort((x, y) => y[1] - x[1]).slice(0, 12);
+    console.log(`CL-INVAL ${w} ${JSON.stringify(top)}`);
   }
   const names = new Set<string>();
   for (const w of Object.values(table)) for (const [k, v] of Object.entries(w)) if (v > 0.05) names.add(k);
