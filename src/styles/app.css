@@ -1053,7 +1053,7 @@ input:is([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* 🔴 **いま打っている行**(#2001 段 4。`render/current-line.ts` が欄に印と変数 2 つを置く)。
+/* 🔴 **いま打っている行**(#2001 段 4。`render/current-line.ts` が欄に印を付け、背景の位置と大きさを書く)。
  * 現在地は**形**で示す(§2-10): 左端の 3px の線(`--accent`。選択中の行の左端線と同じ)+ ごく薄い地(`--surface-hover`)。
  * ⚠ 欄の焦点の輪(`outline: 2px solid var(--accent)`、内側へ 1px)が左端 3px を覆うので、線は **2px 内側から**描く(同じ色でも輪に溶けず、太い帯として見える)。
  *   字の左の余白は 8px(`textarea` の `padding`)なので、線は字に触れない。
@@ -1066,12 +1066,14 @@ textarea[data-pkc-current-line] {
   background-repeat: no-repeat;
   background-attachment: local;
   background-origin: padding-box;
+  /* 位置と大きさは `render/current-line.ts` が欄の style へ直に書く(#2267 ── CSS の変数で渡すと欄の中の全ての行へ継承され、
+   *   線が動くたびに全部を計算し直す)。ここは書かれる前の既定(大きさ 0 = 何も描かない) */
   background-position:
-    2px var(--pkc-cl-top, 0),
-    0 var(--pkc-cl-top, 0);
+    2px 0,
+    0 0;
   background-size:
-    3px var(--pkc-cl-h, 0),
-    100% var(--pkc-cl-h, 0);
+    3px 0,
+    100% 0;
 }
 /* 🔴 キーボードで止まった画像・図の枠(依頼 79-3 C)── Enter で大きく表示する。マウスで押したときは出さない(`:focus-visible`) */
 img[data-pkc-action='view-big']:focus-visible {

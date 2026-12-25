@@ -3,7 +3,10 @@
  *
  * ## 作り(「測る」と「描く」を分ける)
  *
- * - **描くのは欄そのもの**: `<textarea data-pkc-current-line>` に CSS の変数 2 つ(`--pkc-cl-top` / `--pkc-cl-h`)を置くだけ。
+ * - **描くのは欄そのもの**: `<textarea data-pkc-current-line>` の背景の位置と大きさ(`background-position` / `background-size`)を
+ *   直に書くだけ。⚠ CSS の変数で渡さない(#2267)── 変数は欄の内側の要素(1 行ごとの字と改行。5000 行なら 1 万個)へ継承されるので、
+ *   値が変わるたびに(線が別の行へ移るたび)その全部の見た目を計算し直していた(新しい Chromium で 1 回 60〜120ms)。
+ *   `inherits: false` の登録した変数でも減らない(実測で 295ms へ増えた)。継承しない普通の性質を書けば欄 1 つで済む。
  *   線は `background-attachment: local` の背景(`app.css`)なので、**版面を動かさない・スクロールに合わせて動く(再計算が要らない)・
  *   欄の外へはみ出さない**。重ねる要素も、スクロールの聞き手も持たない。
  * - **測るのは影の div**: `<textarea>` は行ごとに装飾できないので、同じ字・同じ幅・同じ字の形の div に本文を流し、
@@ -23,10 +26,34 @@ import { boxOfRects, currentLineRange } from '@features/markdown/line-bounds';
 import { EDITING_FIELD_KINDS, EDITING_FIELD_NAMES } from '../editing-field';
 import { MIRROR_PROPS } from './inline-complete';
 
-/** 欄に付ける印(CSS が読む)と、変数の名前。 */
+/** 欄に付ける印(CSS が読む)。 */
 export const CURRENT_LINE_ATTR = 'data-pkc-current-line';
-export const CURRENT_LINE_TOP_VAR = '--pkc-cl-top';
-export const CURRENT_LINE_HEIGHT_VAR = '--pkc-cl-h';
+
+/** 線の箱(上端と高さ、`px` の字)。欄ごとに最後に書いた値を持つ(同じ値を書き直さない / テストが読む)。 */
+export interface CurrentLineBox {
+  readonly top: string;
+  readonly h: string;
+}
+const placed = new WeakMap<HTMLTextAreaElement, CurrentLineBox>();
+/** いま欄に描いている線の箱(描いていなければ `null`)。 */
+export function currentLineBoxOf(ta: HTMLTextAreaElement): CurrentLineBox | null {
+  return placed.get(ta) ?? null;
+}
+/** 線の箱を欄の背景へ書く(左端の線 3px と、行の薄い地の 2 枚。`app.css` の `background-image` と同じ順)。 */
+function placeLine(ta: HTMLTextAreaElement, box: CurrentLineBox | null): void {
+  const was = placed.get(ta);
+  if (box === null) {
+    if (was === undefined) return;
+    placed.delete(ta);
+    ta.style.removeProperty('background-position');
+    ta.style.removeProperty('background-size');
+    return;
+  }
+  if (was !== undefined && was.top === box.top && was.h === box.h) return;
+  placed.set(ta, box);
+  ta.style.backgroundPosition = `2px ${box.top}, 0px ${box.top}`;
+  ta.style.backgroundSize = `3px ${box.h}, 100% ${box.h}`;
+}
 const MIRROR_FIELD = 'current-line-mirror';
 const ZWSP = String.fromCharCode(0x200b);
 
@@ -203,8 +230,7 @@ export function bindCurrentLine(root: HTMLElement, deps: CurrentLineDeps): () =>
   const clear = (): void => {
     if (current !== null) {
       current.removeAttribute(CURRENT_LINE_ATTR);
-      current.style.removeProperty(CURRENT_LINE_TOP_VAR);
-      current.style.removeProperty(CURRENT_LINE_HEIGHT_VAR);
+      placeLine(current, null);
     }
     observer?.disconnect();
     attrObserver?.disconnect();
@@ -252,8 +278,7 @@ export function bindCurrentLine(root: HTMLElement, deps: CurrentLineDeps): () =>
     }
     const top = `${box.top.toFixed(1)}px`;
     const h = `${box.height.toFixed(1)}px`;
-    if (ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR) !== top) ta.style.setProperty(CURRENT_LINE_TOP_VAR, top);
-    if (ta.style.getPropertyValue(CURRENT_LINE_HEIGHT_VAR) !== h) ta.style.setProperty(CURRENT_LINE_HEIGHT_VAR, h);
+    placeLine(ta, { top, h });
     if (!ta.hasAttribute(CURRENT_LINE_ATTR)) ta.setAttribute(CURRENT_LINE_ATTR, '');
   };
 
