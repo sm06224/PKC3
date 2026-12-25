@@ -1998,12 +1998,13 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await expect(page.locator('[data-pkc-field="section-draft-input"]')).toHaveCount(0);
   await expect(inlineNote, 'Q-033: 章の編集をやめた後も断りの字が残る').toBeHidden({ timeout: 5000 });
   await expect(inline, '打った字が消えた').toHaveValue('しょうのあいだ');
-  await page.keyboard.press('Escape');
+  // ⚠ Esc は焦点の在る所に効く(章の欄を閉じた後は欄に焦点が無い)── 欄の「やめる」を押す
+  await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
   await expect(inline).toHaveCount(0);
 
   console.log('PB-STEP 2 ' + String(Date.now()));
   // Q-036: 保存を断られた後に、別のウィンドウの字(同じ付箋)が届いても、理由を消さない
-  await zz.dblclick();
+  await zz.dblclick({ timeout: 5000 });
   await expect(inline).toHaveCount(1, { timeout: 5000 });
   await page.keyboard.press('Control+a');
   await page.keyboard.type('きょうそう');
@@ -2023,7 +2024,7 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await page.waitForTimeout(800);
   await expect(inline, 'Q-036: 打った字が消えた').toHaveValue('きょうそう');
   await expect(inlineNote, 'Q-036: 相手の字が届いた後に理由が消えた').toContainText('別のタブまたはウィンドウで変わりました');
-  await page.keyboard.press('Escape');
+  await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
   await expect(inline).toHaveCount(0);
 
   console.log('PB-STEP 4 ' + String(Date.now()));
