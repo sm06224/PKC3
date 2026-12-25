@@ -33,6 +33,7 @@ test('Q-037: 答えていない控えのあるノートで新しく打つと', a
   await useSplitEditor(page);
   await gotoApp(page);
   await createEntry(page, 'text');
+  await page.locator('[data-pkc-field="editor-title"]').fill('Q037控え');
   await page.locator('[data-pkc-field="editor-body"]').fill('もとの字\n');
   await clickReal(page, '[data-pkc-action="commit-edit"]');
   await writesLanded(page);
@@ -45,7 +46,9 @@ test('Q-037: 答えていない控えのあるノートで新しく打つと', a
   await gotoApp(next);
   const offer = next.locator('[data-pkc-region="draft-offer"]');
   await expect(offer).toBeVisible({ timeout: 15_000 });
-  // 答えずに、ふつうに編集へ入って打つ
+  // 答えずに、ノートを開いてふつうに編集へ入って打つ
+  await next.locator('[data-pkc-action="select-entry"][data-pkc-entry]', { hasText: 'Q037控え' }).first().click();
+  await expect(next.locator('[data-pkc-field="detail-body"]')).toContainText('もとの字');
   await clickReal(next, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   const ta = next.locator('[data-pkc-field="editor-body"]');
   await expect(ta).toBeVisible();
