@@ -16,7 +16,7 @@ export interface VisibleWatch {
 
 /**
  * @param seen 見えた要素ごとに**1 度だけ**呼ぶ(呼ぶ前に観測を外す)。
- *   ⚠ 見えなくなっても呼ばない(`isIntersecting` のときだけ)。
+ *   ⚠ 見えなくなっても呼ばない(`isIntersecting` のときだけ)。同じ要素の便りがまとめて届いたら、いちばん新しい 1 通で決める。
  */
 export function watchVisible(
   seen: (host: HTMLElement) => void,
@@ -28,7 +28,16 @@ export function watchVisible(
   options?: IntersectionObserverInit,
 ): VisibleWatch {
   const io = new IntersectionObserver((entries) => {
-    for (const e of entries) {
+    /**
+     * 🔴 **同じ要素の便りは、いちばん新しい 1 通で決める**(#2315)。
+     * ⚠ 手が塞がっている(打ち始めにプレビューを作り直した直後など)と、ブラウザは 2 回分の判定をまとめて 1 度に届ける
+     *   ── 「見えた(作り直した直後、まだ末尾にいた)」と「見えない(カーソルの位置へ動いた後)」が同じ束に並ぶ。
+     *   直す前は束を頭から読み、古い「見えた」で、もう画面から約 2 万 px 下にある図を打ち始めの 26 ミリ秒後に焼き始めた
+     *   (画面の自動テストが重い回だけ落ちて分かった)。束は時刻順なので、後ろの 1 通が今の状態。
+     */
+    const latest = new Map<Element, IntersectionObserverEntry>();
+    for (const e of entries) latest.set(e.target, e);
+    for (const e of latest.values()) {
       if (!e.isIntersecting) continue;
       const host = e.target as HTMLElement;
       io.unobserve(host);
