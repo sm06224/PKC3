@@ -455,6 +455,7 @@ import {
   showPlaceInlineNoteUntil,
   setPlaceInlineSaving,
   placeInlineNoteKey,
+  isPlaceInlineOpen,
 } from '../render/place-inline';
 import { MAX_TAG_CHARS, overlongTagNames, splitTags } from '@features/flavor/tags';
 import { TAGS_KEY, TEMPLATE_KEY } from '@features/query/group-by';
@@ -6341,6 +6342,41 @@ function openPlaceTextEditor(dispatcher: Dispatcher, sticky: HTMLElement): void 
     openLine,
     before: text,
   });
+  const el = placeInlineOf(host);
+  if (el !== null && el.getAttribute('data-pkc-mode') === 'text') watchPlaceText(dispatcher, el, lid);
+}
+
+/**
+ * 🔴 **欄を開いている間に、同じ付箋の字が別のタブまたはウィンドウで変わったら、Enter を待たずに言う**(#2294、外部レビュー Q-039)。
+ * ⚠ 直す前は、断りの見張り({@link notePlaceRefusal})が一度断られた後にしか始まらず、もう書けない欄に知らないまま打ち続け、
+ *   Enter で初めて分かった。
+ * 🔑 先に出すのは「この付箋の字が変わった」だけ({@link PLACE_INLINE_CHANGED_NOTE})── 章の編集のようにすぐ終わる理由や、
+ *   別の付箋だけが変わった時は出さない(うるさい)。出した後は断りの見張りへ渡す(理由が無くなれば消える)。
+ */
+const placeTextWatch = new WeakMap<Dispatcher, Map<HTMLElement, string>>();
+function watchPlaceText(dispatcher: Dispatcher, el: HTMLElement, lid: string): void {
+  let watched = placeTextWatch.get(dispatcher);
+  if (watched === undefined) {
+    const map = new Map<HTMLElement, string>();
+    watched = map;
+    placeTextWatch.set(dispatcher, map);
+    dispatcher.onState((st) => {
+      for (const [field, fieldLid] of map) {
+        // 閉じた欄は外す。⚠ 画面から外れて預かられているだけの欄は見張り続ける(#2287 と同じ)
+        if (!isPlaceInlineOpen(field)) {
+          map.delete(field);
+          continue;
+        }
+        // 断りが出ている間は、断りの見張りが数え直す。保存の結果を待つ間(#2284)は、待つ側が決める
+        //   (⚠ 書けた知らせでも本文の付箋の字は変わる ── ここで「変わりました」と読まない)
+        if (placeInlineNoteKey(field) !== undefined || field.hasAttribute('data-pkc-busy')) continue;
+        if (placeTextStaleNote(st, field, fieldLid) === PLACE_INLINE_CHANGED_NOTE) {
+          notePlaceRefusal(dispatcher, field, fieldLid, PLACE_INLINE_CHANGED_NOTE);
+        }
+      }
+    });
+  }
+  watched.set(el, lid);
 }
 
 /**
