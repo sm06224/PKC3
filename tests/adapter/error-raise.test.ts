@@ -32,6 +32,13 @@ describe('reducer が直に置く断り(#2259 段イ)', () => {
     expect(occ.observe(twice.error, twice.errorSeq, 10_000).fresh, '2 回目が畳まれた').toBe(true);
   });
 
+  it('🔴 保存に失敗した知らせ(SYS_ERROR)も、同じ字の 2 回目で番号が進む(#2259 段イ 2 本目)', () => {
+    const once = reduce(ready, { type: 'SYS_ERROR', error: '書けませんでした' }).state;
+    const twice = reduce(once, { type: 'SYS_ERROR', error: '書けませんでした' }).state;
+    expect(twice.error).toBe(once.error);
+    expect(twice.errorSeq, '同じ字の 2 回目で番号が進まない').toBe(ready.errorSeq + 2);
+  });
+
   it('対照: 断りの無い action は番号を進めない', () => {
     const next = reduce(ready, { type: 'NOTICE_EXPIRED', message: 'x' }).state;
     expect(next.errorSeq).toBe(ready.errorSeq);

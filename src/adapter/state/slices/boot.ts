@@ -32,6 +32,7 @@ import { baseLidOfKey } from '@features/markdown/section-embed';
 import { isSystemMessageLid } from '@features/message/message-log';
 import { initialDual } from '@features/relation/dual-pane';
 import { SMART_ARCHETYPE } from '@features/smart/smart-spec';
+import { raised } from '../error-raise';
 
 export type BootAction = Extract<Dispatchable, { type: 'SYS_BOOTED' | 'MESSAGES_UNREAD_SET' | 'MESSAGES_BODY_REFRESH' | 'SELECT_ENTRY' | 'MESSAGES_READ' | 'BODY_LOADED' | 'BODY_LOAD_FAILED' }>;
 
@@ -449,7 +450,7 @@ export function reduceBoot(state: AppState, action: BootAction): ReduceResult {
       // phase は落とさない(読み失敗はアプリ死ではない ── 再クリックが retry)。
       // エラーは state に持つ: 次の成功 / 選択までステータスに残る
       return {
-        state: { ...state, error: action.error === ENTRY_GONE_NOTE ? ENTRY_GONE_NOTE : `${BODY_LOAD_FAILED_NOTE}: ${action.error}` },
+        state: { ...state, ...raised(state, action.error === ENTRY_GONE_NOTE ? ENTRY_GONE_NOTE : `${BODY_LOAD_FAILED_NOTE}: ${action.error}`) },
         events: [],
       };
     }
