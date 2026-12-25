@@ -49,6 +49,14 @@ test('🔴 Q-032: 打ちかけのまま別の付箋をダブルクリックし�
 
 test('🔴 Q-031: 打っている間に別のウィンドウで上に行が足されても、打った字は消えない', async ({ page, context }) => {
   const errors = collectPageErrors(page);
+  // 別のウィンドウでも全文欄(`editor-body`)に打てるよう、2 ペインの編集を context ごとに仕込む(popup の窓にも効く)
+  await context.addInitScript(() => {
+    try {
+      if (window === window.top) localStorage.setItem('pkc3.editor-mode', 'split');
+    } catch {
+      /* sandbox の frame ── 無関係 */
+    }
+  });
   await makeBoard(page, '付箋の板 Q031', BOARD);
   const popup = context.waitForEvent('page');
   await clickReal(page, '[data-pkc-action="open-note-window"]');
@@ -67,10 +75,10 @@ test('🔴 Q-031: 打っている間に別のウィンドウで上に行が足�
   await page.keyboard.type('うっているじ');
 
   // 別のウィンドウで、本文の先頭に 2 行足して保存する
-  await clickReal(win, '[data-pkc-region="detail"] [data-pkc-action="start-edit"]');
-  await win.fill('[data-pkc-field="editor-body"]', `上に足した行\n\n${BOARD}`);
-  await clickReal(win, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
-  await win.waitForSelector('[data-pkc-action="start-edit"]');
+  await clickReal(win, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
+  await win.locator('[data-pkc-field="editor-body"]').fill(`上に足した行\n\n${BOARD}`);
+  await clickReal(win, '[data-pkc-action="commit-edit"]');
+  await expect(win.locator('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]')).toBeVisible({ timeout: 10_000 });
 
   // 🔑 足した行がこちらの窓へ届くまで待つ ── 届く前に見ると「消えていない」で必ず緑になる
   await expect(page.locator('[data-pkc-region="detail"]'), '足した行がこちらの窓へ届かない').toContainText('上に足した行', {
