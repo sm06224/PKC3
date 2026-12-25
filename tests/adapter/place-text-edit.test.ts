@@ -494,3 +494,43 @@ describe('保存を断られた後に別の窓の字が届いても、理由を�
     expect(s.events.filter((e) => e.type === 'REQUEST_BODY_REWRITE').length).toBe(n);
   });
 });
+
+describe('欄を開いている間に、同じ付箋の字が別の窓で変わったら Enter を待たずに言う(#2294 Q-039)', () => {
+  const note = (s: ReturnType<typeof setup>): HTMLElement | null =>
+    s.host.querySelector<HTMLElement>('[data-pkc-field="place-inline-note"]');
+  const other = (p2: string): string => BOARD.replace('h=120}\n\n:::', `h=120}\n${p2}\n:::`);
+  const open = (s: ReturnType<typeof setup>): void => {
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'うちかけ';
+    s.field()!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(note(s)!.hidden, '前提: 開いた直後に何か出ている').toBe(true);
+  };
+  it('🔴 同じ付箋の字が届いたら、打っている間に「別のタブまたはウィンドウで変わりました」と出る。字は欄に残る', () => {
+    const s = setup();
+    open(s);
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: other('みかん') });
+    expect(note(s)!.hidden, 'Q-039: Enter を押すまで何も出ない').toBe(false);
+    expect(note(s)!.textContent).toBe(PLACE_INLINE_CHANGED_NOTE);
+    expect(s.field()!.value).toBe('うちかけ');
+  });
+  it('対照: 別の付箋だけが変わった時は何も出さない', () => {
+    const s = setup();
+    open(s);
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: BOARD.replace('- 牛乳', '- 卵') });
+    expect(note(s)!.hidden, '別の付箋の変化で知らせた').toBe(true);
+  });
+  it('対照: すぐ終わる理由(編集を始めた)は、Enter を押すまで先に出さない', () => {
+    const s = setup();
+    open(s);
+    s.d.dispatch({ type: 'START_EDIT' });
+    expect(note(s)!.hidden, '編集を始めただけで断りを先に出した').toBe(true);
+  });
+  it('対照: 自分の字の保存が済んで本文が変わった時は「変わりました」と読まず、欄を閉じる', async () => {
+    const s = setup();
+    open(s);
+    key(s.field()!, 'Enter');
+    await tick();
+    saved(s);
+    expect(s.field(), '保存が済んだのに欄が残っている').toBeNull();
+  });
+});

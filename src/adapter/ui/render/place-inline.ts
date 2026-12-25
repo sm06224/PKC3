@@ -249,6 +249,10 @@ export function showPlaceInlineNoteUntil(el: HTMLElement, text: string, key: str
  *   章の編集を始める・やめる時、欄はいったん画面から外され(同じノートなので預かる、#2258)、
  *   描き直しの後に戻る。外れている間に見張りを外すと、戻った後に理由を消す者がいなかった。
  */
+/** 欄が開いているか(閉じた欄 = `false`。画面から外れて預かられているだけの欄は開いている)。 */
+export function isPlaceInlineOpen(el: HTMLElement): boolean {
+  return anchors.has(el);
+}
 export function placeInlineNoteKey(el: HTMLElement): string | undefined {
   return noteFrom.get(el);
 }

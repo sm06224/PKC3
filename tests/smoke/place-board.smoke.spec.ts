@@ -2005,6 +2005,8 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await expect(inline).toHaveCount(1, { timeout: 5000 });
   await page.keyboard.press('Control+a');
   await page.keyboard.type('きょうそう');
+  // 🔑 Q-031 で書いた字が別のウィンドウへ届いてから編集に入る(届く前に入ると、古い本文で競う ── 前提が崩れる)
+  await expect(win.locator('[data-pkc-region="detail"] #zz'), '書いた字が別のウィンドウへ届かない').toContainText('うちかけのじ', { timeout: 15_000 });
   await clickReal(win, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   const raced = (await winBody.inputValue()).replace('うちかけのじ', 'むこうのじ');
   expect(raced, '前提: 別のウィンドウの本文に #zz の字が無い').toContain('むこうのじ');
@@ -2020,6 +2022,26 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await page.waitForTimeout(800);
   await expect(inline, 'Q-036: 打った字が消えた').toHaveValue('きょうそう');
   await expect(inlineNote, 'Q-036: 相手の字が届いた後に理由が消えた').toContainText('別のタブまたはウィンドウで変わりました');
+  await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
+  await expect(inline).toHaveCount(0);
+
+  // Q-039(#2294): 欄を開いて打っている間に、別のウィンドウで同じ付箋の字が変わったら、Enter を待たずに言う
+  //   ⚠ 直す前は Enter を押すまで何も出なかった(枝 `claude/probe-q037b-q038-q039` の smoke で実測)
+  await zz.dblclick({ timeout: 5000 });
+  await expect(inline).toHaveCount(1, { timeout: 5000 });
+  await expect(inlineNote, '前提: 開いた直後に何か出ている').toBeHidden();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('さきにうつ');
+  await expect(win.locator('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]')).toBeVisible({ timeout: 10_000 });
+  await expect(win.locator('[data-pkc-region="detail"] #zz')).toContainText('むこうのじ', { timeout: 15_000 });
+  await clickReal(win, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
+  const ahead = (await winBody.inputValue()).replace('むこうのじ', 'さきのむこう');
+  expect(ahead, '前提: 別のウィンドウの本文に #zz の字が無い').toContain('さきのむこう');
+  await winBody.fill(ahead);
+  await clickReal(win, '[data-pkc-action="commit-edit"]');
+  await expect(zz, '別のウィンドウの字が届かない').toContainText('さきのむこう', { timeout: 15_000 });
+  await expect(inlineNote, 'Q-039: Enter を押すまで何も出ない').toContainText('別のタブまたはウィンドウで変わりました', { timeout: 5000 });
+  await expect(inline, 'Q-039: 打った字が消えた').toHaveValue('さきにうつ');
   await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
   await expect(inline).toHaveCount(0);
 
