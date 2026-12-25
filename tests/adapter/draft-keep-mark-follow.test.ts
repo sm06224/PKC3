@@ -243,6 +243,9 @@ describe('#2304 追記の控えに「消す」で答えたら、欄の字を控�
       f.advance(10_000);
       await w.settled();
     };
+    // 前提: 古い控えは答えていない控えとして 1 行に出ている / 欄の字は打った字
+    expect(offer.has('n1', true), `前提: 答えていない追記の控えになっていない(1 行: ${String(offer.text())})`).toBe(true);
+    expect(input.value).toBe(boxText);
     return { store, offer, mark, wait };
   }
 
