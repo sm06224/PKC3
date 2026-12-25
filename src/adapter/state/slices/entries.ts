@@ -389,8 +389,11 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       ) {
         return { state, events: [] };
       }
+      // 🔴 移し先の末尾へ(#2261)── 画面は今動かし、disk へは居場所が書けてから書く(`REQUEST_SET_PARENT` の `reorder`)
+      const atEnd = action.toEnd === true ? placedAtEnd(state, action.lid) : null;
+      const placed = atEnd?.entryMetas.get(action.lid);
       return {
-        state: { ...state, relations },
+        state: atEnd === null ? { ...state, relations } : { ...state, relations, entryMetas: atEnd.entryMetas, order: atEnd.order },
         events: [
           {
             type: 'REQUEST_SET_PARENT',
@@ -399,6 +402,12 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
             relationId: action.relationId,
             ...(extraParents.length > 0 ? { alsoIn: extraParents } : {}),
             ...(removedBefore.length > 0 ? { previous: removedBefore } : {}),
+            ...(placed !== undefined
+              ? {
+                  reorder: { lid: placed.lid, title: placed.title, archetype: placed.archetype, entryOrder: placed.entryOrder },
+                  previousOrder: child.entryOrder,
+                }
+              : {}),
           },
         ],
       };
@@ -410,12 +419,9 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       let entryMetas: Map<string, EntryMeta>;
       let order: string[];
       if (action.entryOrder === 'end') {
-        const lastLid = state.order[state.order.length - 1];
-        if (lastLid === undefined || lastLid === action.lid) return { state, events: [] };
-        const last = state.entryMetas.get(lastLid);
-        const entryOrder = (last?.entryOrder ?? 0) + 1;
-        entryMetas = new Map(state.entryMetas).set(action.lid, { ...meta, entryOrder });
-        order = [...state.order.filter((l) => l !== action.lid), action.lid];
+        const atEnd = placedAtEnd(state, action.lid);
+        if (atEnd === null) return { state, events: [] };
+        ({ entryMetas, order } = atEnd);
       } else {
         if (!Number.isFinite(action.entryOrder) || meta.entryOrder === action.entryOrder)
           return { state, events: [] };
@@ -522,7 +528,16 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       const kept = state.relations.filter(
         (r) => !(r.kind === STRUCTURAL && r.toLid === action.lid),
       );
-      return { state: { ...state, relations: [...kept, ...action.previous] }, events: [] };
+      const back = { ...state, relations: [...kept, ...action.previous] };
+      // 🔴 並びも戻す(#2261)── 居場所と一緒に末尾へ並べていた分。disk へは書いていない(居場所が書けてから書く)
+      const meta = state.entryMetas.get(action.lid);
+      if (action.previousOrder === undefined || meta === undefined || meta.entryOrder === action.previousOrder)
+        return { state: back, events: [] };
+      const entryMetas = new Map(state.entryMetas).set(action.lid, { ...meta, entryOrder: action.previousOrder });
+      const order = [...entryMetas.values()]
+        .sort((a, b) => a.entryOrder - b.entryOrder || a.lid.localeCompare(b.lid))
+        .map((m) => m.lid);
+      return { state: { ...back, entryMetas, order }, events: [] };
     }
     case 'ROLLBACK_RELATION': {
       if (action.change === 'added') {
@@ -616,4 +631,24 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       return { state, events: [{ type: 'REQUEST_CARRY_OVER_TASKS', lid: action.lid, sourceLid: action.sourceLid }] };
     }
   }
+}
+
+/**
+ * 🔴 **全体の末尾へ並べた後の並び**(`SET_ENTRY_ORDER 'end'` と、移し先の末尾へ並べる `SET_ENTRY_PARENT` の `toEnd` が同じ 1 本を使う)。
+ * もう末尾に居る / 並びが空なら `null`。
+ */
+function placedAtEnd(
+  state: AppState,
+  lid: string,
+): { entryMetas: Map<string, EntryMeta>; order: string[] } | null {
+  const meta = state.entryMetas.get(lid);
+  if (!meta) return null;
+  const lastLid = state.order[state.order.length - 1];
+  if (lastLid === undefined || lastLid === lid) return null;
+  const last = state.entryMetas.get(lastLid);
+  const entryOrder = (last?.entryOrder ?? 0) + 1;
+  return {
+    entryMetas: new Map(state.entryMetas).set(lid, { ...meta, entryOrder }),
+    order: [...state.order.filter((l) => l !== lid), lid],
+  };
 }

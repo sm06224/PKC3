@@ -12,6 +12,7 @@
  * | 数秒経つ(`DUAL_MOVE_OFFER_MS`) | 知らせごと降ろす |
  * | 次の知らせが来た | 字が変わるので「元に戻す」だけ畳む(`status-open.ts` の作法) |
  * | 次に移した | 置き換わる(戻せるのは直前の 1 回) |
+ * | 移した物が保存側に断られ、画面で元へ戻された | 知らせごと降ろす(エラーの行は残る。#2260) |
  *
  * ## 戻し方
  *
@@ -51,6 +52,8 @@ interface Pending {
   readonly message: string;
   readonly dispatcher: Dispatcher;
   timer: ReturnType<typeof setTimeout> | null;
+  /** 移した物が保存側に断られて戻されたかを見張る購読(#2260)。外すのは `clearDualMoveOffer`。 */
+  unwatch?: () => void;
 }
 
 let pending: Pending | null = null;
@@ -61,6 +64,7 @@ export function clearDualMoveOffer(): void {
   pending = null;
   if (p === null) return;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   if (p.dispatcher.getState().notice === p.message)
     p.dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: p.message });
 }
@@ -91,7 +95,25 @@ export function offerDualMoveUndo(
   message: string,
 ): void {
   if (moves.length === 0) return;
-  begin({ moves, created: [], message, dispatcher, timer: null });
+  const p: Pending = { moves, created: [], message, dispatcher, timer: null };
+  begin(p);
+  /**
+   * 🔴 **保存側に断られて戻された移動の「移しました」と「元に戻す」は引っ込める**(#2260、外部レビュー Q-024)。
+   * ⚠ 直す前は、断られて画面が元へ戻った後も「1 件を「B」へ移しました」が残り(エラーの行より長く)、
+   *   「元に戻す」を押すと違う理由で断られた。移した先にもう居ない物が 1 つでも出たら、この 1 手の知らせごと降ろす
+   *   (エラーの行は残る ── 断られた理由はそちらが言う)。
+   */
+  if (pending === p) {
+    // 移した先 = ルート(`to === null`)なら、どこかのフォルダへ戻されたら「もう居ない」
+    const stillThere = (st: { relations: readonly { kind: string; toLid: string; fromLid: string }[] }, m: DualMove): boolean =>
+      m.to === null
+        ? !st.relations.some((r) => r.kind === 'structural' && r.toLid === m.lid)
+        : st.relations.some((r) => r.kind === 'structural' && r.toLid === m.lid && r.fromLid === m.to);
+    p.unwatch = dispatcher.onState((st) => {
+      if (pending !== p) return;
+      if (moves.some((m) => !stillThere(st, m))) clearDualMoveOffer();
+    });
+  }
 }
 
 /**
@@ -127,6 +149,7 @@ export function takeDualUndo(): {
   if (p === null) return null;
   pending = null;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   return { moves: p.moves, created: p.created };
 }
 
