@@ -23,6 +23,7 @@ import { contentHash64Hex } from '@adapter/platform/storage/content-hash';
  *   別の数を書かない(§7 同じ値が複数の場所にある)。
  */
 import { REQUEST_TIMEOUT_MS, ReplyTimeoutError, type LateReply } from '@adapter/platform/storage/store-proxy';
+import { isUnknownOpError } from '@adapter/platform/storage/resolve-container-compat';
 import { appendBlock } from '@features/markdown/text-ops';
 import { endsInsideOpenBlock } from '@features/markdown/place-notation';
 import {
@@ -315,6 +316,13 @@ export interface StorePort {
    */
   reorderEntry(lid: string, entryOrder: number): Promise<EntryStamps | null>;
   /**
+   * 🔴 **並べ替えの何行かを 1 つの tx で**(#2335)。1 行でもノートが無ければ何も書かず `missing` にその lid。
+   * ⚠ **省略可** ── 持たない配線(古い fake)では 1 行ずつ書く(今までどおり)。旧い worker が「未知の op」と断った時も 1 行ずつへ落ちる。
+   */
+  reorderEntries?(
+    rows: ReadonlyArray<{ lid: string; entryOrder: number }>,
+  ): Promise<{ stamps: EntryStamps[]; missing: null } | { stamps: null; missing: string }>;
+  /**
    * 🔴 **添付の実体を差し替え、参照を書き換える**(#205 / #178 の残り / #212、2026-08-25)。
    *
    * ⚠ **optional にしない** ── 理由は上の 2 つと同じで、配線を落としても tsc が
@@ -347,6 +355,8 @@ export interface StorePort {
     oldTitle: string;
     newTitle: string;
     skipLids: readonly string[];
+    /** 🔴 改名したノートの題名がいまこれの時だけ書き換える(#2335)。 */
+    onlyIfTitle?: string;
   }): Promise<{
     wrote: Array<{ lid: string; body: string; stamps: EntryStamps }>;
     links: number;
@@ -381,7 +391,9 @@ export interface StorePort {
     relationId: string,
     /** 🔴 2 本目以降の親(依頼 227 A)。省略 = 1 本だけ。 */
     alsoIn?: ReadonlyArray<{ parentLid: string; relationId: string }>,
-  ): Promise<void>;
+    /** 🔴 同じ tx で書く並び(#2335)。省略 = 並びに触らない。 */
+    entryOrder?: number,
+  ): Promise<{ orderWritten: true } | null | void>;
   /**
    * 🔴 **関係を作る・書き換える**(#185)。⚠ **省略可** ── 持たない配線
    * (古い test の fake)では関係の追加が効かないだけで、他は動く。
@@ -2455,18 +2467,17 @@ export function connectStoreEffects(
                 return;
               }
               const st = r.result as EntryStamps;
-              enqueue(async () => {
-                try {
-                  /**
-                   * 🔴 待つ間に同じノートをまた保存していたら、保存済みの印・刻みは置かない(#2333)── 新しい保存が後から書かれていて、
-                   *   古い字を「保存にある字」と記録すると、画面の字が保存と違うのに保存済みに見える(閉じる前の確認も外れる)。
-                   */
-                  if (stillLatest(`persist:${ev.entry.lid}`, persistGen)) await persisted(st);
-                  lateSaved(what);
-                } catch (e2) {
-                  failed(e2);
-                }
-              });
+              /**
+               * 🔴 待つ間に同じノートをまた保存していたら、保存済みの印・刻みは置かない(#2333)── 新しい保存が後から書かれていて、
+               *   古い字を「保存にある字」と記録すると、画面の字が保存と違うのに保存済みに見える(閉じる前の確認も外れる)。
+               * 🔴 列に並べずにすぐ置く(#2335)── 別のタブが後から同じノートを保存すると、その知らせ(別の窓が書いた)はこの返事の
+               *   すぐ後に届く。列に並べると知らせの後に古い字の「保存済み」を置き、別のタブの字を見落とす。
+               */
+              const now = stillLatest(`persist:${ev.entry.lid}`, persistGen) ? persisted(st) : Promise.resolve();
+              void now.then(
+                () => lateSaved(what),
+                (e2: unknown) => failed(e2),
+              );
             });
             if (!settled) failed(e);
             return;
@@ -2583,8 +2594,16 @@ export function connectStoreEffects(
         };
         enqueue(async () => {
           if (disposed) return;
+          let res: { orderWritten: true } | null | undefined;
           try {
-            await store.setEntryParent(ev.lid, ev.parentLid, ev.relationId, ev.alsoIn);
+            // 🔴 末尾へ並べた値も同じ tx で(#2335)── 別の依頼にすると、返事の遅れ・別のタブの並べ替えが間に挟まって古い並びが後から載った
+            res = (await store.setEntryParent(
+              ev.lid,
+              ev.parentLid,
+              ev.relationId,
+              ev.alsoIn,
+              ev.reorder?.lid === ev.lid ? ev.reorder.entryOrder : undefined,
+            )) as { orderWritten: true } | null | undefined;
           } catch (e) {
             // ⚠ 画面は既に動かしている(楽観)── 失敗は**必ず言う**。
             //    黙ると「移したつもりで disk は元のまま」になり、次の再読込で戻る
@@ -2602,15 +2621,17 @@ export function connectStoreEffects(
               }
               written();
               lateSaved(`「${title()}」の移動`);
-              // 🔴 待つ間に同じノートの並びが変わっていたら、古い並びは書かない(#2333)
-              if (ev.reorder !== undefined && stillLatest(`order:${ev.lid}`, orderGen)) enqueue(writeOrder);
+              const lateOrder = (r.result as { orderWritten?: boolean } | null)?.orderWritten === true;
+              // 🔴 待つ間に同じノートの並びが変わっていたら、古い並びは書かない(#2333)。同じ tx で書けていれば書くことも無い(#2335)
+              if (!lateOrder && ev.reorder !== undefined && stillLatest(`order:${ev.lid}`, orderGen)) enqueue(writeOrder);
             });
             if (settled) return;
             refuse(errorText(e));
             return;
           }
           written();
-          await writeOrder();
+          // ⚠ 旧い worker(並びを知らずに無視した)の時だけ、並びを別に書く
+          if (res === null || res === undefined || res.orderWritten !== true) await writeOrder();
         });
         break;
       }
@@ -2706,6 +2727,8 @@ export function connectStoreEffects(
                 oldTitle: ev.oldTitle,
                 newTitle,
                 skipLids: ev.skipLids,
+                // 🔴 題名がもう別の字(別のタブが後から改名した)なら書き換えない(#2335)
+                onlyIfTitle: newTitle,
               });
               if (disposed) return;
               dispatcher.batch(() => {
@@ -2925,8 +2948,52 @@ export function connectStoreEffects(
             }
             return true;
           };
+          /**
+           * 🔴 **何行かを 1 つの依頼・1 つの tx で書く**(#2335、外部レビュー Q-051 の残り)。
+           * ⚠ 1 行ずつ別の依頼にしていた頃は、返事が遅れた後の続き(残りの行)が、待つ間の別の操作(元へ戻す・別のタブの
+           *   並べ替え)の後に書かれて、保存の順番だけ食い違った(#2332 → #2333 と直しを重ねても、別のタブの分が残った)。
+           *   1 回で書けば「続き」そのものが無くなる ── メインのタブは届いた順に実行するので、後の並べ替えが必ず勝つ。
+           * ⚠ 口を持たない配線・旧い worker(「未知の op」と断る)では 1 行ずつ書く(上の `writeRows`、今までどおり)。
+           */
+          const batch = store.reorderEntries?.bind(store);
+          const applied = (res: { stamps: EntryStamps[]; missing: null } | { stamps: null; missing: string }, late: boolean): boolean => {
+            if (res.missing !== null) {
+              notFound(res.missing);
+              return false;
+            }
+            res.stamps.forEach((st, i) => {
+              const row = ev.entries[i];
+              // 遅れて届いた刻みは、あとから同じノートを並べ替えていたら置かない(新しい並べ替えが置く)
+              if (row !== undefined && (!late || stillLatest(`order:${row.lid}`, gens[i]!))) placed(row.lid, st);
+            });
+            return true;
+          };
           enqueue(async () => {
-            await writeRows(0);
+            if (batch === undefined) {
+              await writeRows(0);
+              return;
+            }
+            if (disposed) return;
+            try {
+              const res = await batch(ev.entries.map((r) => ({ lid: r.lid, entryOrder: r.entryOrder })));
+              if (disposed) return;
+              applied(res, false);
+            } catch (e) {
+              if (disposed) return;
+              if (isUnknownOpError(e)) {
+                await writeRows(0);
+                return;
+              }
+              const settled = whenLate(e, '並べ替え', (r) => {
+                if (!r.ok) {
+                  refused(r.error);
+                  return;
+                }
+                if (applied(r.result as { stamps: EntryStamps[]; missing: null } | { stamps: null; missing: string }, true))
+                  lateSaved('並べ替え');
+              });
+              if (!settled) refused(errorText(e));
+            }
           });
         }
         break;

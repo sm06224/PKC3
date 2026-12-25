@@ -5811,6 +5811,34 @@ const handlers: Handlers = {
    */
   reorderEntry: (req) => updateEntryColumn(req.cid, req.lid, 'entry_order', req.entryOrder),
   /**
+   * 🔴 **並べ替えの何行かを 1 つの tx で**(#2335、外部レビュー Q-051 の残り)。1 行でもノートが無ければ巻き戻して何も書かない
+   * (片側だけ載せない ── 1 行ずつの頃の「1 行目が落ちたら 2 行目は試さない」と同じ約束を、tx で守る)。
+   */
+  reorderEntries: (req) => {
+    const database = need();
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const stamps: EntryStamps[] = [];
+      for (const row of req.rows) {
+        const st = updateEntryColumn(req.cid, row.lid, 'entry_order', row.entryOrder);
+        if (st === null) {
+          database.exec('ROLLBACK');
+          return { stamps: null, missing: row.lid };
+        }
+        stamps.push(st);
+      }
+      database.exec('COMMIT');
+      return { stamps, missing: null };
+    } catch (err) {
+      try {
+        database.exec('ROLLBACK');
+      } catch {
+        /* rollback 失敗は元エラーを優先 */
+      }
+      throw err;
+    }
+  },
+  /**
    * 🔴 **添付の実体を差し替え、参照を書き換える(走査も書込も 1 tx)**
    * (#205 / #178 の残り / #212、2026-08-25)。
    *
@@ -5947,6 +5975,17 @@ const handlers: Handlers = {
     const database = need();
     database.exec('BEGIN IMMEDIATE');
     try {
+      /**
+       * 🔴 **題名がもう別の字なら書き換えない**(#2335)── 返事が遅れている間に別のタブが同じノートを改名すると、遅れた側の
+       *   書き換えが後から走り、リンクの字だけ古い題名へ揃っていた。
+       */
+      if (req.onlyIfTitle !== undefined) {
+        const now = database.selectValue('SELECT title FROM entries WHERE cid = ? AND lid = ?', [req.cid, req.lid]);
+        if (now !== req.onlyIfTitle) {
+          database.exec('COMMIT');
+          return { wrote: [], links: 0 };
+        }
+      }
       const needles = bodyLinkNeedles(req.lid, req.cid);
       /**
        * 🔴 **`[[旧い題名]]` も候補に入れる**(#1174 段②)。書き換えるのは次の 2 つがどちらも無いときだけ:
@@ -6114,6 +6153,13 @@ const handlers: Handlers = {
     database.exec('BEGIN IMMEDIATE');
     try {
       writeParent(database, req.cid, req.lid, req.parentLid, req.relationId, req.alsoIn ?? []);
+      // 🔴 並びも同じ tx で(#2335)── 別の依頼にすると、返事の遅れ・別のタブの並べ替えが間に挟まって古い並びが後から載った
+      if (req.entryOrder !== undefined) {
+        database.exec({
+          sql: 'UPDATE entries SET entry_order = ? WHERE cid = ? AND lid = ?',
+          bind: [req.entryOrder, req.cid, req.lid],
+        });
+      }
       database.exec('COMMIT');
     } catch (err) {
       try {
@@ -6123,7 +6169,7 @@ const handlers: Handlers = {
       }
       throw err;
     }
-    return null;
+    return req.entryOrder === undefined ? null : { orderWritten: true };
   },
   importRevisionChains: (req) => {
     // 取込の履歴を **P5c の鎖**として積む(user 裁定 2026-08-01

@@ -120,6 +120,8 @@ export const QUOTA_ALLOWED_WRITES: readonly string[] = [
   'deleteAssetMeta',
   'renameEntry',
   'reorderEntry',
+  // 並べ替えをまとめて 1 tx で(#2335)── 並びの値を書くだけ(実質増えない)
+  'reorderEntries',
   // 起動の検めの印(#1007 段①)── `settings` の 1 行を上書きするだけ(実質増えない)
   'integrityStamp',
   // タグの色(#1457)── `settings` の 1 行(外すときは減る)。空きが無くても付け外しできる
