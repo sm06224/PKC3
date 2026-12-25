@@ -625,7 +625,7 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     expect(t.d.getState().error ?? '', 'エラーの行まで消した').toContain('フォルダへの所属を変えられませんでした');
   });
 
-  it('⚠ 対照群 ── 書けた移動の「移しました」と「元に戻す」は、ほかの物が動いても残る(#2260)', () => {
+  it('⚠ 対照群 ── 書けた移動の「移しました」と「元に戻す」は、ほかの物が動いても・移した物を別の所へ動かしても残る(#2260)', () => {
     const t = mount();
     t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
     t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
@@ -633,6 +633,10 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     const said = t.d.getState().notice ?? '';
     t.d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'y', parentLid: 'f1', relationId: 'ry' }); // 別の物
     expect(currentDualMoveOffer()).not.toBeNull();
+    t.d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: 'f2', relationId: 'ra2' }); // 移した物を別の所へ(戻されたのではない)
+    expect(currentDualMoveOffer(), '別の所へ動かしただけで「元に戻す」を引っ込めた').not.toBeNull();
+    t.d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: null, relationId: 'ra3' }); // 自分で元の場所(ルート)へ
+    expect(currentDualMoveOffer(), 'エラー無しに自分で元の場所へ戻しただけで「元に戻す」を引っ込めた').not.toBeNull();
     expect(t.d.getState().notice).toBe(said);
   });
 
