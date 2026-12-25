@@ -433,7 +433,10 @@ describe('main.ts の配線(原文 pin ── 弱い。`main.ts` はどの test 
     expect(code).toContain('statusNotices?.dismiss();');
     expect(code).toContain('toastDismissal.dismiss({ errorLine, progressLine: progressLine() }, toastShown)');
     expect(code).toContain('toastDismissal.apply(rawParts)');
-    expect(code).toContain('errorAutoHide.track(rawParts.errorLine)');
+    // 🔴 同じ字でも何回目の出来事かを渡す(#2259)── 2 回目のエラーにも 10 秒の時計を掛け直す
+    expect(code).toContain('errorAutoHide.track(rawParts.errorLine, errorNo)');
+    expect(code).toContain('errorOccurrence.observe(state.error, state.errorSeq, Date.now())');
+    expect(code).toContain('toastDismissal.revealError();');
     expect(code).toContain('installToastLift(root)');
     expect(code).toContain("severeToastLine: statusBaseSevere ? statusBase : ''");
     expect(code).toContain('postStorageCautionOnce(appMessagePost, statusBase)');

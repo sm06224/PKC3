@@ -119,7 +119,7 @@ import { ToastDismissal, composeStatusModel, isToastHeld, paintStatusLive, paint
 import { installMessagePopover, snapshotKeptActions } from '@adapter/ui/render/message-entry';
 import { buildSyncIndicatorModel, installSyncPopover, type SyncIndicatorModel } from '@adapter/ui/render/sync-indicator';
 import { installToastLift } from '@adapter/ui/render/toast-lift';
-import { createErrorAutoHide, createStatusNotices, type StatusNotices } from '@adapter/ui/render/status-lifetime';
+import { createErrorAutoHide, createStatusNotices, ErrorOccurrence, type StatusNotices } from '@adapter/ui/render/status-lifetime';
 import {
   createStatusPoster,
   shouldPostNotice,
@@ -2536,7 +2536,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
    * 🔴 **`state.error` が新しい値に変わった瞬間だけ post する**(設計 doc §7、段②a)。
    * ⚠ 240 か所の `OP_FAILED` を 1 つずつ触らない ── ここが唯一の観測点。
    */
-  let lastPostedError: string | null = null;
+  const errorOccurrence = new ErrorOccurrence();
+  /** 🔴 いまのエラーが何回目の出来事か(#2259)── 同じ字でも回が進めば、札を出し直し 10 秒の時計を掛け直す。 */
+  let errorNo = 0;
   const paint = () => {
     // ⚠ アプリの窓では常設バッジを畳む(上の理由)── `paint` は面が変わるたび
     //    走るので、`onHold` が旗を倒した次の描画から消える。
@@ -2576,7 +2578,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     paintStatusSyncQuick(regions.statusSyncNow, regions.statusSyncDetail, syncQuick());
     syncIndicator.setModel(syncIndicatorModel());
     syncIndicator.setModel(syncAiIndicatorModel());
-    errorAutoHide.track(rawParts.errorLine);
+    errorAutoHide.track(rawParts.errorLine, errorNo);
     // 新しい知らせが出たら、前の「直前の操作」は役目を終える
     if (rawParts.noticeLine !== '') messageEntry.setKeptActions([]);
     const parts = toastDismissal.apply(rawParts);
@@ -3217,8 +3219,11 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
      * ⚠ **新しい非 null 値に変わった瞬間だけ** post する(直前と同じ字なら
      *   何度も積まない ── `state` は毎回流れてくる)。
      */
-    if (state.error !== null && state.error !== lastPostedError) {
-      lastPostedError = state.error;
+    // 🔴 同じ字でも、新しい出来事なら積み直し、札も出し直す(#2259)── 字だけで比べると 2 回目から出なかった
+    const occurrence = errorOccurrence.observe(state.error, state.errorSeq, Date.now());
+    errorNo = occurrence.no;
+    if (state.error !== null && occurrence.fresh) {
+      toastDismissal.revealError();
       // ⚠ 種類は文で決まる(別のタブが編集中 = 「注意」/ それ以外 = 「問題」)。
       //   判断は `caution-events.ts` に在る ── ここに分岐を書かない
       const errorText = messageTextOfOpError(state.error);
@@ -3232,8 +3237,6 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         fixedHead: fixedHeadOfOpError(state.error) || (tableParts.fixedHead ?? ''),
         ...(tableParts.fixedTail !== undefined ? { fixedTail: tableParts.fixedTail } : {}),
       });
-    } else if (state.error === null) {
-      lastPostedError = null;
     }
     /**
      * 🔴 **state から来る一時の知らせ**(#402 ①)。
