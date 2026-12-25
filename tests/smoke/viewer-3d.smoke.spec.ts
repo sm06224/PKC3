@@ -596,7 +596,8 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   //    ⚠ 起動の予算を増やさない: 窓はクリック起点で開く(`.goto(` ではない)
   test.setTimeout(150_000);
   // ⚠ 直前の「前へ」の滑らかなスクロールが終わってから、本文の先頭へ戻す(途中で割り込むと行き先が取り合いになる)
-  await page.waitForTimeout(900);
+  // 🔬 probe: 「前へ」の滑らかなスクロールが止まる前に先頭へ戻す(CI の重い回の順番をわざと作る)
+  await page.waitForTimeout(150);
   const toTop = async (): Promise<void> => {
     await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
   };
