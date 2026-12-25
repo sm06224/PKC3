@@ -8,8 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   bindCurrentLine,
   CURRENT_LINE_ATTR,
-  CURRENT_LINE_HEIGHT_VAR,
-  CURRENT_LINE_TOP_VAR,
+  currentLineBoxOf,
   patchText,
 } from '../../src/adapter/ui/render/current-line';
 import { EDITING_FIELD_KINDS, EDITING_FIELD_NAMES } from '../../src/adapter/ui/editing-field';
@@ -55,15 +54,19 @@ describe('現在行の強調の配線', () => {
       s.ta.dispatchEvent(new Event('focusin', { bubbles: true }));
       await frame();
       expect(s.ta.hasAttribute(CURRENT_LINE_ATTR), '印が付かない').toBe(true);
-      expect(s.ta.style.getPropertyValue(CURRENT_LINE_HEIGHT_VAR)).toBe('16.0px');
-      expect(s.ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR)).toMatch(/px$/);
+      expect((currentLineBoxOf(s.ta)?.h ?? '')).toBe('16.0px');
+      expect((currentLineBoxOf(s.ta)?.top ?? '')).toMatch(/px$/);
+      // 🔴 #2267: 位置は継承しない普通の背景の性質へ書く(CSS の変数は欄の中の全ての行へ継承され、動くたびに全部を計算し直す)
+      expect(s.ta.style.backgroundSize, '背景の大きさに線の高さが書かれていない').toContain('16');
+      expect(s.ta.getAttribute('style') ?? '', 'CSS の変数で渡している').not.toMatch(/--pkc-cl/);
       // 測った範囲は caret の行(`last` = 5〜9 + 末尾の ZWSP 1 字ぶん)
       expect(asked.at(-1)).toEqual([5, 10]);
       s.other.focus();
       s.other.dispatchEvent(new Event('focusin', { bubbles: true }));
       await frame();
       expect(s.ta.hasAttribute(CURRENT_LINE_ATTR), '焦点を離れても印が残る').toBe(false);
-      expect(s.ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR)).toBe('');
+      expect((currentLineBoxOf(s.ta)?.top ?? '')).toBe('');
+      expect(s.ta.style.backgroundSize, '離れても背景の大きさが残る').toBe('');
       expect(document.querySelector('[data-pkc-field="current-line-mirror"]'), '影が残る').toBeNull();
       s.unbind();
     });
@@ -91,7 +94,7 @@ describe('現在行の強調の配線', () => {
     document.dispatchEvent(new Event('selectionchange'));
     await frame();
     expect(asked.at(-1)).toEqual([2, 4]);
-    expect(s.ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR)).toBe('36.0px');
+    expect((currentLineBoxOf(s.ta)?.top ?? '')).toBe('36.0px');
     s.ta.setSelectionRange(0, 3);
     document.dispatchEvent(new Event('selectionchange'));
     await frame();
@@ -133,15 +136,15 @@ describe('現在行の強調の配線', () => {
       await frame();
       const first = mirrorTexts();
       expect(first[0], '最初は全文を影へ流す').toBe('abc\n\nlast' + String.fromCharCode(0x200b));
-      const top0 = s.ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR);
+      const top0 = (currentLineBoxOf(s.ta)?.top ?? '');
       rects = [{ top: 99, bottom: 131 }]; // 行の影で測った高さ(折り返して 2 行になった想定)
       asked = [];
       await typeAt(s.ta, 'abc\n\nlastx', 10);
       expect(mirrorTexts()[0], '同じ行の打鍵で全文の影を組み直した').toBe(first[0]);
       expect(mirrorTexts()[1]).toBe('lastx' + String.fromCharCode(0x200b));
       expect(asked, '行の影の全体を 1 度だけ測る').toEqual([[0, 6]]);
-      expect(s.ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR), '上端は動かない').toBe(top0);
-      expect(s.ta.style.getPropertyValue(CURRENT_LINE_HEIGHT_VAR), '高さは測り直す').toBe('32.0px');
+      expect((currentLineBoxOf(s.ta)?.top ?? ''), '上端は動かない').toBe(top0);
+      expect((currentLineBoxOf(s.ta)?.h ?? ''), '高さは測り直す').toBe('32.0px');
       s.unbind();
     });
 
@@ -210,8 +213,8 @@ describe('現在行の強調の配線', () => {
       s.ta.style.lineHeight = '20px';
       rects = [{ top: 20, bottom: 36 }]; // 字の箱 16px
       await focusIn(s, 'abc', 1);
-      expect(s.ta.style.getPropertyValue(CURRENT_LINE_HEIGHT_VAR)).toBe('20.0px');
-      expect(s.ta.style.getPropertyValue(CURRENT_LINE_TOP_VAR), '上へ 2px 広げる').toBe('18.0px');
+      expect((currentLineBoxOf(s.ta)?.h ?? '')).toBe('20.0px');
+      expect((currentLineBoxOf(s.ta)?.top ?? ''), '上へ 2px 広げる').toBe('18.0px');
       s.unbind();
     });
 

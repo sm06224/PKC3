@@ -51,19 +51,19 @@ test('🔴 折り返した長い行に caret を置くと、左端の線がそ�
       () =>
         ta.evaluate((el: HTMLTextAreaElement) => {
           if (!el.hasAttribute('data-pkc-current-line')) return 0;
-          return Number.parseFloat(el.style.getPropertyValue('--pkc-cl-h')) / Number.parseFloat(getComputedStyle(el).lineHeight);
+          return Number.parseFloat(el.style.backgroundSize.split(',')[0]!.trim().split(/\s+/)[1] ?? '') / Number.parseFloat(getComputedStyle(el).lineHeight);
         }),
       { message: 'caret を折り返した長い行へ移しても、線の箱がその行の全部を測り直さない', timeout: 3000 },
     )
     .toBeGreaterThan(2);
 
-  // 変数(内容座標の top / height)と、別の測り方(行を span で包んだ影)
+  // 書いた位置と大きさ(内容座標の top / height)と、別の測り方(行を span で包んだ影)
   const read = (): Promise<{ top: number; h: number; lh: number }> =>
     ta.evaluate((el: HTMLTextAreaElement) => {
       const cs = getComputedStyle(el);
       return {
-        top: Number.parseFloat(el.style.getPropertyValue('--pkc-cl-top')),
-        h: Number.parseFloat(el.style.getPropertyValue('--pkc-cl-h')),
+        top: Number.parseFloat(el.style.backgroundPosition.split(',')[0]!.trim().split(/\s+/)[1] ?? ''),
+        h: Number.parseFloat(el.style.backgroundSize.split(',')[0]!.trim().split(/\s+/)[1] ?? ''),
         lh: Number.parseFloat(cs.lineHeight),
       };
     });
