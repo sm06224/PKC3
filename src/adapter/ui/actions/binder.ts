@@ -466,6 +466,9 @@ import {
   listMoveTargets,
   listSiblings,
   resolveCanonicalParents,
+  cyclePath,
+  structuralParentsLookup,
+  TRASH_CYCLE_REASON,
 } from '@features/relation/tree';
 import {
   bookmarkRefusal,
@@ -2203,10 +2206,23 @@ const moveEntries = (
     }
   });
   const refused = lids.length - moved - same;
+  /**
+   * 🔴 **ゴミ箱のフォルダを通る輪で断られたなら、そう言う**(#2264、外部レビュー Q-022)。
+   * ⚠ 画面では無関係に並んで見える(間のフォルダがゴミ箱に居る)のに「自分の中へは入れられません」と言っていた。
+   */
+  const throughTrash = (): boolean => {
+    if (parentLid === null) return false;
+    const st = dispatcher.getState();
+    const up = structuralParentsLookup(st.relations);
+    return lids.some((lid) => {
+      const path = cyclePath(lid, parentLid, up);
+      return path !== null && path.slice(1, -1).some((x) => !st.entryMetas.has(x));
+    });
+  };
   if (moved === 0 && same === 0) {
     dispatcher.dispatch({
       type: 'OP_FAILED',
-      error: 'そこへは入れられません(フォルダは自分の中へは入れられません)',
+      error: throughTrash() ? TRASH_CYCLE_REASON : 'そこへは入れられません(フォルダは自分の中へは入れられません)',
     });
     return;
   }
@@ -2214,7 +2230,9 @@ const moveEntries = (
   if (refused > 0) {
     dispatcher.dispatch({
       type: 'OP_FAILED',
-      error: `${refused} 件は入れられませんでした(フォルダは自分の中へは入れられません)`,
+      error: throughTrash()
+        ? `${refused} 件は移せませんでした。${TRASH_CYCLE_REASON}`
+        : `${refused} 件は入れられませんでした(フォルダは自分の中へは入れられません)`,
     });
   }
   /**
