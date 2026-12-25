@@ -595,11 +595,16 @@ test('🔴 ```3d: 3D の無いノート・外部 URL では Three.js を読ま�
   //    メインウィンドウを読み進めると別ウィンドウも切り替わる / 別ウィンドウだけ固定中 → 解除で最新へ / 別ウィンドウの次へで本文が動く
   //    ⚠ 起動の予算を増やさない: 窓はクリック起点で開く(`.goto(` ではない)
   test.setTimeout(150_000);
-  // ⚠ 直前の「前へ」の滑らかなスクロールが終わってから、本文の先頭へ戻す(途中で割り込むと行き先が取り合いになる)
-  await page.waitForTimeout(900);
   const toTop = async (): Promise<void> => {
     await scroller.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
   };
+  /**
+   * 🔴 #2313 ── 「前へ」の滑らかなスクロールが**止まる前に**読む人が先頭へ戻しても、グラフは読んでいる所(Q1)へ戻る。
+   *   ⚠ 直す前は、止まるまでに届いた現在地を全部「押した所に着いた」と読み、Q2 のまま残った(CI の重い回だけ落ちた。
+   *   ここで 900ms 待っていたのは、この取り合いを避けるためだった ── 待たずに割り込む順番をわざと作って毎回見る)。
+   */
+  //    (上の「前へ」は押した直後。滑らかなスクロールが動き出した所で割り込む)
+  await page.waitForTimeout(150);
   await toTop();
   await expect(bLabel).toHaveText('連動: Q1 (1 / 3)', { timeout: 5_000 });
   /**

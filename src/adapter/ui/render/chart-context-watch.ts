@@ -369,6 +369,19 @@ export function setChartContextOffset(fn: ChartContextListener, px: number): voi
 }
 
 /**
+ * 🔴 **その見出しへ動かすときの行き先(スクロールの位置)**(#2313)。器(`scrollRoot`)で動かすときだけ数で返す(無ければ `null`)。
+ * 🔴 見出しは**いつも固定したグラフの真下**へ置く(v4.2 PR-9 ③ ── 帯の下端で切り詰めるとグラフの裏に隠れた)。
+ *    現在地が 1 つ前の節に戻らないのは、帯のほうをグラフの下端へずらしているから(`chartContextRootMargin`)
+ * ⚠ 動かす側(`scrollToChartContext`)と、着いたかを見る側(`gpu-chart-bound.ts` の着地の控え)が同じ数を使う。
+ */
+export function chartContextScrollTop(el: Element, sr: Element | null, offset: number): number | null {
+  if (sr === null || typeof (sr as HTMLElement).scrollTo !== 'function') return null;
+  const land = chartContextLanding(offset, (sr as HTMLElement).clientHeight);
+  const top = el.getBoundingClientRect().top - sr.getBoundingClientRect().top + sr.scrollTop - land;
+  return Math.max(0, top);
+}
+
+/**
  * 🔑 **目印へ動かす**(連動グラフの「前へ / 次へ」とラベルから本文へ ── 双方向)。
  * 位置を測るのは押したときの 1 回だけ。`prefers-reduced-motion: reduce` では即時に動かす。
  * @param target 番号(heading / page)か鍵(log-day の日付)
@@ -387,13 +400,9 @@ export function scrollToChartContext(
   // ⚠ 別ウィンドウから動かすときは即時(裏の窓の滑らかなスクロールは間引かれて途中で止まりうる ── 見ているのは別ウィンドウ)
   const behavior: ScrollBehavior = opts.instant === true ? 'instant' : preferredScrollBehavior();
   const sr = opts.scrollRoot ?? null;
-  const offset = opts.offset ?? 0;
-  if (sr !== null && typeof (sr as HTMLElement).scrollTo === 'function') {
-    // 🔴 見出しは**いつも固定したグラフの真下**へ置く(v4.2 PR-9 ③ ── 帯の下端で切り詰めるとグラフの裏に隠れた)。
-    //    現在地が 1 つ前の節に戻らないのは、帯のほうをグラフの下端へずらしているから(`chartContextRootMargin`)
-    const land = chartContextLanding(offset, (sr as HTMLElement).clientHeight);
-    const top = a.el.getBoundingClientRect().top - sr.getBoundingClientRect().top + sr.scrollTop - land;
-    (sr as HTMLElement).scrollTo({ top: Math.max(0, top), behavior });
+  const top = chartContextScrollTop(a.el, sr, opts.offset ?? 0);
+  if (sr !== null && top !== null) {
+    (sr as HTMLElement).scrollTo({ top, behavior });
     return true;
   }
   if (typeof (a.el as HTMLElement).scrollIntoView === 'function') (a.el as HTMLElement).scrollIntoView({ behavior, block: 'start' });

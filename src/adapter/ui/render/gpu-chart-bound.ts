@@ -21,6 +21,7 @@ import {
 import type { ChartBindSpec, GpuChartSpec } from '@features/chart/gpu-chart-spec';
 import { compactLayoutOf, type CompactLayout } from '@features/chart/gpu-chart-floating';
 import {
+  chartContextScrollTop,
   collectChartAnchors,
   scrollToChartContext,
   setChartContextOffset,
@@ -139,6 +140,23 @@ export function resolveFrame(
 const LANDING_TICK_MS = 60;
 const LANDING_STILL_TICKS = 3;
 const LANDING_MAX_TICKS = 40;
+/**
+ * 🔴 着いた所が行き先からこれ以上離れていたら、読む人が動かしたと読む(#2313)。⚠ 1 行ぶんより小さく、端数より大きく
+ *   (丸めのずれで「動かした」と読まない)。
+ */
+const LANDING_AWAY_PX = 24;
+
+/**
+ * 🔴 **「前へ / 次へ」で動かしている途中に、読む人が別の場所へ動かしたか**(#2313)。純関数(単体テストで押さえる)。
+ * 引数は行き先までの残り(px、絶対値)── 前に見た時(`prevDist`)と今(`dist`)。
+ * - 動いている途中: 残りが**増えた**(滑らかなスクロールは近づくだけ)。丸めの 2px は見逃す。
+ * - 止まった時(`stopped`): 残りが `LANDING_AWAY_PX` より大きい。
+ * ⚠ 残りは毎回、その時の行き先で測る(位置どうしで比べると、本文が伸びて画面ごとずれた分を「動かした」と読む)。
+ */
+export function landingInterrupted(prevDist: number, dist: number, stopped: boolean): boolean {
+  if (dist > prevDist + 2) return true;
+  return stopped && dist > LANDING_AWAY_PX;
+}
 
 /** 2 通の現在地が同じ場所を指すか(配り直しの見分け)。 */
 export function sameChartSignal(a: ChartContextSignal, b: ChartContextSignal): boolean {
@@ -323,19 +341,59 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
   /** 本文のスクロールが止まるまで待つ(滑らかなスクロールの途中で「着いた」としない)。⚠ 裏の窓でも進むよう時計で見る。 */
   const scrollPos = (): number =>
     scrollRoot !== null ? (scrollRoot as HTMLElement).scrollTop : ((globalThis as { scrollY?: number }).scrollY ?? 0);
-  const land = (i: number): void => {
+  /**
+   * 🔴 **読む人が途中で別の場所へ動かしたら、控えを外して現在地へ戻す**(#2313)。
+   * ⚠ 直す前は、動かし終えるまでに届いた便りを全部「押した時点に着いた」と読んでいた ── 「前へ」の滑らかなスクロールの
+   *   途中で読む人が先頭へ戻すと、先頭(Q1)を読んでいるのにグラフは押した時点(Q2)のまま残った(次に別の節へ動かすまで)。
+   *   ⚠ 書き手の画面でも、読んでいる所と違う図が出る(CI の重い回で smoke が落ちて分かった。順番を作って毎回再現)。
+   * 🔑 滑らかなスクロールは行き先へ近づくだけ ── 行き先から**離れていく**動き、または止まった所が行き先から離れている
+   *   (行き先は本文の端で切り詰める)のは、読む人が動かした。行き先が分からない動かし方(器を持たない)は今までどおり。
+   */
+  const dropLanding = (): void => {
+    landing = null;
+    if (disposed || lastSignal === null) return;
+    if (readers.size > 0) {
+      const p = reading();
+      for (const fn of [...readers]) fn(p, false);
+    }
+    if (following) applySignal(lastSignal, true);
+  };
+  /** 行き先(本文の端で切り詰める ── 端の近くでは見出しが行き先まで上がらない)。 */
+  const reachable = (target: number): number => {
+    const el = scrollRoot as HTMLElement | null;
+    return el === null ? target : Math.min(target, Math.max(0, el.scrollHeight - el.clientHeight));
+  };
+  /**
+   * ⚠ 行き先は毎回測り直す(`goalOf`)── 上の図が描き終わって本文が伸びると、ブラウザが見えている字を動かさないよう
+   *   スクロールの位置も一緒にずらす。押した時に測った数のままだと、そのずれを「読む人が動かした」と読み違える。
+   */
+  const land = (i: number, goalOf: (() => number | null) | null = null): void => {
     const mine = { index: i, key: signalKeyOf(lastSignal), settling: true };
     landing = mine;
-    let prevPos = Number.NaN;
+    /** 行き先までの残り(行き先が分からなければ `null` ── 今までどおり止まるのを待つだけ)。 */
+    const distNow = (pos: number): number | null => {
+      const target = goalOf === null ? null : goalOf();
+      return target === null ? null : Math.abs(pos - reachable(target));
+    };
+    let prevPos = scrollPos();
+    let prevDist = distNow(prevPos);
     let still = 0;
     let tries = 0;
     const tick = (): void => {
       if (disposed || landing !== mine) return;
       const pos = scrollPos();
       still = pos === prevPos ? still + 1 : 0;
+      const stopped = still >= LANDING_STILL_TICKS || tries + 1 > LANDING_MAX_TICKS;
+      // 行き先から離れていく / 離れた所で止まった ── 読む人が動かした
+      const dist = distNow(pos);
+      if (dist !== null && prevDist !== null && landingInterrupted(prevDist, dist, stopped)) {
+        dropLanding();
+        return;
+      }
       prevPos = pos;
+      prevDist = dist;
       tries += 1;
-      if (still >= LANDING_STILL_TICKS || tries > LANDING_MAX_TICKS) {
+      if (stopped) {
         mine.settling = false;
         mine.key = signalKeyOf(lastSignal);
         return;
@@ -370,7 +428,11 @@ export function attachChartBinding(args: ChartBindingArgs): ChartBindingHandle {
     if (f === undefined) return;
     const offset = offsetOverride ?? (sticky ? stickyEl.getBoundingClientRect().height : 0);
     const target = bind.mode === 'log-day' ? { key: f.key } : { index: i };
-    if (scrollToChartContext(bodyRoot, bind, target, { scrollRoot, offset, instant })) land(i);
+    // 🔑 行き先の位置を先に控える(着いたか / 読む人が途中で動かしたかを見る ── #2313)
+    const anchors = collectChartAnchors(bodyRoot, bind);
+    const a = bind.mode === 'log-day' ? anchors.find((x) => x.key === f.key) : anchors[i];
+    const goalOf = a === undefined ? null : (): number | null => (a.el.isConnected ? chartContextScrollTop(a.el, scrollRoot, offset) : null);
+    if (scrollToChartContext(bodyRoot, bind, target, { scrollRoot, offset, instant })) land(i, goalOf);
   };
 
   const step = (dir: 1 | -1): void => {
