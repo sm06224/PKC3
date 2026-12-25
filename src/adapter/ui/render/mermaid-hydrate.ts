@@ -435,6 +435,7 @@ export function hydrateDiagrams(
       //    ⚠ 「いつ焼き始めたか」を外から見られる唯一の点でもある ── smoke はこれで
       //    「打っている間に画面の外の図を焼き**始めた**か」を判定する(焼き上がった時刻では、
       //    打つ前に始めた物と打っている間に始めた物の区別がつかない)
+      p.host.setAttribute('data-pkc-probe-path', (globalThis as { __probeTag?: string }).__probeTag ?? '?');
       p.host.setAttribute('aria-busy', 'true');
       const raster = await kind.render(key);
       if (disposed) return;
@@ -529,10 +530,12 @@ export function hydrateDiagrams(
     // ⚠ 非表示中に条件が変わり、焼き直しを保留した器が見えたら最新条件で強制焼き直し(#1480)
     if (deferred.has(host)) {
       deferred.delete(host);
+      (globalThis as { __probeTag?: string }).__probeTag = 'deferred';
       void paint({ host, source }, true);
       return;
     }
-    void paint({ host, source });
+    (globalThis as { __probeTag?: string }).__probeTag = 'visible';
+      void paint({ host, source });
   });
 
   /**
@@ -588,6 +591,7 @@ export function hydrateDiagrams(
       // ⚠ **この器の**飛んでいる焼きの結果だけを捨てる(古い条件を最後に勝たせない)。
       //    ⚠ 他の器の世代は上げない ── 上げると、条件の合っている焼きまで捨てる(上の `genOf`)
       genOf.set(host, genAt(host) + 1);
+      (globalThis as { __probeTag?: string }).__probeTag = 'recheck';
       void paint({ host, source }, true);
     }
   };
@@ -670,7 +674,8 @@ export function hydrateDiagrams(
     //    1 枚ずつ始めると、まとめる相手がいない(#1467)。⚠ 焼く処理そのものは `kind.render` の側で直列
     const batch = queue.splice(0, PREFETCH_BATCH);
     if (batch.length === 0) return;
-    void Promise.all(batch.map((p) => paint(p))).then(() => {
+    (globalThis as { __probeTag?: string }).__probeTag = 'prefetch';
+      void Promise.all(batch.map((p) => paint(p))).then(() => {
       if (!disposed && queue.length > 0) idle = ric ? ric(step, { timeout: 2000 }) : 0;
     });
   };
@@ -684,7 +689,8 @@ export function hydrateDiagrams(
         const inFlight = running.get(host);
         if (inFlight) jobs.push(inFlight);
         else if (!done.has(host))
-          jobs.push(paint({ host, source: host.getAttribute(kind.attr) ?? '' }));
+          (globalThis as { __probeTag?: string }).__probeTag = 'flush';
+      jobs.push(paint({ host, source: host.getAttribute(kind.attr) ?? '' }));
       }
       await Promise.all(jobs);
     },

@@ -917,7 +917,7 @@ test('🔴 grafu を押して開く別窓は、画面より大きく焼き直さ
  * ⚠ 2026-12 に常に落ちていた原因は製品の側だった ── 絵に差し替えた瞬間(読み込み前)に器が縮み、
  *   すぐ下の図が 1 コマだけ画面に入って「見えた図」として焼き始めていた。③ がその縮みを直接見る。
  */
-test('🔴 打っている間は画面の外の図を先読みせず、止まると再開する (#1467)', async ({ page }) => {
+test.only('🔴 打っている間は画面の外の図を先読みせず、止まると再開する (#1467)', async ({ page }) => {
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   // 🔑 打鍵の記録は**製品より先に**付ける(init script はページの script より前に走る)。同じ打鍵なら
@@ -943,7 +943,7 @@ test('🔴 打っている間は画面の外の図を先読みせず、止まる
         if (pane === null) continue;
         const p = pane.getBoundingClientRect();
         const b = h.getBoundingClientRect();
-        w.__pkcBakeStarts.push({ t, off: b.bottom < p.top || b.top > p.bottom });
+        w.__pkcBakeStarts.push({ t, off: b.bottom < p.top || b.top > p.bottom, path: h.getAttribute('data-pkc-probe-path') } as Start);
       }
     }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-busy'] });
     // 🔑 差し替えの記録 ── 絵が入った**その時**(読み込み前)の器の高さと、絵が読めた後の高さを控える。
@@ -1007,6 +1007,7 @@ test('🔴 打っている間は画面の外の図を先読みせず、止まる
   // ② 🔴 打っている間(直前の打鍵から 1 秒未満)に、画面の外の図を焼き始めていない ── 製品の判定と同じ境界
   const typingAt = (t: number): boolean => log.keys.some((k) => k <= t && t - k < quietMs);
   const violations = log.starts.filter((s) => s.off && typingAt(s.t));
+  console.log('MERPROBE', JSON.stringify({ v: violations, k0: log.keys[0], starts: log.starts.filter((s) => s.off).slice(0, 30) }));
   expect(
     violations.length,
     `打っている間に、画面の外の図の先読みを始めた(${JSON.stringify(violations)} / 打鍵 ${JSON.stringify(log.keys)})`,
