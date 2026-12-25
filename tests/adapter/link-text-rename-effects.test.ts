@@ -78,7 +78,8 @@ describe('改名 → ほかのノートのリンクの字', () => {
     }));
     d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
     await flush();
-    expect(calls).toEqual([{ lid: 'n1', oldTitle: '旧い題名', newTitle: '新しい題名', skipLids: [] }]);
+    // 🔴 題名を確かめてから書く(#2335)── 別のタブが後から改名していたら、古い題名へ揃えない
+    expect(calls).toEqual([{ lid: 'n1', oldTitle: '旧い題名', newTitle: '新しい題名', skipLids: [], onlyIfTitle: '新しい題名' }]);
     expect(d.getState().notice).toContain('2 件のノートのリンクの字も更新しました');
   });
 

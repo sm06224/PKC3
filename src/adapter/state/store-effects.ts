@@ -2594,17 +2594,16 @@ export function connectStoreEffects(
         };
         enqueue(async () => {
           if (disposed) return;
-          let orderWritten = false;
+          let res: { orderWritten: true } | null | undefined;
           try {
             // 🔴 末尾へ並べた値も同じ tx で(#2335)── 別の依頼にすると、返事の遅れ・別のタブの並べ替えが間に挟まって古い並びが後から載った
-            const res = await store.setEntryParent(
+            res = (await store.setEntryParent(
               ev.lid,
               ev.parentLid,
               ev.relationId,
               ev.alsoIn,
               ev.reorder?.lid === ev.lid ? ev.reorder.entryOrder : undefined,
-            );
-            orderWritten = res !== null && res !== undefined && res.orderWritten === true;
+            )) as { orderWritten: true } | null | undefined;
           } catch (e) {
             // ⚠ 画面は既に動かしている(楽観)── 失敗は**必ず言う**。
             //    黙ると「移したつもりで disk は元のまま」になり、次の再読込で戻る
@@ -2632,7 +2631,7 @@ export function connectStoreEffects(
           }
           written();
           // ⚠ 旧い worker(並びを知らずに無視した)の時だけ、並びを別に書く
-          if (!orderWritten) await writeOrder();
+          if (res === null || res === undefined || res.orderWritten !== true) await writeOrder();
         });
         break;
       }
