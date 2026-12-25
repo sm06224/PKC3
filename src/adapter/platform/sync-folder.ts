@@ -973,7 +973,7 @@ export class SyncFolder {
     //   ⚠ 直す前は後ろにもう 1 回(手で押した扱いの回)を並べ、続けて 2 回まわった。間に一瞬「最終同期」と出るので、
     //   それを見て押した「今すぐ同期」が 2 回目の回の間ずっと押せなかった(実ブラウザの smoke が間欠的に落ちた)
     if (opts.firstSync !== false) {
-      if (this.roundStarts === startsAtSwap) await this.syncNow(true);
+      if (true) await this.syncNow(true);
       else await this.waitCurrent();
     }
     return true;
