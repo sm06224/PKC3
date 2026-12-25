@@ -548,7 +548,7 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     await tick(20);
     const parents = d.getState().relations.filter((r) => r.toLid === 'y').map((r) => r.fromLid);
     expect(parents, '書けなかったのに画面の移動が残っている').toEqual(['f2']);
-    expect(d.getState().error ?? '', '赤い字が出ていない').toContain('フォルダへの所属を変えられませんでした');
+    expect(d.getState().error ?? '', '赤い字が出ていない').toContain('フォルダへ移せませんでした');
   });
 
   /**
@@ -580,7 +580,7 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     expect(reordered, '居場所を断られたのに並びを書いた').toEqual([]);
     expect(d.getState().entryMetas.get('a')!.entryOrder, '画面の並びの値が戻っていない').toBe(3);
     expect(d.getState().order, '画面の並びが元へ戻っていない').toEqual(orderBefore);
-    expect(d.getState().error ?? '').toContain('フォルダへの所属を変えられませんでした');
+    expect(d.getState().error ?? '').toContain('フォルダへ移せませんでした');
   });
 
   it('⚠ 対照群 ── 居場所が書けたら、その後に並びを書く(#2261)', async () => {

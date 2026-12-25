@@ -1310,11 +1310,11 @@ test('🔴 保存側に断られた移動の「移しました」は、赤い字
   await row('right', 'おく').dblclick();
   // そと を おく へ ── 保存側が断る
   await page.dragAndDrop(`${ROWS('left')}:has-text("そと")`, PANE('right'));
-  await expect(status, '前提: 保存側が断っていない').toContainText('フォルダへの所属を変えられませんでした', { timeout: 10_000 });
+  await expect(status, '前提: 保存側が断っていない').toContainText('「そと」をフォルダへ移せませんでした', { timeout: 10_000 });
   await expect(status, '断られた直後に「移しました」が札に残っている').not.toContainText('「おく」へ移しました');
   await expect(row('left', 'そと'), '画面が元へ戻っていない').toHaveCount(1);
   // 赤い字は 10 秒で降りる ── 降りた後も「移しました」だけの札にならない
-  await expect(status, '前提: 赤い字が降りない').not.toContainText('フォルダへの所属を変えられませんでした', { timeout: 20_000 });
+  await expect(status, '前提: 赤い字が降りない').not.toContainText('フォルダへ移せませんでした', { timeout: 20_000 });
   await expect(status, '赤い字が降りた後、「移しました」だけの札が残っている').not.toContainText('「おく」へ移しました');
   await expect(page.locator('[data-pkc-field="status-undo"]'), '断られた移動の「元に戻す」が出ている').toBeHidden();
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);

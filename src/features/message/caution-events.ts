@@ -79,7 +79,7 @@ export function fixedHeadOfOpError(error: string): string {
 
 /**
  * 🔴 **アプリが書いた断りの理由(文の終わり)**(#2309、外部レビュー Q-025)── `sanitizeMessageText` の `fixedTail` へ渡す。
- * ⚠ worker などが投げる断りは、`store-effects.ts` で「フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 」の
+ * ⚠ worker などが投げる断りは、`store-effects.ts` で「「題名」をフォルダへ移せませんでした(画面は元の場所に戻しました): 」の
  *   ような前置きの**後ろ**に付く。頭の表(`fixedHeadOfOpError`)は文の頭と一致したときだけ効くので、前置きと合わせて
  *   80 字を超えると、詳細メッセージ画面では「次にすること」が切れていた(ゴミ箱を通る輪の断りで、画面で確認)。
  * 🔑 上限と括弧の潰しは外さない ── 通すのはこの表の字そのものだけ。前置き(題名などが入りうる)は今までどおり潰して切る。
@@ -162,4 +162,20 @@ export function reservedLockCaution(init: {
   if (init.vfs !== 'opfs-sahpool') return null;
   if (init.reservedLockPatched || init.reservedLockUpstreamFixed) return null;
   return { kind: 'caution', source: 'storage', text: RESERVED_LOCK_CAUTION_TEXT, fixedHead: RESERVED_LOCK_CAUTION_TEXT };
+}
+
+/** 断りの字に入れる題名の長さの上限(長い題名で札の 2 行が埋まらない)。 */
+const MOVE_REFUSED_TITLE_MAX = 24;
+
+/**
+ * 🔴 **移動を断られた時の字**(#2323、外部レビュー Q-048)── 断られた物の題名を「」で頭に置く。
+ * ⚠ 直す前は「フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): …」だけで、まとめて移して 2 件断られると
+ *   同じ字が 2 回並び、どれが断られたか分からなかった(続けて移した時も、前の移動の断りか後の移動の断りか迷う)。
+ * 🔑 詳細メッセージ画面の記録では「」の題名は「…」に伏せられ、終わりの理由(次にすること)は残る(`refusal-tail.test.ts`)。
+ * 題名が空なら題名を置かない。
+ */
+export function moveRefusedText(title: string, reason: string): string {
+  const t = Array.from(title.trim());
+  const name = t.length === 0 ? '' : `「${t.length > MOVE_REFUSED_TITLE_MAX ? `${t.slice(0, MOVE_REFUSED_TITLE_MAX).join('')}…` : t.join('')}」を`;
+  return `${name}フォルダへ移せませんでした(画面は元の場所に戻しました): ${reason}`;
 }

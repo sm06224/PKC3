@@ -6,6 +6,7 @@
  * 直列化する。worker handler が将来 async 化しても、app 側から見た op 順序は
  * ここで保証される(「init 以外は同期」という暗黙 invariant に依存しない)。
  */
+import { moveRefusedText } from '@features/message/caution-events';
 import type { DataflowEvalRequest, DataflowEvalResult } from '@features/dataflow/eval-request';
 import { bodySaveEditingText, bodySaveErrorText, errorText } from '@features/error-text';
 import type { EntryStamps, EntryUpsert } from '@adapter/platform/storage/schema';
@@ -2437,7 +2438,8 @@ export function connectStoreEffects(
               });
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: `フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): ${errorText(e)}`,
+                // 🔴 どのノートの断りかを言う(#2323、外部レビュー Q-048)── まとめて移して 2 件断られると、同じ字が 2 回並ぶだけだった
+                error: moveRefusedText(dispatcher.getState().entryMetas.get(ev.lid)?.title ?? '', errorText(e)),
                 lids: [ev.lid],
               });
             }
