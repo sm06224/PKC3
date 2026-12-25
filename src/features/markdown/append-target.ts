@@ -533,16 +533,60 @@ export type ReplaceSectionResult =
    */
   | { readonly ok: false; readonly reason: 'missing' | 'ambiguous' | 'mismatch' };
 
+/**
+ * 🔴 **章の身元**(#2255 段 2、外部レビュー Q-017)── 見出しの字と、同じ字の見出しの数・何番目か。
+ * `count` / `index` の無い身元(この版より前の控え)は、同じ字の見出しがちょうど 1 つのときだけ当たる(従来どおり)。
+ */
+export interface SectionIdentity {
+  readonly heading: string;
+  /** 開いたときの、同じ字の見出しの数。 */
+  readonly count?: number;
+  /** 開いたときの、同じ字の見出しの中で何番目か(0 から)。 */
+  readonly index?: number;
+}
+
+/** 本文の中で、見出し `slug` の章の身元(`count` / `index` つき)。見出しが無ければ `null`。 */
+export function sectionIdentityOf(
+  body: string,
+  slug: string,
+): { readonly heading: string; readonly count: number; readonly index: number } | null {
+  const all = listAppendTargets(body);
+  const me = all.find((h) => h.slug === slug);
+  if (me === undefined) return null;
+  const same = all.filter((h) => h.text === me.text);
+  return { heading: me.text, count: same.length, index: same.findIndex((h) => h.slug === slug) };
+}
+
+/**
+ * 🔴 **章を身元で探し直す 1 本**(欄・保存・控えの 3 か所が同じ決め方を使う。#2255 段 2)。
+ * - 同じ字の見出しの数が開いたときと違えば、どれか決められないので断る(増えた = `ambiguous` / 減った = `missing`)
+ * - 数が同じなら、何番目かで決める(保存は、開いたときの原文との一致も検める)
+ */
+export function locateSection(
+  body: string,
+  id: SectionIdentity,
+): { readonly ok: true; readonly slug: string } | { readonly ok: false; readonly reason: 'missing' | 'ambiguous' } {
+  const matches = listAppendTargets(body).filter((h) => h.text === id.heading);
+  if (matches.length === 0) return { ok: false, reason: 'missing' };
+  if (id.count === undefined || id.index === undefined) {
+    return matches.length === 1 ? { ok: true, slug: matches[0]!.slug } : { ok: false, reason: 'ambiguous' };
+  }
+  if (matches.length !== id.count) return { ok: false, reason: matches.length > id.count ? 'ambiguous' : 'missing' };
+  const hit = matches[id.index];
+  return hit === undefined ? { ok: false, reason: 'missing' } : { ok: true, slug: hit.slug };
+}
+
 export function replaceSectionByHeading(
   body: string,
   heading: string,
   original: string,
   text: string,
+  /** 🔴 同じ字の見出しの数と何番目か(#2255 段 2)。無ければ、同じ字がちょうど 1 つのときだけ書く(従来どおり)。 */
+  at?: { readonly count?: number; readonly index?: number },
 ): ReplaceSectionResult {
-  const matches = listAppendTargets(body).filter((h) => h.text === heading);
-  if (matches.length === 0) return { ok: false, reason: 'missing' };
-  if (matches.length > 1) return { ok: false, reason: 'ambiguous' };
-  const range = sectionRange(body, matches[0]!.slug);
+  const located = locateSection(body, { heading, ...at });
+  if (!located.ok) return { ok: false, reason: located.reason };
+  const range = sectionRange(body, located.slug);
   if (range === null) return { ok: false, reason: 'missing' };
   const lines = body.split(/\r?\n/);
   const current = lines.slice(range.start, range.end).join('\n');
