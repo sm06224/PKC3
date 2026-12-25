@@ -12,6 +12,7 @@
  * | 数秒経つ(`DUAL_MOVE_OFFER_MS`) | 知らせごと降ろす |
  * | 次の知らせが来た | 字が変わるので「元に戻す」だけ畳む(`status-open.ts` の作法) |
  * | 次に移した | 置き換わる(戻せるのは直前の 1 回) |
+ * | 移した物が保存側に断られ、画面で元へ戻された | 知らせごと降ろす(エラーの行は残る。#2260) |
  *
  * ## 戻し方
  *
@@ -51,6 +52,8 @@ interface Pending {
   readonly message: string;
   readonly dispatcher: Dispatcher;
   timer: ReturnType<typeof setTimeout> | null;
+  /** 移した物が保存側に断られて戻されたかを見張る購読(#2260)。外すのは `clearDualMoveOffer`。 */
+  unwatch?: () => void;
 }
 
 let pending: Pending | null = null;
@@ -61,6 +64,7 @@ export function clearDualMoveOffer(): void {
   pending = null;
   if (p === null) return;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   if (p.dispatcher.getState().notice === p.message)
     p.dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: p.message });
 }
@@ -91,7 +95,33 @@ export function offerDualMoveUndo(
   message: string,
 ): void {
   if (moves.length === 0) return;
-  begin({ moves, created: [], message, dispatcher, timer: null });
+  const p: Pending = { moves, created: [], message, dispatcher, timer: null };
+  begin(p);
+  /**
+   * 🔴 **保存側に断られて戻された移動の「移しました」と「元に戻す」は引っ込める**(#2260、外部レビュー Q-024)。
+   * ⚠ 直す前は、断られて画面が元へ戻った後も「1 件を「B」へ移しました」が残り(エラーの行より長く)、
+   *   「元に戻す」を押すと違う理由で断られた。移す前の居場所へ戻された物が 1 つでも出たら、この 1 手の知らせごと降ろす
+   *   (エラーの行は残る ── 断られた理由はそちらが言う)。
+   */
+  if (pending === p) {
+    /**
+     * 戻された = 居場所が**移す前とそっくり同じ**に戻った(保存側の戻しは移す前の居場所をそのまま置き直す)。
+     * ⚠ 移した後に**別の場所へ**動かした物は、戻されたとは読まない(「元に戻す」はほかの物を戻す ── 従来どおり)。
+     */
+    const reverted = (st: { relations: readonly { kind: string; toLid: string; fromLid: string }[] }, m: DualMove): boolean => {
+      const origin = m.fromAll !== undefined && m.fromAll.length > 0 ? m.fromAll : m.from === null ? [] : [m.from];
+      const now = st.relations.filter((r) => r.kind === 'structural' && r.toLid === m.lid).map((r) => r.fromLid);
+      return now.length === origin.length && origin.every((x) => now.includes(x));
+    };
+    // 🔑 保存側の戻しは、居場所を戻した直後にエラーを出す(`store-effects.ts` の `REQUEST_SET_PARENT`)。
+    //   エラーが 1 つ出た後に、移す前の居場所へ戻っている物が居れば、断られて戻された物と読む
+    //   (エラー無しに自分で元の場所へ動かし直した物は「戻された」と読まない ── ほかの物の「元に戻す」は残す)
+    const seq0 = dispatcher.getState().errorSeq;
+    p.unwatch = dispatcher.onState((st) => {
+      if (pending !== p || st.errorSeq === seq0) return;
+      if (moves.some((m) => reverted(st, m))) clearDualMoveOffer();
+    });
+  }
 }
 
 /**
@@ -127,6 +157,7 @@ export function takeDualUndo(): {
   if (p === null) return null;
   pending = null;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   return { moves: p.moves, created: p.created };
 }
 

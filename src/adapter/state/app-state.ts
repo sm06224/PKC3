@@ -3726,6 +3726,11 @@ export type UserAction =
        * 入っていたフォルダ全部へ戻すために使う。⚠ 1 本目と同じ検め(実在するフォルダ・輪にならない)を通った分だけ張る。
        */
       alsoIn?: readonly { parentLid: string; relationId: string }[];
+      /**
+       * 🔴 **移し先の末尾へも並べる**(#2261、外部レビュー Q-026)。居場所と並びを 1 つの依頼にして、
+       * 居場所が書けてから並びを書く。⚠ 直す前は `SET_ENTRY_ORDER 'end'` を別に撃っていて、居場所を断られても並びだけ書けていた。
+       */
+      toEnd?: boolean;
     }
   /** 同じ親の下で隣と入れ替える(2026-08-06。user 報告 2-10)。 */
   | { type: 'MOVE_ENTRY_ORDER'; lid: string; direction: 'up' | 'down' }
@@ -4029,7 +4034,7 @@ export type SystemCommand =
    * ⚠ 直す前は保存の空きが足りないなどで書けないときも、画面は先に移ったまま赤い字だけが出て、開き直すと元の場所に戻っていた。
    * `previous` = 移す前のそのノートの居場所(構造のつながり)。いまの居場所を外して戻す。
    */
-  | { type: 'ROLLBACK_ENTRY_PARENT'; lid: string; previous: readonly Relation[] }
+  | { type: 'ROLLBACK_ENTRY_PARENT'; lid: string; previous: readonly Relation[]; previousOrder?: number }
   /**
    * 種類の保存に失敗したとき、画面の種類を元へ戻す(台帳 #1852 I2 / 依頼 157)。
    * ⚠ `to`(変える前)へ戻すのは、画面がまだ `from`(変えた後)のときだけ ── 間に別の変更が入っていたら触らない。
@@ -4667,6 +4672,11 @@ export type DomainEvent =
        * ⚠ 前に居場所が無かった(ルートに居た)ときは載せない = 戻すときは居場所を外すだけ。
        */
       previous?: readonly Relation[];
+      /**
+       * 🔴 **居場所が書けてから書く並び**(#2261)。`toEnd` で移したときだけ載る。書けなかったときは `previousOrder` へ画面を戻す。
+       */
+      reorder?: { lid: string; title: string; archetype: string; entryOrder: number };
+      previousOrder?: number;
     }
   | {
       type: 'PERSIST_ENTRY';

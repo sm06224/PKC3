@@ -155,14 +155,19 @@ describe('154 ②: 移したノートは、移し先の末尾に並ぶ / 「元�
     expect(getStructuralChildren('f1', st2.entryMetas, st2.relations).map((m) => m.lid)).toEqual(['x', 'a', 'b']);
   });
 
-  it('🔴 disk へも並びの値が書かれる(REQUEST_REORDER)── 画面だけ末尾にして開き直すと戻る、を作らない', () => {
+  it('🔴 disk へも並びの値が書かれる(居場所の依頼に載る)── 画面だけ末尾にして開き直すと戻る、を作らない', () => {
     const t = mount();
     t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
     t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
     t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
-    const reorders = t.events.filter((e) => e.type === 'REQUEST_REORDER');
-    expect(reorders.length, '並びの値が disk へ書かれていない').toBe(1);
-    expect(JSON.stringify(reorders[0])).toContain('"lid":"a"');
+    const asks = t.events.filter((e) => e.type === 'REQUEST_SET_PARENT');
+    expect(asks.length).toBe(1);
+    const ask = asks[0] as { reorder?: { lid: string; entryOrder: number }; previousOrder?: number };
+    expect(ask.reorder?.lid, '並びの値が disk へ書かれない(居場所の依頼に載っていない)').toBe('a');
+    expect(ask.reorder?.entryOrder).toBe(t.d.getState().entryMetas.get('a')!.entryOrder);
+    expect(ask.previousOrder, '断られたときに戻す並びを運んでいない').toBe(3);
+    // 🔴 #2261: 並びを別の依頼で書かない(居場所を断られても並びだけ書ける、を作らない)
+    expect(t.events.filter((e) => e.type === 'REQUEST_REORDER'), '並びを居場所と別に書いた').toEqual([]);
   });
 
   it('🔴 「元に戻す」は、元のフォルダへ戻すだけでなく、移す前の並びの位置へも戻す', () => {
@@ -183,6 +188,7 @@ describe('154 ②: 移したノートは、移し先の末尾に並ぶ / 「元�
     t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
     t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!); // 右もルート → もう居る
     expect(t.events.filter((e) => e.type === 'REQUEST_REORDER'), '動いていないのに並びを書いた').toEqual([]);
+    expect(t.events.filter((e) => e.type === 'REQUEST_SET_PARENT'), '動いていないのに居場所を書いた').toEqual([]);
   });
 
   it('SET_ENTRY_ORDER の端: 末尾のノートを末尾へは何もしない / 数を渡すとその値へ戻る', () => {
@@ -540,6 +546,98 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     const parents = d.getState().relations.filter((r) => r.toLid === 'y').map((r) => r.fromLid);
     expect(parents, '書けなかったのに画面の移動が残っている').toEqual(['f2']);
     expect(d.getState().error ?? '', '赤い字が出ていない').toContain('フォルダへの所属を変えられませんでした');
+  });
+
+  /**
+   * 🔴 #2261(外部レビュー Q-026): 居場所を断られた移動で、並びの値だけが書けて、動かなかった物が一覧の終わりへ移っていた。
+   */
+  it('🔴 末尾へ並べた移動が断られたら、並びは disk へ書かず、画面の並びも元へ戻す(#2261)', async () => {
+    const d = new Dispatcher();
+    const reordered: string[] = [];
+    connectStoreEffects(d, {
+      ...stubRevisionOps(),
+      getBody: async () => null,
+      deleteEntry: async () => {},
+      setEntryParent: async () => {
+        throw new Error('輪');
+      },
+      renameEntry: async () => stubStamps(),
+      replaceAssetRefs: () => Promise.reject(new Error('この test では使わない')),
+      reorderEntry: async (lid) => {
+        reordered.push(lid);
+        return stubStamps();
+      },
+      persistEntry: async () => stubStamps(),
+    });
+    d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: METAS, relations: RELS });
+    const orderBefore = [...d.getState().order];
+    d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: 'f1', relationId: 'ra', toEnd: true });
+    expect(d.getState().order.at(-1), '前提: 画面で末尾へ並んでいない').toBe('a');
+    await tick(20);
+    expect(reordered, '居場所を断られたのに並びを書いた').toEqual([]);
+    expect(d.getState().entryMetas.get('a')!.entryOrder, '画面の並びの値が戻っていない').toBe(3);
+    expect(d.getState().order, '画面の並びが元へ戻っていない').toEqual(orderBefore);
+    expect(d.getState().error ?? '').toContain('フォルダへの所属を変えられませんでした');
+  });
+
+  it('⚠ 対照群 ── 居場所が書けたら、その後に並びを書く(#2261)', async () => {
+    const d = new Dispatcher();
+    const calls: string[] = [];
+    connectStoreEffects(d, {
+      ...stubRevisionOps(),
+      getBody: async () => null,
+      deleteEntry: async () => {},
+      setEntryParent: async (lid) => {
+        calls.push(`parent:${lid}`);
+      },
+      renameEntry: async () => stubStamps(),
+      replaceAssetRefs: () => Promise.reject(new Error('この test では使わない')),
+      reorderEntry: async (lid, order) => {
+        calls.push(`order:${lid}:${order}`);
+        return stubStamps();
+      },
+      persistEntry: async () => stubStamps(),
+    });
+    d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: METAS, relations: RELS });
+    d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: 'f1', relationId: 'ra', toEnd: true });
+    await tick(20);
+    expect(calls).toEqual(['parent:a', `order:a:${d.getState().entryMetas.get('a')!.entryOrder}`]);
+    expect(d.getState().order.at(-1)).toBe('a');
+  });
+
+  /**
+   * 🔴 #2260(外部レビュー Q-024): 断られて画面が元へ戻った後も「1 件を「はこ」へ移しました」と「元に戻す」が残っていた。
+   */
+  it('🔴 移した物が断られて戻されたら、「移しました」と「元に戻す」を引っ込める(エラーの行は残る)(#2260)', () => {
+    const t = mount();
+    t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
+    t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
+    t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
+    const said = t.d.getState().notice ?? '';
+    expect(said, '前提: 移した知らせが出ていない').toContain('移しました');
+    expect(currentDualMoveOffer(), '前提: 「元に戻す」が出ていない').not.toBeNull();
+    // 保存側に断られた(store-effects が撃つのと同じ 2 つ)
+    const ask = t.events.find((e) => e.type === 'REQUEST_SET_PARENT') as { previous?: Relation[]; previousOrder?: number };
+    t.d.dispatch({ type: 'ROLLBACK_ENTRY_PARENT', lid: 'a', previous: ask.previous ?? [], previousOrder: ask.previousOrder });
+    t.d.dispatch({ type: 'OP_FAILED', error: 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 輪' });
+    expect(currentDualMoveOffer(), '断られたのに「元に戻す」が残っている').toBeNull();
+    expect(t.d.getState().notice ?? '', '断られたのに「移しました」が残っている').not.toBe(said);
+    expect(t.d.getState().error ?? '', 'エラーの行まで消した').toContain('フォルダへの所属を変えられませんでした');
+  });
+
+  it('⚠ 対照群 ── 書けた移動の「移しました」と「元に戻す」は、ほかの物が動いても・移した物を別の所へ動かしても残る(#2260)', () => {
+    const t = mount();
+    t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
+    t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
+    t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
+    const said = t.d.getState().notice ?? '';
+    t.d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'y', parentLid: 'f1', relationId: 'ry' }); // 別の物
+    expect(currentDualMoveOffer()).not.toBeNull();
+    t.d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: 'f2', relationId: 'ra2' }); // 移した物を別の所へ(戻されたのではない)
+    expect(currentDualMoveOffer(), '別の所へ動かしただけで「元に戻す」を引っ込めた').not.toBeNull();
+    t.d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: null, relationId: 'ra3' }); // 自分で元の場所(ルート)へ
+    expect(currentDualMoveOffer(), 'エラー無しに自分で元の場所へ戻しただけで「元に戻す」を引っ込めた').not.toBeNull();
+    expect(t.d.getState().notice).toBe(said);
   });
 
   it('⚠ 対照群 ── 書けたときは戻さない', async () => {
