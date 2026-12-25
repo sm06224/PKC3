@@ -261,6 +261,31 @@ test('消す:1 行も控えも消え、開き直しても出ない', async ({ pa
   });
   // 答えていない控えは上書きされていない
   expect((await storedDrafts(again)).map((d) => d.body), '答えていない追記の控えが上書きされた').toEqual([APPENDED]);
+  /**
+   * 🔴 #2303(Q-042): 追記欄の「控えていません」は、ノートを移っても今のノートの字に合う。
+   *   (1) 移った先の空の欄に残らない / (2) 移った先で打ってから戻ると、欄に戻った字(控えは無い)に印が出る。
+   *   直す前は (1) 残り、(2) 出なかった(枝 `claude/probe-q042` の smoke で実測)。
+   */
+  const appendMark = again.locator(`[data-pkc-field="append-actions"] > ${KEEP_MARK}`);
+  await expect(appendMark, '答えずに打った追記欄に印が出ない').toBeVisible();
+  const firstLid = await again.locator('[data-pkc-region="filer-table"] [data-pkc-entry]').first().getAttribute('data-pkc-entry');
+  await createEntry(again, 'text');
+  await again.locator('[data-pkc-field="editor-body"]').fill('べつのノート\n');
+  await clickReal(again, '[data-pkc-action="commit-edit"]');
+  await writesLanded(again);
+  await expect(box).toHaveValue('');
+  await expect(again.locator(KEEP_MARK), 'Q-042 (1): 移った先の空の追記欄に印が残る').toHaveCount(0);
+  await box.fill('べつのノートの字');
+  await expect
+    .poll(async () => (await storedDrafts(again)).map((d) => d.body).sort(), { timeout: 10_000 })
+    .toEqual([APPENDED, 'べつのノートの字'].sort());
+  await expect(again.locator(KEEP_MARK), '対照: 答えていない控えの無いノートで印が出た').toHaveCount(0);
+  await again.locator(`[data-pkc-region="filer-table"] [data-pkc-entry="${firstLid ?? ''}"]`).first().click();
+  await expect(box, '元のノートの字が追記欄に戻らない(前提)').toHaveValue('答えずにふたつめ');
+  await expect(appendMark, 'Q-042 (2): 戻った追記欄の字は控えられていないのに印が出ない').toBeVisible({ timeout: 5000 });
+  expect((await storedDrafts(again)).map((d) => d.body).sort(), '答えていない追記の控えが上書きされた').toEqual(
+    [APPENDED, 'べつのノートの字'].sort(),
+  );
   await box.fill('');
   await clickReal(again, '[data-pkc-action="restore-draft"]');
   await expect(again.locator('[data-pkc-field="append-input"]'), '追記欄に字が戻っていない').toHaveValue(
