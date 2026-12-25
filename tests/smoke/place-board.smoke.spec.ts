@@ -1975,7 +1975,6 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
    *   章の編集を始める・やめる時は欄がいったん外れる(#2258)── 直す前は、やめた後も断りの字が残った
    *   (枝 `claude/probe-q033-q036-main` の smoke で実測)。
    */
-  console.log('PB-STEP 0 ' + String(Date.now()));
   const inlineNote = page.locator('[data-pkc-region="detail"] [data-pkc-field="place-inline-note"]');
   await zz.dblclick({ timeout: 5000 });
   await expect(inline, '付箋の字の欄が開かない').toHaveCount(1, { timeout: 5000 });
@@ -1993,7 +1992,6 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await inline.focus();
   await page.keyboard.press('Enter');
   await expect(inlineNote, '前提: 章の編集中に断りが出ていない').toContainText('章を編集中は使えません');
-  console.log('PB-STEP 1 ' + String(Date.now()));
   await page.locator('[data-pkc-action="cancel-section-draft"]').click();
   await expect(page.locator('[data-pkc-field="section-draft-input"]')).toHaveCount(0);
   await expect(inlineNote, 'Q-033: 章の編集をやめた後も断りの字が残る').toBeHidden({ timeout: 5000 });
@@ -2002,7 +2000,6 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
   await expect(inline).toHaveCount(0);
 
-  console.log('PB-STEP 2 ' + String(Date.now()));
   // Q-036: 保存を断られた後に、別のウィンドウの字(同じ付箋)が届いても、理由を消さない
   await zz.dblclick({ timeout: 5000 });
   await expect(inline).toHaveCount(1, { timeout: 5000 });
@@ -2019,7 +2016,6 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
       await inline.press('Enter');
     })(),
   ]);
-  console.log('PB-STEP 3 ' + String(Date.now()));
   await expect(zz, '別のウィンドウの字が届かない').toContainText('むこうのじ', { timeout: 15_000 });
   await page.waitForTimeout(800);
   await expect(inline, 'Q-036: 打った字が消えた').toHaveValue('きょうそう');
@@ -2027,7 +2023,6 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
   await expect(inline).toHaveCount(0);
 
-  console.log('PB-STEP 4 ' + String(Date.now()));
   await win.close();
   expect(winErrors, `別窓の error: ${winErrors.join(' / ')}`).toEqual([]);
 
