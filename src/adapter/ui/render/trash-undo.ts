@@ -74,14 +74,28 @@ export const LINKED_FROM_MAYBE = 'ほかのノートからリンクされてい�
 /** ゴミ箱の場所(#1646)。⚠ 画面の字は「フォルダ」タブ・「ゴミ箱を開く」(`filer.ts` の口と同じ)。 */
 export const TRASH_PLACE = 'ゴミ箱はフォルダの一覧のいちばん下にあります';
 
-export function trashMessage(titles: readonly string[], toRoot = 0, linkedFrom = '', fellBack = ''): string {
+/** ルートに出た中身の数。🔴 フォルダとノートを分けて数える(#2336、外部レビュー Q-052)。数だけならノートの数(従来の口)。 */
+export type LeftAtRoot = number | { readonly notes: number; readonly folders: number };
+
+/** 「中のノート 2 件とフォルダ 1 件は消えずにルートに出ています」(どちらも 0 なら空)。 */
+export function leftAtRootText(toRoot: LeftAtRoot): string {
+  const { notes, folders } = typeof toRoot === 'number' ? { notes: toRoot, folders: 0 } : toRoot;
+  /**
+   * 🔴 **中のフォルダを「ノート」と数えない**(#2336、外部レビュー Q-052)。⚠ 直す前は中のフォルダも合わせて
+   *   「中のノート N 件」と言っていた(フォルダ 1 つとノート 1 つなら「2 件」)。
+   */
+  const parts = [...(notes > 0 ? [`ノート ${String(notes)} 件`] : []), ...(folders > 0 ? [`フォルダ ${String(folders)} 件`] : [])];
+  return parts.length === 0 ? '' : `中の${parts.join('と')}は消えずにルートに出ています`;
+}
+
+export function trashMessage(titles: readonly string[], toRoot: LeftAtRoot = 0, linkedFrom = '', fellBack = ''): string {
   const head = titles.length === 1 ? `「${titles[0]}」をゴミ箱へ移しました` : `${String(titles.length)} 件をゴミ箱へ移しました`;
   /**
    * 🔴 **ほかのノートから張られたリンクが開けなくなることも言う**(#1087 の見直し 2026-10-13)── 確認を出さないので、
    *   議事録の側のリンクが点線になったことに後から気づいていた。⚠ 件数は呼び手が字で渡す(打ち切りのとき「N 件以上」)。
    */
   const notes = [
-    ...(toRoot > 0 ? [`中のノート ${String(toRoot)} 件は消えずにルートに出ています`] : []),
+    ...(leftAtRootText(toRoot) !== '' ? [leftAtRootText(toRoot)] : []),
     ...(linkedFrom === LINKED_FROM_SOME || linkedFrom === LINKED_FROM_MAYBE
       ? [linkedFrom]
       : linkedFrom !== ''
@@ -131,7 +145,7 @@ export function currentTrashOffer(): {
 export function offerTrashUndo(
   dispatcher: Dispatcher,
   moved: readonly { readonly lid: string; readonly title: string; readonly order?: number }[],
-  toRoot = 0,
+  toRoot: LeftAtRoot = 0,
   linkedFrom = '',
   fellBack = '',
   ms: number = TRASH_OFFER_MS,

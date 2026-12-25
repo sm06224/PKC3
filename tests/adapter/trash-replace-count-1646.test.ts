@@ -42,6 +42,15 @@ describe('① 知らせにゴミ箱の場所を書く', () => {
   });
 });
 
+describe('🔴 #2336(Q-052): ルートに出た中身はノートとフォルダを分けて数える', () => {
+  it('ノートだけ / フォルダだけ / 両方', () => {
+    expect(trashMessage(['F'], { notes: 2, folders: 0 })).toContain('(中のノート 2 件は消えずにルートに出ています / ');
+    expect(trashMessage(['F'], { notes: 0, folders: 1 })).toContain('(中のフォルダ 1 件は消えずにルートに出ています / ');
+    expect(trashMessage(['F'], { notes: 1, folders: 2 })).toContain('(中のノート 1 件とフォルダ 2 件は消えずにルートに出ています / ');
+    expect(trashMessage(['F'], { notes: 0, folders: 0 })).toBe(`「F」をゴミ箱へ移しました(${TRASH_PLACE})`);
+  });
+});
+
 describe('② 「ゴミ箱を開く」は左の列をフォルダへ移してからゴミ箱を開く', () => {
   beforeEach(() => {
     document.body.innerHTML = '';
