@@ -1984,8 +1984,8 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   // ⚠ 見出しは付箋の板と重なりうる(上に行が足された後)── 実マウスではなく見出しそのものへ右クリックを送る
   const boardHeading = page.locator('[data-pkc-region="detail"] h2', { hasText: '板の章' });
   await expect(boardHeading, '台の前提: 章の見出しが描かれていない').toHaveCount(1, { timeout: 5000 });
-  const hb = (await boardHeading.boundingBox())!;
-  await boardHeading.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: hb.x + 5, clientY: hb.y + 5 });
+  const headBox = (await boardHeading.boundingBox())!;
+  await boardHeading.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: headBox.x + 5, clientY: headBox.y + 5 });
   await page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]').click({ timeout: 5000 });
   await expect(page.locator('[data-pkc-field="section-draft-input"]'), '章の欄が開かない').toBeVisible({ timeout: 5000 });
   await inline.focus();
