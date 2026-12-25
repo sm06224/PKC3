@@ -14,6 +14,7 @@ import { NO_KINDS, normalizeQuery } from '@features/filter/title-filter';
 import { commandQueryOf } from '@features/palette/command-query';
 import { clampGraphDepth } from '@features/relation/graph-view';
 import { relabelWorkLine } from '@features/timer/work-log';
+import { raised } from '../error-raise';
 
 export type QueryScanAction = Extract<Dispatchable, { type: 'SET_ENTRY_FILTER' | 'TOGGLE_KIND_FILTER' | 'CLEAR_KIND_FILTER' | 'SET_NOTE_LABELS' | 'SET_SYNC_SCOPE' | 'SET_LABEL_FILTER' | 'SET_OPENED_AT' | 'SET_ENTRY_SORT' | 'SET_QUERY_KEY' | 'REFRESH_QUERY' | 'SET_QUERY_SCAN' | 'QUERY_FAILED' | 'SET_TASK_SCAN' | 'TASK_SCAN_FAILED' | 'SET_CONTACT_SCAN' | 'CONTACT_SCAN_FAILED' | 'SET_WORK_LOG_SCAN' | 'WORK_LOG_SCAN_FAILED' | 'SET_WORK_LOG_LABEL' | 'DELETE_WORK_LOG' | 'SET_CAPTURE_ITEMS' | 'CAPTURE_SCAN_FAILED' | 'SET_CAPTURE_PLAYING' | 'SET_CAPTURE_TRIM_MARK' | 'CLEAR_CAPTURE_TRIM' | 'SET_CAPTURE_TRIM_BUSY' | 'SET_CAPTURE_TRANSCRIBE' | 'SET_GRAPH_VIEW' | 'SET_SNIPPET_SCAN' | 'SET_SEARCH_HITS' | 'SET_SEARCH_PAGE_QUERY' }>;
 
@@ -191,7 +192,7 @@ export function reduceQueryScan(state: AppState, action: QueryScanAction): Reduc
       const run = state.workLogScan?.runs.find((r) => r.lid === action.lid && r.line === action.line);
       if (!meta || run === undefined) {
         return {
-          state: { ...state, error: '計った時間が見つかりません(一覧が古くなっています。開き直すと集め直します)' },
+          state: { ...state, ...raised(state, '計った時間が見つかりません(一覧が古くなっています。開き直すと集め直します)') },
           events: [{ type: 'REQUEST_WORK_LOG_SCAN' }],
         };
       }
