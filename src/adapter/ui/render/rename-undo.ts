@@ -12,6 +12,7 @@
  * | 数秒経つ(`RENAME_OFFER_MS`) | 知らせごと降ろす |
  * | 次の知らせが来た | 字が変わるので「元に戻す」だけ畳む(`status-open.ts` の作法) |
  * | 次に変えた | 置き換わる(戻せるのは直前の 1 回) |
+ * | 保存側に断られた | 知らせごと降ろし、画面の札からも取り下げる(赤い字は残る。#2319)|
  *
  * ## 戻し方
  *
@@ -20,6 +21,8 @@
  * ⚠ 「変わったか」は撃つ前後の題名で見る ── 空白だけ・同じ題名・取り込み中の断りは reducer が持つので、ここに判定を書かない。
  */
 import type { Dispatcher } from '@adapter/state/dispatcher';
+import { withdrawShownNotice } from './notice-withdraw';
+import { watchRefusedWrite } from './refusal-watch';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ ゴミ箱の `TRASH_OFFER_MS` と同じ。 */
 export const RENAME_OFFER_MS = 7000;
@@ -33,6 +36,8 @@ interface Pending {
   readonly message: string;
   readonly dispatcher: Dispatcher;
   timer: ReturnType<typeof setTimeout> | null;
+  /** 保存側の断りの見張り(#2319)。 */
+  unwatch?: () => void;
 }
 
 let pending: Pending | null = null;
@@ -42,13 +47,16 @@ const SHOW_MAX = 24;
 const shorten = (s: string): string => (s.length > SHOW_MAX ? `${s.slice(0, SHOW_MAX)}…` : s);
 
 /** 持っている物を捨て、知らせがまだ載っていれば降ろす。 */
-export function clearRenameOffer(): void {
+export function clearRenameOffer(withdraw = false): void {
   const p = pending;
   pending = null;
   if (p === null) return;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   if (p.dispatcher.getState().notice === p.message)
     p.dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: p.message });
+  // 🔴 断られた時だけ札からも取り下げる(#2319)
+  if (withdraw) withdrawShownNotice(p.message);
 }
 
 /** 画面の下の「元に戻す」を出してよいか(いま出ている知らせがこの 1 手の知らせそのものか)。 */
@@ -89,6 +97,11 @@ export function renameOfferingUndo(
   p.timer = setTimeout(() => {
     if (pending === p) clearRenameOffer();
   }, RENAME_OFFER_MS);
+  // 🔴 保存側に断られたら「変えました」と「元に戻す」を引っ込める(#2319)── 画面の題名は新しいまま(再読み込みで戻る)なので、
+  //   赤い字(「名前を保存できませんでした(再読み込みすると元の名前に戻ります)」)だけを残す
+  p.unwatch = watchRefusedWrite(dispatcher, [lid], () => {
+    if (pending === p) clearRenameOffer(true);
+  });
   dispatcher.dispatch({ type: 'OP_NOTICE', message });
 }
 
@@ -103,5 +116,6 @@ export function takeRenameUndo(): {
   if (p === null) return null;
   pending = null;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   return { lid: p.lid, from: p.from, to: p.to, withFile: p.withFile };
 }

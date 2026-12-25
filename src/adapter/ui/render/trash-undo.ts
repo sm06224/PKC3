@@ -13,6 +13,11 @@
  * | 数秒経つ(`TRASH_OFFER_MS`) | 知らせごと降ろす |
  * | 次の知らせが来た | 字が変わるので「元に戻す」だけ畳む(`status-open.ts` の作法) |
  * | 次に移した | 置き換わる(戻せるのは直前の 1 回) |
+ * | 保存側に 1 件でも断られた | 知らせごと降ろし、画面の札からも取り下げる(赤い字は残る。#2319)|
+ *
+ * ⚠ 断られた後に「元に戻す」を押すと「ゴミ箱から消えていたので、元に戻せませんでした」と断られていた(物は変わらない。
+ *   開発版の形の実ブラウザで確認)── 断られた時点で引っ込める。まとめて移して一部だけ断られた時も全部引っ込める
+ *   (「3 件をゴミ箱へ移しました」が事実でない。書けた分はゴミ箱の一覧から戻せる)。
  *
  * ## 戻し方
  *
@@ -21,6 +26,8 @@
  * ── 空にされた / もう戻した分は黙って落とす(居ない物を復元しない)。
  */
 import type { Dispatcher } from '@adapter/state/dispatcher';
+import { withdrawShownNotice } from './notice-withdraw';
+import { watchRefusedWrite } from './refusal-watch';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ 予定の `MOVE_OFFER_MS` と同じ(画面下の知らせの寿命より少し長く)。 */
 export const TRASH_OFFER_MS = 7000;
@@ -35,6 +42,8 @@ interface Pending {
   readonly message: string;
   readonly dispatcher: Dispatcher;
   timer: ReturnType<typeof setTimeout> | null;
+  /** 保存側の断りの見張り(#2319)。 */
+  unwatch?: () => void;
 }
 
 let pending: Pending | null = null;
@@ -83,13 +92,16 @@ export function trashMessage(titles: readonly string[], toRoot = 0, linkedFrom =
 }
 
 /** 持っている物を捨て、知らせがまだ載っていれば降ろす。 */
-export function clearTrashOffer(): void {
+export function clearTrashOffer(withdraw = false): void {
   const p = pending;
   pending = null;
   if (p === null) return;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   if (p.dispatcher.getState().notice === p.message)
     p.dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: p.message });
+  // 🔴 断られた時だけ札からも取り下げる(#2319)── 時間で降ろす時は札の寿命に任せる(戻す場所を言い続ける)
+  if (withdraw) withdrawShownNotice(p.message);
 }
 
 /** 画面の下の「元に戻す」を出してよいか(いま出ている知らせがこの 1 手の知らせそのものか)。 */
@@ -134,6 +146,9 @@ export function offerTrashUndo(
   p.timer = setTimeout(() => {
     if (pending === p) clearTrashOffer();
   }, TRASH_OFFER_MS);
+  p.unwatch = watchRefusedWrite(dispatcher, p.lids, () => {
+    if (pending === p) clearTrashOffer(true);
+  });
   dispatcher.dispatch({ type: 'OP_NOTICE', message: p.message });
 }
 
@@ -146,5 +161,6 @@ export function takeTrashUndo(): {
   if (p === null) return null;
   pending = null;
   if (p.timer !== null) clearTimeout(p.timer);
+  p.unwatch?.();
   return { lids: p.lids, orders: p.orders };
 }
