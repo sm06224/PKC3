@@ -241,6 +241,7 @@ import {
   type DualSide,
   type DualState,
 } from '@features/relation/dual-pane';
+import { raised } from './error-raise';
 
 /**
  * 🔴 **スマートフォルダ 1 つぶんの当たり**(#421 段①)。
@@ -1433,7 +1434,7 @@ export function bodyWriteBlockResult(state: AppState, lid: string, suffix: strin
   return {
     state: {
       ...state,
-      error: blockedWithSuffix(blocked, suffix),
+      ...raised(state, blockedWithSuffix(blocked, suffix)),
       ...(own ? { sectionAdvisory: blocked } : {}),
     },
     events: [],
@@ -1459,7 +1460,7 @@ export function sectionDraftBlockedResult(state: AppState): ReduceResult {
     state.sectionDraft === null
       ? SECTION_DRAFT_NOTE
       : partialDraftBlockedNote(partialDraftKind(state.sectionDraft));
-  return { state: { ...state, error: note, sectionAdvisory: note }, events: [] };
+  return { state: { ...state, ...raised(state, note), sectionAdvisory: note }, events: [] };
 }
 
 /**
@@ -6575,7 +6576,7 @@ export function openBlockRefused(
 ): ReduceResult {
   if (gated.events.length === 0) return gated;
   const shown = screenBodyOf(state, lid);
-  if (shown !== null && unclosed(shown)) return { state: { ...state, error: refusal }, events: [] };
+  if (shown !== null && unclosed(shown)) return { state: { ...state, ...raised(state, refusal) }, events: [] };
   return gated;
 }
 
@@ -6627,7 +6628,7 @@ export function bodyRewriteGate(
   const blocked = bodyWriteBlockReason(state, lid);
   if (blocked !== null)
     return {
-      state: { ...state, error: blockedWithSuffix(blocked, refusalSuffix) },
+      state: { ...state, ...raised(state, blockedWithSuffix(blocked, refusalSuffix)) },
       events: [],
     };
   const meta = state.entryMetas.get(lid);

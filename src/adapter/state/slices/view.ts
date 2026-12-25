@@ -17,6 +17,7 @@ import {
   searchRefreshEvents,
   viewModeLabel,
 } from '../app-state';
+import { raised } from '../error-raise';
 
 export type ViewAction = Extract<Dispatchable, { type: 'SET_SEARCH_DETAIL' | 'SEARCH_DETAIL_FAILED' | 'SET_OPEN_EXTENSIONS' | 'SET_VIEW_MODE' | 'REFRESH_TASK_SCAN' | 'REFRESH_CONTACT_SCAN' | 'REFRESH_WORK_LOG_SCAN' | 'REFRESH_SEARCH' | 'REFRESH_CAPTURE_SCAN' | 'REFRESH_SNIPPET_SCAN' }>;
 
@@ -102,7 +103,7 @@ export function reduceView(state: AppState, action: ViewAction): ReduceResult {
         return {
           state: {
             ...state,
-            error: `編集中は${viewModeLabel(action.mode)}を開けません(「保存」か「編集をやめる」を押すと開けます)`,
+            ...raised(state, `編集中は${viewModeLabel(action.mode)}を開けません(「保存」か「編集をやめる」を押すと開けます)`),
           },
           events: [],
         };
