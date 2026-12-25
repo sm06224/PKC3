@@ -119,16 +119,17 @@ export function offerDualMoveUndo(
    */
   if (pending === p) {
     /**
-     * 戻された = 居場所が**移す前とそっくり同じ**に戻った(保存側の戻しは移す前の居場所をそのまま置き直す)。
-     * ⚠ 移した後に**別の場所へ**動かした物は、戻されたとは読まない(「元に戻す」はほかの物を戻す ── 従来どおり)。
+     * 戻された = 断りが届いた時に、居場所が**移した先ではなくなっている**(保存側の戻しが画面を動かした)。
+     * ⚠ 直す前は「移す前とそっくり同じ居場所」で見ていた ── 続けて移して両方断られると、画面は保存にある居場所
+     *   (1 回目の前)へ戻るので、2 回目の「移す前」とは違い、断られたと読めずに「移しました」が残った(Q-049)。
+     * ⚠ 断りの無いまま別の場所へ動かした物は、ここを通らない(見張りは断りが届いた時だけ見る)。
      */
     const reverted = (st: { relations: readonly { kind: string; toLid: string; fromLid: string }[] }, m: DualMove): boolean => {
-      const origin = m.fromAll !== undefined && m.fromAll.length > 0 ? m.fromAll : m.from === null ? [] : [m.from];
       const now = st.relations.filter((r) => r.kind === 'structural' && r.toLid === m.lid).map((r) => r.fromLid);
-      return now.length === origin.length && origin.every((x) => now.includes(x));
+      return m.to === null ? now.length > 0 : !now.includes(m.to);
     };
     // 🔑 保存側の戻しは、居場所を戻した直後にエラーを出し、どのノートの断りかを `errorAbout` に控える(`store-effects.ts` の
-    //   `REQUEST_SET_PARENT`)。断りに入っていて、移す前の居場所へ戻っている物を「断られた物」と読む
+    //   `REQUEST_SET_PARENT`)。断りに入っていて、移した先から外れている物を「断られた物」と読む
     const lids = moves.map((m) => m.lid);
     const onRefused = (refusedLids: readonly string[]): void => {
       if (pending !== p) return;

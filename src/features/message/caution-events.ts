@@ -173,11 +173,14 @@ const MOVE_REFUSED_TITLE_MAX = 24;
  *   同じ字が 2 回並び、どれが断られたか分からなかった(続けて移した時も、前の移動の断りか後の移動の断りか迷う)。
  * 🔑 詳細メッセージ画面の記録では「」の題名は「…」に伏せられ、終わりの理由(次にすること)は残る(`refusal-tail.test.ts`)。
  * 題名が空なら題名を置かない。
+ * @param rolledBack 画面を元へ戻したか(続けて移した分が返事待ちなら偽。Q-049)
  */
-export function moveRefusedText(title: string, reason: string): string {
+export function moveRefusedText(title: string, reason: string, rolledBack = true): string {
   const t = Array.from(title.trim());
   const name = t.length === 0 ? '' : `「${t.length > MOVE_REFUSED_TITLE_MAX ? `${t.slice(0, MOVE_REFUSED_TITLE_MAX).join('')}…` : t.join('')}」を`;
-  return `${name}フォルダへ移せませんでした(画面は元の場所に戻しました): ${reason}`;
+  // 🔴 続けて移した、あとの移動がまだ返事待ちの時は画面を動かさない(Q-049)── 「元の場所に戻しました」と言わない
+  const screen = rolledBack ? '画面は元の場所に戻しました' : '画面は、続けて移した分の結果に合わせます';
+  return `${name}フォルダへ移せませんでした(${screen}): ${reason}`;
 }
 
 /**
