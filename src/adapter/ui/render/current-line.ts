@@ -81,21 +81,20 @@ export interface LineCache {
 }
 
 export function createMirror(doc: Document): Mirror {
+  // probe(#2267): 写し鏡を影の木(shadow root)の中に置く ── 中の字の書き換えが、本体の `:has()` の無効化に届かない
+  const host = doc.createElement('div');
+  host.setAttribute('data-pkc-field', `${MIRROR_FIELD}-host`);
+  host.style.cssText = 'position:fixed;top:0;left:-9999px;width:0;height:0;overflow:visible;visibility:hidden;pointer-events:none;';
+  const root = host.attachShadow({ mode: 'open' });
   const el = doc.createElement('div');
   el.setAttribute('data-pkc-field', MIRROR_FIELD);
   el.setAttribute('aria-hidden', 'true');
-  /**
-   * 🔴 **`fixed` で置く**(画面全体が下へスクロールする不具合)。影の箱は本文の先頭から caret の行までの字を
-   *   流すので、長いノートでは数千 px の丈になる。`absolute` だと文書の初期の包含ブロックが基準になり、
-   *   **文書ルートのスクロール範囲を下へ伸ばす**(Chromium は左の画面外の箱を数えないが、エンジンによっては
-   *   数える)── その分だけ html がスクロールでき、追記欄の下に空白が出る。`fixed` の箱はスクロール範囲に入らない。
-   *   ⚠ 測るのは箱の中の字の高さ(`getBoundingClientRect` の差)なので、基準が変わっても値は変わらない。
-   */
   el.style.cssText =
     'position:fixed;visibility:hidden;pointer-events:none;top:0;left:-9999px;white-space:pre-wrap;overflow-wrap:break-word;';
   const text = doc.createTextNode('');
   el.append(text);
-  doc.body.append(el);
+  root.append(el);
+  doc.body.append(host);
   return { el, text, styleKey: '' };
 }
 
@@ -195,8 +194,8 @@ export function bindCurrentLine(root: HTMLElement, deps: CurrentLineDeps): () =>
   let attrObserver: MutationObserver | null = null;
 
   const dropMirror = (): void => {
-    mirrors?.full.el.remove();
-    mirrors?.line.el.remove();
+    (mirrors?.full.el.getRootNode() as ShadowRoot | undefined)?.host?.remove();
+    (mirrors?.line.el.getRootNode() as ShadowRoot | undefined)?.host?.remove();
     mirrors = null;
     cache.current = null;
   };
