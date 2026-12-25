@@ -24,9 +24,17 @@ export const SYNC_ON_NOTICE = '端末間の同期をオンにしました。コ�
 /** 🔴 「ノートを渡して開く」の許可を取り消したときの知らせ(`main.ts`)。 */
 export const LAUNCH_GRANT_REVOKED_NOTICE = '「ノートを渡して開く」の許可を取り消しました';
 
+/**
+ * 🔴 「控えていません」(`draft-writer.ts`、#2289 / #2297)。答えていない控えが残るノートで打った字は控えない(わざと)ことを知らせる。
+ * ⚠ 種類は「注意」(未読に数える)── 前の控えに「戻す」か「消す」で答えれば片づく。
+ */
+export const DRAFT_NOT_KEPT_NOTICE =
+  'このノートには答えていない前の書きかけの控えがあるため、いま打っている字は控えていません(保存すれば字は残ります。控えるには、編集をやめて前の控えに「戻す」か「消す」で答えてください)';
+
 /** 文全体がアプリの固定の字である知らせ(ボタン名だけを「」で示す)。 */
 export const APP_FIXED_TEXTS: readonly string[] = [
   SYNC_ON_NOTICE,
+  DRAFT_NOT_KEPT_NOTICE,
   LAUNCH_GRANT_REVOKED_NOTICE,
   // binder.ts(字幕の埋め込み)
   '字幕(SRT)はすでに本文に埋め込まれています。入れ直すときは、本文の「## 字幕(SRT)」の節を消してからもう一度押してください',

@@ -334,12 +334,13 @@ describe('main.ts の配線(原文 pin ── 弱い。`main.ts` は走らない
     );
   });
 
-  it('🔴 断り・エラーの直呼びは kind を渡している(6 か所)', () => {
+  it('🔴 断り・エラーの直呼びは kind を渡している(7 か所)', () => {
     expect(code).toMatch(/onBroken: \(text\) => showStatus\(text, \{ kind: 'problem' \}\)/);
     // 4 → 5(依頼 219・329):別のウィンドウが書きかけのまま閉じたことを、システムのメッセージに「注意」で足す口を 1 つ足した
     // 5 → 6(#1985 項目 2):前回途中で終わった録音・録画が残っていることを、システムのメッセージに「注意」で足す口を 1 つ足した
+    // 6 → 7(#2297 Q-040):答えていない控えがあるノートで打った字を控えていないことを「注意」で出す口を 1 つ足した(結果だと約 6 秒で消え、未読に数えない)
     // ⚠ 2026-11-23: 実害のある保存先の警告は `postStorageCautionOnce`(message-post.ts)が積む(既読にするまで 1 度)── ここの数には載らない。
-    expect(code.match(/kind: 'caution'/g)?.length, 'caution の渡し先が 6 つ(PDF が読めなかった / Office が固まった / 読み込めなかった / 控えを書けなかった / 別のウィンドウの書きかけ / 途中で終わった録音・録画)').toBe(6);
+    expect(code.match(/kind: 'caution'/g)?.length, 'caution の渡し先が 7 つ(PDF が読めなかった / Office が固まった / 読み込めなかった / 控えを書けなかった / 別のウィンドウの書きかけ / 途中で終わった録音・録画 / 控えていない字)').toBe(7);
     expect(code.match(/kind: 'problem'/g)?.length, 'problem の渡し先が 3 つ(壊れ / 一式 / Office)').toBeGreaterThanOrEqual(3);
   });
 });

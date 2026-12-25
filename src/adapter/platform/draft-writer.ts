@@ -28,6 +28,7 @@ import {
   type DraftRecord,
 } from '@features/draft/draft-recovery';
 import { withFrontmatterOf } from '@features/markdown/frontmatter';
+import { DRAFT_NOT_KEPT_NOTICE } from '@features/message/app-fixed-text';
 import type { DraftStore } from './draft-store';
 
 export interface DraftWriterDeps {
@@ -58,6 +59,13 @@ export interface DraftWriterDeps {
   readRowBody?(): string | null;
   /** `input` の対象が 1 面の書き方の行の欄か。 */
   isRowInput?(el: Element): boolean;
+  /**
+   * 🔴 **「控えていません」を知らせる口**(#2297、外部レビュー Q-040)。⚠ 種類は「注意」で出す(呼び側が渡す)──
+   *   「結果」だと約 6 秒で消え、未読にも数えないので、目を離していると気づく手がかりが残らなかった。
+   *   注意なら札は約 10 秒で、メッセージのボタンの未読に数えられ、読むまで残る(前の控えに答えれば片づく知らせ)。
+   *   省略 = `OP_NOTICE`(結果)で出す(test 用)。
+   */
+  notifyNotKept?(text: string): void;
   /** `input` の対象が章の欄 / コード枠の欄か。 */
   isPartInput?(el: Element): boolean;
   /**
@@ -101,11 +109,10 @@ export function readAfterSettle(
 
 /**
  * 🔴 **控えていないことを知らせる字**(#2289、外部レビュー Q-037)。答えていない控えがあるノートは、書き手が上書きしない
- *   (わざと ── `draft-recovery-2026-10.md`)。直す前は、その間に打った字が控えられていないことがどこにも出ず、
- *   落ちたり閉じたりすると新しく打った字を戻せなかった。控えの決まりは変えず、知らせるだけ(1 回の編集で 1 度)。
+ *   (わざと ── `draft-recovery-2026-10.md`)。控えの決まりは変えず、知らせるだけ(1 回の編集で 1 度)。
+ * ⚠ 字の正本は `app-fixed-text.ts`(メッセージに積むとき、ボタン名の「戻す」「消す」を伏せない。#2297)。
  */
-export const DRAFT_NOT_KEPT_NOTICE =
-  'このノートには答えていない前の書きかけの控えがあるため、いま打っている字は控えていません(保存すれば字は残ります。控えるには、編集をやめて前の控えに「戻す」か「消す」で答えてください)';
+export { DRAFT_NOT_KEPT_NOTICE };
 
 export interface DraftWriter {
   /** 待っている書込が全部済むまで待つ(test 用)。 */
@@ -196,7 +203,8 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     const k = append ? `${lid}\u0000append` : lid;
     if (warnedNotKept.has(k)) return;
     warnedNotKept.add(k);
-    dispatcher.dispatch({ type: 'OP_NOTICE', message: DRAFT_NOT_KEPT_NOTICE });
+    if (deps.notifyNotKept !== undefined) deps.notifyNotKept(DRAFT_NOT_KEPT_NOTICE);
+    else dispatcher.dispatch({ type: 'OP_NOTICE', message: DRAFT_NOT_KEPT_NOTICE });
   };
 
   /** 章の欄 / コード枠の欄の控えを書く(#1728)。 */

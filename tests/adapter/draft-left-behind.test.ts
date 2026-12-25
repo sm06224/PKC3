@@ -241,7 +241,7 @@ describe('追記欄の控え(依頼 330)', () => {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     void d;
   }
-  function setup(opts: { tab?: string; pending?: (lid: string, append?: boolean) => boolean } = {}) {
+  function setup(opts: { tab?: string; pending?: (lid: string, append?: boolean) => boolean; notifyNotKept?: (t: string) => void } = {}) {
     const d = boot();
     const store = new MemoryDraftStore();
     const f = fakeClock();
@@ -258,6 +258,7 @@ describe('追記欄の控え(依頼 330)', () => {
       readAppendText: () => ta.value,
       isAppendInput: (el) => el.getAttribute('data-pkc-field') === 'append-input',
       ...(opts.pending === undefined ? {} : { isPending: opts.pending }),
+      ...(opts.notifyNotKept === undefined ? {} : { notifyNotKept: opts.notifyNotKept }),
     });
     return { d, store, f, w, ta };
   }
@@ -353,6 +354,15 @@ describe('追記欄の控え(依頼 330)', () => {
     d.dispatch({ type: 'UPDATE_OPEN_BODY', body: DISK + '\nひとつめ+\nパン\n' });
     await settle(f, w);
     expect(notKept(), 'Q-038: 追記欄で知らせた後の全文の編集で知らせない').toBe(true);
+  });
+
+  it('🔴 知らせる口を渡されたら、その口で知らせる(本体は「注意」で出す。#2297 Q-040)── 結果の知らせ(OP_NOTICE)には出さない', async () => {
+    const said: string[] = [];
+    const { d, f, w, ta } = setup({ pending: () => true, notifyNotKept: (t) => void said.push(t) });
+    append(d, '打った字', ta);
+    await settle(f, w);
+    expect(said).toEqual([DRAFT_NOT_KEPT_NOTICE]);
+    expect(d.getState().notice, '結果の知らせにも出した(二重)').not.toBe(DRAFT_NOT_KEPT_NOTICE);
   });
 
   it('大きすぎる字は控えない(編集は続く)', async () => {

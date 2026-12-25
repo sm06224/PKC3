@@ -120,11 +120,18 @@ test('保存せずにタブを閉じて開き直すと 1 行出る。戻す → 
    */
   await clickReal(next, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
   await expect(ta).toBeVisible();
+  // 🔴 #2297(Q-040): 知らせは「注意」── 札が消えた後も、メッセージのボタンの未読に残る(結果は数えない)
+  const unread = async (): Promise<number> =>
+    Number(
+      /未読 (\d+) 件/.exec((await next.locator('[data-pkc-region="rail"] [data-pkc-field="message-entry"]').getAttribute('aria-label')) ?? '')?.[1] ?? 0,
+    );
+  const unread0 = await unread();
   await ta.fill(BASE + '答えずに打った字\n');
   await expect(next.locator('[data-pkc-region="status"]'), 'Q-037: 控えていないことが知らされない').toContainText(
     'いま打っている字は控えていません',
     { timeout: 10_000 },
   );
+  await expect.poll(unread, { message: 'Q-040: 「控えていません」が未読に数えられない(結果のまま)', timeout: 5000 }).toBe(unread0 + 1);
   expect((await storedDrafts(next)).map((d) => [d.body, d.title]), '答えていない控えが上書きされた').toEqual([[TYPED, TITLE]]);
   await clickReal(next, '[data-pkc-action="cancel-edit"]');
   await clickReal(next, '[data-pkc-field="dialog-ok"]');
