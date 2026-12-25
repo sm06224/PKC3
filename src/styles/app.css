@@ -4070,6 +4070,11 @@ li[data-pkc-row-slot] {
   color: var(--warn);
   font-size: var(--fs-sm);
   white-space: nowrap;
+  /* 押すと説明を出す(#2307)── 地・枠は持たない(状態の字に見せる)。指で押せる大きさは保つ */
+  background: transparent;
+  border-color: transparent;
+  min-height: 28px;
+  padding: 0 var(--s1);
 }
 [data-pkc-region='phone-bar'] [data-pkc-field='draft-not-kept'] > [data-pkc-field='label'],
 [data-pkc-field='append-actions'] > [data-pkc-field='draft-not-kept'] > [data-pkc-field='label'] {

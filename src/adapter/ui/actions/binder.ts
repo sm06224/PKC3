@@ -19889,6 +19889,15 @@ const ACTIONS: Record<string, ActionHandler> = {
   'dismiss-severe': (_dispatcher, target) => {
     target.closest('[data-pkc-region="status"]')?.dispatchEvent(new Event('pkc-severe-dismiss'));
   },
+  /**
+   * 🔴 **「控えていません」を押した**(#2307、外部レビュー Q-044)── 理由と次の一手を画面の知らせに出す。`title` はポインタを
+   *   重ねた時にしか出ず、指の端末では読めなかった。字は印の読み上げの名前(`draft-keep-mark.ts` が理由ごとに書く)。
+   * ⚠ 積まない(`post: false`)── 同じ理由は注意として 1 度メッセージに残っている。押すたびに未読を増やさない。
+   */
+  'explain-draft-not-kept': (_dispatcher, target, services) => {
+    const text = target.closest('[data-pkc-action="explain-draft-not-kept"]')?.getAttribute('aria-label') ?? '';
+    if (text !== '') services.showStatus?.(text, { post: false });
+  },
   'dismiss-toast': (_dispatcher, target) => {
     const toast = target.closest('[data-pkc-region="status"], [data-pkc-region="paste-toast"]');
     toast?.dispatchEvent(new Event('pkc-toast-dismiss'));
