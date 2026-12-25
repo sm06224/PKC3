@@ -7,7 +7,7 @@
  * ⚠ 行は **frontmatter を剥がした側**で返す ── `OPEN_SECTION_DRAFT` / `OPEN_CODE_DRAFT` が受ける行と同じ規約。
  */
 import { listAppendTargets, sectionRange } from '../markdown/append-target';
-import { locateCodeFence } from '../markdown/code-fence-edit';
+import { locateCodeFence, ownFenceHolds } from '../markdown/code-fence-edit';
 import { frontmatterLineCount } from '../markdown/frontmatter';
 import type { DraftPart, DraftRecord } from './draft-recovery';
 
@@ -46,6 +46,13 @@ export function judgePartDraft(
   storedBody: string | null,
 ): PartVerdict {
   if (storedBody === null) return 'gone';
-  if (locateDraftPart(storedBody, { ...draft.part, original: draft.body }).ok) return 'same';
+  /**
+   * 🔴 **枠は「控えた枠そのもの」が打った字を持つときだけ「済んだ」**(#2262、外部レビュー Q-020)。
+   * ⚠ 直す前は打った字を中身に持つ枠を本文のどこからでも探していた ── 別の枠がたまたま同じ字だと、
+   *   保存していない書きかけを黙って片付けていた。迷ったら残す(済んだ控えが残るのは許す)。
+   */
+  if (draft.part.kind === 'code') {
+    if (ownFenceHolds(storedBody, draft.part, draft.body)) return 'same';
+  } else if (locateDraftPart(storedBody, { ...draft.part, original: draft.body }).ok) return 'same';
   return locateDraftPart(storedBody, draft.part).ok ? 'plain' : 'moved';
 }

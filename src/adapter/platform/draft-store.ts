@@ -44,7 +44,8 @@ function isRecord(v: unknown): v is DraftRecord {
     typeof r.tab === 'string' &&
     // 欄の控え(#1728)── 形が壊れた part は控えごと読まない(戻すとき別の欄を開かない)
     (r.part === undefined || isDraftPart(r.part)) &&
-    (r.append === undefined || r.append === true)
+    (r.append === undefined || r.append === true) &&
+    (r.seen === undefined || typeof r.seen === 'number')
   );
 }
 

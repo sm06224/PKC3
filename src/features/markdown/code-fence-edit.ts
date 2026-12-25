@@ -23,7 +23,7 @@
  * 🔑 **pure module**。DOM も state も知らない。
  */
 import { allFences, quoteLead, type FenceSpan } from './source-blocks';
-import { headingPathAt } from './append-target';
+import { headingPathAt, headingPathsAt } from './append-target';
 import { detectEol } from './line-eol';
 
 /** 開いたときに控える身元(#1044 段3、§9)。 */
@@ -45,6 +45,12 @@ export interface CodeFenceIdentity {
   readonly index?: number;
   /** その枠より上の見出しの道({@link headingPathAt})。 */
   readonly path?: string;
+  /**
+   * 🔴 同じ見出しの道にある(中身を問わない)閉じた枠の数と、そのうち何番目か(#2262)。
+   * ⚠ 「保存は済んだか」を見るための物差し ── 保存すると中身が変わるので、中身で数えると自分の枠を指せない。
+   */
+  readonly pathCount?: number;
+  readonly pathIndex?: number;
 }
 
 /**
@@ -84,12 +90,46 @@ export function openCodeFenceAt(body: string, line: number): CodeFenceIdentity |
   };
   // 🔴 同じ身元の枠が何個あり、これは何番目か(#2253)── 行がずれても「どの枠か」をこれで確かめる
   const same = fences.filter((f) => fenceMatchesIdentity(lines, f, base));
+  const slot = fenceSlotsOnPath(body, fences);
+  const path = slot.paths.get(fence.start) ?? '';
+  const onPath = slot.closed.filter((f) => slot.paths.get(f.start) === path);
   return {
     ...base,
     count: same.length,
     index: same.findIndex((f) => f.start === fence.start),
-    path: headingPathAt(body, fence.start),
+    path,
+    pathCount: onPath.length,
+    pathIndex: onPath.findIndex((f) => f.start === fence.start),
   };
+}
+
+/** 閉じた枠と、それぞれの見出しの道(見出しは 1 度だけ読む)。 */
+function fenceSlotsOnPath(
+  body: string,
+  fences: readonly FenceSpan[],
+): { readonly closed: readonly FenceSpan[]; readonly paths: ReadonlyMap<number, string> } {
+  const closed = fences.filter((f) => !f.open);
+  const paths = headingPathsAt(
+    body,
+    closed.map((f) => f.start),
+  );
+  return { closed, paths: new Map(closed.map((f, i) => [f.start, paths[i]!])) };
+}
+
+/**
+ * 🔴 **控えた枠そのものが、いま `text` を持っているか**(#2262、外部レビュー Q-020)── 「保存は済んだか」の判定。
+ * ⚠ 直す前は「`text` を中身に持つ枠が本文のどこかに 1 つ在るか」で見ていた ── 別の枠がたまたま同じ字だと、
+ *   保存していない書きかけを「済んだ」と読み、知らせずに控えを消していた。
+ * 🔑 同じ見出しの道にある枠の数が開いたときと同じで、そのうち同じ番目の枠が `text` を持つときだけ `true`。
+ *   物差しを持たない古い控えは `false`(迷ったら残す ── 済んだ控えが残るのは許す)。
+ */
+export function ownFenceHolds(body: string, id: CodeFenceIdentity, text: string): boolean {
+  if (id.path === undefined || id.pathCount === undefined || id.pathIndex === undefined) return false;
+  const slot = fenceSlotsOnPath(body, allFences(body));
+  const onPath = slot.closed.filter((f) => slot.paths.get(f.start) === id.path);
+  if (onPath.length !== id.pathCount) return false;
+  const fence = onPath[id.pathIndex];
+  return fence !== undefined && fenceMatchesIdentity(body.split(/\r?\n/), fence, { ...id, original: text });
 }
 
 /**
