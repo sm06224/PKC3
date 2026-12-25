@@ -186,7 +186,11 @@ describe('draft-writer(欄に打った字を控える側)', () => {
     await settle();
     const [rec] = [...store.map.values()];
     expect(rec?.body).toBe('let a = 2;');
-    expect(rec?.part).toEqual({ kind: 'code', line: CODE_LINE, openLine: '```js', quote: 0, original: 'let a = 1;' });
+    // 🔴 #2253: どの枠かを確かめる物差し(同じ身元の枠の数・何番目か・上の見出しの道)も控える
+    expect(rec?.part).toEqual({
+      kind: 'code', line: CODE_LINE, openLine: '```js', quote: 0, original: 'let a = 1;',
+      count: 1, index: 0, path: '# 買い物\n## 予定',
+    });
   });
 
   it('打ち続けても 5 秒で必ず控える(全文編集と同じ間隔)', async () => {
@@ -455,6 +459,38 @@ describe('draft-offer(欄の控えを戻す側)', () => {
     const sd = d.getState().sectionDraft;
     expect(sd != null && isCodeDraft(sd)).toBe(true);
     expect(textarea()?.value).toBe('let a = 2;');
+  });
+
+  /**
+   * 🔴 #2254(外部レビュー Q-019): 控えのあと上に行が増えると、探し直した枠は開くのに「入れたか」の確かめが
+   *   控えの古い行番号と比べて「別のコードの編集を始めたため」と断っていた。
+   */
+  it('🔴 控えのあと上に行が増えても、コード枠の控えは探し直した枠へ戻る(別の欄が開いたとは言わない)(#2254)', async () => {
+    const shifted = '追記1\n追記2\n' + NOTE;
+    const { d, store, offer, say, copyText } = offerSetup({ disk: shifted, screen: shifted });
+    put(store, codeDraft());
+    await offer.present();
+    offer.restore();
+    await flush();
+    const sd = d.getState().sectionDraft;
+    expect(sd != null && isCodeDraft(sd) ? sd.line : null, '探し直した枠が開いていない').toBe(CODE_LINE + 2);
+    expect(textarea()?.value).toBe('let a = 2;');
+    expect(say).toHaveBeenCalledWith(DRAFT_RESTORED_NOTE);
+    expect(copyText, '戻せたのにコピーで渡した').not.toHaveBeenCalled();
+  });
+
+  it('🔴 同じ中身の枠が複数あってどれか決まらないときは、「変わっている」ではなくそう言う(#2254)', async () => {
+    const twice = NOTE + '\n```js\nlet a = 1;\n```\n';
+    const { store, offer, say, region } = offerSetup({ disk: twice, screen: twice });
+    put(store, codeDraft());
+    await offer.present();
+    expect(region.querySelector('[data-pkc-field="draft-offer-text"]')?.textContent).toContain(
+      partMovedTail('code', 'ambiguous'),
+    );
+    offer.restore();
+    await flush();
+    expect(say).toHaveBeenCalledWith(draftPartRefusedNote('code', 'ambiguous'));
+    expect(draftPartRefusedNote('code', 'ambiguous')).toContain('同じ中身のコードブロックが本文に複数あり');
   });
 
   it('🔴 戻した欄を保存すると、保存が着いたあと控えが消え、1 行も出ない', async () => {

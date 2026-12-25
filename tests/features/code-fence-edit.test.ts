@@ -176,3 +176,62 @@ describe('locateCodeFence(#1044 段3。replaceCodeFenceContent と同じ探し�
   });
 });
 
+/**
+ * 🔴 #2253 / #2254(外部レビュー Q-018 / Q-019): 行番号は「どの枠か」の証拠にならない。
+ *   開いたときの「同じ身元の枠の数 + 何番目か + 上の見出しの道」で確かめる。
+ */
+describe('locateCodeFence:同じ中身の枠を取り違えない(#2253)', () => {
+  const base = ['# 手順', '', '## メモ', '', 'めも', '', '## A', '', '```sh', 'todo', '```', '', '## B', '', '```sh', 'todo', '```'];
+  const body = base.join('\n');
+  const shiftBy = (k: number): string =>
+    [...base.slice(0, 5), ...Array.from({ length: k }, (_, i) => `追記${String(i)}`), ...base.slice(5)].join('\n');
+
+  it('開くとき、同じ身元の枠の数・何番目か・上の見出しの道を控える', () => {
+    const id = openCodeFenceAt(body, 14)!;
+    expect(id.count).toBe(2);
+    expect(id.index).toBe(1);
+    expect(id.path).toBe('# 手順\n## B');
+  });
+
+  it('🔴 上に何行足されても、開いた枠(B)に決まる ── 5 行でちょうど A が開いたときの行に来ても A へ書かない(Q-018)', () => {
+    const id = openCodeFenceAt(body, 14)!;
+    for (let k = 0; k <= 8; k += 1) {
+      const r = locateCodeFence(shiftBy(k), id);
+      expect(r.ok, `${String(k)} 行足したら断った`).toBe(true);
+      if (r.ok) expect(r.fence.start, `${String(k)} 行足したら別の枠に決めた`).toBe(14 + k);
+    }
+    const w = replaceCodeFenceContent(shiftBy(5), id, 'NEW');
+    expect(w.ok).toBe(true);
+    if (w.ok) {
+      const lines = w.body.split('\n');
+      expect(lines[14 + 5 + 1], 'B に書いていない').toBe('NEW');
+      expect(lines[8 + 5 + 1], 'A を書き換えた').toBe('todo');
+    }
+  });
+
+  it('🔴 欄を開いている間に、もう 1 つの同じ枠の中身が変わったら(数が減った)書かずに断る(Q-018 の形 2)', () => {
+    const id = openCodeFenceAt(body, 14)!;
+    const aChanged = body.replace('## A\n\n```sh\ntodo', '## A\n\n```sh\n変わった');
+    expect(locateCodeFence(aChanged, id)).toEqual({ ok: false, reason: 'missing' });
+  });
+
+  it('🔴 同じ中身の枠が入れ替わった(見出しの道が違う)ら断る', () => {
+    const id = openCodeFenceAt(body, 14)!;
+    const swapped = ['# 手順', '', '## B', '', '```sh', 'todo', '```', '', '## A', '', '```sh', 'todo', '```'].join('\n');
+    expect(locateCodeFence(swapped, id)).toEqual({ ok: false, reason: 'ambiguous' });
+  });
+
+  it('🔴 枠が 1 つなら、上に行や見出しが増えても見つける(Q-019)', () => {
+    const one = ['# 手順', '', '## A', '', '```sh', 'todo', '```'].join('\n');
+    const id = openCodeFenceAt(one, 4)!;
+    const r = locateCodeFence(['# 新しい見出し', '', '追記', ...one.split('\n')].join('\n'), id);
+    expect(r.ok && r.fence.start).toBe(7);
+  });
+
+  it('物差しを持たない古い控えは、同じ枠が 1 個のときだけ決める(行では決めない)', () => {
+    const old = { line: 14, openLine: '```sh', original: 'todo', quote: 0 };
+    expect(locateCodeFence(body, old)).toEqual({ ok: false, reason: 'ambiguous' });
+    const one = ['```sh', 'todo', '```'].join('\n');
+    expect(locateCodeFence(one, { ...old, line: 9 }).ok).toBe(true);
+  });
+});
