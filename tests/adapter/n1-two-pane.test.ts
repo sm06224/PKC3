@@ -32,6 +32,8 @@ import {
   smartTruncatedText,
 } from '../../src/adapter/ui/render/smart-status';
 import { clearDualMoveOffer, currentDualMoveOffer } from '../../src/adapter/ui/render/dual-move-undo';
+import { createStatusNotices, type StatusNotices } from '../../src/adapter/ui/render/status-lifetime';
+import { setNoticeWithdrawer } from '../../src/adapter/ui/render/notice-withdraw';
 import { dualListViewOptions } from '../../src/adapter/state/list-view-options';
 import { connectStoreEffects } from '../../src/adapter/state/store-effects';
 import { getStructuralChildren } from '../../src/features/relation/tree';
@@ -638,6 +640,87 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     t.d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: null, relationId: 'ra3' }); // 自分で元の場所(ルート)へ
     expect(currentDualMoveOffer(), 'エラー無しに自分で元の場所へ戻しただけで「元に戻す」を引っ込めた').not.toBeNull();
     expect(t.d.getState().notice).toBe(said);
+  });
+
+  /**
+   * 🔴 #2317(Q-024 の直し残し): 画面の**札**からも「移しました」を取り下げる。⚠ 上の #2260 の test は状態の `notice` と
+   *   「元に戻す」だけを見ていて、札が自分で持つ字(`createStatusNotices`)を見ていなかった ── だから開発版の画面で、
+   *   赤い字が 10 秒で降りた後に「1 件を「B」へ移しました」だけの札が 30 秒まで残ったのを見逃した。
+   * 🔑 札は `main.ts` と同じ配線でつなぐ(状態の `notice` が新しくなったら札へ出す / 取り下げの口を札へ繋ぐ)。
+   */
+  const mountToast = (t: ReturnType<typeof mount>): { toast: StatusNotices; off: () => void } => {
+    const toast = createStatusNotices({
+      post: () => {},
+      paint: () => {},
+      paintActions: () => false,
+      expire: (text) => t.d.dispatch({ type: 'NOTICE_EXPIRED', message: text }),
+      // ⚠ 札の時計は動かさない(寿命で消えたのではなく、取り下げで消えたことを見る)
+      setTimer: () => 0,
+      clearTimer: () => {},
+    });
+    let shown: string | null = null;
+    const offState = t.d.onState((st) => {
+      if (st.notice === null) shown = null;
+      if (st.notice !== null && st.notice !== shown) {
+        shown = st.notice;
+        toast.show(st.notice);
+      }
+    });
+    setNoticeWithdrawer((text) => toast.withdraw(text));
+    return {
+      toast,
+      off: () => {
+        offState();
+        setNoticeWithdrawer(null);
+      },
+    };
+  };
+  const refuse = (t: ReturnType<typeof mount>, lid: string): void => {
+    const ask = t.events.filter((e) => e.type === 'REQUEST_SET_PARENT').at(-1) as { previous?: Relation[]; previousOrder?: number };
+    t.d.dispatch({ type: 'ROLLBACK_ENTRY_PARENT', lid, previous: ask.previous ?? [], previousOrder: ask.previousOrder });
+    t.d.dispatch({ type: 'OP_FAILED', error: 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 輪' });
+  };
+
+  it('🔴 断られて戻された移動の「移しました」は、画面の札からも取り下げる(#2317)', () => {
+    const t = mount();
+    const { toast, off } = mountToast(t);
+    try {
+      t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
+      t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
+      t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
+      expect(toast.noticeLine(), '前提: 札に「移しました」が出ていない').toContain('移しました');
+      refuse(t, 'a');
+      expect(toast.noticeLine(), '断られたのに札に「移しました」が残っている').toBe('');
+      expect(t.d.getState().error ?? '', 'エラーの行まで消した').toContain('フォルダへの所属を変えられませんでした');
+    } finally {
+      off();
+    }
+  });
+
+  it('⚠ 対照群 ── 書けた移動の札は、「元に戻す」が時間で消えても字を残す / 断られる前に替わった別の知らせは消さない(#2317)', () => {
+    const t = mount();
+    const { toast, off } = mountToast(t);
+    try {
+      t.d.dispatch({ type: 'DUAL_SET_SCOPE', side: 'right', lid: 'f1' });
+      t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'a', mode: 'set' });
+      t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
+      const said = toast.noticeLine();
+      expect(said).toContain('移しました');
+      // 「元に戻す」が時間で消えた(7 秒の時計と同じ呼び方)── 札の字は札の寿命に任せる(今までどおり)
+      clearDualMoveOffer();
+      expect(currentDualMoveOffer()).toBeNull();
+      expect(toast.noticeLine(), '時間で「元に戻す」が消えただけで札の字まで消した').toBe(said);
+      // 次の移動の後、断られる前に別の知らせ(成功)が札に出た ── それは消さない
+      t.d.dispatch({ type: 'DUAL_SELECT', side: 'left', lid: 'b', mode: 'set' });
+      t.click(t.region.querySelector('[data-pkc-field="dual-move"]')!);
+      expect(currentDualMoveOffer(), '前提: 2 回目の移動の「元に戻す」が無い').not.toBeNull();
+      t.d.dispatch({ type: 'OP_NOTICE', message: '参照をコピーしました' });
+      refuse(t, 'b');
+      expect(toast.noticeLine(), '断られた移動の取り下げが、後から出た別の知らせまで消した').toBe('参照をコピーしました');
+      expect(currentDualMoveOffer(), '断られたのに「元に戻す」が残っている').toBeNull();
+    } finally {
+      off();
+    }
   });
 
   it('⚠ 対照群 ── 書けたときは戻さない', async () => {

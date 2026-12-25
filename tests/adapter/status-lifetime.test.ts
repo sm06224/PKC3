@@ -313,6 +313,34 @@ describe('× で知らせを消す(2026-11-23。注意・問題・ボタン付�
   });
 });
 
+describe('断られて取り消した操作の知らせを取り下げる(#2317、Q-024 の直し残し)', () => {
+  it('🔴 札がその字を出していれば消し、時計も止める ── 状態へ降ろす合図(expire)は撃たない(押し口を簡易履歴へ残さない)', () => {
+    let actions = 0;
+    const r = rig({ actionShown: () => ((actions += 1), true) });
+    r.n.show('1 件を「B」へ移しました');
+    const before = actions;
+    r.n.withdraw('1 件を「B」へ移しました');
+    expect(r.n.noticeLine()).toBe('');
+    expect(r.expired, '取り下げで expire を撃った(取り消した「元に戻す」が簡易履歴に残る)').toEqual([]);
+    expect(actions, 'ボタンの出し入れが走っていない').toBeGreaterThan(before);
+    vi.advanceTimersByTime(STATUS_ACTION_VISIBLE_MS * 2);
+    expect(r.expired, '止めたはずの時計が後から降ろした').toEqual([]);
+  });
+
+  it('⚠ 対照: 別の字に替わっていたら触らない / 空の字・知らせが無い時は何もしない', () => {
+    const r = rig();
+    r.n.show('1 件を「B」へ移しました');
+    r.n.show('参照をコピーしました');
+    r.n.withdraw('1 件を「B」へ移しました');
+    expect(r.n.noticeLine()).toBe('参照をコピーしました');
+    r.n.withdraw('');
+    expect(r.n.noticeLine()).toBe('参照をコピーしました');
+    const e = rig();
+    e.n.withdraw('1 件を「B」へ移しました');
+    expect(e.n.noticeLine()).toBe('');
+  });
+});
+
 describe('Q3 全体の処理の進行中は別の欄', () => {
   it('🔴 進行中の字は進行中の欄に入り、知らせの欄には入らない。時間では消えない', () => {
     const r = rig();

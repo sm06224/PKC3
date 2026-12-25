@@ -1265,3 +1265,57 @@ test('🔴 30 件を一度に移して全件が先に並び、元に戻すで全
 
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
+
+/**
+ * 🔴 **保存側に断られた移動の「移しました」は、画面の札に残らない**(#2317、外部レビュー Q-024 の直し残し)。
+ *
+ * そと＞なか＞おく を作り、なか をゴミ箱へ入れる(おく はルートに出る)。画面の上では無関係に見える そと を おく へ移すと、
+ * ゴミ箱の なか を通る輪になるので保存側が断り、画面は元へ戻る(#2264 の断り文)。
+ * ⚠ 直す前は、断られた直後は「1 件を「おく」へ移しました — エラー: …」とつながって出て、赤い字が 10 秒で降りた後も
+ *   「1 件を「おく」へ移しました」だけの札が 30 秒まで残った(開発版の形で実測: 11.5〜25 秒)。#2260 の直しは状態の知らせと
+ *   「元に戻す」だけを降ろし、札が自分で持つ字に伝える所が無かった。その unit test も札を見ていなかった。
+ * 🔑 観測点は札の字そのもの(断られた直後と、赤い字が降りた後の両方)。対照: 書けた移動では「移しました」と「元に戻す」が出る。
+ */
+test('🔴 保存側に断られた移動の「移しました」は、赤い字が降りた後も札に残らない (#2317)', async ({ page }) => {
+  test.setTimeout(90_000);
+  const errors = collectPageErrors(page);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoApp(page);
+  await makeFolder(page, 'そと');
+  await makeFolder(page, 'なか');
+  await makeFolder(page, 'おく');
+  await openDual(page);
+  const status = page.locator('[data-pkc-region="status"]');
+  const row = (side: string, title: string) => page.locator(ROWS(side)).filter({ hasText: title });
+  const toRoot = async (side: string): Promise<void> => {
+    await clickReal(page, page.locator(`${PANE(side)} [data-pkc-region="dual-crumbs"] :is(button, a)`).first());
+  };
+  await expect(page.locator(ROWS('left'))).toHaveCount(3);
+  // そと＞なか＞おく ── ⚠ 対照: 書けた移動では「移しました」と「元に戻す」が出る
+  await row('right', 'そと').dblclick();
+  await page.dragAndDrop(`${ROWS('left')}:has-text("なか")`, PANE('right'));
+  await expect(status).toContainText('「そと」へ移しました');
+  await expect(page.locator('[data-pkc-field="status-undo"]'), '書けた移動の「元に戻す」が出ていない').toBeVisible();
+  await row('right', 'なか').dblclick();
+  await page.dragAndDrop(`${ROWS('left')}:has-text("おく")`, PANE('right'));
+  await expect(status).toContainText('「なか」へ移しました');
+  // なか をゴミ箱へ(おく はルートに出る)
+  await row('left', 'そと').dblclick();
+  await row('left', 'なか').click();
+  await page.keyboard.press('Delete');
+  await expect(status).toContainText('ゴミ箱へ移しました');
+  await toRoot('left');
+  await toRoot('right');
+  await expect(row('right', 'おく'), '前提: おく がルートに出ていない').toHaveCount(1);
+  await row('right', 'おく').dblclick();
+  // そと を おく へ ── 保存側が断る
+  await page.dragAndDrop(`${ROWS('left')}:has-text("そと")`, PANE('right'));
+  await expect(status, '前提: 保存側が断っていない').toContainText('フォルダへの所属を変えられませんでした', { timeout: 10_000 });
+  await expect(status, '断られた直後に「移しました」が札に残っている').not.toContainText('「おく」へ移しました');
+  await expect(row('left', 'そと'), '画面が元へ戻っていない').toHaveCount(1);
+  // 赤い字は 10 秒で降りる ── 降りた後も「移しました」だけの札にならない
+  await expect(status, '前提: 赤い字が降りない').not.toContainText('フォルダへの所属を変えられませんでした', { timeout: 20_000 });
+  await expect(status, '赤い字が降りた後、「移しました」だけの札が残っている').not.toContainText('「おく」へ移しました');
+  await expect(page.locator('[data-pkc-field="status-undo"]'), '断られた移動の「元に戻す」が出ている').toBeHidden();
+  expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
+});

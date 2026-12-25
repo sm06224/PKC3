@@ -122,6 +122,12 @@ export interface StatusNotices {
    * 進行中の欄は触らない(終わりの合図で空になる)。
    */
   dismiss(): void;
+  /**
+   * 🔴 **断られて取り消した操作の知らせを取り下げる**(#2317)。札が**いまその字を出している時だけ**消す
+   *   (別の知らせに替わっていたら触らない)。⚠ `dismiss` と違い、状態へ降ろす合図(`expire`)も押し口の控えも撃たない
+   *   ── 取り消した操作の「元に戻す」を簡易履歴の「直前の操作」へ残さない。
+   */
+  withdraw(text: string): void;
   /** いま画面下に出している知らせの字(空 = 無し)。 */
   noticeLine(): string;
   /** いま画面下に出している進行中の字(空 = 無し)。 */
@@ -232,6 +238,15 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
       kind = null;
       waited = false;
       if (text !== '') deps.expire(text);
+      deps.paint();
+      deps.paintActions();
+    },
+    withdraw(text) {
+      if (text === '' || notice !== text) return;
+      cancel();
+      notice = '';
+      kind = null;
+      waited = false;
       deps.paint();
       deps.paintActions();
     },
