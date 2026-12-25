@@ -8,6 +8,7 @@
  */
 
 import { type AppState, type Dispatchable, type ReduceResult, sectionDraftBlockedResult } from '../app-state';
+import { raised } from '../error-raise';
 
 export type TrashAction = Extract<Dispatchable, { type: 'SHOW_TRASH' | 'FILE_LINKED' | 'HIDE_TRASH' | 'TRASH_LIST_LOADED' | 'RESTORE_TRASH' | 'UNDO_TRASH' | 'PURGE_TRASH' }>;
 
@@ -79,7 +80,7 @@ export function reduceTrash(state: AppState, action: TrashAction): ReduceResult 
           state: {
             ...state,
             // 🔴 内部の ID ではなく題名で言う(#1087)。user に見えない値を出さない
-            error: `復元できません: 同じ ID のノート「${state.entryMetas.get(action.entryLid)?.title ?? '(無題)'}」が既にあります`,
+            ...raised(state, `復元できません: 同じ ID のノート「${state.entryMetas.get(action.entryLid)?.title ?? '(無題)'}」が既にあります`),
           },
           events: [],
         };

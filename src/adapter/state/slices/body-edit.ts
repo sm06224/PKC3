@@ -15,6 +15,7 @@ import {
   bodyWriteBlockReason,
   bodyWriteBlockResult,
 } from '../app-state';
+import { raised } from '../error-raise';
 
 export type BodyEditAction = Extract<Dispatchable, { type: 'SET_TASK_DATE' | 'SET_TASK_REPEAT' | 'ADOPT_EXTERNAL_IMAGES' | 'SET_CSV_CELL' | 'SET_FORM_VALUES' | 'SET_FORM_ROW' | 'SET_CSV_SHAPE' | 'SET_TABLE_FORMAT' | 'SET_IMAGE_ATTRS' | 'SET_WIDGET_STATE' | 'TOGGLE_TASK' | 'SET_COLOR_CODE' | 'SET_ATTACHMENT_NAME' | 'FIX_SPEAKERS' | 'SET_TASK_RUN' | 'MATERIALIZE_REPEAT' | 'MOVE_REPEAT_OCCURRENCE' }>;
 
@@ -49,7 +50,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
         return {
           state: {
             ...state,
-            error: blockedWithSuffix(blocked, action.date === null ? '行の予定を外してください' : '行に予定を付けてください'),
+            ...raised(state, blockedWithSuffix(blocked, action.date === null ? '行の予定を外してください' : '行に予定を付けてください')),
           },
           events: [],
         };
@@ -97,7 +98,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
         return {
           state: {
             ...state,
-            error: blockedWithSuffix(blocked, action.repeat === null ? '繰り返しをやめてください' : '繰り返しにしてください'),
+            ...raised(state, blockedWithSuffix(blocked, action.repeat === null ? '繰り返しをやめてください' : '繰り返しにしてください')),
           },
           events: [],
         };
@@ -166,7 +167,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
      */
     case 'SET_CSV_CELL': {
       const blocked = bodyWriteBlockReason(state, action.lid);
-      if (blocked !== null) return { state: { ...state, error: blockedWithSuffix(blocked, `表を入力してください`) }, events: [] };
+      if (blocked !== null) return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `表を入力してください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -194,7 +195,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
      */
     case 'SET_FORM_VALUES': {
       const blocked = bodyWriteBlockReason(state, action.lid);
-      if (blocked !== null) return { state: { ...state, error: blockedWithSuffix(blocked, `入力欄に打ってください`) }, events: [] };
+      if (blocked !== null) return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `入力欄に打ってください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -216,7 +217,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
      */
     case 'SET_FORM_ROW': {
       const blocked = bodyWriteBlockReason(state, action.lid);
-      if (blocked !== null) return { state: { ...state, error: blockedWithSuffix(blocked, `表に書いてください`) }, events: [] };
+      if (blocked !== null) return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `表に書いてください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -247,7 +248,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
      */
     case 'SET_CSV_SHAPE': {
       const blocked = bodyWriteBlockReason(state, action.lid);
-      if (blocked !== null) return { state: { ...state, error: blockedWithSuffix(blocked, `表を触ってください`) }, events: [] };
+      if (blocked !== null) return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `表を触ってください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -279,7 +280,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
       // ⚠ 断りは lid で判定する(C6 / #1043)
       const blocked = bodyWriteBlockReason(state, action.lid);
       if (blocked !== null)
-        return { state: { ...state, error: blockedWithSuffix(blocked, `表の形を変えてください`) }, events: [] };
+        return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `表の形を変えてください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -307,7 +308,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
       // ⚠ 断りは lid で判定する(C6 / #1043)
       const blocked = bodyWriteBlockReason(state, action.lid);
       if (blocked !== null)
-        return { state: { ...state, error: blockedWithSuffix(blocked, `画像の大きさを変えてください`) }, events: [] };
+        return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `画像の大きさを変えてください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -339,10 +340,10 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
         return {
           state: {
             ...state,
-            error: blockedWithSuffix(
+            ...raised(state, blockedWithSuffix(
               blocked,
               action.state === null ? 'ウィジェットの状態を初期化してください' : 'ウィジェットの状態をノートに保存してください',
-            ),
+            )),
           },
           events: [],
         };
@@ -368,7 +369,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
      */
     case 'TOGGLE_TASK': {
       const blocked = bodyWriteBlockReason(state, action.lid);
-      if (blocked !== null) return { state: { ...state, error: blockedWithSuffix(blocked, `チェックしてください`) }, events: [] };
+      if (blocked !== null) return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `チェックしてください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -391,7 +392,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
      */
     case 'SET_COLOR_CODE': {
       const blocked = bodyWriteBlockReason(state, action.lid);
-      if (blocked !== null) return { state: { ...state, error: blockedWithSuffix(blocked, `色を直してください`) }, events: [] };
+      if (blocked !== null) return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `色を直してください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -472,7 +473,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
         return {
           state: {
             ...state,
-            error: blockedWithSuffix(blocked, action.to === 'done' ? '完了にしてください' : '未完了に戻してください'),
+            ...raised(state, blockedWithSuffix(blocked, action.to === 'done' ? '完了にしてください' : '未完了に戻してください')),
           },
           events: [],
         };
@@ -501,7 +502,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
       // ⚠ 断りは lid で判定する(C6 / #1043)
       const blocked = bodyWriteBlockReason(state, action.lid);
       if (blocked !== null)
-        return { state: { ...state, error: blockedWithSuffix(blocked, `その日の分を済ませてください`) }, events: [] };
+        return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `その日の分を済ませてください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
@@ -527,7 +528,7 @@ export function reduceBodyEdit(state: AppState, action: BodyEditAction): ReduceR
       // ⚠ 断りは lid で判定する(C6 / #1043)
       const blocked = bodyWriteBlockReason(state, action.lid);
       if (blocked !== null)
-        return { state: { ...state, error: blockedWithSuffix(blocked, `繰り返しの回を動かしてください`) }, events: [] };
+        return { state: { ...state, ...raised(state, blockedWithSuffix(blocked, `繰り返しの回を動かしてください`)) }, events: [] };
       const meta = state.entryMetas.get(action.lid);
       if (!meta) return { state, events: [] };
       return {
