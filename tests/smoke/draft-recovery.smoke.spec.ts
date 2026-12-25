@@ -115,6 +115,22 @@ test('保存せずにタブを閉じて開き直すと 1 行出る。戻す → 
   expect((await storedDrafts(next)).map((d) => [d.body, d.title])).toEqual([[TYPED, TITLE]]);
 
   /**
+   * 🔴 答えずに編集へ入って打つと、古い控えは上書きしない(わざと)が、控えていないことを知らせる(#2289 Q-037)。
+   * ⚠ 直す前は控えが古い字のまま、知らせも無かった(枝 `claude/probe-q037` の smoke で実測)。
+   */
+  await clickReal(next, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
+  await expect(ta).toBeVisible();
+  await ta.fill(BASE + '答えずに打った字\n');
+  await expect(next.locator('[data-pkc-region="status"]'), 'Q-037: 控えていないことが知らされない').toContainText(
+    'いま打っている字は控えていません',
+    { timeout: 10_000 },
+  );
+  expect((await storedDrafts(next)).map((d) => [d.body, d.title]), '答えていない控えが上書きされた').toEqual([[TYPED, TITLE]]);
+  await clickReal(next, '[data-pkc-action="cancel-edit"]');
+  await clickReal(next, '[data-pkc-field="dialog-ok"]');
+  await expect(offer, 'やめたら 1 行が戻らない').toBeVisible({ timeout: 10_000 });
+
+  /**
    * 🔴 付箋(こちらが開いた窓)には書きかけの 1 行を出さない(台帳 #1852 M1)。
    * 直す前は、起動の途中で「本体か」を旗で読んでいて常に本体と読まれ、付箋にも同じ 1 行が出ていた。
    * ⚠ 起動を足していない ── 上で 1 行が出ている本体から付箋を押して開く(window.open の窓は gotoApp の数に出ない)。

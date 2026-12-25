@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
-import { connectDraftWriter } from '../../src/adapter/platform/draft-writer';
+import { connectDraftWriter, DRAFT_NOT_KEPT_NOTICE } from '../../src/adapter/platform/draft-writer';
 import { ROW_SOURCE_FIELD } from '../../src/adapter/ui/render/row-swap';
 import { MemoryDraftStore, mayRemove } from '../../src/adapter/platform/draft-store';
 import {
@@ -739,16 +739,25 @@ describe('draft-offer(起動のとき 1 行で聞く側)', () => {
     f.advance(10_000);
     await w.settled();
     expect(store.map.get(key), '答えていない控えが新しい字で上書きされた').toEqual(old);
+    // 🔴 控えていないことは知らせる(#2289 Q-037)── 1 回の編集で 1 度
+    expect(d.getState().notice, '控えていないことが知らされない').toBe(DRAFT_NOT_KEPT_NOTICE);
+    d.dispatch({ type: 'OP_NOTICE', message: '別の知らせ' });
+    d.dispatch({ type: 'UPDATE_OPEN_BODY', body: DISK + '無視して打った字をさらに\n' });
+    f.advance(10_000);
+    await w.settled();
+    expect(d.getState().notice, '同じ編集の中で何度も知らせた').toBe('別の知らせ');
     // 対照群:答えのいらない別のノートは普通に控える
     d.dispatch({ type: 'CANCEL_EDIT' });
     await flush();
     d.dispatch({ type: 'SELECT_ENTRY', lid: 'n2' });
     d.dispatch({ type: 'BODY_LOADED', lid: 'n2', body: '予定の本文' });
     d.dispatch({ type: 'START_EDIT' });
+    d.dispatch({ type: 'OP_NOTICE', message: '別の知らせ' });
     d.dispatch({ type: 'UPDATE_OPEN_BODY', body: '予定を直した' });
     f.advance(1000);
     await w.settled();
     expect(store.map.get(`${CID}\u0000n2`)?.body).toBe('予定を直した');
+    expect(d.getState().notice, '控えたノートで「控えていない」と知らせた').toBe('別の知らせ');
   });
 
   it('消す:控えが消え、1 行も消える。ノートの本文は動かない', async () => {
