@@ -28,6 +28,7 @@ import { PLACE_RECT_KEYS, isPlacePosition, isPlaceRectNumber } from '@features/m
 import { isPlaceShape } from '@features/markdown/place-shape';
 import { isPlaceTemplateId } from '@features/markdown/place-template';
 import { CANVAS_LAYOUT, isCanvasLayout } from '@features/markdown/document-globals';
+import { raised } from '../error-raise';
 
 export type PlacesAction = Extract<Dispatchable, { type: 'MOVE_PLACE' | 'MOVE_PLACES' | 'GROUP_PLACES' | 'UNGROUP_PLACE' | 'RESIZE_PLACE' | 'CONNECT_PLACE' | 'REMOVE_PLACE_LINE' | 'REMOVE_PLACE' | 'ADD_PLACE' | 'SET_PLACE_RECT' | 'SET_PLACE_TEXT' | 'RAISE_PLACE' | 'LOWER_PLACE' | 'SET_PLACE_SHAPE' | 'SET_PLACE_STYLE' | 'SET_CANVAS_LAYOUT' }>;
 
@@ -188,7 +189,7 @@ export function reducePlaces(state: AppState, action: PlacesAction): ReduceResul
       if (gated.events.length > 0) {
         const shown = screenBodyOf(state, action.lid);
         if (shown !== null && endsInsideOpenBlock(shown))
-          return { state: { ...state, error: PLACE_OPEN_BLOCK_REFUSAL }, events: [] };
+          return { state: { ...state, ...raised(state, PLACE_OPEN_BLOCK_REFUSAL) }, events: [] };
       }
       return gated;
     }

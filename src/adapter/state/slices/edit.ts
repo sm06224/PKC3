@@ -34,6 +34,7 @@ import { applyBodyRewrite } from '@features/markdown/body-rewrite';
 import { openCodeFenceAt } from '@features/markdown/code-fence-edit';
 import { frontmatterLineCount } from '@features/markdown/frontmatter';
 import { isSystemMessageLid } from '@features/message/message-log';
+import { raised } from '../error-raise';
 
 export type EditAction = Extract<Dispatchable, { type: 'START_EDIT' | 'REPLACE_IN_BODY' | 'UPDATE_OPEN_BODY' | 'COMMIT_EDIT' | 'RETRY_PERSIST' | 'CANCEL_EDIT' | 'OPEN_SECTION_DRAFT' | 'SAVE_SECTION_DRAFT' | 'SECTION_SAVED' | 'SECTION_SAVE_FAILED' | 'CANCEL_SECTION_DRAFT' | 'OPEN_CODE_DRAFT' | 'SAVE_CODE_DRAFT' | 'CODE_SAVED' | 'CODE_SAVE_FAILED' | 'CANCEL_CODE_DRAFT' }>;
 
@@ -126,7 +127,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
        */
       if (state.phase !== 'editing' || !state.openBody)
         return {
-          state: { ...state, error: '「すべて置換」は編集中のノートでだけ使えます(「ノートを編集する」を押してから)' },
+          state: { ...state, ...raised(state, '「すべて置換」は編集中のノートでだけ使えます(「ノートを編集する」を押してから)') },
           events: [],
         };
       /**
@@ -172,7 +173,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
     case 'COMMIT_EDIT': {
       // 🔴 捨てるなら**声に出して**捨てる(#723)── `app-state.ts` の `endEditRefusal` を見よ
       if (state.phase !== 'editing' || !state.openBody)
-        return { state: { ...state, error: endEditRefusal('保存', state) }, events: [] };
+        return { state: { ...state, ...raised(state, endEditRefusal('保存', state)) }, events: [] };
       const { lid, body: draft, baseline, persisted } = state.openBody;
       /**
        * 🔴 **保存時に本文中のタグを `body-tags:` へ集約する**(#550)。書換は `applyBodyRewrite` の 1 本。
@@ -226,7 +227,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
         // openBody は SELECT_ENTRY(存在検査済)経由でしか確立しない ── ここに
         // 来たら不変量違反。書かずに可視エラーで終える(黙って捨てない)
         return {
-          state: { ...state, phase: 'ready', error: ENTRY_GONE_NOTE },
+          state: { ...state, phase: 'ready', ...raised(state, ENTRY_GONE_NOTE) },
           events: [],
         };
       }
@@ -302,10 +303,10 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
         state: {
           ...state,
           phase: 'ready',
-          error: diskAhead
+          ...raised(state, diskAhead
             ? '別のタブまたはウィンドウの変更と重なりました。こちらの内容で保存し、' +
               '別のタブまたはウィンドウの版は履歴に残してあります(履歴から戻せます)'
-            : null,
+            : null),
           entryMetas,
           taskScan,
           smartHits,
@@ -317,7 +318,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
     case 'CANCEL_EDIT': {
       // 🔴 捨てるなら**声に出して**捨てる(#723)── `app-state.ts` の `endEditRefusal` を見よ
       if (state.phase !== 'editing' || !state.openBody)
-        return { state: { ...state, error: endEditRefusal('取り消し', state) }, events: [] };
+        return { state: { ...state, ...raised(state, endEditRefusal('取り消し', state)) }, events: [] };
       const { lid, body, baseline, persisted, diskAhead } = state.openBody;
       // 新規作成直後の未編集 cancel は entry ごと掃除する ── PKC2 は掃除が無く
       // 「作成 → Esc」で既定 title の空 entry が堆積した(P3-7a)。draft を
@@ -391,7 +392,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
       const range = sec === null ? null : sectionRange(body, sec.slug);
       if (sec === null || range === null) {
         return {
-          state: { ...state, error: '章の範囲を読めませんでした(本文を開き直してください)' },
+          state: { ...state, ...raised(state, '章の範囲を読めませんでした(本文を開き直してください)') },
           events: [],
         };
       }
@@ -404,7 +405,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
        *   探すので、同じ字が 2 つ在る章は今は開けない。開けるようにする段は別に決める(#2255)。
        */
       if (listAppendTargets(body).filter((h) => h.text === sec.text).length > 1) {
-        return { state: { ...state, error: sectionDuplicateHeadingNote(sec.text) }, events: [] };
+        return { state: { ...state, ...raised(state, sectionDuplicateHeadingNote(sec.text)) }, events: [] };
       }
       const lines = body.split(/\r?\n/);
       const original = lines.slice(range.start, range.end).join('\n');
@@ -464,13 +465,13 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
        *   保存の正しさに影響しない(`SECTION_DRAFT_RELOADING_NOTE` は要らなくなった)。
        */
       if (state.phase !== 'ready') {
-        return { state: { ...state, error: `${phaseBlockReason(state.phase)}章を保存してください` }, events: [] };
+        return { state: { ...state, ...raised(state, `${phaseBlockReason(state.phase)}章を保存してください`) }, events: [] };
       }
       const meta = state.entryMetas.get(draft.lid);
       if (!meta) {
         // openBody は SELECT_ENTRY(存在検査済)経由でしか確立しない ── ここに
         // 来たら不変量違反(COMMIT_EDIT と同じ backstop)。
-        return { state: { ...state, error: ENTRY_GONE_NOTE }, events: [] };
+        return { state: { ...state, ...raised(state, ENTRY_GONE_NOTE) }, events: [] };
       }
       return {
         state: {
@@ -573,7 +574,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
         state: {
           ...state,
           sectionDraft: { ...draft, saving: false },
-          error: action.error,
+          ...raised(state, action.error),
           sectionAdvisory: action.error,
         },
         events: [],
@@ -623,7 +624,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
       const identity = openCodeFenceAt(body, abs);
       if (identity === null) {
         return {
-          state: { ...state, error: 'このコードブロックを編集できませんでした(本文を開き直してください)' },
+          state: { ...state, ...raised(state, 'このコードブロックを編集できませんでした(本文を開き直してください)') },
           events: [],
         };
       }
@@ -648,13 +649,13 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
       if (draft.saving) return { state, events: [] };
       if (state.phase !== 'ready') {
         return {
-          state: { ...state, error: `${phaseBlockReason(state.phase)}コードを保存してください` },
+          state: { ...state, ...raised(state, `${phaseBlockReason(state.phase)}コードを保存してください`) },
           events: [],
         };
       }
       const meta = state.entryMetas.get(draft.lid);
       if (!meta) {
-        return { state: { ...state, error: ENTRY_GONE_NOTE }, events: [] };
+        return { state: { ...state, ...raised(state, ENTRY_GONE_NOTE) }, events: [] };
       }
       return {
         state: {
@@ -750,7 +751,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
         state: {
           ...state,
           sectionDraft: { ...draft, saving: false },
-          error: action.error,
+          ...raised(state, action.error),
           sectionAdvisory: action.error,
         },
         events: [],
