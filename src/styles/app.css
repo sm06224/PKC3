@@ -4056,6 +4056,30 @@ li[data-pkc-row-slot] {
   display: flex;
   gap: var(--s2);
 }
+/**
+ * 🔴 **「控えていません」の印**(#2301、外部レビュー Q-040 の残り + Q-041)── 編集中に打った字が控えられていない間だけ、
+ *   「保存」のボタンの並びの端に出る(出し入れは `draft-keep-mark.ts`)。押す物ではないので枠・地を持たない。色は注意の色。
+ * ⚠ 縮めない・折り返さない(1 段のバーを 2 段にしない)。上部のバー(スマホ・タブレット)と追記欄の並びでは
+ *   字を隠してアイコンだけにする(保存のボタン・題名を押しのけない)。説明は `title` と読み上げの名前にある。
+ */
+[data-pkc-field='draft-not-kept'] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--warn);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+[data-pkc-region='phone-bar'] [data-pkc-field='draft-not-kept'] > [data-pkc-field='label'],
+[data-pkc-field='append-actions'] > [data-pkc-field='draft-not-kept'] > [data-pkc-field='label'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 /* 何も選んでいないときの案内(P9 段③)。⚠ 上限に収める ── 案内文が
  * 1000px 伸びると、それ自体が読みにくい。
  * ⚠ **紙面フォーマットに連動させない**(`var(--read-w)` を使わない。2026-08-08)──

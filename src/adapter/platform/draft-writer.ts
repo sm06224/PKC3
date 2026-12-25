@@ -66,6 +66,13 @@ export interface DraftWriterDeps {
    *   省略 = `OP_NOTICE`(結果)で出す(test 用)。
    */
   notifyNotKept?(text: string): void;
+  /**
+   * 🔴 **控えられているかの印**(#2301、外部レビュー Q-040 の残り + Q-041)。書くと決めるたびに呼ぶ(同じ値でも呼ぶ ──
+   *   印を置く画面が描き直されても、次に打てば戻る)。`reason` が `null` = 控えられている(または打った字が無い)。
+   *   `slot` = 印を置く欄(`edit` = 全文の編集 / 章・コード枠の欄、`append` = 追記欄)。省略 = 印を出さない(test 用)。
+   * ⚠ 出す条件は理由ごとに並べない ──「打った字があり、控えが書けていない」1 つ。理由は字を選ぶためだけに渡す。
+   */
+  onKeepState?(slot: KeepSlot, reason: NotKeptReason | null): void;
   /** `input` の対象が章の欄 / コード枠の欄か。 */
   isPartInput?(el: Element): boolean;
   /**
@@ -113,6 +120,29 @@ export function readAfterSettle(
  * ⚠ 字の正本は `app-fixed-text.ts`(メッセージに積むとき、ボタン名の「戻す」「消す」を伏せない。#2297)。
  */
 export { DRAFT_NOT_KEPT_NOTICE };
+
+/** 控えられない理由(#2301)。`pending` = 答えていない前の控え / `too-big` = 2 MB を超えた / `failed` = 控えの保存先に書けなかった。 */
+export type NotKeptReason = 'pending' | 'too-big' | 'failed';
+/** 印を置く欄(#2301)。 */
+export type KeepSlot = 'edit' | 'append';
+
+/**
+ * 🔴 **2 MB を超えて控えないことを知らせる字**(#2301、外部レビュー Q-041)。直す前は黙って控えを消していた
+ *   (控えない決まりはマニュアルにあるが、その場では分からなかった)。⚠「戻す」「消す」では片づかないので、その字は使わない。
+ */
+export const DRAFT_TOO_BIG_NOTICE =
+  'このノートは本文が 2 MB を超えているため、いま打っている字は控えていません(保存すれば字は残ります)';
+/**
+ * 🔴 **控えの保存先に書けなかったことを知らせる字**(#2301、外部レビュー Q-041)。直す前は書込の失敗を黙って捨てていた
+ *   (`enqueue` の `catch`)。編集は止めない。次に書けたら印は消える。
+ */
+export const DRAFT_WRITE_FAILED_NOTICE =
+  '控えの保存先に書けなかったため、いま打っている字は控えていません(保存すれば字は残ります。書けるようになったら控えます)';
+
+/** 理由ごとの知らせの字。 */
+export function notKeptNotice(reason: NotKeptReason): string {
+  return reason === 'pending' ? DRAFT_NOT_KEPT_NOTICE : reason === 'too-big' ? DRAFT_TOO_BIG_NOTICE : DRAFT_WRITE_FAILED_NOTICE;
+}
 
 export interface DraftWriter {
   /** 待っている書込が全部済むまで待つ(test 用)。 */
@@ -198,13 +228,44 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
    * ⚠ 追記欄の分は別に覚える(#2293、外部レビュー Q-038)── 同じ鍵だと、追記欄で知らせた後は全文の編集でも知らせず、
    *   追記が通った後の次の追記でも知らせなかった。追記欄の分は追記が通ったら忘れる(`trackAppend`)。
    */
-  const warnedNotKept = new Set<string>();
-  const warnNotKept = (lid: string, append = false): void => {
+  /** ⚠ 理由ごとに 1 度(#2301)── 答えていない控えで知らせた後に 2 MB を超えた等は、別の理由として知らせる。 */
+  const warnedNotKept = new Map<string, Set<NotKeptReason>>();
+  const warnNotKept = (lid: string, append = false, reason: NotKeptReason = 'pending'): void => {
     const k = append ? `${lid}\u0000append` : lid;
-    if (warnedNotKept.has(k)) return;
-    warnedNotKept.add(k);
-    if (deps.notifyNotKept !== undefined) deps.notifyNotKept(DRAFT_NOT_KEPT_NOTICE);
-    else dispatcher.dispatch({ type: 'OP_NOTICE', message: DRAFT_NOT_KEPT_NOTICE });
+    const said = warnedNotKept.get(k) ?? new Set<NotKeptReason>();
+    if (said.has(reason)) return;
+    said.add(reason);
+    warnedNotKept.set(k, said);
+    const text = notKeptNotice(reason);
+    if (deps.notifyNotKept !== undefined) deps.notifyNotKept(text);
+    else dispatcher.dispatch({ type: 'OP_NOTICE', message: text });
+  };
+
+  /**
+   * 🔴 **印の世代**(#2301)。書くと決めるたび・編集が終わるたびに進める ── 書込の結果(成功 / 失敗)は、出した後に
+   *   別の決め事(打って消した / 編集が終わった)が無かったときだけ印へ映す(遅れて着いた失敗で、終わった編集に印を出さない)。
+   */
+  const keepSeq: Record<KeepSlot, number> = { edit: 0, append: 0 };
+  const keepState = (slot: KeepSlot, reason: NotKeptReason | null): number => {
+    keepSeq[slot] += 1;
+    deps.onKeepState?.(slot, reason);
+    return keepSeq[slot];
+  };
+  /** 控えを書く。書けたら印を消し、書けなければ印を出して 1 度知らせる(#2301 Q-041 ── 直す前は失敗を黙って捨てていた)。 */
+  const putDraft = (slot: KeepSlot, rec: DraftRecord): void => {
+    // ⚠ 書く前に印を消さない(書けないままの間、打つたびに印が点滅する)── 結果が着いてから映す
+    keepSeq[slot] += 1;
+    const seq = keepSeq[slot];
+    enqueue(async () => {
+      try {
+        await store.put(rec);
+        if (keepSeq[slot] === seq) deps.onKeepState?.(slot, null);
+      } catch {
+        if (keepSeq[slot] !== seq) return;
+        deps.onKeepState?.(slot, 'failed');
+        warnNotKept(rec.lid, slot === 'append', 'failed');
+      }
+    });
   };
 
   /** 章の欄 / コード枠の欄の控えを書く(#1728)。 */
@@ -215,13 +276,18 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     const text = deps.readPartText?.() ?? ps.lastText;
     // 🔴 答えていない控えが在るノートは触らない(全文編集と同じ)── 打った字があれば、控えていないと知らせる(#2289)
     if (deps.isPending?.(ps.lid) === true) {
-      if (text !== null && text !== ps.part.original) warnNotKept(ps.lid);
+      const typed = text !== null && text !== ps.part.original;
+      keepState('edit', typed ? 'pending' : null);
+      if (typed) warnNotKept(ps.lid);
       return;
     }
     if (text === null) return;
     ps.lastText = text;
     if (text === ps.part.original || !fitsDraft(text, '')) {
       // 打って消した / 大きすぎる ── 古い控えを残すと「戻す」で新しい字が失われて見える
+      const tooBig = text !== ps.part.original;
+      keepState('edit', tooBig ? 'too-big' : null);
+      if (tooBig) warnNotKept(ps.lid, false, 'too-big');
       enqueue(() => store.remove(cid, ps.lid, tab));
       return;
     }
@@ -235,7 +301,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
       tab,
       part: ps.part,
     };
-    enqueue(() => store.put(rec));
+    putDraft('edit', rec);
   };
 
   /** 追記欄の控えを書く / 消す(依頼 330)。⚠ 全文編集・章の欄とは独立 ── 別の鍵で持つ。 */
@@ -245,10 +311,13 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     appendPending = null;
     // 🔴 答えていない追記の控えが在るノートは触らない(全文編集と同じ)── 打った字があれば知らせる(#2289)
     if (deps.isPending?.(p.lid, true) === true) {
+      keepState('append', p.text !== '' ? 'pending' : null);
       if (p.text !== '') warnNotKept(p.lid, true);
       return;
     }
     if (p.text === '' || !fitsDraft(p.text, '')) {
+      keepState('append', p.text !== '' ? 'too-big' : null);
+      if (p.text !== '') warnNotKept(p.lid, true, 'too-big');
       // 空にした / 大きすぎる ── 古い控えを残すと「戻す」で新しい字が失われて見える。
       // ⚠ 戻した控えは別のタブが書いた物 ── 自分の字を消した回は誰の控えでも消す
       appendWritten.delete(p.lid);
@@ -269,7 +338,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
       append: true,
       ...(ob !== null && ob.lid === p.lid ? { seen: countLineBlock(ob.body, p.text) } : {}),
     };
-    enqueue(() => store.put(rec));
+    putDraft('append', rec);
   };
 
   const write = (): void => {
@@ -293,11 +362,14 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     const unchanged = body === st.openBody.baseline && title === session.startTitle;
     // 🔴 答えていない控えが在るノートは触らない(古い控えを残す)── 打った字があれば、控えていないと知らせる(#2289)
     if (deps.isPending?.(lid) === true) {
+      keepState('edit', unchanged ? null : 'pending');
       if (!unchanged) warnNotKept(lid);
       return;
     }
     if (unchanged || !fitsDraft(body, title)) {
       // 打って消した / 大きすぎる ── 古い控えを残すと「戻す」で新しい字が失われて見える
+      keepState('edit', unchanged ? null : 'too-big');
+      if (!unchanged) warnNotKept(lid, false, 'too-big');
       enqueue(() => store.remove(cid, lid, tab));
       return;
     }
@@ -310,7 +382,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
       at: deps.clock.now(),
       tab,
     };
-    enqueue(() => store.put(rec));
+    putDraft('edit', rec);
   };
 
   const throttle = new DraftThrottle(deps.clock, write);
@@ -321,6 +393,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     const s = session;
     session = null;
     warnedNotKept.delete(s.lid);
+    keepState('edit', null);
     throttle.cancel();
     // 🔴 待っていた書込が追記欄の分も運んでいたなら、取り消さずに予約し直す(依頼 330)
     if (appendPending !== null) throttle.touch();
@@ -402,6 +475,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     if (ps === null) return;
     partSession = null;
     warnedNotKept.delete(ps.lid);
+    keepState('edit', null);
     throttle.cancel();
     // 🔴 待っていた書込が追記欄の分も運んでいたなら、取り消さずに予約し直す(依頼 330)
     if (appendPending !== null) throttle.touch();
@@ -426,6 +500,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     if (landed === null) return;
     const lid = landed.lid;
     warnedNotKept.delete(`${lid}\u0000append`);
+    keepState('append', null);
     if (appendPending?.lid === lid) appendPending = null;
     if (!appendWritten.delete(lid)) return;
     enqueue(() => store.remove(cid, lid, undefined, true));

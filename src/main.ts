@@ -313,6 +313,7 @@ import { BODY_HOST_SELECTOR } from '@adapter/ui/render/detail';
 import { SECTION_BOX_INPUT_FIELD, sectionBoxText } from '@adapter/ui/render/section-box';
 import { CODE_BOX_INPUT_FIELD, codeBoxText } from '@adapter/ui/render/code-box';
 import { connectDraftWriter, readAfterSettle } from '@adapter/platform/draft-writer';
+import { setDraftKeepMark } from '@adapter/ui/render/draft-keep-mark';
 import { IdbDraftStore, holdTabLock, liveTabs } from '@adapter/platform/draft-store';
 import { announceDraftTab, watchDraftTabs } from '@adapter/platform/draft-tab-watch';
 import { DRAFT_LEFT_MESSAGE, type DraftClock } from '@features/draft/draft-recovery';
@@ -8058,6 +8059,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       onEnded: (lid, committed) => draftOfferRef?.editEnded(lid, committed),
       // 🔴 「控えていません」は注意で出す(#2297 Q-040)── 未読に数え、札も約 10 秒残る
       notifyNotKept: (text) => showStatus(text, { kind: 'caution' }),
+      // 🔴 控えられていない間だけ、「保存」のボタンの並びの端に印を出す(#2301 Q-040 の残り + Q-041)
+      onKeepState: (slot, reason) => setDraftKeepMark(document, slot, reason),
       // 章の欄 / コード枠の欄に打っている字も控える(#1728)。欄の字は state に無いので欄から読む
       readPartText: () => {
         const host = document.querySelector<HTMLElement>(BODY_HOST_SELECTOR);

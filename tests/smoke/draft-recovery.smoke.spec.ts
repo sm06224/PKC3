@@ -61,7 +61,12 @@ async function typeWithoutSaving(page: Page, afterBoot?: () => Promise<void>): P
   await expect
     .poll(async () => (await storedDrafts(page)).map((d) => [d.body, d.title]), { timeout: 10_000 })
     .toEqual([[TYPED, TITLE]]);
+  // 🔴 対照(#2301): 控えられている間は「控えていません」の印を出さない
+  expect(await page.locator(KEEP_MARK).count(), '控えられているのに「控えていません」の印が出た').toBe(0);
 }
+
+/** 「控えていません」の印(#2301)。 */
+const KEEP_MARK = '[data-pkc-field="draft-not-kept"]';
 
 test('保存せずにタブを閉じて開き直すと 1 行出る。戻す → 字と題名が入り、やめれば元のまま・1 行が戻る', async ({
   page,
@@ -132,10 +137,33 @@ test('保存せずにタブを閉じて開き直すと 1 行出る。戻す → 
     { timeout: 10_000 },
   );
   await expect.poll(unread, { message: 'Q-040: 「控えていません」が未読に数えられない(結果のまま)', timeout: 5000 }).toBe(unread0 + 1);
+  /**
+   * 🔴 #2301(Q-040 の残り): 控えられない間は、「保存」のボタンの横に印が残る(知らせの札が消えた後も)。
+   *   PC は題名の下のバー(字つき)、スマホの幅では上部のバー(アイコンだけ)── 保存のボタンを押しのけない、バーを 2 段にしない。
+   */
+  const mark = next.locator(`[data-pkc-bar="edit"] > ${KEEP_MARK}`);
+  await expect(mark, 'Q-040 の残り: 控えられない間の印が出ない').toBeVisible();
+  await expect(mark).toHaveText('控えていません');
+  expect(await mark.getAttribute('title')).toContain('「戻す」か「消す」');
+  const save = next.locator('[data-pkc-bar="edit"] > [data-pkc-action="commit-edit"]');
+  const vp = next.viewportSize();
+  for (const width of [390, vp?.width ?? 1280]) {
+    await next.setViewportSize({ width, height: vp?.height ?? 800 });
+    await expect(mark, `幅 ${String(width)}: 印が消えた`).toBeAttached();
+    await expect(save, `幅 ${String(width)}: 保存のボタンが見えない`).toBeVisible();
+    const sb = await save.boundingBox();
+    const mb = await mark.boundingBox();
+    const bar = await next.locator('[data-pkc-bar="edit"]').boundingBox();
+    expect(sb !== null && mb !== null && bar !== null, `幅 ${String(width)}: 測れない`).toBe(true);
+    expect(mb!.x, `幅 ${String(width)}: 印が保存のボタンの前に割り込んだ`).toBeGreaterThanOrEqual(sb!.x + sb!.width - 1);
+    expect(bar!.height, `幅 ${String(width)}: 印でバーが 2 段になった`).toBeLessThanOrEqual(44);
+    expect(sb!.width, `幅 ${String(width)}: 保存のボタンが押しつぶされた`).toBeGreaterThanOrEqual(36);
+  }
   expect((await storedDrafts(next)).map((d) => [d.body, d.title]), '答えていない控えが上書きされた').toEqual([[TYPED, TITLE]]);
   await clickReal(next, '[data-pkc-action="cancel-edit"]');
   await clickReal(next, '[data-pkc-field="dialog-ok"]');
   await expect(offer, 'やめたら 1 行が戻らない').toBeVisible({ timeout: 10_000 });
+  await expect(next.locator(KEEP_MARK), '編集をやめたのに「控えていません」の印が残る').toHaveCount(0);
 
   /**
    * 🔴 付箋(こちらが開いた窓)には書きかけの 1 行を出さない(台帳 #1852 M1)。
