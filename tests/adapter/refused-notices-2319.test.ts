@@ -16,7 +16,7 @@ import { setNoticeWithdrawer } from '../../src/adapter/ui/render/notice-withdraw
 import { refusedSince } from '../../src/adapter/ui/render/refusal-watch';
 import { clearTrashOffer, currentTrashOffer, offerTrashUndo } from '../../src/adapter/ui/render/trash-undo';
 import { clearRenameOffer, currentRenameOffer, renameOfferingUndo } from '../../src/adapter/ui/render/rename-undo';
-import { clearDualMoveOffer, currentDualMoveOffer, offerDualCopyUndo } from '../../src/adapter/ui/render/dual-move-undo';
+import { clearDualMoveOffer, currentDualMoveOffer, offerDualCopyUndo, offerDualMoveUndo } from '../../src/adapter/ui/render/dual-move-undo';
 import { stubRevisionOps } from '../helpers/revision-stub';
 import { stubStamps } from '../helpers/store-stamps';
 
@@ -36,7 +36,12 @@ const meta = (lid: string, order: number, title: string): EntryMeta => ({
 /** 状態の知らせを札へ出す(`main.ts` と同じ向き)+ 取り下げの口を札へ繋ぐ。 */
 function rig(): { d: Dispatcher; toast: StatusNotices; off: () => void } {
   const d = new Dispatcher();
-  d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [meta('a', 1, 'あ'), meta('b', 2, 'い')], relations: [] });
+  d.dispatch({
+    type: 'SYS_BOOTED',
+    cid: 'c1',
+    metas: [meta('a', 1, 'あ'), meta('b', 2, 'い'), meta('c', 3, 'う'), { ...meta('f', 4, 'はこ'), archetype: 'folder' }],
+    relations: [],
+  });
   const toast = createStatusNotices({
     post: () => {},
     paint: () => {},
@@ -149,6 +154,71 @@ describe('2 ペインのコピー(#2319)', () => {
     d.dispatch({ type: 'SYS_ERROR', error: '保存できませんでした: x', lids: ['a'] });
     expect(currentDualMoveOffer()).not.toBeNull();
     expect(toast.noticeLine()).toBe('1 件を「はこ」へコピーしました');
+  });
+});
+
+/**
+ * 🔴 #2325(外部レビュー Q-047): まとめて操作して一部だけ断られた時、断られていない分の「元に戻す」まで消えていた。
+ * ⚠ 移動・ゴミ箱・コピーとも同じ形(#2260 / #2319 で「1 つでも断られたら全部引っ込める」にした)。
+ * 🔑 断られていない分だけの字で、残りの時間だけ出し直す。札の古い字は取り下げる。
+ */
+describe('一部だけ断られた時(#2325)', () => {
+  const moveAll = (d: Dispatcher, lids: readonly string[]): void => {
+    for (const lid of lids) d.dispatch({ type: 'SET_ENTRY_PARENT', lid, parentLid: 'f', relationId: `r-${lid}` });
+  };
+  const refuseMove = (d: Dispatcher, lid: string): void => {
+    d.dispatch({ type: 'ROLLBACK_ENTRY_PARENT', lid, previous: [] });
+    d.dispatch({ type: 'OP_FAILED', error: `「${lid}」をフォルダへ移せませんでした(画面は元の場所に戻しました): x`, lids: [lid] });
+  };
+  it('🔴 移動: 3 件のうち 1 件を断られたら、残り 2 件の「元に戻す」を出し直す / 2 件目も断られたら 1 件に', () => {
+    const { d, toast } = track(rig());
+    moveAll(d, ['a', 'b', 'c']);
+    offerDualMoveUndo(d, ['a', 'b', 'c'].map((lid) => ({ lid, from: null, to: 'f' })), '3 件を「はこ」へ移しました');
+    refuseMove(d, 'a');
+    expect(currentDualMoveOffer()?.moves.map((m) => m.lid), '断られていない分の「元に戻す」まで消えた').toEqual(['b', 'c']);
+    expect(toast.noticeLine()).toBe('2 件を「はこ」へ移しました(1 件は移せず、元の場所に戻しました)');
+    expect(d.getState().error ?? '', 'エラーの行まで消した').toContain('フォルダへ移せませんでした');
+    refuseMove(d, 'c');
+    expect(currentDualMoveOffer()?.moves.map((m) => m.lid)).toEqual(['b']);
+    expect(toast.noticeLine()).toBe('1 件を「はこ」へ移しました(1 件は移せず、元の場所に戻しました)');
+    refuseMove(d, 'b');
+    expect(currentDualMoveOffer(), '全部断られたのに「元に戻す」が残っている').toBeNull();
+    expect(toast.noticeLine()).toBe('');
+  });
+  it('⚠ 対照: 断りに入っていても居場所が戻っていない物は断られたと読まない(知らせはそのまま)', () => {
+    const { d, toast } = track(rig());
+    moveAll(d, ['a', 'b']);
+    offerDualMoveUndo(d, ['a', 'b'].map((lid) => ({ lid, from: null, to: 'f' })), '2 件を「はこ」へ移しました');
+    d.dispatch({ type: 'SYS_ERROR', error: '本文を保存できませんでした: x', lids: ['a'] }); // 移動ではない書込の断り
+    expect(currentDualMoveOffer()?.moves.map((m) => m.lid)).toEqual(['a', 'b']);
+    expect(toast.noticeLine()).toBe('2 件を「はこ」へ移しました');
+    refuseMove(d, 'a'); // その後に本当に断られた ── 見張りは続いている
+    expect(currentDualMoveOffer()?.moves.map((m) => m.lid)).toEqual(['b']);
+  });
+  it('⚠ 対照: 残りの時間を延ばさない(7 秒を過ぎた後の断りでは出し直さない)', () => {
+    const { d } = track(rig());
+    moveAll(d, ['a', 'b']);
+    offerDualMoveUndo(d, ['a', 'b'].map((lid) => ({ lid, from: null, to: 'f' })), '2 件を「はこ」へ移しました', 0);
+    refuseMove(d, 'a');
+    expect(currentDualMoveOffer()).toBeNull();
+  });
+  it('🔴 ゴミ箱: 2 件のうち 1 件を断られたら、書けた 1 件の「元に戻す」を出し直す', () => {
+    const { d, toast } = track(rig());
+    offerTrashUndo(d, [{ lid: 'a', title: 'あ', order: 1 }, { lid: 'b', title: 'い', order: 2 }]);
+    d.dispatch({ type: 'OP_FAILED', error: 'ゴミ箱へ移せませんでした: x', lids: ['a'] });
+    expect(currentTrashOffer()?.lids, '書けた分の「元に戻す」まで消えた').toEqual(['b']);
+    expect(currentTrashOffer()?.orders).toEqual({ b: 2 });
+    expect(toast.noticeLine().startsWith('「い」をゴミ箱へ移しました(1 件はゴミ箱へ移せませんでした')).toBe(true);
+    d.dispatch({ type: 'OP_FAILED', error: 'ゴミ箱へ移せませんでした: x', lids: ['b'] });
+    expect(currentTrashOffer()).toBeNull();
+    expect(toast.noticeLine()).toBe('');
+  });
+  it('🔴 コピー: 作った複製のうち 1 件を断られたら、書けた複製の「元に戻す」を出し直す', () => {
+    const { d, toast } = track(rig());
+    offerDualCopyUndo(d, ['c1', 'c2', 'c3'], '3 件を「はこ」へコピーしました');
+    d.dispatch({ type: 'SYS_ERROR', error: '保存できませんでした: x', lids: ['c2'] });
+    expect(currentDualMoveOffer()?.created).toEqual(['c1', 'c3']);
+    expect(toast.noticeLine()).toBe('コピーした 3 件のうち 2 件を保存しました(1 件は保存できませんでした)');
   });
 });
 

@@ -1276,7 +1276,7 @@ test('🔴 30 件を一度に移して全件が先に並び、元に戻すで全
  *   「元に戻す」だけを降ろし、札が自分で持つ字に伝える所が無かった。その unit test も札を見ていなかった。
  * 🔑 観測点は札の字そのもの(断られた直後と、赤い字が降りた後の両方)。対照: 書けた移動では「移しました」と「元に戻す」が出る。
  */
-test('🔴 保存側に断られた移動の「移しました」は、赤い字が降りた後も札に残らない (#2317)', async ({ page }) => {
+test('🔴 保存側に断られた移動の「移しました」は、赤い字が降りた後も札に残らない (#2317) / 一部だけ断られても書けた分の「元に戻す」は残る (#2325)', async ({ page }) => {
   test.setTimeout(90_000);
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -1284,13 +1284,14 @@ test('🔴 保存側に断られた移動の「移しました」は、赤い字
   await makeFolder(page, 'そと');
   await makeFolder(page, 'なか');
   await makeFolder(page, 'おく');
+  await makeFolder(page, 'ほか');
   await openDual(page);
   const status = page.locator('[data-pkc-region="status"]');
   const row = (side: string, title: string) => page.locator(ROWS(side)).filter({ hasText: title });
   const toRoot = async (side: string): Promise<void> => {
     await clickReal(page, page.locator(`${PANE(side)} [data-pkc-region="dual-crumbs"] :is(button, a)`).first());
   };
-  await expect(page.locator(ROWS('left'))).toHaveCount(3);
+  await expect(page.locator(ROWS('left'))).toHaveCount(4);
   // そと＞なか＞おく ── ⚠ 対照: 書けた移動では「移しました」と「元に戻す」が出る
   await row('right', 'そと').dblclick();
   await page.dragAndDrop(`${ROWS('left')}:has-text("なか")`, PANE('right'));
@@ -1317,5 +1318,24 @@ test('🔴 保存側に断られた移動の「移しました」は、赤い字
   await expect(status, '前提: 赤い字が降りない').not.toContainText('フォルダへの所属を変えられませんでした', { timeout: 20_000 });
   await expect(status, '赤い字が降りた後、「移しました」だけの札が残っている').not.toContainText('「おく」へ移しました');
   await expect(page.locator('[data-pkc-field="status-undo"]'), '断られた移動の「元に戻す」が出ている').toBeHidden();
+  /**
+   * 🔴 #2325(外部レビュー Q-047): そと と ほか をまとめて おく へ ── そと だけ断られる。
+   * ⚠ 直す前は 1 件でも断られると知らせと「元に戻す」をまとめて降ろし、移った ほか を戻す手が消えた。
+   */
+  await row('left', 'そと').click();
+  await row('left', 'ほか').click({ modifiers: ['Control'] });
+  await expect(page.locator(`${PANE('left')} [data-pkc-entry][data-pkc-marked]`), '前提: 2 件が選ばれていない').toHaveCount(2);
+  await clickReal(page, '[data-pkc-field="dual-move"]');
+  await expect(status, '書けた分だけの字になっていない').toContainText('1 件を「おく」へ移しました(1 件は移せず、元の場所に戻しました)', {
+    timeout: 10_000,
+  });
+  await expect(row('left', 'そと'), '断られた物が元へ戻っていない').toHaveCount(1);
+  await expect(row('right', 'ほか'), '書けた物が移った先に居ない').toHaveCount(1);
+  const undo = page.locator('[data-pkc-field="status-undo"]');
+  await expect(undo, '書けた分の「元に戻す」まで消えた').toBeVisible();
+  await clickReal(page, undo);
+  await expect(row('left', 'ほか'), '「元に戻す」で書けた物が戻っていない').toHaveCount(1);
+  await expect(page.locator(ROWS('right')), '「元に戻す」の後も おく に残っている').toHaveCount(0);
   expect(errors, `page error: ${errors.join(' / ')}`).toEqual([]);
 });
+

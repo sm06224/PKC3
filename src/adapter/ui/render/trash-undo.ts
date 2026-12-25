@@ -13,11 +13,13 @@
  * | 数秒経つ(`TRASH_OFFER_MS`) | 知らせごと降ろす |
  * | 次の知らせが来た | 字が変わるので「元に戻す」だけ畳む(`status-open.ts` の作法) |
  * | 次に移した | 置き換わる(戻せるのは直前の 1 回) |
- * | 保存側に 1 件でも断られた | 知らせごと降ろし、画面の札からも取り下げる(赤い字は残る。#2319)|
+ * | 保存側に断られた | 知らせごと降ろし、画面の札からも取り下げる(赤い字は残る。#2319)|
+ * | まとめて移して一部だけ断られた | 断られていない分の知らせと「元に戻す」を、残りの時間だけ出し直す(#2325)|
  *
  * ⚠ 断られた後に「元に戻す」を押すと「ゴミ箱から消えていたので、元に戻せませんでした」と断られていた(物は変わらない。
- *   開発版の形の実ブラウザで確認)── 断られた時点で引っ込める。まとめて移して一部だけ断られた時も全部引っ込める
- *   (「3 件をゴミ箱へ移しました」が事実でない。書けた分はゴミ箱の一覧から戻せる)。
+ *   開発版の形の実ブラウザで確認)── 断られた時点で引っ込める。
+ * ⚠ まとめて移して一部だけ断られた時、直す前は全部引っ込めた(「3 件をゴミ箱へ移しました」が事実でないため)── 書けた分を
+ *   戻す手まで消え、ゴミ箱の一覧から 1 件ずつ戻すしかなかった(#2325、外部レビュー Q-047)。断られていない分だけの字で出し直す。
  *
  * ## 戻し方
  *
@@ -42,6 +44,8 @@ interface Pending {
   readonly message: string;
   readonly dispatcher: Dispatcher;
   timer: ReturnType<typeof setTimeout> | null;
+  /** 「元に戻す」を降ろす時刻(`Date.now()` の値)。一部だけ断られて出し直す時は、この時刻まで(#2325)。 */
+  until: number;
   /** 保存側の断りの見張り(#2319)。 */
   unwatch?: () => void;
 }
@@ -130,6 +134,7 @@ export function offerTrashUndo(
   toRoot = 0,
   linkedFrom = '',
   fellBack = '',
+  ms: number = TRASH_OFFER_MS,
 ): void {
   if (moved.length === 0) return;
   clearTrashOffer();
@@ -141,13 +146,28 @@ export function offerTrashUndo(
     message: trashMessage(moved.map((m) => m.title), toRoot, linkedFrom, fellBack),
     dispatcher,
     timer: null,
+    until: Date.now() + ms,
   };
   pending = p;
   p.timer = setTimeout(() => {
     if (pending === p) clearTrashOffer();
-  }, TRASH_OFFER_MS);
-  p.unwatch = watchRefusedWrite(dispatcher, p.lids, () => {
-    if (pending === p) clearTrashOffer(true);
+  }, ms);
+  p.unwatch = watchRefusedWrite(dispatcher, p.lids, (refused) => {
+    if (pending !== p) return;
+    clearTrashOffer(true);
+    // 🔴 一部だけ断られたら、断られていない分を残りの時間だけ出し直す(#2325)。⚠ リンクの注意は件数の形が崩れるので一般形にする
+    const rest = moved.filter((m) => !refused.includes(m.lid));
+    const left = p.until - Date.now();
+    if (rest.length === 0 || left <= 0) return;
+    const note = `${String(moved.length - rest.length)} 件はゴミ箱へ移せませんでした`;
+    offerTrashUndo(
+      dispatcher,
+      rest,
+      0,
+      linkedFrom === '' ? '' : LINKED_FROM_SOME,
+      fellBack === '' ? note : `${note} / ${fellBack}`,
+      left,
+    );
   });
   dispatcher.dispatch({ type: 'OP_NOTICE', message: p.message });
 }
