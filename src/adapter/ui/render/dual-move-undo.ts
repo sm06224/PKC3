@@ -100,18 +100,26 @@ export function offerDualMoveUndo(
   /**
    * 🔴 **保存側に断られて戻された移動の「移しました」と「元に戻す」は引っ込める**(#2260、外部レビュー Q-024)。
    * ⚠ 直す前は、断られて画面が元へ戻った後も「1 件を「B」へ移しました」が残り(エラーの行より長く)、
-   *   「元に戻す」を押すと違う理由で断られた。移した先にもう居ない物が 1 つでも出たら、この 1 手の知らせごと降ろす
+   *   「元に戻す」を押すと違う理由で断られた。移す前の居場所へ戻された物が 1 つでも出たら、この 1 手の知らせごと降ろす
    *   (エラーの行は残る ── 断られた理由はそちらが言う)。
    */
   if (pending === p) {
-    // 移した先 = ルート(`to === null`)なら、どこかのフォルダへ戻されたら「もう居ない」
-    const stillThere = (st: { relations: readonly { kind: string; toLid: string; fromLid: string }[] }, m: DualMove): boolean =>
-      m.to === null
-        ? !st.relations.some((r) => r.kind === 'structural' && r.toLid === m.lid)
-        : st.relations.some((r) => r.kind === 'structural' && r.toLid === m.lid && r.fromLid === m.to);
+    /**
+     * 戻された = 居場所が**移す前とそっくり同じ**に戻った(保存側の戻しは移す前の居場所をそのまま置き直す)。
+     * ⚠ 移した後に**別の場所へ**動かした物は、戻されたとは読まない(「元に戻す」はほかの物を戻す ── 従来どおり)。
+     */
+    const reverted = (st: { relations: readonly { kind: string; toLid: string; fromLid: string }[] }, m: DualMove): boolean => {
+      const origin = m.fromAll !== undefined && m.fromAll.length > 0 ? m.fromAll : m.from === null ? [] : [m.from];
+      const now = st.relations.filter((r) => r.kind === 'structural' && r.toLid === m.lid).map((r) => r.fromLid);
+      return now.length === origin.length && origin.every((x) => now.includes(x));
+    };
+    // 🔑 保存側の戻しは、居場所を戻した直後にエラーを出す(`store-effects.ts` の `REQUEST_SET_PARENT`)。
+    //   エラーが 1 つ出た後に、移す前の居場所へ戻っている物が居れば、断られて戻された物と読む
+    //   (エラー無しに自分で元の場所へ動かし直した物は「戻された」と読まない ── ほかの物の「元に戻す」は残す)
+    const seq0 = dispatcher.getState().errorSeq;
     p.unwatch = dispatcher.onState((st) => {
-      if (pending !== p) return;
-      if (moves.some((m) => !stillThere(st, m))) clearDualMoveOffer();
+      if (pending !== p || st.errorSeq === seq0) return;
+      if (moves.some((m) => reverted(st, m))) clearDualMoveOffer();
     });
   }
 }
