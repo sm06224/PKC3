@@ -157,7 +157,7 @@ describe('移動の返事が遅れた時の画面(store-effects、#2326)', () =>
       },
       persistEntry: async () => stubStamps(),
     });
-    d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [meta('f', 1, 'はこ', 'folder'), meta('a', 2, 'あ')], relations: [] });
+    d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [meta('a', 1, 'あ'), meta('f', 2, 'はこ', 'folder'), meta('b', 3, 'い')], relations: [] });
     d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'a', parentLid: 'f', relationId: 'ra', toEnd: true });
     const parents = (): string[] =>
       d.getState().relations.filter((r) => r.kind === 'structural' && r.toLid === 'a').map((r) => r.fromLid);
