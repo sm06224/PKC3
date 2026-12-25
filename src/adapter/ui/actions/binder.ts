@@ -453,6 +453,7 @@ import {
   placeInlineText,
   showPlaceInlineNote,
   showPlaceInlineNoteUntil,
+  setPlaceInlineSaving,
   refreshPlaceInlineNote,
 } from '../render/place-inline';
 import { MAX_TAG_CHARS, overlongTagNames, splitTags } from '@features/flavor/tags';
@@ -6441,6 +6442,7 @@ async function commitPlaceInline(
       return;
     }
     el.setAttribute('data-pkc-busy', '');
+    let awaited = false;
     try {
       const elsewhere = await editedElsewhereReason(dispatcher, services, lid);
       if (elsewhere !== null) {
@@ -6452,7 +6454,7 @@ async function commitPlaceInline(
        * ⚠ 直す前は「頼む前とエラーの字が変わったか」で見ていた ── 前と同じ理由で断られると、字が変わらないので
        *   書けたとみなして欄を閉じ、打った字が消えていた(同じ字のエラーは 2 回目から出ない、#2259)。
        * 🔑 依頼が出なければ断られた ── 欄も字も残し、理由を欄の下へ書く。
-       *   ⚠ 依頼の後に保存側で断られたときは欄がもう閉じている(残りの穴。保存側の断りは画面の下の知らせへ出る)。
+       *   依頼の後に保存側で断られたときは、下で保存の結果を待って同じように残す(#2284)。
        */
       let asked = false;
       const off = dispatcher.onEvent((e) => {
@@ -6475,9 +6477,47 @@ async function commitPlaceInline(
         if (el.isConnected) notePlaceRefusal(dispatcher, el, lid, why);
         return;
       }
-      if (el.isConnected) closePlaceInline(host);
+      /**
+       * 🔴 **保存が済んでから閉じる**(#2284、外部レビュー Q-035)── 依頼が出た時点で閉じていたので、保存側で断られると
+       *   (ノートの行が無い / 保存されている本文が画面と違う / 別のウィンドウが先に書いた / 保存の失敗)、
+       *   欄はもう無く、打った字がどこにも残らなかった。
+       * 🔑 待つ間は字を見せたまま読むだけにする。画面の本文のその付箋が打った字になったら閉じる。
+       *   新しいエラーが出たら(保存側の断り)欄と字を残し、理由を欄の下へ書く。本文が別の字に変わっただけ
+       *   (別のウィンドウの書き換えが届いた)では閉じない ── その後に来るこちらの保存の結果を待つ。
+       */
+      const mark = errorMark(dispatcher.getState());
+      const want = norm(text);
+      awaited = true;
+      setPlaceInlineSaving(el, true);
+      showPlaceInlineNote(el, '保存しています…');
+      const settle = (now: AppState): boolean => {
+        if (!el.isConnected) return true;
+        const failed = newErrorSince(now, mark);
+        if (failed !== null) {
+          setPlaceInlineSaving(el, false);
+          notePlaceRefusal(dispatcher, el, lid, failed);
+          return true;
+        }
+        // ⚠ 編集中は画面の本文(下書き)へは書かれず、保存済みの本文だけが進む ── 両方を見る
+        const bodies = [screenBodyOf(now, lid), now.openBody?.lid === lid ? now.openBody.persisted : null];
+        for (const body of bodies) {
+          if (body === null || body === shown) continue;
+          const got = placeTextOf(body, line);
+          if (got !== null && norm(got) === want) {
+            setPlaceInlineSaving(el, false);
+            closePlaceInline(host);
+            return true;
+          }
+        }
+        return false;
+      };
+      if (!settle(dispatcher.getState())) {
+        const offState = dispatcher.onState((now) => {
+          if (settle(now)) offState();
+        });
+      }
     } finally {
-      el.removeAttribute('data-pkc-busy');
+      if (!awaited) el.removeAttribute('data-pkc-busy');
     }
     return;
   }
