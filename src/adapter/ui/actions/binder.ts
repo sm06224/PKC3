@@ -448,6 +448,7 @@ import {
   closePlaceInline,
   openPlaceInline,
   placeInlineOf,
+  placeInlineOpened,
   placeInlineText,
   showPlaceInlineNote,
 } from '../render/place-inline';
@@ -6304,9 +6305,18 @@ function openPlaceTextEditor(dispatcher: Dispatcher, sticky: HTMLElement): void 
   }
   const shown = screenBodyOf(st, lid);
   const text = shown === null || !Number.isInteger(line) ? null : placeTextOf(shown, line);
-  if (text === null) return; // 付箋の字を持たない塊(閉じていない / 板でない)── 押しても何も起きない口を出さない
-  openPlaceInline(host, sticky, 'text', lid, text.replace(/^\n+/, '').replace(/\s+$/, ''), String(line));
+  if (shown === null || text === null) return; // 付箋の字を持たない塊(閉じていない / 板でない)── 押しても何も起きない口を出さない
+  // 🔴 開いたときの開き行と字を欄に持たせる(#2256)── 確定のとき、この付箋のままかを検める
+  const openLine = shown.split('\n')[line] ?? '';
+  openPlaceInline(host, sticky, 'text', lid, text.replace(/^\n+/, '').replace(/\s+$/, ''), String(line), {
+    openLine,
+    before: text,
+  });
 }
+
+/** 欄を開いた後に、付箋の相手が変わっていたときの字(#2256)。打った字は欄に残る。 */
+export const PLACE_INLINE_MOVED_NOTE =
+  '欄を開いた後に本文が変わり、この付箋を確かめられないため書けません(打った字は欄に残してあります。コピーしてから付箋をもう一度ダブルクリックしてください)';
 
 /** 付箋の上の欄を確定する(追記 / 題名 / 付箋の字)。⚠ 断られたら**欄を閉じず、字を残して理由を言う**。 */
 async function commitPlaceInline(
@@ -6347,12 +6357,22 @@ async function commitPlaceInline(
       refuse('この付箋が見つかりません(本文が変わったかもしれません。付箋をもう一度ダブルクリックしてください)');
       return;
     }
+    const openLine = shown.split('\n')[line] ?? '';
+    /**
+     * 🔴 **開いたときと同じ付箋か**(#2256、外部レビュー Q-030)── 行番号だけで相手を決めると、上に行が
+     *   足されて別の付箋がちょうどその行に来たとき、その付箋の字を断りなく置き換えていた。
+     *   開いたときの開き行と字が、いまのその行と違えば書かない(打った字は欄に残す)。
+     */
+    const opened = placeInlineOpened(el);
+    if (opened !== null && (opened.openLine !== openLine || opened.before !== before)) {
+      refuse(PLACE_INLINE_MOVED_NOTE);
+      return;
+    }
     const norm = (t: string): string => t.replace(/^\n+/, '').replace(/\s+$/, '');
     if (norm(text) === norm(before)) {
       closePlaceInline(host);
       return;
     }
-    const openLine = shown.split('\n')[line] ?? '';
     if (setPlaceText(shown, { line, openLine }, before, text) === null) {
       refuse('この字は付箋に入れられません(行の先頭に ::: や ``` を書くと、付箋の枠が途中で閉じてしまいます)');
       return;
@@ -6364,10 +6384,32 @@ async function commitPlaceInline(
         refuse(elsewhere);
         return;
       }
-      dispatcher.dispatch({ type: 'SET_PLACE_TEXT', lid, line, text });
-      // 断りは reducer が理由つきで出す(編集中など)── 出ていなければ閉じる
-      if (dispatcher.getState().error !== null && dispatcher.getState().error !== st.error) {
-        if (el.isConnected) showPlaceInlineNote(el, dispatcher.getState().error ?? '');
+      /**
+       * 🔴 **書き換えの依頼が出たかで見分ける**(#2257、外部レビュー Q-028)。
+       * ⚠ 直す前は「頼む前とエラーの字が変わったか」で見ていた ── 前と同じ理由で断られると、字が変わらないので
+       *   書けたとみなして欄を閉じ、打った字が消えていた(同じ字のエラーは 2 回目から出ない、#2259)。
+       * 🔑 依頼が出なければ断られた ── 欄も字も残し、理由を欄の下へ書く。
+       *   ⚠ 依頼の後に保存側で断られたときは欄がもう閉じている(残りの穴。保存側の断りは画面の下の知らせへ出る)。
+       */
+      let asked = false;
+      const off = dispatcher.onEvent((e) => {
+        if (e.type === 'REQUEST_BODY_REWRITE' && e.lid === lid) asked = true;
+      });
+      try {
+        dispatcher.dispatch({ type: 'SET_PLACE_TEXT', lid, line, text, openLine, before });
+      } finally {
+        off();
+      }
+      if (!asked) {
+        const now = dispatcher.getState();
+        const blocked = bodyWriteBlockReason(now, lid);
+        const why =
+          blocked !== null
+            ? blockedWithSuffix(blocked, '、付箋の字を直してください')
+            : now.error !== null && now.error !== st.error
+              ? now.error
+              : PLACE_INLINE_MOVED_NOTE;
+        if (el.isConnected) showPlaceInlineNote(el, why);
         return;
       }
       if (el.isConnected) closePlaceInline(host);

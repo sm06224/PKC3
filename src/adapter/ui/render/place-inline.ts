@@ -78,6 +78,21 @@ export function closePlaceInline(host: Element): boolean {
   return true;
 }
 
+/**
+ * 🔴 **欄を開いたときの付箋の開き行と字**(`text` のときだけ。#2256、外部レビュー Q-030)。
+ * ⚠ 確定のときに本文から「その行の付箋」を読み直すだけだと、上に行が足されて別の付箋がちょうどその行に来たとき、
+ *   別の付箋の字を断りなく置き換えていた。書く直前に、開いたときの開き行と字に一致するかを検める
+ *   (`place-notation.ts` の冒頭の約束「掴んだ時点の開き行を添えて、書く直前に一致を検める」どおり)。
+ */
+export interface PlaceInlineOpened {
+  readonly openLine: string;
+  readonly before: string;
+}
+const openedAt = new WeakMap<HTMLElement, PlaceInlineOpened>();
+export function placeInlineOpened(el: HTMLElement): PlaceInlineOpened | null {
+  return openedAt.get(el) ?? null;
+}
+
 /** 欄が付箋のどれに付いているか(付箋は作り直されるので、切れたら lid で引き直す)。 */
 const anchors = new WeakMap<HTMLElement, HTMLElement>();
 
@@ -100,6 +115,8 @@ export function openPlaceInline(
   initial: string,
   /** `text` のときだけ ── 付箋の開き行の行番号(`data-pkc-place-line`。書く先を欄が持つ)。 */
   placeLine?: string,
+  /** `text` のときだけ ── 開いたときの付箋の開き行と字(#2256)。 */
+  opened?: PlaceInlineOpened,
 ): HTMLElement {
   const doc = host.ownerDocument;
   const cur = placeInlineOf(host);
@@ -114,6 +131,7 @@ export function openPlaceInline(
   el.setAttribute('data-pkc-mode', mode);
   el.setAttribute('data-pkc-entry', lid);
   if (placeLine !== undefined) el.setAttribute('data-pkc-place-line', placeLine);
+  if (opened !== undefined) openedAt.set(el, opened);
   // 🔑 付箋の中の押し・ドラッグ・ダブルクリックを奪わない ── 欄は付箋の外(host の子)に居る
   const input = doc.createElement('textarea');
   input.setAttribute('data-pkc-field', PLACE_INLINE_INPUT_FIELD);
