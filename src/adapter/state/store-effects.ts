@@ -2375,53 +2375,88 @@ export function connectStoreEffects(
           }
         });
         break;
-      case 'PERSIST_ENTRY':
+      case 'PERSIST_ENTRY': {
+        /** 書けた後(遅れて書けた時も同じ。#2331)。 */
+        const persisted = async (stamps: EntryStamps): Promise<void> => {
+          /**
+           * 🔴 **旧ビルドのタブが本体だと `parent` は黙って無視される**
+           * (着地前レビュー ⚠-2)。名乗らなかったときだけ 2 手へ落ちる ──
+           * ⚠ 新しい worker では**常に名乗る**ので、この追い撃ちは走らない。
+           */
+          if (ev.parent && stamps.parentWritten !== true) {
+            await store.setEntryParent(ev.entry.lid, ev.parent.parentLid, ev.parent.relationId);
+          }
+          if (!disposed)
+            dispatcher.dispatch({
+              type: 'BODY_PERSISTED',
+              lid: ev.entry.lid,
+              body: ev.entry.body,
+            });
+          stamp(ev.entry.lid, stamps);
+          /**
+           * 🔴 **別のタブで消されていたノートを保存したら、そう言う**(台帳 #1852 G1 / 依頼 108 A)。
+           * ⚠ 直す前は何も言わず、消したはずのノートが元のフォルダに黙って戻ってきた。打った字は失わない(保存する)のが
+           *   第一で、そのうえで消した側の人が気づけるようにする。
+           */
+          if (stamps.recreated === true && !disposed)
+            dispatcher.dispatch({ type: 'OP_NOTICE', message: RECREATED_BY_SAVE_TEXT });
+        };
+        const failed = (e: unknown): void => {
+          if (disposed) return;
+          // 🔴 空きが足りない断りは、編集の画面へ戻せるなら戻す(台帳 #1852 束 S1、依頼 104-1 B)
+          const editingError = bodySaveEditingText(e);
+          dispatcher.dispatch({
+            type: 'SYS_ERROR',
+            error: bodySaveErrorText(e),
+            // 🔴 書けなかったノート(#2319)── 先に「作りました / コピーしました」と言った側が取り下げる
+            lids: [ev.entry.lid],
+            ...(editingError === null ? {} : { keepEditing: { editingError } }),
+          });
+        };
         enqueue(async () => {
           if (disposed) return;
+          let stamps: EntryStamps;
           try {
-            const stamps = await store.persistEntry(ev.entry, {
+            stamps = await store.persistEntry(ev.entry, {
               checkpoint: ev.checkpoint === true,
               ...(ev.keepMeta === true ? { keepMeta: true } : {}),
               // ⚠ 居場所が在るなら**同じ tx で**書かせる(#258)
               ...(ev.parent ? { parent: ev.parent } : {}),
             });
-            /**
-             * 🔴 **旧ビルドのタブが本体だと `parent` は黙って無視される**
-             * (着地前レビュー ⚠-2)。名乗らなかったときだけ 2 手へ落ちる ──
-             * ⚠ 新しい worker では**常に名乗る**ので、この追い撃ちは走らない。
-             */
-            if (ev.parent && stamps.parentWritten !== true) {
-              await store.setEntryParent(ev.entry.lid, ev.parent.parentLid, ev.parent.relationId);
-            }
-            if (!disposed)
-              dispatcher.dispatch({
-                type: 'BODY_PERSISTED',
-                lid: ev.entry.lid,
-                body: ev.entry.body,
-              });
-            stamp(ev.entry.lid, stamps);
-            /**
-             * 🔴 **別のタブで消されていたノートを保存したら、そう言う**(台帳 #1852 G1 / 依頼 108 A)。
-             * ⚠ 直す前は何も言わず、消したはずのノートが元のフォルダに黙って戻ってきた。打った字は失わない(保存する)のが
-             *   第一で、そのうえで消した側の人が気づけるようにする。
-             */
-            if (stamps.recreated === true && !disposed)
-              dispatcher.dispatch({ type: 'OP_NOTICE', message: RECREATED_BY_SAVE_TEXT });
           } catch (e) {
-            if (!disposed) {
-              // 🔴 空きが足りない断りは、編集の画面へ戻せるなら戻す(台帳 #1852 束 S1、依頼 104-1 B)
-              const editingError = bodySaveEditingText(e);
-              dispatcher.dispatch({
-                type: 'SYS_ERROR',
-                error: bodySaveErrorText(e),
-                // 🔴 書けなかったノート(#2319)── 先に「作りました / コピーしました」と言った側が取り下げる
-                lids: [ev.entry.lid],
-                ...(editingError === null ? {} : { keepEditing: { editingError } }),
+            if (disposed) return;
+            /**
+             * 🔴 **返事が遅れているだけなら「保存できませんでした」と言わない**(#2331、外部レビュー Q-046 の残り)。
+             * ⚠ 直す前は 2 枚目のタブで 10 秒「保存できませんでした」と言い(コピーの「元に戻す」も引っ込めた)、後から書かれた。
+             * 🔑 その間は「まだ確かめられていません」(保存済みの印は付けない ── 閉じる前の確認は残る)。返事が来たら決める。
+             */
+            const what = ev.entry.title === '' ? 'ノート' : `「${ev.entry.title}」`;
+            const settled = whenLate(e, what, (r) => {
+              if (!r.ok) {
+                failed(new Error(r.error));
+                return;
+              }
+              const st = r.result as EntryStamps;
+              enqueue(async () => {
+                try {
+                  await persisted(st);
+                  lateSaved(what);
+                } catch (e2) {
+                  failed(e2);
+                }
               });
-            }
+            });
+            if (!settled) failed(e);
+            return;
+          }
+          try {
+            await persisted(stamps);
+          } catch (e) {
+            failed(e);
           }
         });
         break;
+      }
       case 'REQUEST_DELETE':
         enqueue(async () => {
           if (disposed) return;
@@ -2431,13 +2466,24 @@ export function connectStoreEffects(
             // UI からは既に消えている(楽観)── 失敗は通知し、reload で再出現する
             // (非破壊側に倒れる)
             // 🔴 何が起きたかを前置きする(#1087)── 理由だけ(`disk I/O error`)では何の失敗か分からない
-            if (!disposed)
+            const refused = (why: string): void => {
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: `ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): ${errorText(e)}`,
+                error: `ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): ${why}`,
                 // 🔴 先に出した「ゴミ箱へ移しました」と「元に戻す」を取り下げる手がかり(#2319)
                 lids: [ev.lid],
               });
+            };
+            if (disposed) return;
+            /**
+             * 🔴 **返事が遅れているだけなら「移せませんでした」と言わない**(#2331、外部レビュー Q-046 の残り)。
+             * ⚠ 直す前は 2 枚目のタブで 10 秒「移せませんでした」と言い、後からゴミ箱へ入った(「元に戻す」も引っ込めていた)。
+             */
+            const settled = whenLate(e, 'ゴミ箱への移動', (r) => {
+              if (r.ok) lateSaved('ゴミ箱への移動');
+              else refused(r.error);
+            });
+            if (!settled) refused(errorText(e));
           }
         });
         break;
@@ -2613,7 +2659,45 @@ export function connectStoreEffects(
           }
         });
         break;
-      case 'REQUEST_RENAME':
+      case 'REQUEST_RENAME': {
+        /** 名前が書けた後: 刻みを置き、ほかのノートのリンクの字を新しい題名へ(遅れて書けた時も同じ。#2331)。 */
+        const renamed = async (stamps: EntryStamps): Promise<void> => {
+          stamp(ev.lid, stamps);
+          /**
+           * 🔴 **ほかのノートのリンクの字を新しい題名へ**(#1163 依頼 177、#1648。Gemini の裁定:確認なし・終わってから 1 行)。
+           * ⚠ **別の try** ── ここが落ちても「名前を保存できませんでした」と言わない(改名は済んでいる)。
+           * ⚠ 改名と同じ列に並べる(改名の書込の後に走る)。走査も書込も worker の 1 tx なので、読んでから書くまでの隙間は無い。
+           */
+          if (store.renameLinkTexts !== undefined && ev.oldTitle !== ev.title) {
+            try {
+              const r = await store.renameLinkTexts({
+                lid: ev.lid,
+                oldTitle: ev.oldTitle,
+                newTitle: ev.title,
+                skipLids: ev.skipLids,
+              });
+              if (disposed) return;
+              dispatcher.batch(() => {
+                for (const w of r.wrote) {
+                  stamp(w.lid, w.stamps);
+                  // 開いている本文ならその場で差し替える(次に開き直すまで古い字が出る、を作らない)
+                  dispatcher.dispatch({ type: 'ENTRY_BODY_REFRESHED', lid: w.lid, body: w.body });
+                }
+              });
+              if (r.wrote.length > 0)
+                dispatcher.dispatch({
+                  type: 'OP_NOTICE',
+                  message: `${r.wrote.length} 件のノートのリンクの字も更新しました`,
+                });
+            } catch (e) {
+              if (!disposed)
+                dispatcher.dispatch({
+                  type: 'OP_FAILED',
+                  error: `名前は変えましたが、ほかのノートのリンクの字は更新できませんでした: ${errorText(e)}`,
+                });
+            }
+          }
+        };
         // read→write を 1 op に(同一 lid の先行 persist の後に読む)。
         // body は disk が正 ── 編集中 draft には触れない
         enqueue(async () => {
@@ -2638,53 +2722,37 @@ export function connectStoreEffects(
               });
               return;
             }
-            stamp(ev.lid, stamps);
-            /**
-             * 🔴 **ほかのノートのリンクの字を新しい題名へ**(#1163 依頼 177、#1648。Gemini の裁定:確認なし・終わってから 1 行)。
-             * ⚠ **別の try** ── ここが落ちても「名前を保存できませんでした」と言わない(改名は済んでいる)。
-             * ⚠ 改名と同じ列に並べる(改名の書込の後に走る)。走査も書込も worker の 1 tx なので、読んでから書くまでの隙間は無い。
-             */
-            if (store.renameLinkTexts !== undefined && ev.oldTitle !== ev.title) {
-              try {
-                const r = await store.renameLinkTexts({
-                  lid: ev.lid,
-                  oldTitle: ev.oldTitle,
-                  newTitle: ev.title,
-                  skipLids: ev.skipLids,
-                });
-                if (disposed) return;
-                dispatcher.batch(() => {
-                  for (const w of r.wrote) {
-                    stamp(w.lid, w.stamps);
-                    // 開いている本文ならその場で差し替える(次に開き直すまで古い字が出る、を作らない)
-                    dispatcher.dispatch({ type: 'ENTRY_BODY_REFRESHED', lid: w.lid, body: w.body });
-                  }
-                });
-                if (r.wrote.length > 0)
-                  dispatcher.dispatch({
-                    type: 'OP_NOTICE',
-                    message: `${r.wrote.length} 件のノートのリンクの字も更新しました`,
-                  });
-              } catch (e) {
-                if (!disposed)
-                  dispatcher.dispatch({
-                    type: 'OP_FAILED',
-                    error: `名前は変えましたが、ほかのノートのリンクの字は更新できませんでした: ${errorText(e)}`,
-                  });
-              }
-            }
+            await renamed(stamps);
           } catch (e) {
             // 🔴 何が書けなかったかを言う(#1087)── 画面の題名は新しいままなので、元の字だけでは改名できたと読まれる
-            if (!disposed)
+            const refused = (why: string): void => {
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: `名前を保存できませんでした(再読み込みすると元の名前に戻ります): ${errorText(e)}`,
+                error: `名前を保存できませんでした(再読み込みすると元の名前に戻ります): ${why}`,
                 // 🔴 先に出した「題名を…に変えました」と「元に戻す」を取り下げる手がかり(#2319)
                 lids: [ev.lid],
               });
+            };
+            if (disposed) return;
+            // 🔴 返事が遅れているだけなら「保存できませんでした」と言わず、遅れて来た返事で決める(#2331、Q-046 の残り)
+            const settled = whenLate(e, '名前の変更', (r) => {
+              if (!r.ok) {
+                refused(r.error);
+                return;
+              }
+              const st = r.result as EntryStamps | null;
+              if (st === null) {
+                dispatcher.dispatch({ type: 'OP_FAILED', error: ENTRY_GONE_NOTE });
+                return;
+              }
+              lateSaved('名前の変更');
+              enqueue(() => renamed(st));
+            });
+            if (!settled) refused(errorText(e));
           }
         });
         break;
+      }
       /**
        * 🔴 **関係を disk へ**(#185)。⚠ port が持っていない配線(古い fake)では
        *   **黙って何もしない** ── 落とすと画面ごと止まるので、機能が減るだけにする。
@@ -2753,45 +2821,78 @@ export function connectStoreEffects(
          *   1 つの step にして **1 行目が落ちた / 見つからなかったら 2 行目は試さない**。
          *   直列 queue なので、他の書込との順番は保たれる。
          */
-        enqueue(async () => {
-          for (const row of ev.entries) {
-            if (disposed) return;
-            try {
-              /**
-               * 🔴 **本文に触らない**(#178 の残り、2026-08-24)。
-               *
-               * ⚠ 直す前は `getBody` → **本文ごと書き戻す**形だった ── 改名が
-               * 踏んでいたのと**同じ穴**である。読んでから書くまでの間に別のタブ /
-               * 窓が本文を書いていると、それを消す。しかも `checkpoint` を渡さない
-               * ので **amend** になり、**履歴にも残らない**
-               * (実測: `storage-worker.test.ts`「expectHash を渡さなければ…」)。
-               * 🔑 並べ替えは**本文を必要としていない** ── 触らなければ、
-               * 衝突しうる状態そのものが消える(検出ではなく消滅)。
-               */
-              const stamps = await store.reorderEntry(row.lid, row.entryOrder);
-              if (disposed) return;
-              if (stamps === null) {
-                dispatcher.dispatch({
-                  type: 'OP_FAILED',
-                  error: `並べ替え: ノートが見つかりません(${row.lid})`,
-                  lids: ev.entries.map((r) => r.lid),
+        {
+          const lids = ev.entries.map((r) => r.lid);
+          const notFound = (lid: string): void => {
+            dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替え: ノートが見つかりません(${lid})`, lids });
+          };
+          const refused = (why: string): void => {
+            // ⚠ 画面は既に動かしている(楽観)── 失敗は必ず言う
+            dispatcher.dispatch({
+              type: 'OP_FAILED',
+              error: `並べ替えを保存できませんでした: ${why}`,
+              // 🔴 先に出した「並べ替えました」を取り下げる手がかり(#2319)
+              lids,
+            });
+          };
+          /**
+           * `from` 行目から順に書く。
+           * 🔴 **返事が遅れているだけなら、残りの行は返事を待ってから書く**(#2331、外部レビュー Q-050)。
+           * ⚠ 直す前は 2 枚目のタブで 1 行目の返事が 10 秒来ないと「保存できませんでした」と言って 2 行目を書かず、1 行目は後から
+           *   書かれた ── 入れ替える 2 つのうち 1 つ目だけが保存に載った(同じ並びの値が 2 つ残る)。
+           */
+          const writeRows = async (from: number): Promise<boolean> => {
+            for (let i = from; i < ev.entries.length; i += 1) {
+              const row = ev.entries[i]!;
+              if (disposed) return false;
+              try {
+                /**
+                 * 🔴 **本文に触らない**(#178 の残り、2026-08-24)。
+                 *
+                 * ⚠ 直す前は `getBody` → **本文ごと書き戻す**形だった ── 改名が
+                 * 踏んでいたのと**同じ穴**である。読んでから書くまでの間に別のタブ /
+                 * 窓が本文を書いていると、それを消す。しかも `checkpoint` を渡さない
+                 * ので **amend** になり、**履歴にも残らない**
+                 * (実測: `storage-worker.test.ts`「expectHash を渡さなければ…」)。
+                 * 🔑 並べ替えは**本文を必要としていない** ── 触らなければ、
+                 * 衝突しうる状態そのものが消える(検出ではなく消滅)。
+                 */
+                const stamps = await store.reorderEntry(row.lid, row.entryOrder);
+                if (disposed) return false;
+                if (stamps === null) {
+                  notFound(row.lid);
+                  return false; // 残りの行は試さない(片側だけ載せない)
+                }
+                stamp(row.lid, stamps);
+              } catch (e) {
+                if (disposed) return false;
+                const settled = whenLate(e, '並べ替え', (r) => {
+                  if (!r.ok) {
+                    refused(r.error);
+                    return;
+                  }
+                  const st = r.result as EntryStamps | null;
+                  if (st === null) {
+                    notFound(row.lid);
+                    return;
+                  }
+                  stamp(row.lid, st);
+                  if (i + 1 >= ev.entries.length) lateSaved('並べ替え');
+                  else
+                    enqueue(async () => {
+                      if (await writeRows(i + 1)) lateSaved('並べ替え');
+                    });
                 });
-                return; // 残りの行は試さない(片側だけ載せない)
+                if (!settled) refused(errorText(e));
+                return false; // 残りの行は試さない(片側だけ載せない)── 遅れた返事が書けたと言えば、そこから続ける
               }
-              stamp(row.lid, stamps);
-            } catch (e) {
-              // ⚠ 画面は既に動かしている(楽観)── 失敗は必ず言う
-              if (!disposed)
-                dispatcher.dispatch({
-                  type: 'OP_FAILED',
-                  error: `並べ替えを保存できませんでした: ${errorText(e)}`,
-                  // 🔴 先に出した「並べ替えました」を取り下げる手がかり(#2319)
-                  lids: ev.entries.map((r) => r.lid),
-                });
-              return; // 残りの行は試さない(片側だけ載せない)
             }
-          }
-        });
+            return true;
+          };
+          enqueue(async () => {
+            await writeRows(0);
+          });
+        }
         break;
       case 'REQUEST_TILE_UPDATE':
         enqueue(async () => {
