@@ -121,7 +121,7 @@ import { buildSyncIndicatorModel, installSyncPopover, type SyncIndicatorModel } 
 import { installToastLift } from '@adapter/ui/render/toast-lift';
 import { createErrorAutoHide, createStatusNotices, ErrorOccurrence, type StatusNotices } from '@adapter/ui/render/status-lifetime';
 import { setNoticeWithdrawer } from '@adapter/ui/render/notice-withdraw';
-import { noticeUnlessRefused } from '@adapter/ui/render/refusal-watch';
+import { noticeUnlessRefused, settleRefusedNotices } from '@adapter/ui/render/refusal-watch';
 import {
   createStatusPoster,
   shouldPostNotice,
@@ -2801,7 +2801,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       });
       return lid;
     },
-    notify: (text, openLid) => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid }),
+    // 🔴 保存した添付が保存側に断られたら「保存しました」を札から取り下げる(#2319)
+    notify: (text, openLid) =>
+      noticeUnlessRefused(dispatcher, [openLid], text, () => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid })),
   });
   /**
    * 🔴 **PDF の窓の「添付から選ぶ」に出す、この collection の PDF の添付**(#275 結合)。⚠ 配線だけ ──
@@ -3011,8 +3013,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       {
         dispatch: (action) => dispatcher.dispatch(action),
         hasEntry: (lid) => dispatcher.getState().entryMetas.has(lid),
+        // 🔴 作ったノートが保存側に断られたら「作りました」を札から取り下げる(#2319)
         notifyOpen: (message, lid) =>
-          dispatcher.dispatch({ type: 'OP_NOTICE', message, open: lid }),
+          noticeUnlessRefused(dispatcher, [lid], message, () => dispatcher.dispatch({ type: 'OP_NOTICE', message, open: lid })),
         notify: (message) => showStatus(message),
         generateLid,
       },
@@ -3219,6 +3222,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
   // エラー表示は state 駆動のみ(P3-6b: BODY_LOAD_FAILED も state.error に
   // 統一 ── 表示寿命は「次の成功 / 選択まで」で、event の一瞬表示問題は消滅)
   dispatcher.onState((state) => {
+    // 🔴 書いたノートが断られた「…しました」を札から取り下げる(#2319)── 控えが無ければ何もしない
+    settleRefusedNotices(state, (a) => dispatcher.dispatch(a));
     // ⚠ **エラーの行だけ**を触る ── 一時の知らせを巻き添えにしない
     errorLine = state.error ? `エラー: ${state.error}` : '';
     /**
@@ -5013,7 +5018,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         ...args,
         onDirty: (dirty) => unloadGuard.setWriting(dirty, `image-draw:${args.windowName}`),
       }),
-    notify: (text, openLid) => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid }),
+    // 🔴 保存した画像が保存側に断られたら「保存しました」を札から取り下げる(#2319)
+    notify: (text, openLid) =>
+      noticeUnlessRefused(dispatcher, [openLid], text, () => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid })),
   });
 
   /**

@@ -367,7 +367,8 @@ describe('添付を開いていたノートへ入れる(#666)', () => {
    *   読めない)── 貼り付けの落ち先が実際にそうなっていた(#666 レビュー 1)。
    */
   it('🔴 ⑩ 渡した事情が、取込の知らせの頭に付く', async () => {
-    const h = withOpenNote();
+    // ⚠ 追記が書ける台にする(#2319)── 本文を返さない台では追記が断られ、「入れました」を取り下げる(それが正しい)
+    const h = withOpenNote({ getBody: async (lid) => (lid === 'n1' ? '# 買い物メモ' : null) });
     appendsSeen.length = 0;
     await attachFiles(
       h.d,

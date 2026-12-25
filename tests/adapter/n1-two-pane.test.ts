@@ -34,6 +34,7 @@ import {
 import { clearDualMoveOffer, currentDualMoveOffer } from '../../src/adapter/ui/render/dual-move-undo';
 import { createStatusNotices, type StatusNotices } from '../../src/adapter/ui/render/status-lifetime';
 import { setNoticeWithdrawer } from '../../src/adapter/ui/render/notice-withdraw';
+import { clearHeldNotices, settleRefusedNotices } from '../../src/adapter/ui/render/refusal-watch';
 import { dualListViewOptions } from '../../src/adapter/state/list-view-options';
 import { connectStoreEffects } from '../../src/adapter/state/store-effects';
 import { getStructuralChildren } from '../../src/features/relation/tree';
@@ -660,6 +661,7 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     });
     let shown: string | null = null;
     const offState = t.d.onState((st) => {
+      settleRefusedNotices(st, (a) => t.d.dispatch(a)); // `main.ts` と同じ 1 か所
       if (st.notice === null) shown = null;
       if (st.notice !== null && st.notice !== shown) {
         shown = st.notice;
@@ -672,6 +674,7 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
       off: () => {
         offState();
         setNoticeWithdrawer(null);
+        clearHeldNotices();
       },
     };
   };

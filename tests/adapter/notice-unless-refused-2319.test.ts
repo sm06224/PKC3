@@ -8,7 +8,7 @@ import type { EntryMeta } from '../../src/core/model/entry-meta';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
 import { createStatusNotices, type StatusNotices } from '../../src/adapter/ui/render/status-lifetime';
 import { setNoticeWithdrawer } from '../../src/adapter/ui/render/notice-withdraw';
-import { noticeUnlessRefused } from '../../src/adapter/ui/render/refusal-watch';
+import { clearHeldNotices, heldNoticeCount, noticeUnlessRefused, settleRefusedNotices } from '../../src/adapter/ui/render/refusal-watch';
 import { createImportUndo } from '../../src/adapter/ui/actions/import-undo';
 
 const meta = (lid: string, order: number, title: string): EntryMeta => ({
@@ -37,6 +37,8 @@ function rig(): { d: Dispatcher; toast: StatusNotices; show: (m: string) => void
   });
   let shown: string | null = null;
   const offState = d.onState((st) => {
+    // `main.ts` と同じ 1 か所で照らし合わせる
+    settleRefusedNotices(st, (a) => d.dispatch(a));
     if (st.notice === null) shown = null;
     if (st.notice !== null && st.notice !== shown) {
       shown = st.notice;
@@ -58,6 +60,7 @@ let offs: Array<() => void> = [];
 afterEach(() => {
   for (const f of offs) f();
   offs = [];
+  clearHeldNotices();
   vi.useRealTimers();
 });
 const track = <T extends { off: () => void }>(r: T): T => (offs.push(r.off), r);
@@ -92,6 +95,19 @@ describe('noticeUnlessRefused (#2319)', () => {
     d.dispatch({ type: 'OP_FAILED', error: '後の断り', lids: ['a'] });
     expect(toast.noticeLine()).toBe('X のノートを作りました');
   });
+  it('⚠ 知らせごとに状態の購読を張らない(控えるだけ。照らし合わせは状態の購読 1 か所)', () => {
+    const d = new Dispatcher();
+    let subs = 0;
+    const orig = d.onState.bind(d);
+    d.onState = ((fn: Parameters<typeof d.onState>[0]) => {
+      subs += 1;
+      return orig(fn);
+    }) as typeof d.onState;
+    noticeUnlessRefused(d, ['a'], 'X', () => {});
+    expect(subs).toBe(0);
+    expect(heldNoticeCount()).toBe(1);
+  });
+
   it('書いたノートが無い時(戻せる物が無い等)は、ただ言う', () => {
     const { d, toast } = track(rig());
     noticeUnlessRefused(d, [], '戻せるものがありません', () => d.dispatch({ type: 'OP_NOTICE', message: '戻せるものがありません' }));

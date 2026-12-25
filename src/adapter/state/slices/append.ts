@@ -327,7 +327,8 @@ export function reduceAppend(state: AppState, action: AppendAction): ReduceResul
       if (action.gen !== state.lockGen) return { state, events: [] };
       // 失敗は非致命。理由は effect が OP_FAILED で別に出す(phase は落とさない)
       return {
-        state: { ...state, writeLock: null, ...raised(state, action.error) },
+        // 🔴 断られたノートを控える(#2319)── 先に「本文のいちばん下に入れました」等と言った側が取り下げる
+        state: { ...state, writeLock: null, ...raised(state, action.error), errorAbout: { seq: state.errorSeq + 1, lids: [action.lid] } },
         events: [
           { type: 'APPEND_SETTLED', lid: action.lid, gen: action.gen, ok: false, error: action.error },
         ],

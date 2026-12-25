@@ -35,6 +35,7 @@ import { editedElsewhereReason, elsewhereCheckNotNeeded, type EditLockPort } fro
 import { formatAssetRef, isImageAssetMime } from '@features/asset/asset-ref-format';
 import { appendableKindsLabel, isAppendable } from '@features/flavor/append-spec';
 import { archetypeLabel } from '@features/flavor/archetype-label';
+import { noticeUnlessRefused } from '@adapter/ui/render/refusal-watch';
 
 /**
  * 取り込む時点で開いていたノート。
@@ -359,12 +360,12 @@ export function putAssetIntoNote(args: PutAssetArgs): void {
       place!.at = next === null ? null : { kind: 'after', anchor: ref };
       if (next !== null) place!.body = next;
       // 🔑 **どこに入ったかを言う**(#668 F)── 画面は動かさないので、字で場所を指す
-      notify(
+      // 🔴 本文の書き換えが保存側に断られたら「入れました」を札から取り下げる(#2319。赤い字が理由を言う)
+      const putHere =
         intoTitle === undefined
           ? `${why}「${name}」をドロップした所に入れました`
-          : `${why}「${name}」を『${intoTitle}』のドロップした所に入れました`,
-        ...openArg,
-      );
+          : `${why}「${name}」を『${intoTitle}』のドロップした所に入れました`;
+      noticeUnlessRefused(dispatcher, [lid], putHere, () => notify(putHere, ...openArg));
     } else {
       /**
        * ⚠ **この行は等価な変異である**(変異試験 M6 が SURVIVED で教えた、2026-09-08)。
@@ -408,12 +409,12 @@ export function putAssetIntoNote(args: PutAssetArgs): void {
           return;
         }
         if (r === 'refused') return;
-        notify(
+        // 🔴 追記が保存側に断られたら「入れました」を札から取り下げる(#2319)
+        const putTail =
           intoTitle === undefined
             ? `${why}「${name}」を本文のいちばん下に入れました`
-            : `${why}「${name}」を『${intoTitle}』の本文のいちばん下に入れました`,
-          ...openArg,
-        );
+            : `${why}「${name}」を『${intoTitle}』の本文のいちばん下に入れました`;
+        noticeUnlessRefused(dispatcher, [lid], putTail, () => notify(putTail, ...openArg));
         // ⚠ 知らせの**後**に数える ── まとめた回の締め(件数)が、この 1 行を上書きする側
         onPut?.(name);
       };
