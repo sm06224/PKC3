@@ -12,6 +12,8 @@
  *   打ちかけの字ごと捨てられる(`cell-input.ts` の #745 と同じ)。重ね物なら差分描画が数えずに残す。
  *   位置は付箋から引き直す(`positionPlaceInline`)── 描画のたびに呼ぶので、付箋を動かしても追って来る。
  * - 欄は同時に **1 つだけ**(開いている間に別の付箋の「追記」を押すと、前の欄は閉じて移る)。
+ *   🔴 ただし前の欄の字を**打ち変えていたら移らない**(#2274、外部レビュー Q-032)── 前の欄に理由を出して焦点を戻す。
+ *   直す前は打ちかけの字が断り無しに消えた。
  *
  * ⚠ ここは**描くだけ**。書く(`APPEND_TO_ENTRY` / `RENAME_ENTRY_TITLE`)のは binder の受け手。
  */
@@ -38,6 +40,15 @@ export const PLACE_INLINE_SEND_LABEL = '追記する';
 export const PLACE_INLINE_RENAME_LABEL = '題名を直す';
 export const PLACE_INLINE_CANCEL_LABEL = 'やめる';
 export const PLACE_INLINE_TEXT_LABEL = '付箋の字を直す';
+
+/** 🔴 打ちかけの欄があるのに、ほかの付箋の欄を開こうとしたときの字(#2274)。 */
+export function placeInlineDirtyNote(commitLabel: string): string {
+  return `打ちかけの字があります。「${commitLabel}」か「${PLACE_INLINE_CANCEL_LABEL}」を押してから、ほかの付箋の欄を開いてください`;
+}
+
+/** 🔴 欄の相手の付箋が見つからなくなったときの字(#2275)。打った字は欄に残す。 */
+export const PLACE_INLINE_LOST_NOTE =
+  '本文が変わり、この欄の付箋が見つかりません(打った字は欄に残してあります。コピーしてから「やめる」を押してください)';
 
 /**
  * 付箋の下端に「追記」を置く / 外す(冪等)。`appendable` が偽なら外す
@@ -96,6 +107,25 @@ export function placeInlineOpened(el: HTMLElement): PlaceInlineOpened | null {
 /** 欄が付箋のどれに付いているか(付箋は作り直されるので、切れたら lid で引き直す)。 */
 const anchors = new WeakMap<HTMLElement, HTMLElement>();
 
+/** 開き行の `#名前`(`:::format{#名前 .pkc-place …}`)。無ければ `null`。 */
+function placeNameOf(openLine: string): string | null {
+  const m = /\{#([^\s}]+)/.exec(openLine);
+  return m === null ? null : m[1]!;
+}
+
+/** 欄を開いたときに入れた字(打ち変えたかを見る。#2274)。 */
+const initials = new WeakMap<HTMLElement, string>();
+
+/** 🔴 欄の字を、開いたときから打ち変えたか(#2274)。 */
+export function placeInlineDirty(el: HTMLElement): boolean {
+  return placeInlineText(el) !== (initials.get(el) ?? '');
+}
+
+function commitLabelOf(el: HTMLElement): string {
+  const mode = el.getAttribute('data-pkc-mode');
+  return mode === 'append' ? PLACE_INLINE_SEND_LABEL : mode === 'text' ? PLACE_INLINE_TEXT_LABEL : PLACE_INLINE_RENAME_LABEL;
+}
+
 function blocksOf(host: Element, lid: string): HTMLElement[] {
   return [...host.querySelectorAll<HTMLElement>('.pkc-place[data-pkc-place-entry]')].filter(
     (b) => b.getAttribute('data-pkc-place-entry') === lid,
@@ -124,6 +154,12 @@ export function openPlaceInline(
     focusPlaceInline(cur);
     return cur;
   }
+  // 🔴 打ちかけの欄は黙って閉じない(#2274、外部レビュー Q-032)── 理由を出して、前の欄へ焦点を戻す
+  if (cur !== null && placeInlineDirty(cur)) {
+    showPlaceInlineNote(cur, placeInlineDirtyNote(commitLabelOf(cur)));
+    focusPlaceInline(cur);
+    return cur;
+  }
   closePlaceInline(host);
   const el = doc.createElement('div');
   el.setAttribute('data-pkc-field', PLACE_INLINE_FIELD);
@@ -137,6 +173,7 @@ export function openPlaceInline(
   input.setAttribute('data-pkc-field', PLACE_INLINE_INPUT_FIELD);
   input.rows = mode === 'append' ? 2 : mode === 'text' ? 3 : 1;
   input.value = initial;
+  initials.set(el, initial);
   input.setAttribute(
     'aria-label',
     mode === 'append' ? 'このノートの末尾へ足す字' : mode === 'text' ? '付箋の字' : '新しい題名',
@@ -205,21 +242,38 @@ export function positionPlaceInline(host: Element): void {
   if (el === null) return;
   const lid = el.getAttribute('data-pkc-entry') ?? '';
   let block = anchors.get(el);
+  const placeLine = el.getAttribute('data-pkc-place-line');
   if (block === undefined || !block.isConnected) {
     // 🔴 ふつうの付箋(`text`)は置いたノートが無いので、開き行の行番号で引き直す(#1662 1)
-    const placeLine = el.getAttribute('data-pkc-place-line');
+    // 🔴 ただし名前(`#名前`)のある付箋は**名前で**引き直す(#2275、外部レビュー Q-031)── 上に行が足されると
+    //   行番号がずれ、同じ行番号の別の物(や何も無い行)を指す。名前は行がずれても変わらない
+    const plain = (): HTMLElement[] => [...host.querySelectorAll<HTMLElement>('.pkc-place:not([data-pkc-place-entry])')];
+    const name = placeLine === null ? null : placeNameOf(openedAt.get(el)?.openLine ?? '');
+    const byName = name === null ? [] : plain().filter((b) => b.id === name);
     block =
       placeLine === null
         ? blocksOf(host, lid)[0]
-        : [...host.querySelectorAll<HTMLElement>('.pkc-place:not([data-pkc-place-entry])')].find(
-            (b) => b.getAttribute('data-pkc-place-line') === placeLine,
-          );
+        : byName.length === 1
+          ? byName[0]
+          : plain().find((b) => b.getAttribute('data-pkc-place-line') === placeLine);
     if (block === undefined) {
+      /**
+       * 🔴 **打ちかけの字があるなら閉じない**(#2275、外部レビュー Q-031)── 直す前は、打っている間に別のウィンドウで
+       *   本文が変わり付箋を引き直せないと、欄ごと字が消えた。理由を出して欄は残す(確定は開き行の検めが断る)。
+       */
+      if (placeInlineDirty(el)) {
+        showPlaceInlineNote(el, PLACE_INLINE_LOST_NOTE);
+        return;
+      }
       closePlaceInline(host);
       return;
     }
     anchors.set(el, block);
   }
+  // 🔴 書く先の行番号を、付箋のいまの行番号へ合わせる(#2275)── 上に行が足されても、同じ付箋の開き行を指す
+  //   (書く直前に、開いたときの開き行と字に一致するかを検めるので、別の付箋へは書かない。#2256)
+  const blockLine = block.getAttribute('data-pkc-place-line');
+  if (placeLine !== null && blockLine !== null && blockLine !== placeLine) el.setAttribute('data-pkc-place-line', blockLine);
   const num = (v: string): number => (Number.isFinite(parseFloat(v)) ? parseFloat(v) : 0);
   const left = num(block.style.left);
   const top = num(block.style.top);
