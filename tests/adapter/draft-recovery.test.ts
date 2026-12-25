@@ -310,6 +310,39 @@ describe('draft-writer(控える側)', () => {
     expect(store.map.get(`${CID}\u0000n1`)).toMatchObject({ body: DISK + '確定した行\n' });
   });
 
+  /**
+   * 🔴 #2252(外部レビュー Q-015): 行の欄の本文は frontmatter を外した物 ── 控えに前書きを付け直さないと、
+   *   「戻す」→保存で題名・タグなどが黙って消える。
+   */
+  it('🔴 前書きのあるノートでも、行の欄の打ちかけの控えは前書きつきの本文になる(#2252)', async () => {
+    const FM = '---\ntitle: 前書き\ntags: [q015]\n---\n';
+    const d = new Dispatcher();
+    d.dispatch({ type: 'SYS_BOOTED', cid: CID, metas: [meta('n1', '買い物')], relations: [] });
+    d.dispatch({ type: 'SELECT_ENTRY', lid: 'n1' });
+    d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: FM + DISK });
+    const store = new MemoryDraftStore();
+    const f = fakeClock();
+    let rowBody: string | null = null;
+    const w = connectDraftWriter({
+      dispatcher: d, store, cid: CID, tab: 'A', clock: f.clock, readTitle: () => null,
+      readRowBody: () => rowBody,
+      isRowInput: (el) => el.getAttribute('data-pkc-field') === ROW_SOURCE_FIELD,
+    });
+    d.dispatch({ type: 'START_EDIT' });
+    const row = document.createElement('textarea');
+    row.setAttribute('data-pkc-field', ROW_SOURCE_FIELD);
+    document.body.append(row);
+    // 対照: 行の欄を開いただけ(本文は前書きを外した物のまま)── 変わっていないので控えない
+    rowBody = DISK;
+    row.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle(f, w);
+    expect(store.map.size, '打っていないのに控えた(前書きを外した本文を「変わった」と読んだ)').toBe(0);
+    rowBody = DISK + '打ちかけの行\n';
+    row.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle(f, w);
+    expect(store.map.get(`${CID}\u0000n1`), '控えが前書きを落とした').toMatchObject({ body: FM + DISK + '打ちかけの行\n' });
+  });
+
   it('編集の欄でない input では控えない(対照群)', async () => {
     const { d, store, f, w } = setup();
     d.dispatch({ type: 'START_EDIT' });

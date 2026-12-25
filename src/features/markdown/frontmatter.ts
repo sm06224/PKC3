@@ -104,6 +104,17 @@ export function frontmatterLineCount(body: string): number {
   return loc === null ? 0 : loc.lineCount;
 }
 
+/**
+ * 🔴 **`source` の先頭の frontmatter の行を、frontmatter を外した本文 `rest` の前へ付け直す**(#2252)。
+ * ⚠ 1 面の編集の行の欄は「frontmatter を外した本文」に打ちかけを継ぎ足す ── それを控え(`draft-writer`)や
+ *   グラフ(`detail.ts` の `chartBody`)へ渡すときは、ここで付け直す。**規則は 1 本**(付け直しを 2 か所で書かない)。
+ * 切り方は `frontmatterLineCount` の物理行(`split('\n').slice(n)`)と同じ。frontmatter が無ければ `rest` をそのまま返す。
+ */
+export function withFrontmatterOf(source: string, rest: string): string {
+  const n = frontmatterLineCount(source);
+  return n === 0 ? rest : `${source.split('\n').slice(0, n).join('\n')}\n${rest}`;
+}
+
 /** `locateFrontmatter` の答え。位置は全部 `body` / `after`(開きの fence を落とした残り)の offset。 */
 interface FrontmatterLocation {
   /** 開きの fence を落とした残り(`body.slice(開きの長さ)`)。 */

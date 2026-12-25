@@ -26,6 +26,7 @@ import {
   type DraftPart,
   type DraftRecord,
 } from '@features/draft/draft-recovery';
+import { withFrontmatterOf } from '@features/markdown/frontmatter';
 import type { DraftStore } from './draft-store';
 
 export interface DraftWriterDeps {
@@ -228,7 +229,9 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     // 🔴 答えていない控えが在るノートは触らない(古い控えを残す)
     if (deps.isPending?.(lid) === true) return;
     // 🔴 行の欄に打ちかけがあれば、それを継ぎ足した本文を控える(#1163 依頼 248)
-    const body = deps.readRowBody?.() ?? st.openBody.body;
+    // 🔴 行の欄の本文は frontmatter を外した物 ── 付け直さないと「戻す」→保存で前書きが消える(#2252)
+    const row = deps.readRowBody?.() ?? null;
+    const body = row === null ? st.openBody.body : withFrontmatterOf(st.openBody.body, row);
     const title = deps.readTitle() ?? session.lastTitle;
     session.lastTitle = title;
     const unchanged = body === st.openBody.baseline && title === session.startTitle;

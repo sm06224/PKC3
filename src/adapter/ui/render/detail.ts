@@ -22,6 +22,7 @@ import { isOnePaneEditorMode, isRichEditorMode } from '@features/editor-mode';
 import { flipTaskInDraft } from '@features/markdown/body-rewrite';
 import {
   frontmatterLineCount,
+  withFrontmatterOf,
   bodyBelowFrontmatter,
   frontmatterProblem,
   parseFrontmatter,
@@ -3835,7 +3836,8 @@ export class DetailRenderer {
       const field = pane.querySelector<HTMLElement>(`[data-pkc-field="row-source"], [data-pkc-rich-wrap]`);
       const draft = field === null ? null : rowDraftBody(field);
       if (draft === null) return body;
-      return fmLines === 0 ? draft : `${body.split('\n').slice(0, fmLines).join('\n')}\n${draft}`;
+      // 🔑 frontmatter の付け直しは控え(`draft-writer`)と同じ 1 本(#2252)
+      return withFrontmatterOf(body, draft);
     };
     /** 打鍵が落ち着いたらグラフを引き直す(打つたびには評価しない)。 */
     let chartTimer: ReturnType<typeof setTimeout> | null = null;
