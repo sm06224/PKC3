@@ -22,7 +22,7 @@ async function makeNote(page: Page, title: string, body: string): Promise<void> 
 const note = (page: Page) => page.locator('[data-pkc-region="detail"] [data-pkc-field="place-inline-note"]');
 const field = (page: Page) => page.locator('[data-pkc-region="detail"] [data-pkc-field="place-inline-input"]');
 
-test.setTimeout(90_000);
+test.describe.configure({ timeout: 90_000 });
 
 test('Q-033: 章の編集で断られた理由が、章の編集をやめた後も欄の下に残るか', async ({ page }) => {
   collectPageErrors(page);
