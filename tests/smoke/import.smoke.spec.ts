@@ -1638,7 +1638,7 @@ test('🔴 md ZIP: 落ちるものを言い、添付が**相対パス**で入る
   // ⚠ 右の列(コレクションの面)は上の zip を押した所から開いたまま ── 読み込み直さない
   // 🔴 「書き出す ▾」を開いて、一覧に項目が見える(`toBeVisible`)ことを確かめてから押す(#1029 / #501。`clickExportMenuItem` がやる)
   await clickExportMenuItem(page, 'export-markdown-folder');
-  await expect(page.locator('[data-pkc-region="status"]')).toContainText('件のノートを『');
+  await expect(page.locator('[data-pkc-region="status"]')).toContainText(/ノート \d+ 件.*を『/);
   const written = await page.evaluate(async () => {
     const root = await navigator.storage.getDirectory();
     const out = await root.getDirectoryHandle('pkc-md-out');

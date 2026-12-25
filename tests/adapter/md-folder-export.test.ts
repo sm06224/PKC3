@@ -256,11 +256,13 @@ describe('Markdown を PC のフォルダへ(#1455 (b))', () => {
       listAssetMetas: async () => [{ key: 'ast-mov', mime: 'application/octet-stream', size: 1, hash: null }],
       getAssetBlob: async () => new Blob([new Uint8Array([9])]),
     };
-    const { dispatcher, deps, reported } = setup({ source: src });
+    const { dispatcher, deps, reported, notices } = setup({ source: src });
     const root = new FakeDir('選んだ場所');
     await go(dispatcher, deps, pickerOf(root));
     const got = [...root.dirs.values()][0]!.flat();
     expect([...got.keys()], '拡張子が bin になっている').toContain('assets/ast-mov.mov');
+    // 🔴 添付の行を「ノート」と数えない(#2339、Q-053 と同じ型)── 直す前は「3 件のノートを」
+    expect(notices.at(-1)).toMatch(/^ノート 2 件・添付 1 件を『/);
     // 🔴 書き出したノートへのリンクは、書き出した .md へのリンクに書き換わる(#1163 依頼 116-3)── 数えて言う
     expect(reported.flat()).toContain('ノートへのリンク 2 件を、書き出したノートのファイル(.md)へのリンクに書き換えました');
   });
@@ -283,7 +285,7 @@ describe('Markdown を PC のフォルダへ(#1455 (b))', () => {
     expect(root.files.get('メモ.md')).toBe(mine);
     expect(root.files.get(`${base}-2`)).toBe(mine);
     expect(root.dirs.get(`${base}-3`)!.flat().size).toBe(4);
-    expect(notices.at(-1)).toBe(`2 件のノートを『${base}-3』に書き出しました(添付 1)。取り込み直せません`);
+    expect(notices.at(-1)).toBe(`ノート 2 件を『${base}-3』に書き出しました(添付 1)。取り込み直せません`);
   });
 
   it('🔴 窓を閉じたら何も言わない(進行中の字も出さない / 失敗にもしない)', async () => {

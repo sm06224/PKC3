@@ -656,7 +656,7 @@ describe('importPkc2File (P6b 実行部)', () => {
     expect(await importPkc2File(d, deps, file)).toBeNull();
     expect(written).toHaveLength(2); // disk には残っている
     // 「失敗しました」とだけ言うと、素直な再取込が二重取込になる
-    expect(d.getState().error).toMatch(/2 件のノートまで取り込みました/);
+    expect(d.getState().error).toMatch(/ノート 2 件まで取り込みました/);
     expect(d.getState().error).toMatch(/二重になります/);
     expect(reloadCount()).toBe(1); // 書けた分は必ず画面へ出す
     expect(d.getState().entryMetas.size).toBe(2);
@@ -1768,7 +1768,7 @@ describe('importPkc2File (P6b 実行部)', () => {
       await importPkc2File(d, deps, file);
 
       expect(seen).toEqual([
-        { noteCount: 1, assetCount: 0, hasRelations: false, hasRevisions: false, exportedAt: expect.any(String), partial: false, trashCount: 0 },
+        { noteCount: 1, kinds: { notes: 1, attachments: 0, folders: 0, smart: 0 }, assetCount: 0, hasRelations: false, hasRevisions: false, exportedAt: expect.any(String), partial: false, trashCount: 0 },
       ]);
     });
 
@@ -2657,7 +2657,8 @@ describe('取り込みを途中でやめる(依頼 253)', () => {
     expect(h.relations, 'やめた後の段(つながり)まで書いた').toEqual([]);
     // 画面からも消えている(DELETE_ENTRIES が効いた)
     expect([...h.d.getState().entryMetas.keys()], 'ノートが一覧に残っている').toEqual([]);
-    expect(h.notices.at(-1)).toContain('取り込みをやめました。ここまでに入れた 3 件のノートはゴミ箱へ移しました(ゴミ箱から戻せます)');
+    expect(h.notices.at(-1)).toContain(// 🔴 添付の行を「ノート」と数えない(#2339)── 直す前は「3 件のノート」
+      '取り込みをやめました。ここまでに入れたノート 1 件・添付 2 件はゴミ箱へ移しました(ゴミ箱から戻せます)');
     expect(h.d.getState().error).toBeNull();
     expect(h.importedCalls, '取り消しの記憶(import-undo)へ渡っていない').toEqual([['a', 'f1', 'f2']]);
     expect(j.finished).toEqual([j.tokens[0]]);
@@ -2699,7 +2700,7 @@ describe('取り込みを途中でやめる(依頼 253)', () => {
     expect(h.d.getState().phase, '空振り: 編集中になっていない').toBe('editing');
     expect(h.d.getState().openBody?.body, '下書きが消えた').toBe('# 失いたくない下書き\n');
     const last = h.notices.at(-1) ?? '';
-    expect(last).toContain('ここまでに入れた 3 件のノートは残っています');
+    expect(last).toContain('ここまでに入れたノート 1 件・添付 2 件は残っています');
     expect(last).toContain('「取り込みを取り消す」を押してください');
     expect(last).not.toContain('ゴミ箱へ移しました');
     // 取り消せる記憶は渡してある(後で「取り込みを取り消す」を押せる)

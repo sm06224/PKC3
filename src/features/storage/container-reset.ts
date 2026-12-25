@@ -35,6 +35,7 @@
 
 import { BACKUP_LABEL } from './rescue-labels';
 import { refuseWhenWorkspacesRemain } from './workspace-guard';
+import { asKindTally, kindPhrase, listedTotalNote, type KindTally } from '../entry-kind-count';
 
 /** 捨てるのに要る口。⚠ **全部必須**(optional にすると、渡し忘れが黙って通る)。 */
 export interface ContainerResetPorts {
@@ -168,13 +169,14 @@ export interface ResetRescueSeen {
  * ⚠ **記法を書かない**(`**` / `` ` ``)── 出るのは `textContent` なので
  *   そのまま記号が見える(お知らせと同じ規律)。改行は `pre-wrap` で効く。
  *
- * @param notes いま**一覧に出ている**件数。⚠ 「在る件数」ではない(下の ⚠ を見よ)
+ * @param notes いま**一覧に出ている**件数。⚠ 「在る件数」ではない(下の ⚠ を見よ)。
+ *   🔴 種類ごとの数(`KindTally`)を渡す(#2339)── 数 1 つはノートだけの数として読む
  * @param keeps 消えずに残る物の名前。⚠ **呼び側が定数から組む**
  *   ── ここで「約 93MB」と手で書くと、一式の大きさを変えた日に嘘になる
  * @param rescued この画面で拾って書き出した成果(まだなら `null`)
  */
 export function resetExplainMessage(opts: {
-  readonly notes: number;
+  readonly notes: number | KindTally;
   readonly keeps: readonly string[];
   readonly rescued: ResetRescueSeen | null;
   /**
@@ -188,7 +190,8 @@ export function resetExplainMessage(opts: {
    */
   readonly assetsOnDisk: number | null;
 }): string {
-  const { notes, keeps, rescued, assetsOnDisk } = opts;
+  const { keeps, rescued, assetsOnDisk } = opts;
+  const listed = asKindTally(opts.notes);
   /**
    * 🔴 **「拾ったか」を真偽で言わない**(#971 段③ と同じ向き)。
    * ⚠ 壊れているときは **0 件のファイル**が書き出せてしまうので、
@@ -197,7 +200,8 @@ export function resetExplainMessage(opts: {
   const backup =
     rescued === null
       ? `⚠ このタブを開いてからは、まだバックアップを取っていません。先に左下の「${BACKUP_LABEL}」を押してください。`
-      : `このタブを開いてから取ったバックアップに入っているノートは ${rescued.entries} 件です` +
+      : // ⚠ 拾い出しの数はフォルダや添付の行も入った数 ── 「ノートは N 件」と言わない(#2339)。上の「消えるもの」の合計と比べられる形にする
+        `このタブを開いてから取ったバックアップに入っているのは、フォルダや添付の行も合わせて ${rescued.entries} 件です` +
         (rescued.skipped + rescued.empty + rescued.bodyMissing > 0
           ? `(読み込めなかった箇所 ${rescued.skipped} / 空だった箇所 ${rescued.empty} / 本文が読めなかったノート ${rescued.bodyMissing} 件)`
           : '') +
@@ -227,7 +231,8 @@ export function resetExplainMessage(opts: {
     'この端末のノートの保存データを、すべて消します(Office などの一式は残ります)。元に戻せません。',
     '',
     '消えるもの',
-    `・いま一覧に出ている ${notes} 件のノート(題名・本文・履歴・フォルダ・タグ・付箋・板)`,
+    // 🔴 種類ごとに言う(#2339)── 全部を「ノート」と数えない。合計はバックアップの数と比べるために添える
+    `・いま一覧に出ている ${kindPhrase(listed)}${listedTotalNote(listed)}(題名・本文・履歴・フォルダ・タグ・付箋・板)`,
     '・添付したファイルの中身',
     // 🔑 **0 件と出ていても「空だ」と読ませない** ── 壊れているときは
     //    一覧そのものが引けていないことがある(見えている数 ≠ 在る数)

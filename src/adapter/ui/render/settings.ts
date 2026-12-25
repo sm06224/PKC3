@@ -111,6 +111,7 @@ import { createCopyHistorySection } from './settings/copy-history';
 import { createTooNarrowSection } from './settings/too-narrow';
 import { createPersistSection } from './settings/persist';
 import { createNoticesSection, createNoticeListSection } from './settings/notices';
+import { kindPhrase } from '@features/entry-kind-count';
 
 
 export class SettingsRenderer {
@@ -658,7 +659,8 @@ export class SettingsRenderer {
         li.setAttribute('data-pkc-cid', r.cid);
         const name = document.createElement('span');
         name.setAttribute('data-pkc-field', 'workspace-name');
-        name.textContent = `${r.title}(ノート ${String(r.notes)} 件)`;
+        // 🔴 数は種類ごと(#2339、Q-053)── フォルダと添付を「ノート」と数えない
+        name.textContent = `${r.title}(${kindPhrase(r.kinds)})`;
         li.append(name);
         if (r.current) {
           const mark = document.createElement('span');

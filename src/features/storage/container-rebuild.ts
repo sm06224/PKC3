@@ -71,6 +71,7 @@ import { extractMeta } from '../flavor';
 import type { ArchiveSource } from '../export/pkc3-archive';
 import { archiveSuffix } from '../export/archive-kind';
 import { humanBytes } from '../human-bytes';
+import { asKindTally, kindPhrase, listedTotalNote, type KindTally } from '../entry-kind-count';
 import {
   assetArchivePorts,
   collectRescuedExtras,
@@ -867,11 +868,13 @@ export function rebuildDoneMessage(r: RebuildReport): string {
  * 手で書くと、終わった後の字(`rebuildDoneMessage`)と**片方だけ**直る(§7)。
  */
 export function rebuildExplainMessage(opts: {
-  readonly notes: number;
+  /** いま一覧に出ている数。🔴 種類ごと(`KindTally`)を渡す(#2339)── 数 1 つはノートだけの数として読む。 */
+  readonly notes: number | KindTally;
   /** 🔑 いまこの端末に在る添付の件数(数えられなければ `null`)。 */
   readonly assetsOnDisk: number | null;
 }): string {
-  const { notes, assetsOnDisk } = opts;
+  const { assetsOnDisk } = opts;
+  const listed = asKindTally(opts.notes);
   /**
    * 🔴 **「触りません」を、数えたときだけ数で言う**(#1005 と同じ向き)。
    * ⚠ 数えられなかったのに「N 件は残ります」と書くと、**0 件の人が安心する**。
@@ -898,7 +901,8 @@ export function rebuildExplainMessage(opts: {
     '⚠ 始めると、途中で止めることはできません。',
     '',
     '残るもの',
-    `・いま一覧に出ている ${notes} 件のノート(題名・本文・タグ・チェック)`,
+    // 🔴 種類ごとに言う(#2339)── 全部を「ノート」と数えない
+    `・いま一覧に出ている ${kindPhrase(listed)}${listedTotalNote(listed)}(題名・本文・タグ・チェック)`,
     attach,
     '・設定・見た目・ショートカットキーの割り当て・読んだお知らせの記録',
     // 🔑 読めた分は戻す(#1087。2026-10-14 の実測で、索引だけ壊れた DB はこれらも読めた)

@@ -37,6 +37,7 @@ import { normalizePinLids } from '../relation/note-pins';
 import { labelsFor, normalizeNoteLabels, type NoteLabelEntry } from '../note-label';
 import { safeName } from './file-name';
 import { parseSyncSeed, type SyncSeed } from '../sync/sync-seed';
+import { kindSlot } from '../entry-kind-count';
 
 export const ARCHIVE_FORMAT = 'pkc3-archive';
 /**
@@ -371,6 +372,8 @@ export async function writeArchive(
   // ── container.json を**部品として**積む(丸ごと文字列にしない)
   const parts: ZipPart[] = [`{"meta":${j({ cid: src.cid, title: src.title })},"entries":[`];
   let entryCount = 0;
+  /** 🔴 `entryCount` の種類ごとの内訳(#2339)── 取り込みの確認で、フォルダや添付の行を「ノート」と数えないため。 */
+  const kinds = { notes: 0, attachments: 0, folders: 0, smart: 0 };
   /** 実際に書いたノートの lid(下の relations / revisions を、書いたノートに絞るために持つ)。 */
   const exportedLids = new Set<string>();
   let blobChars = 0;
@@ -398,6 +401,7 @@ export async function writeArchive(
       const e = toArchiveEntry(m, r.body);
       chunk += entryCount === 0 ? j(e) : `,${j(e)}`;
       entryCount++;
+      kinds[kindSlot(m.archetype)] += 1;
       exportedLids.add(e.lid);
       if (src.readableNotes === true && !readableDropped) {
         readableChars += r.body.length;
@@ -504,6 +508,8 @@ export async function writeArchive(
         ...(src.partial === true ? { partial: true } : {}),
         counts: {
           entries: entryCount,
+          // 🔑 内訳(#2339)。⚠ 読む側は無くても動く(古いバックアップには無い)── 照合(`entries` の数)には使わない
+          kinds,
           relations: relCount,
           revisions: revCount,
           assets: assetMetas.length,

@@ -27,6 +27,7 @@
 import { readZipDirectory, readZipText, unwrapSingleTopDir, ZipReadError } from './zip-reader';
 import { isTooLargeToRead } from './too-large';
 import { ARCHIVE_FORMAT, type Pkc3Archive } from '../export/pkc3-archive';
+import { kindPhrase, kindTotal, tallyKinds, type KindTally } from '../entry-kind-count';
 
 export interface ArchivePreview {
   readonly noteCount: number;
@@ -39,6 +40,24 @@ export interface ArchivePreview {
   readonly exportedAt: string | null;
   /** 🔴 壊れたときに拾えた分だけのバックアップか(依頼 119-4。manifest の `partial`。ファイル名は見ない)。 */
   readonly partial: boolean;
+  /**
+   * 🔴 `noteCount` の種類ごとの内訳(#2339)── 「ノート N 件」にフォルダや添付の行を混ぜない。
+   * 省略 = 分からない(内訳を書いていない古いバックアップ)。そのときは合計だけを、ノートと言わずに出す。
+   */
+  readonly kinds?: KindTally;
+}
+
+/** manifest の `counts.kinds` を読む。⚠ 形が違えば無いのと同じ(古い・壊れた物で窓を止めない)。 */
+function manifestKinds(v: unknown): KindTally | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  const n = (k: string): number | null => (typeof o[k] === 'number' && Number.isFinite(o[k]) && (o[k] as number) >= 0 ? (o[k] as number) : null);
+  const notes = n('notes');
+  const attachments = n('attachments');
+  const folders = n('folders');
+  const smart = n('smart');
+  if (notes === null || attachments === null || folders === null || smart === null) return undefined;
+  return { notes, attachments, folders, smart };
 }
 
 /**
@@ -54,7 +73,7 @@ export async function peekArchivePreview(zip: Blob): Promise<ArchivePreview | nu
     format?: unknown;
     exported_at?: unknown;
     partial?: unknown;
-    counts?: { entries?: unknown; relations?: unknown; revisions?: unknown; trash?: unknown };
+    counts?: { entries?: unknown; kinds?: unknown; relations?: unknown; revisions?: unknown; trash?: unknown };
   };
   try {
     manifest = JSON.parse(await readZipText(zip, hits[0]!)) as typeof manifest;
@@ -68,8 +87,11 @@ export async function peekArchivePreview(zip: Blob): Promise<ArchivePreview | nu
   if (typeof counts?.entries !== 'number') return null;
   // ⚠ 目録(zip の中央ディレクトリ)から実数える ── manifest の meta 数ではない
   const assetCount = dir.filter((e) => !e.isDirectory && e.name.startsWith('assets/')).length;
+  // ⚠ 内訳の合計が `entries` と合わないなら使わない(合わない数を 2 つ並べない)
+  const kinds = manifestKinds(counts.kinds);
   return {
     noteCount: counts.entries,
+    ...(kinds !== undefined && kindTotal(kinds) === counts.entries ? { kinds } : {}),
     assetCount,
     hasRelations: typeof counts.relations === 'number' && counts.relations > 0,
     hasRevisions: typeof counts.revisions === 'number' && counts.revisions > 0,
@@ -87,6 +109,7 @@ export async function peekArchivePreview(zip: Blob): Promise<ArchivePreview | nu
 export function archivePreviewOf(archive: Pkc3Archive): ArchivePreview {
   return {
     noteCount: archive.entries.length,
+    kinds: tallyKinds(archive.entries),
     assetCount: archive.assetSources.size,
     hasRelations: archive.relations.length > 0,
     hasRevisions: archive.revisions.length > 0,
@@ -134,8 +157,12 @@ export function formatArchivePreviewMessage(preview: ArchivePreview, fileName?: 
         ]
       : []),
     `このバックアップには、次が入っています。`,
-    `ノート ${String(preview.noteCount)} 件`,
-    `添付 ${String(preview.assetCount)} 件`,
+    // 🔴 種類ごとに言う(#2339)── フォルダや添付の行を「ノート」と数えない。内訳を書いていない古いバックアップは合計だけ
+    preview.kinds !== undefined
+      ? kindPhrase(preview.kinds)
+      : `ノート・フォルダ・添付の行 ${String(preview.noteCount)} 件(内訳はこのバックアップに書かれていません)`,
+    // 🔑 添付の中身(ファイル)の数 ── 上の行の「添付」(行の数)と呼び分ける
+    `添付のファイル ${String(preview.assetCount)} 件`,
     // 🔴 ゴミ箱のノートも入っていれば言う(依頼 105-2・297 A ── ゴミ箱に入った状態で戻る)。無いときは行ごと出さない
     ...(preview.trashCount > 0 ? [`ゴミ箱のノート ${String(preview.trashCount)} 件(ゴミ箱に入った状態で戻ります)`] : []),
     `つながり ${preview.hasRelations ? '有' : '無'}`,

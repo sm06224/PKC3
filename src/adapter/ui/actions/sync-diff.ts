@@ -11,6 +11,7 @@
  */
 import { errorText } from '@features/error-text';
 import type { ShareOutcome } from '@adapter/platform/share-file';
+import { asKindTally, kindPhrase, type KindTally } from '@features/entry-kind-count';
 import { readDiffZip, writeDiffZip, DIFF_SUFFIX, type DiffAssetMeta, type DiffFile, type DiffFingerprint, type DiffNote } from '@features/sync/diff-file';
 import { fingerprintDigest, planExport, planFolderExport, type SelectiveExport } from '@features/sync/sync-export';
 import { resolveSelectiveClosure, type SelectiveClosure } from '@features/sync/selective-sync';
@@ -192,6 +193,8 @@ export interface BuiltDiff {
   skipped: false;
   blob: Blob;
   counts: { notes: number; relations: number; deletions: number; assets: number; total: number };
+  /** 🔴 `counts.notes` の種類ごとの内訳(#2339)。省略 = 分からない(ノートだけの数として言う)。 */
+  kinds?: KindTally;
   missingAssets: string[];
   complete: boolean;
   /** 🔴 実際に同梱した添付の合計バイト数(#2151。運んだ添付の `size` の合算 ── 追加の読み書きはしない)。 */
@@ -380,6 +383,7 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
     skipped: false,
     blob: out.blob,
     counts: out.counts,
+    kinds: out.kinds,
     // 🔴 共有添付にしようとして実体が読めなかった・記録と合わなかった物も「足りない添付」(参照は残る)
     missingAssets: [...out.missingAssets, ...unreadable],
     complete: plan.complete,
@@ -415,7 +419,8 @@ export async function exportSyncDiff(deps: SyncDeps, opts: { all?: boolean } = {
     // 🔴 共有をやめたのは失敗ではない ── 静かに終わり、もう一度押せばよいと言う
     if (how === 'cancelled') return deps.notify?.(SYNC_DIFF_SHARE_CANCELLED);
     const lines = [
-      `差分ファイルを${how === 'shared' ? '共有しました' : '書き出しました'}(${out.complete ? '全件' : '前回の同期から変わった分'}: ノート ${out.counts.notes} 件 / 削除の記録 ${out.counts.deletions} 件 / 添付 ${out.counts.assets} 件)`,
+      // 🔴 種類ごとに言う(#2339)── フォルダや添付の行を「ノート」と数えない。添付の中身の数は「添付のファイル」と呼び分ける
+      `差分ファイルを${how === 'shared' ? '共有しました' : '書き出しました'}(${out.complete ? '全件' : '前回の同期から変わった分'}: ${kindPhrase(out.kinds ?? asKindTally(out.counts.notes), { sep: ' / ' })} / 削除の記録 ${out.counts.deletions} 件 / 添付のファイル ${out.counts.assets} 件)`,
     ];
     if (out.skippedLargeAssets > 0) lines.push(syncSkippedLargeLine(out.skippedLargeAssets, out.skippedLargeBytes));
     if (out.missingAssets.length > 0) lines.push(`添付の実体が見つからず、入れられなかった物が ${out.missingAssets.length} 件あります(参照は残っています)`);

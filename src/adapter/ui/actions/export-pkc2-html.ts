@@ -26,6 +26,7 @@ import {
   splitPkc2Shell,
 } from '@features/export/pkc2-container';
 import type { ExportDeps } from './export-archive';
+import { kindPhrase, tallyKinds } from '@features/entry-kind-count';
 
 /** 進行中の字(`…` で終わる ── 結果が出たら置き換わる)。 */
 export const PKC2_HTML_STARTING = 'PKC2 の HTML を書き出しています…';
@@ -145,7 +146,8 @@ export async function exportPkc2Html(
     deps.report(notes);
     progressShown = false; // 次の知らせが進行中の欄を空にする
     deps.notify?.(
-      `PKC2 の HTML を書き出しました(ノート ${plan.container.entries.length} 件・添付 ${assetMetas.length - missing} 件` +
+      // 🔴 種類ごとに言う(#2339)── フォルダや添付の行を「ノート」と数えない。中身の数は「添付のファイル」と呼び分ける
+      `PKC2 の HTML を書き出しました(${kindPhrase(tallyKinds(plan.container.entries))}・添付のファイル ${assetMetas.length - missing} 件` +
         (notes.length > 0 ? ` / 注意 ${notes.length} 件` : '') +
         ')',
     );

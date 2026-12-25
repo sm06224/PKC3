@@ -20,7 +20,7 @@ const NOW = '2026-09-21T00:00:00.000Z';
 
 /** `tests/features/pkc3-archive.test.ts` の fixture と同じ形の最小版。 */
 function source(f: {
-  entries: Array<{ lid: string; body: string }>;
+  entries: Array<{ lid: string; body: string; archetype?: string }>;
   relations?: Array<{ id: string; from_lid: string; to_lid: string; kind: string }>;
   assets?: Array<{ key: string; mime: string; size: number; hash: string | null; bytes: string }>;
   revisions?: Record<string, Array<{ id: string; rev_order: number; kind: string; snapshot: string }>>;
@@ -28,7 +28,7 @@ function source(f: {
   const entries = f.entries.map((e, i) => ({
     lid: e.lid,
     title: e.lid,
-    archetype: 'text',
+    archetype: e.archetype ?? 'text',
     created_at: null,
     updated_at: null,
     entry_order: i + 1,
@@ -85,6 +85,7 @@ describe('peekArchivePreview ── 3 つの file 型 + 旧形式', () => {
     const preview = await peekArchivePreview(blob);
     expect(preview).toEqual({
       noteCount: 2,
+      kinds: { notes: 2, attachments: 0, folders: 0, smart: 0 },
       assetCount: 1,
       hasRelations: true,
       hasRevisions: true,
@@ -104,6 +105,7 @@ describe('peekArchivePreview ── 3 つの file 型 + 旧形式', () => {
     const preview = await peekArchivePreview(blob);
     expect(preview).toEqual({
       noteCount: 1,
+      kinds: { notes: 1, attachments: 0, folders: 0, smart: 0 },
       assetCount: 1,
       hasRelations: false,
       hasRevisions: false,
@@ -119,6 +121,7 @@ describe('peekArchivePreview ── 3 つの file 型 + 旧形式', () => {
     const preview = await peekArchivePreview(blob);
     expect(preview).toEqual({
       noteCount: 1,
+      kinds: { notes: 1, attachments: 0, folders: 0, smart: 0 },
       assetCount: 0,
       hasRelations: false,
       hasRevisions: false,
@@ -142,6 +145,7 @@ describe('peekArchivePreview ── 3 つの file 型 + 旧形式', () => {
     const preview = await peekArchivePreview(blob);
     expect(preview).toEqual({
       noteCount: 2,
+      kinds: { notes: 2, attachments: 0, folders: 0, smart: 0 },
       assetCount: 0,
       hasRelations: true,
       hasRevisions: false,
@@ -149,6 +153,22 @@ describe('peekArchivePreview ── 3 つの file 型 + 旧形式', () => {
       partial: false,
       trashCount: 0,
     });
+  });
+
+  it('🔴 内訳は書き出し側が manifest に刻み、確認の窓は種類ごとに言う(#2339、Q-053 と同じ型)', async () => {
+    const src = source({
+      entries: [
+        { lid: 'f1', body: '', archetype: 'folder' },
+        { lid: 'f2', body: '', archetype: 'folder' },
+        { lid: 'n1', body: '本文' },
+      ],
+    });
+    const preview = await peekArchivePreview((await writeArchive(src, NOW)).blob);
+    expect(preview?.noteCount).toBe(3);
+    expect(preview?.kinds).toEqual({ notes: 1, attachments: 0, folders: 2, smart: 0 });
+    const msg = formatArchivePreviewMessage(preview!);
+    expect(msg).toContain('ノート 1 件・フォルダ 2 件');
+    expect(msg, '直す前の数え方').not.toContain('ノート 3 件');
   });
 
   it('PKC3 のアーカイブでない ZIP は null(確認を出さずに素通しする合図)', async () => {
@@ -171,9 +191,10 @@ describe('formatArchivePreviewMessage', () => {
       exportedAt: NOW,
       partial: false,
       trashCount: 0,
+      kinds: { notes: 3, attachments: 0, folders: 0, smart: 0 },
     });
     expect(msg).toContain('ノート 3 件');
-    expect(msg).toContain('添付 2 件');
+    expect(msg).toContain('添付のファイル 2 件');
     expect(msg).toContain('つながり 有');
     expect(msg).toContain('履歴 無');
     // 🔑 置き換えではなく足すことを、押す前に言う(#1087)
@@ -242,5 +263,20 @@ describe('🔴 拾えた分だけのバックアップを、ファイルの中�
 
   it('通常のバックアップには出さない', () => {
     expect(formatArchivePreviewMessage({ ...base, hasRelations: false, partial: false })).not.toContain('読み出せた分だけ');
+  });
+});
+
+describe('🔴 取り込みの確認で、フォルダや添付の行を「ノート」と数えない(#2339、Q-053 と同じ型)', () => {
+  const base = { noteCount: 8, assetCount: 1, hasRelations: false, hasRevisions: false, exportedAt: null, partial: false, trashCount: 0 };
+  it('内訳があれば種類ごとに言う(直す前は「ノート 8 件」)', () => {
+    const msg = formatArchivePreviewMessage({ ...base, kinds: { notes: 3, attachments: 0, folders: 5, smart: 0 } });
+    expect(msg).toContain('ノート 3 件・フォルダ 5 件');
+    expect(msg).not.toContain('ノート 8 件');
+    expect(msg).toContain('添付のファイル 1 件');
+  });
+  it('内訳の無い古いバックアップは、合計をノートと言わずに出す', () => {
+    const msg = formatArchivePreviewMessage(base);
+    expect(msg).not.toContain('ノート 8 件');
+    expect(msg).toContain('ノート・フォルダ・添付の行 8 件');
   });
 });

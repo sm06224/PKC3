@@ -53,16 +53,36 @@ beforeEach(async () => {
   request = await freshWorker();
 }, 30_000);
 
-async function addNote(cid: string, lid: string, title: string): Promise<void> {
+async function addNote(cid: string, lid: string, title: string, archetype = 'text'): Promise<void> {
   await request({
     op: 'upsertEntry',
     cid,
-    entry: { lid, title, archetype: 'text', body: `本文 ${title}`, entryOrder: 1, status: null, date: null, archived: false },
+    entry: { lid, title, archetype, body: `本文 ${title}`, entryOrder: 1, status: null, date: null, archived: false },
     checkpoint: false,
   });
 }
 
 describe('ワークスペース(保存側) #1455', () => {
+  it('🔴 #2339(Q-053): 一覧と削除の数は種類ごと ── フォルダと添付を「ノート」と数えない', async () => {
+    const a = (await request({ op: 'resolveContainer', title: 'PKC3' })).cid;
+    const { cid: b } = await request({ op: 'createWorkspace', title: '検証' });
+    // ミュゼの画面と同じ形: ノート 3 + フォルダ 5(直す前は「ノート 8 件」)。添付とスマートフォルダも 1 つずつ
+    for (let i = 0; i < 3; i++) await addNote(b, `n${i}`, `ノート${i}`);
+    for (let i = 0; i < 5; i++) await addNote(b, `f${i}`, `フォルダ${i}`, 'folder');
+    await addNote(b, 'at', '添付', 'attachment');
+    await addNote(b, 'sm', '条件', 'smart');
+    const row = (await request({ op: 'listWorkspaces' })).workspaces.find((w) => w.cid === b);
+    expect(row?.kinds).toEqual({ notes: 3, attachments: 1, folders: 5, smart: 1 });
+    // 空のワークスペースは 0(行が無くても欄は在る)
+    expect((await request({ op: 'listWorkspaces' })).workspaces.find((w) => w.cid === a)?.kinds).toEqual({
+      notes: 0,
+      attachments: 0,
+      folders: 0,
+      smart: 0,
+    });
+    expect((await request({ op: 'deleteWorkspace', cid: b })).removed).toEqual({ notes: 3, attachments: 1, folders: 5, smart: 1 });
+  });
+
   it('印が無い間はいちばん古い器を開く / 一覧には使用中が出る', async () => {
     const first = await request({ op: 'resolveContainer', title: 'PKC3' });
     const { cid: second } = await request({ op: 'createWorkspace', title: '個人用' });
@@ -84,7 +104,7 @@ describe('ワークスペース(保存側) #1455', () => {
     await addNote(b, 'p1', '個人のノート');
     expect((await request({ op: 'listEntryMetas', cid: a })).map((m) => m.lid)).toEqual(['e1']);
     expect((await request({ op: 'listEntryMetas', cid: b })).map((m) => m.lid)).toEqual(['p1']);
-    const counts = new Map((await request({ op: 'listWorkspaces' })).workspaces.map((w) => [w.cid, w.notes]));
+    const counts = new Map((await request({ op: 'listWorkspaces' })).workspaces.map((w) => [w.cid, w.kinds.notes]));
     expect([counts.get(a), counts.get(b)]).toEqual([1, 1]);
     // 戻せる
     await request({ op: 'switchWorkspace', cid: a });
@@ -111,7 +131,7 @@ describe('ワークスペース(保存側) #1455', () => {
     // 使っている器は消せない
     await expect(request({ op: 'deleteWorkspace', cid: a })).rejects.toThrow('使っている');
     const r = await request({ op: 'deleteWorkspace', cid: b });
-    expect(r.removedNotes).toBe(1);
+    expect(r.removed).toEqual({ notes: 1, attachments: 0, folders: 0, smart: 0 });
     const list = await request({ op: 'listWorkspaces' });
     expect(list.workspaces.map((w) => w.cid)).toEqual([a]);
     expect(await request({ op: 'listEntryMetas', cid: b }), '削除した器のノートが残っている').toEqual([]);

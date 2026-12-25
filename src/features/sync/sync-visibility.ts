@@ -12,6 +12,7 @@
  * ⚠ pure module。保存は adapter の `SyncHistoryStore`、計測は `SyncFolder`。
  */
 import { humanBytes } from '../human-bytes';
+import { asKindTally, kindPhrase, type KindTally } from '../entry-kind-count';
 
 /** 状態の 1 行(パスフレーズ待ち)。`SyncFolder` の `SYNC_E2E_*_STATUS` の正本。 */
 export const SYNC_E2E_LOCKED_STATUS_TEXT = 'パスフレーズを入れると同期を再開します';
@@ -74,6 +75,8 @@ export interface SyncOwnStats {
   /** ファイルの大きさ(バイト)。 */
   bytes: number;
   notes: number;
+  /** 🔴 `notes` の種類ごとの内訳(#2339)。省略 = 分からない(ノートだけの数として言う)。 */
+  kinds?: KindTally;
   assets: number;
   /** 同梱した添付の合計(バイト)。 */
   assetBytes: number;
@@ -130,11 +133,13 @@ export function formatSyncBreakdown(
 ): string | null {
   const parts: string[] = [];
   if (own !== null) {
-    const assets = own.assets > 0 ? `添付 ${String(own.assets)} 件 ${formatSyncBytes(own.assetBytes)}` : '添付 0 件';
+    // 🔑 添付の中身(ファイル)の数は「添付のファイル」── 行の数の「添付」(下の `kindPhrase`)と呼び分ける(#2339)
+    const assets = own.assets > 0 ? `添付のファイル ${String(own.assets)} 件 ${formatSyncBytes(own.assetBytes)}` : '添付のファイル 0 件';
     const scope = [own.complete ? '全件' : '差分', ...(own.selective ? ['選択同期'] : []), ...(own.encrypted ? ['暗号化'] : [])].join('・');
     const skipped = (own.skippedAssets ?? 0) > 0 ? `・上限超え省略 ${String(own.skippedAssets)} 件 ${formatSyncBytes(own.skippedAssetBytes ?? 0)}` : '';
     const sharedRef = (own.sharedAssets ?? 0) > 0 ? `・共有添付を参照 ${String(own.sharedAssets)} 件 ${formatSyncBytes(own.sharedAssetBytes ?? 0)}` : '';
-    parts.push(`この端末 ${formatSyncBytes(own.bytes)}: ノート ${String(own.notes)} 件・${assets}${skipped}${sharedRef}(${scope})`);
+    // 🔴 種類ごとに言う(#2339)── フォルダや添付の行を「ノート」と数えない
+    parts.push(`この端末 ${formatSyncBytes(own.bytes)}: ${kindPhrase(own.kinds ?? asKindTally(own.notes))}・${assets}${skipped}${sharedRef}(${scope})`);
   } else if (ownBytes !== null && ownBytes > 0) parts.push(`この端末 ${formatSyncBytes(ownBytes)}`);
   if (remotes.length > 0) {
     const sum = remotes.reduce((a, r) => a + (Number.isFinite(r.bytes) && r.bytes > 0 ? r.bytes : 0), 0);

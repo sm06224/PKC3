@@ -109,7 +109,7 @@ describe('formatSyncBreakdown', () => {
   const own = { bytes: 920 * 1024, notes: 42, assets: 3, assetBytes: 860 * 1024, complete: false, encrypted: false, selective: false };
   it('自分 + 相手 + 合計を 1 行で', () => {
     expect(formatSyncBreakdown(own, [{ device: 'd1', bytes: 880 * 1024, encrypted: false, pending: false }], 1.8 * 1024 * 1024)).toBe(
-      '保管先の合計 1.8 MB(この端末 920.0 KB: ノート 42 件・添付 3 件 860.0 KB(差分) / 相手 1 台 880.0 KB)',
+      '保管先の合計 1.8 MB(この端末 920.0 KB: ノート 42 件・添付のファイル 3 件 860.0 KB(差分) / 相手 1 台 880.0 KB)',
     );
   });
   it('全件・選択同期・暗号化・確認待ちを添える', () => {
@@ -118,7 +118,7 @@ describe('formatSyncBreakdown', () => {
         { device: 'd1', bytes: 1024, encrypted: true, pending: true },
         { device: 'd2', bytes: 1024, encrypted: true, pending: false },
       ], 3 * 1024),
-    ).toBe('保管先の合計 3.0 KB(この端末 920.0 KB: ノート 42 件・添付 0 件(全件・選択同期・暗号化) / 相手 2 台 2.0 KB(確認待ち 1 台))');
+    ).toBe('保管先の合計 3.0 KB(この端末 920.0 KB: ノート 42 件・添付のファイル 0 件(全件・選択同期・暗号化) / 相手 2 台 2.0 KB(確認待ち 1 台))');
   });
   it('分からない内訳は作らない(省く)', () => {
     expect(formatSyncBreakdown(null, [], null)).toBeNull();
@@ -193,7 +193,7 @@ describe('🔴 共有添付の内訳(#2152 段 2)', () => {
   const own = { bytes: 42 * 1024, notes: 3, assets: 0, assetBytes: 0, complete: false, encrypted: true, selective: false };
   it('共有添付があれば件数と合計を出す・相手の後ろ', () => {
     const t = formatSyncBreakdown(own, [{ device: 'd1', bytes: 38 * 1024, encrypted: true, pending: false }], 12.8 * 1024 * 1024, null, null, { count: 3, bytes: 12.7 * 1024 * 1024 });
-    expect(t).toBe('保管先の合計 12.8 MB(この端末 42.0 KB: ノート 3 件・添付 0 件(差分・暗号化) / 相手 1 台 38.0 KB / 共有添付 3 件 12.7 MB)');
+    expect(t).toBe('保管先の合計 12.8 MB(この端末 42.0 KB: ノート 3 件・添付のファイル 0 件(差分・暗号化) / 相手 1 台 38.0 KB / 共有添付 3 件 12.7 MB)');
   });
   it('0 件・null は出さない(対照)', () => {
     const base = formatSyncBreakdown(own, [], 100 * 1024);
@@ -203,7 +203,7 @@ describe('🔴 共有添付の内訳(#2152 段 2)', () => {
   });
   it('この端末が共有添付を参照している分を、この端末の内訳に出す', () => {
     const t = formatSyncBreakdown({ ...own, sharedAssets: 2, sharedAssetBytes: 3 * 1024 * 1024 }, [], null);
-    expect(t).toBe('この端末 42.0 KB: ノート 3 件・添付 0 件・共有添付を参照 2 件 3.0 MB(差分・暗号化)');
+    expect(t).toBe('この端末 42.0 KB: ノート 3 件・添付のファイル 0 件・共有添付を参照 2 件 3.0 MB(差分・暗号化)');
   });
 });
 

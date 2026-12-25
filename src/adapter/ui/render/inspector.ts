@@ -112,7 +112,7 @@ import { ensureNoteLayoutControls, ensurePageLayoutFold, noteLayoutSummary, pain
 import { EMPTY_NOTE_LAYOUT, noteLayoutApplies, readNoteLayout, type NoteLayoutSpec } from '@features/page-layout';
 import { selectiveActive, SELECTIVE_ADD_LABEL, SELECTIVE_OUTSIDE_LABEL, SELECTIVE_REASON_LABELS, SELECTIVE_REMOVE_LABEL } from '@features/sync/selective-view';
 import { isReservedSyncLid } from '@features/sync/sync-guard';
-import { SMART_ARCHETYPE } from '@features/smart/smart-spec';
+import { tallyKinds } from '@features/entry-kind-count';
 
 /** 素性の行(`data-pkc-field` → 値を入れる `<dd>`)。 */
 type Rows = Map<string, HTMLElement>;
@@ -2797,16 +2797,8 @@ export class InspectorRenderer {
  *   ⚠ フォルダの数に混ぜない ── 左の札は「フォルダ」と「スマートフォルダ」を分けているので、混ぜると今度はフォルダで食い違う。
  */
 export function collectionCountText(metas: Iterable<{ readonly archetype: string }>): string {
-  let notes = 0;
-  let attachments = 0;
-  let folders = 0;
-  let smart = 0;
-  for (const meta of metas) {
-    if (meta.archetype === 'folder') folders++;
-    else if (meta.archetype === SMART_ARCHETYPE) smart++;
-    else if (meta.archetype === 'attachment') attachments++;
-    else notes++;
-  }
+  // 🔑 分け方は `tallyKinds` の 1 か所(#2339 ── ワークスペースの一覧や知らせと同じ数え方にする)
+  const { notes, attachments, folders, smart } = tallyKinds(metas);
   const base = `ノート ${notes} 件 / 添付 ${attachments} 件 / フォルダ ${folders} 件`;
   return smart === 0 ? base : `${base} / スマートフォルダ ${smart} 件`;
 }

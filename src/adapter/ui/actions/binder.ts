@@ -1497,6 +1497,7 @@ import { isNoteLabelColor, NOTE_LABEL_NAMES } from '@features/note-label';
 import { appNotePins } from '@adapter/platform/note-pin-store';
 import { pinRefusal } from '@features/relation/note-pins';
 import { errorMark, newErrorSince } from '@adapter/state/error-raise';
+import { EMPTY_KIND_TALLY, kindPhrase, tallyKinds, type KindTally } from '@features/entry-kind-count';
 
 type ActionHandler = (
   dispatcher: Dispatcher,
@@ -2066,19 +2067,17 @@ const dualTabIndex = (target: HTMLElement): number | null => {
  * ゴミ箱へ移したフォルダの中に居て、**親を失ってルートに出た**ノートの数(#1087 の見直し 2026-10-13)。
  * ⚠ 別のフォルダにも入っていたノートはそちらに残るので数えない(「ルートに出た」だけを言う)。
  */
-const leftAtRoot = (before: AppState, after: AppState): { notes: number; folders: number } => {
+const leftAtRoot = (before: AppState, after: AppState): KindTally => {
   const was = resolveCanonicalParents(before.entryMetas, before.relations);
   const now = resolveCanonicalParents(after.entryMetas, after.relations);
-  let notes = 0;
-  let folders = 0;
+  const out: { archetype: string }[] = [];
   for (const [child, parent] of was) {
     if (after.entryMetas.has(parent) || !after.entryMetas.has(child)) continue;
     if (now.has(child)) continue;
-    // 🔴 中のフォルダはフォルダと数える(#2336、外部レビュー Q-052)
-    if (after.entryMetas.get(child)?.archetype === 'folder') folders += 1;
-    else notes += 1;
+    out.push({ archetype: after.entryMetas.get(child)?.archetype ?? 'text' });
   }
-  return { notes, folders };
+  // 🔴 中のフォルダはフォルダと数える(#2336、外部レビュー Q-052)。添付・スマートフォルダも分ける(#2339)
+  return tallyKinds(out);
 };
 
 /**
@@ -16168,7 +16167,7 @@ const ACTIONS: Record<string, ActionHandler> = {
     const cur = appWorkspaces.view().rows.find((r) => r.cid === cid);
     void confirmInApp(
       root,
-      `ワークスペース「${cur?.title ?? ''}」を、ノート ${String(cur?.notes ?? 0)} 件ごと削除します。元に戻せません。${
+      `ワークスペース「${cur?.title ?? ''}」を、中の${kindPhrase(cur?.kinds ?? EMPTY_KIND_TALLY)}ごと削除します。元に戻せません。${
         appWorkspaces.view().canCheckOpen ? '' : WORKSPACE_OPEN_UNCHECKED_TEXT
       }`,
       { okLabel: '削除する', cancelLabel: 'やめる', danger: true },
@@ -18665,7 +18664,7 @@ const ACTIONS: Record<string, ActionHandler> = {
         // 🔴 ワークスペースが 2 つ以上なら、説明の窓も出さずに断る(#1455)
         (await refuseIfWorkspacesRemain(dispatcher)) ? ('cancel' as const) : confirmInApp(
           root,
-          rebuildExplainMessage({ notes: dispatcher.getState().entryMetas.size, assetsOnDisk }),
+          rebuildExplainMessage({ notes: tallyKinds(dispatcher.getState().entryMetas.values()), assetsOnDisk }),
           { okLabel: 'ノートの保存データを作り直す', cancelLabel: 'やめる' },
         ),
       )
@@ -18813,7 +18812,8 @@ const ACTIONS: Record<string, ActionHandler> = {
         (await refuseIfWorkspacesRemain(dispatcher)) ? ('cancel' as const) : confirmInApp(
           root,
           resetExplainMessage({
-            notes: dispatcher.getState().entryMetas.size,
+            // 🔴 種類ごとに渡す(#2339)── 全部を「ノート」と数えない
+            notes: tallyKinds(dispatcher.getState().entryMetas.values()),
             /**
              * 🔴 **大きさは定数から引く**(#996 の教訓 ── 画面に出す字を手で書かない)。
              * ⚠ ここで「約 93MB」と綴ると、一式を焼き直した日に**両方そのまま**で緑になる。
