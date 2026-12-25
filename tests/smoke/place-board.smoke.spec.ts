@@ -1977,13 +1977,17 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
    */
   console.log('PB-STEP 0 ' + String(Date.now()));
   const inlineNote = page.locator('[data-pkc-region="detail"] [data-pkc-field="place-inline-note"]');
-  await zz.dblclick();
+  await zz.dblclick({ timeout: 5000 });
   await expect(inline, '付箋の字の欄が開かない').toHaveCount(1, { timeout: 5000 });
   await page.keyboard.press('Control+a');
   await page.keyboard.type('しょうのあいだ');
-  await page.locator('[data-pkc-region="detail"] h2', { hasText: '板の章' }).click({ button: 'right', position: { x: 5, y: 5 } });
-  await page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]').click();
-  await expect(page.locator('[data-pkc-field="section-draft-input"]'), '章の欄が開かない').toBeVisible();
+  // ⚠ 見出しは付箋の板と重なりうる(上に行が足された後)── 実マウスではなく見出しそのものへ右クリックを送る
+  const boardHeading = page.locator('[data-pkc-region="detail"] h2', { hasText: '板の章' });
+  await expect(boardHeading, '台の前提: 章の見出しが描かれていない').toHaveCount(1, { timeout: 5000 });
+  const hb = (await boardHeading.boundingBox())!;
+  await boardHeading.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: hb.x + 5, clientY: hb.y + 5 });
+  await page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]').click({ timeout: 5000 });
+  await expect(page.locator('[data-pkc-field="section-draft-input"]'), '章の欄が開かない').toBeVisible({ timeout: 5000 });
   await inline.focus();
   await page.keyboard.press('Enter');
   await expect(inlineNote, '前提: 章の編集中に断りが出ていない').toContainText('章を編集中は使えません');
