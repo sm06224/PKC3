@@ -272,6 +272,22 @@ export function listAppendTargets(body: string): readonly AppendTarget[] {
   return scanHeadings(body).map(({ slug, text, level }) => ({ slug, text, level }));
 }
 
+/**
+ * 🔴 **`line` 行目より上の見出しの道**(#2253)。浅い順に「`#` の数 + 空白 + 見出しの字」を改行でつなぐ
+ * (例: `# 週報\n## 2週目`)。見出しが無ければ空文字。
+ * ⚠ コード枠の欄が「どの枠か」を確かめる物差しの 1 つ ── 同じ中身の枠が別の章に在っても、道で見分ける。
+ *   数える見出しは追記の入り先と同じ(`scanHeadings` の 1 本。囲みの中・コメントの中は数えない)。
+ */
+export function headingPathAt(body: string, line: number): string {
+  const stack: { readonly level: number; readonly text: string }[] = [];
+  for (const h of scanHeadings(body)) {
+    if (h.line >= line) break;
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= h.level) stack.pop();
+    stack.push({ level: h.level, text: h.text });
+  }
+  return stack.map((h) => `${'#'.repeat(h.level)} ${h.text}`).join('\n');
+}
+
 /** 章の原文の行範囲(0 起点)。`start` は見出し自身、`end` は**含まない**。 */
 export interface SectionRange {
   readonly start: number;

@@ -4365,7 +4365,15 @@ export function connectStoreEffects(
       case 'REQUEST_CODE_SAVE':
         enqueue(async () => {
           if (disposed) return;
-          const identity = { line: ev.line, openLine: ev.openLine, original: ev.original, quote: ev.quote };
+          const identity = {
+            line: ev.line,
+            openLine: ev.openLine,
+            original: ev.original,
+            quote: ev.quote,
+            ...(ev.count !== undefined ? { count: ev.count } : {}),
+            ...(ev.index !== undefined ? { index: ev.index } : {}),
+            ...(ev.path !== undefined ? { path: ev.path } : {}),
+          };
           const fail = (error: string): void => {
             if (disposed) return;
             dispatcher.dispatch({

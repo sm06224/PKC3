@@ -16,18 +16,20 @@ import type { Dispatcher } from '../../state/dispatcher';
 import { SECTION_DRAFT_NOTE, phaseBlockReason, type AppState } from '../../state/app-state';
 import { partOf } from '../../platform/draft-writer';
 import {
-  DRAFT_PART_NOUN,
   draftAppendOfferLine,
   draftOfferLine,
   draftPartOfferLine,
   isLiveDraft,
   judgeAppendDraft,
   judgeDraft,
+  partRefusalLead,
   sameDraftPart,
+  type PartRefusal,
   type DraftPart,
   type DraftRecord,
 } from '@features/draft/draft-recovery';
-import { judgePartDraft, locateDraftPart } from '@features/draft/draft-part';
+import { judgePartDraft, locateDraftPart, type PartLocation } from '@features/draft/draft-part';
+import { frontmatterLineCount } from '@features/markdown/frontmatter';
 import type { DraftStore } from '../../platform/draft-store';
 
 export interface DraftOfferDeps {
@@ -73,6 +75,8 @@ export interface DraftOfferDeps {
 interface Queued {
   readonly draft: DraftRecord;
   readonly moved: boolean;
+  /** 欄の控えが戻せない理由(#2254。`moved` のときだけ意味を持つ)。 */
+  readonly why?: PartRefusal;
 }
 
 export interface DraftOffer {
@@ -110,13 +114,18 @@ export const DRAFT_RESTORED_NOTE = '保存していない編集を戻しまし�
 export const DRAFT_ENTER_FAILED_NOTE =
   `編集に入れませんでした。保存していない編集は残してあります。もう一度「${DRAFT_RESTORE_LABEL}」を押してください`;
 
+/** 探し直しの答え → 戻せない理由(#2254)。`missing` / `mismatch` は「変わっている」、`ambiguous` は「決まらない」。 */
+function partRefusalOf(loc: PartLocation): PartRefusal {
+  return !loc.ok && loc.reason === 'ambiguous' ? 'ambiguous' : 'changed';
+}
+
 /** 欄の控えを戻せなかったとき(#1728)。打った字は渡してあり、控えも残してある。 */
-export function draftPartRefusedNote(kind: DraftPart['kind'], why: 'changed' | 'other' = 'changed'): string {
-  const lead = why === 'changed' ? `ノートの${DRAFT_PART_NOUN[kind]}が変わっている` : `別の${DRAFT_PART_NOUN[kind]}の編集を始めた`;
+export function draftPartRefusedNote(kind: DraftPart['kind'], why: PartRefusal = 'changed'): string {
+  const lead = partRefusalLead(kind, why);
   return `${lead}ため、戻せません。打った字をコピーしました。保存していない編集は「${DRAFT_DISCARD_LABEL}」を押すまで残してあります`;
 }
-export function draftPartCopyFailedNote(kind: DraftPart['kind'], why: 'changed' | 'other' = 'changed'): string {
-  const lead = why === 'changed' ? `ノートの${DRAFT_PART_NOUN[kind]}が変わっている` : `別の${DRAFT_PART_NOUN[kind]}の編集を始めた`;
+export function draftPartCopyFailedNote(kind: DraftPart['kind'], why: PartRefusal = 'changed'): string {
+  const lead = partRefusalLead(kind, why);
   return `${lead}ため、戻せません。打った字をコピーできませんでした。保存していない編集は残してあります。もう一度「${DRAFT_RESTORE_LABEL}」を押してください`;
 }
 
@@ -158,7 +167,7 @@ export function createDraftOffer(deps: DraftOfferDeps): DraftOffer {
         ? draftAppendOfferLine(title, queue.length - 1)
         : head.draft.part === undefined
           ? draftOfferLine(title, head.moved, queue.length - 1)
-          : draftPartOfferLine(title, head.draft.part.kind, head.moved, queue.length - 1);
+          : draftPartOfferLine(title, head.draft.part.kind, head.moved, queue.length - 1, head.why);
     const text = document.createElement('span');
     text.setAttribute('data-pkc-field', 'draft-offer-text');
     text.textContent = shown;
@@ -229,7 +238,9 @@ export function createDraftOffer(deps: DraftOfferDeps): DraftOffer {
           await store.remove(cid, d.lid).catch(() => {});
           continue;
         }
-        out.push({ draft: d, moved: pv === 'moved' });
+        // 🔴 戻せない理由を捨てない(#2254)── 同じ物が複数あるだけなのに「変わっている」と言っていた
+        const why = pv === 'moved' ? partRefusalOf(locateDraftPart(body ?? '', d.part)) : undefined;
+        out.push(why === undefined ? { draft: d, moved: pv === 'moved' } : { draft: d, moved: true, why });
         continue;
       }
       const v = judgeDraft(d, body === null || meta === undefined ? null : { body, title: meta.title });
@@ -246,7 +257,7 @@ export function createDraftOffer(deps: DraftOfferDeps): DraftOffer {
   };
 
   /** 戻せない欄の字をコピーで渡す(#1728)。控えは消さない。 */
-  const refusePart = (d: DraftRecord, part: DraftPart, why: 'changed' | 'other' = 'changed'): void => {
+  const refusePart = (d: DraftRecord, part: DraftPart, why: PartRefusal = 'changed'): void => {
     const failed = (): void => deps.say(draftPartCopyFailedNote(part.kind, why));
     deps.copyText(d.body).then((ok) => (ok ? deps.say(draftPartRefusedNote(part.kind, why)) : failed()), failed);
   };
@@ -357,12 +368,18 @@ export function createDraftOffer(deps: DraftOfferDeps): DraftOffer {
      * 🔴 入れたか。欄の控えは**この控えの欄**(同じ見出し / 同じ枠 + 開いたときの原文)が開いたときだけ ──
      * 開く口は非同期(ロック・書込待ち)なので、待つ間に同じノートの別の欄が開くと、字が別の欄へ入る。
      */
+    /**
+     * 🔴 開く直前に探し直した欄(#2254)。⚠ 控えの行番号は**控えた時点の本文**の行 ── 上に行が増えると、
+     *   探し直して開いた枠の行と合わず、「別の欄が開いた」に落ちていた(外部レビュー Q-019)。
+     *   比べるのは、同じ本文の中で探し直した行どうし。
+     */
+    let want: DraftPart | null = null;
     const entered = (s: AppState): boolean => {
       if (d.part === undefined) return s.phase === 'editing' && s.openBody?.lid === d.lid;
       const sd = s.sectionDraft;
       if (sd == null || sd.lid !== d.lid) return false;
       const now = partOf(sd);
-      return sameDraftPart(now, d.part) && now.original === d.part.original;
+      return sameDraftPart(now, want ?? d.part) && now.original === d.part.original;
     };
     let entering = false;
     const tryEnter = (s: AppState): boolean => {
@@ -379,9 +396,12 @@ export function createDraftOffer(deps: DraftOfferDeps): DraftOffer {
           stopAll();
           restoring = null;
           paint();
-          refusePart(d, d.part);
+          refusePart(d, d.part, partRefusalOf(loc));
           return true;
         }
+        // ⚠ 枠の行は frontmatter 込み(`openCodeFenceAt` の座標)、`loc.line` は剥がした側
+        want =
+          d.part.kind === 'code' ? { ...d.part, line: loc.line + frontmatterLineCount(s.openBody.body) } : d.part;
         deps.enterPart(d.part.kind, loc.line);
       }
       if (entered(dispatcher.getState())) succeed();
@@ -443,7 +463,7 @@ export function createDraftOffer(deps: DraftOfferDeps): DraftOffer {
       }
       if (head.draft.part !== undefined && head.moved) {
         // 🔴 欄が変わっている ── 書かない。打った字をコピーで渡し、控えは残す(1 行もそのまま)
-        refusePart(head.draft, head.draft.part);
+        refusePart(head.draft, head.draft.part, head.why);
         return;
       }
       restoring = head.draft;

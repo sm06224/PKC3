@@ -48,6 +48,10 @@ export type DraftPart =
       readonly openLine: string;
       readonly quote: number;
       readonly original: string;
+      /** 🔴 開いたときの同じ身元の枠の数・何番目か・上の見出しの道(#2253)。省略 = 古い控え。 */
+      readonly count?: number;
+      readonly index?: number;
+      readonly path?: string;
     };
 
 /** 身元が同じ欄か。 */
@@ -66,7 +70,15 @@ export function isDraftPart(v: unknown): v is DraftPart {
   if (typeof r.original !== 'string') return false;
   if (r.kind === 'section') return typeof r.heading === 'string';
   if (r.kind === 'code') {
-    return typeof r.line === 'number' && typeof r.openLine === 'string' && typeof r.quote === 'number';
+    const opt = (k: string, t: 'number' | 'string'): boolean => r[k] === undefined || typeof r[k] === t;
+    return (
+      typeof r.line === 'number' &&
+      typeof r.openLine === 'string' &&
+      typeof r.quote === 'number' &&
+      opt('count', 'number') &&
+      opt('index', 'number') &&
+      opt('path', 'string')
+    );
   }
   return false;
 }
@@ -207,16 +219,40 @@ export function draftOfferLine(title: string, moved: boolean, rest: number): str
 /** 欄の名前(画面の字。章 / コード)。 */
 export const DRAFT_PART_NOUN = { section: '章', code: 'コード' } as const;
 
+/**
+ * 欄の控えを戻せない理由(#2254)。`changed` = 欄が見つからない / 中身が変わった、`ambiguous` = 同じ物が複数あって
+ * どれか決まらない、`other` = 戻している間に別の欄の編集が始まった。
+ * ⚠ 理由を 1 つにまとめない ── 同じ物が 2 つあるだけなのに「変わっている」と言っていた(外部レビュー Q-019)。
+ */
+export type PartRefusal = 'changed' | 'ambiguous' | 'other';
+
+/** 戻せない理由の字(「〜ため、」の前まで)。 */
+export function partRefusalLead(kind: DraftPart['kind'], why: PartRefusal): string {
+  if (why === 'other') return `別の${DRAFT_PART_NOUN[kind]}の編集を始めた`;
+  if (why === 'ambiguous') {
+    return kind === 'code'
+      ? '同じ中身のコードブロックが本文に複数あり、どれか決まらない'
+      : '同じ字の見出しが本文に複数あり、どれか決まらない';
+  }
+  return `ノートの${DRAFT_PART_NOUN[kind]}が変わっている`;
+}
+
 /** 欄の控えが戻せないときに添える。「戻す」を押すと何が起きるかを先に言う。 */
-export function partMovedTail(kind: DraftPart['kind']): string {
-  return `。ノートの${DRAFT_PART_NOUN[kind]}が変わっているため、そのままは戻せません。「戻す」を押すと打った字をコピーします`;
+export function partMovedTail(kind: DraftPart['kind'], why: PartRefusal = 'changed'): string {
+  return `。${partRefusalLead(kind, why)}ため、そのままは戻せません。「戻す」を押すと打った字をコピーします`;
 }
 
 /** 起動時の 1 行(欄の控え)。題名は空のとき「無題」。 */
-export function draftPartOfferLine(title: string, kind: DraftPart['kind'], moved: boolean, rest: number): string {
+export function draftPartOfferLine(
+  title: string,
+  kind: DraftPart['kind'],
+  moved: boolean,
+  rest: number,
+  why: PartRefusal = 'changed',
+): string {
   const name = title.trim() === '' ? '無題' : title;
   const base = `保存していない${DRAFT_PART_NOUN[kind]}の編集が残っています(${name})`;
-  const tail = moved ? partMovedTail(kind) : '';
+  const tail = moved ? partMovedTail(kind, why) : '';
   const more = rest > 0 ? `。ほか ${String(rest)} 件` : '';
   return `${base}${tail}${more}`;
 }
