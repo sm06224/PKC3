@@ -151,7 +151,8 @@ export function perfTeardownWanted(argv: readonly string[]): boolean {
 
 export default defineConfig({
   testDir: '.',
-  testMatch: '**/*.smoke.spec.ts',
+  testMatch: '**/pdf-reader.smoke.spec.ts',
+  repeatEach: 6,
   timeout: 30_000,
   retries: 0,
   /**

@@ -126,8 +126,16 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
     const orig = URL.revokeObjectURL.bind(URL);
     URL.revokeObjectURL = (u: string): void => {
       w.__revoked.push(u);
+      (window as unknown as { __revokeLog: string[] }).__revokeLog ??= [];
+      (window as unknown as { __revokeLog: string[] }).__revokeLog.push(
+        `${String(Math.round(performance.now()))}ms w=${String(innerWidth)} dpr=${String(devicePixelRatio)} ${(new Error().stack ?? '').split('\n').slice(2, 7).join(' <- ')}`,
+      );
       orig(u);
     };
+    addEventListener('resize', () => {
+      (window as unknown as { __revokeLog: string[] }).__revokeLog ??= [];
+      (window as unknown as { __revokeLog: string[] }).__revokeLog.push(`${String(Math.round(performance.now()))}ms RESIZE w=${String(innerWidth)}`);
+    });
     // 一覧の絵(小さな canvas)だけ、頼んだときに「絵にできなかった」(null)を返す ── 描き直しが止まるかを見る
     const w2 = window as unknown as { __nullThumb: boolean; __nullCalls: number };
     w2.__nullThumb = false;
@@ -260,6 +268,7 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
   const first = await livePages();
   expect(first, '先頭の頁が絵になっていない').toContain('1');
   expect(first, '見えていない遠い頁まで描いている(焼く範囲は前後 2 頁)').not.toContain(String(PAGES));
+  console.log('PDFREV', JSON.stringify(await win.evaluate(() => (window as unknown as { __revokeLog?: string[] }).__revokeLog ?? [])));
   expect(await revoked(), '何も外れていないのに revoke している').toBe(0);
 
   // ── ③′ ページの一覧(#275 段②-1a)── 窓の左に小さな絵が並び、押すとそのページへ移り、ボタンで出し入れできる ──
