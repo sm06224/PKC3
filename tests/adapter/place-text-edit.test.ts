@@ -298,3 +298,53 @@ describe('打ちかけの付箋の字を黙って消さない(#2274 Q-032 / #227
     expect(t.field(), '打っていない欄が残った').toBeNull();
   });
 });
+
+describe('欄の下の断りは、理由が無くなったら消す(#2281 Q-033)/ 断り文は「やめる」を先に案内する(#2282 Q-034)', () => {
+  const note = (host: HTMLElement): HTMLElement | null =>
+    host.querySelector<HTMLElement>('[data-pkc-field="place-inline-note"]');
+
+  it('🔴 編集中で断られた後に編集をやめると、断りの字が消える。字は欄に残り、Enter で書ける(#2281)', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'りんご';
+    s.d.dispatch({ type: 'START_EDIT' });
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(note(s.host)!.hidden, '前提: 断りが出ていない').toBe(false);
+    expect(note(s.host)!.textContent).toContain('付箋の字を直してください');
+    s.d.dispatch({ type: 'CANCEL_EDIT' });
+    expect(note(s.host)!.hidden, '理由が無くなった後も断りの字が残っている').toBe(true);
+    expect(s.field()!.value).toBe('りんご');
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.some((e) => e.type === 'REQUEST_BODY_REWRITE'), '理由が無くなったのに書けない').toBe(true);
+  });
+
+  it('🔴 断りの後に字を打ち直すと、断りの字が消える(#2281)', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'りんご';
+    s.d.dispatch({ type: 'START_EDIT' });
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(note(s.host)!.hidden).toBe(false);
+    s.field()!.value = 'りんごと';
+    s.field()!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(note(s.host)!.hidden).toBe(true);
+  });
+
+  it('対照: 理由が続いている間は、断りの字が残る(#2281)', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'りんご';
+    s.d.dispatch({ type: 'START_EDIT' });
+    key(s.field()!, 'Enter');
+    await tick();
+    s.d.dispatch({ type: 'OP_FAILED', error: '別の知らせ' }); // 理由に関係の無い状態の変化
+    expect(note(s.host)!.hidden, '理由が続いているのに断りの字が消えた').toBe(false);
+  });
+
+  it('🔴 本文が動いて断られたときの字は、ダブルクリックより先に「やめる」を案内する(#2282)', () => {
+    expect(PLACE_INLINE_MOVED_NOTE).toContain('「やめる」を押し、付箋をもう一度ダブルクリック');
+  });
+});

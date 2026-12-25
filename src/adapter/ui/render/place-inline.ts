@@ -174,6 +174,9 @@ export function openPlaceInline(
   input.rows = mode === 'append' ? 2 : mode === 'text' ? 3 : 1;
   input.value = initial;
   initials.set(el, initial);
+  // 🔴 字を打ち直したら、前の断りの字は消す(#2281)。⚠ 打ちかけを守る断り(移れない理由)は打ち直しても同じなので、
+  //   次に押したときにまた出る
+  input.addEventListener('input', () => showPlaceInlineNote(el, null));
   input.setAttribute(
     'aria-label',
     mode === 'append' ? 'このノートの末尾へ足す字' : mode === 'text' ? '付箋の字' : '新しい題名',
@@ -225,6 +228,24 @@ export function showPlaceInlineNote(el: HTMLElement, text: string | null): void 
   if (note === null) return;
   note.textContent = text ?? '';
   note.hidden = text === null || text === '';
+  noteFrom.delete(el);
+}
+
+/**
+ * 🔴 **断りの理由は「出た時の事実」**(#2281、外部レビュー Q-033)── 理由が無くなったら字も消す。
+ * ⚠ 直す前は、章の編集をやめた後も「章を編集中は使えません(…)」が欄の下に残り、字を信じると確定をためらった
+ *   (実際にはもう書けた)。理由を出した時の画面の状態の鍵(`key`)を覚え、鍵が変わったら({@link refreshPlaceInlineNote})
+ *   消す。字を打ち直したときも消す(下の `input` の聞き手)。
+ */
+const noteFrom = new WeakMap<HTMLElement, string>();
+export function showPlaceInlineNoteUntil(el: HTMLElement, text: string, key: string): void {
+  showPlaceInlineNote(el, text);
+  noteFrom.set(el, key);
+}
+/** 理由を出した時と鍵が変わっていれば、理由を消す。 */
+export function refreshPlaceInlineNote(el: HTMLElement, key: string): void {
+  const was = noteFrom.get(el);
+  if (was !== undefined && was !== key) showPlaceInlineNote(el, null);
 }
 
 /** 欄の中の字。 */
