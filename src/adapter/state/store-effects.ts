@@ -1224,6 +1224,23 @@ export function connectStoreEffects(
    * 待ちが 0 になったら消す(ふだんは空)。
    */
   const parentTracks = new Map<string, { onDisk: Relation[]; orderOnDisk: number | undefined; waiting: number }>();
+  /**
+   * 🔴 **遅れて来た返事の後に続きを書く前に、あとから同じ物へ別の操作が出ていないかを見る番号**(#2333、Q-050 の直しの穴)。
+   * ⚠ #2328 / #2332 は、遅れて「書けた」と届いた後に続き(並べ替えの残りの行・移動の並び・名前のリンクの字・保存済みの印)を
+   *   書いた ── 待つ間に元へ戻すなどの操作が挟まると、古い続きが新しい操作の後に書かれ、画面と保存の順番が食い違った
+   *   (直す前の版では、続きを書かなかったので食い違わなかった)。
+   * 🔑 操作ごとに番号を 1 つ進める。続きは、番号が変わっていない(あとから同じ物に同じ種類の操作が出ていない)時だけ書く。
+   * 鍵は「種類:ノート」(`order:` 並び / `rename:` 名前 / `persist:` 保存)。
+   */
+  const opGens = new Map<string, number>();
+  const nextGen = (key: string): number => {
+    const g = (opGens.get(key) ?? 0) + 1;
+    opGens.set(key, g);
+    return g;
+  };
+  const stillLatest = (key: string, g: number): boolean => opGens.get(key) === g;
+  /** 名前を変えた、いちばん新しい題名(遅れて書けた改名のリンクの字は、ここへ揃える。#2333)。 */
+  const latestTitles = new Map<string, string>();
   const stamp = (lid: string, s: EntryStamps): void => {
     if (disposed) return;
     void persistOnce.ensure().then(tellPersist);
@@ -2376,6 +2393,7 @@ export function connectStoreEffects(
         });
         break;
       case 'PERSIST_ENTRY': {
+        const persistGen = nextGen(`persist:${ev.entry.lid}`);
         /** 書けた後(遅れて書けた時も同じ。#2331)。 */
         const persisted = async (stamps: EntryStamps): Promise<void> => {
           /**
@@ -2439,7 +2457,11 @@ export function connectStoreEffects(
               const st = r.result as EntryStamps;
               enqueue(async () => {
                 try {
-                  await persisted(st);
+                  /**
+                   * 🔴 待つ間に同じノートをまた保存していたら、保存済みの印・刻みは置かない(#2333)── 新しい保存が後から書かれていて、
+                   *   古い字を「保存にある字」と記録すると、画面の字が保存と違うのに保存済みに見える(閉じる前の確認も外れる)。
+                   */
+                  if (stillLatest(`persist:${ev.entry.lid}`, persistGen)) await persisted(st);
                   lateSaved(what);
                 } catch (e2) {
                   failed(e2);
@@ -2496,6 +2518,7 @@ export function connectStoreEffects(
          * 🔑 ノートごとに「保存にあると分かっている居場所」と「返事を待っている移動の数」を持つ。断られた時、あとの移動が
          *   まだ返事待ちなら画面は動かさない(あとの移動の結果で決まる)。待ちが無ければ、保存にある居場所へ戻す。
          */
+        const orderGen = ev.reorder === undefined ? 0 : nextGen(`order:${ev.lid}`);
         const st0 = dispatcher.getState();
         const after = st0.relations.filter((r) => r.kind === 'structural' && r.toLid === ev.lid);
         const orderAfter = st0.entryMetas.get(ev.lid)?.entryOrder;
@@ -2579,7 +2602,8 @@ export function connectStoreEffects(
               }
               written();
               lateSaved(`「${title()}」の移動`);
-              enqueue(writeOrder);
+              // 🔴 待つ間に同じノートの並びが変わっていたら、古い並びは書かない(#2333)
+              if (ev.reorder !== undefined && stillLatest(`order:${ev.lid}`, orderGen)) enqueue(writeOrder);
             });
             if (settled) return;
             refuse(errorText(e));
@@ -2661,19 +2685,26 @@ export function connectStoreEffects(
         break;
       case 'REQUEST_RENAME': {
         /** 名前が書けた後: 刻みを置き、ほかのノートのリンクの字を新しい題名へ(遅れて書けた時も同じ。#2331)。 */
-        const renamed = async (stamps: EntryStamps): Promise<void> => {
-          stamp(ev.lid, stamps);
+        const renameGen = nextGen(`rename:${ev.lid}`);
+        latestTitles.set(ev.lid, ev.title);
+        /**
+         * @param newTitle リンクの字をどの題名へ揃えるか。🔴 遅れて書けた時、待つ間に名前をまた変えていたら、いちばん新しい題名へ
+         *   揃える(#2333)── 古い題名へ揃えると、新しい改名のリンクの書き換えが先に済んでいて、リンクだけ古い題名に戻る。
+         */
+        const renamed = async (stamps: EntryStamps | null, newTitle: string = ev.title): Promise<void> => {
+          if (stamps !== null)
+            stamp(ev.lid, stamps);
           /**
            * 🔴 **ほかのノートのリンクの字を新しい題名へ**(#1163 依頼 177、#1648。Gemini の裁定:確認なし・終わってから 1 行)。
            * ⚠ **別の try** ── ここが落ちても「名前を保存できませんでした」と言わない(改名は済んでいる)。
            * ⚠ 改名と同じ列に並べる(改名の書込の後に走る)。走査も書込も worker の 1 tx なので、読んでから書くまでの隙間は無い。
            */
-          if (store.renameLinkTexts !== undefined && ev.oldTitle !== ev.title) {
+          if (store.renameLinkTexts !== undefined && ev.oldTitle !== newTitle) {
             try {
               const r = await store.renameLinkTexts({
                 lid: ev.lid,
                 oldTitle: ev.oldTitle,
-                newTitle: ev.title,
+                newTitle,
                 skipLids: ev.skipLids,
               });
               if (disposed) return;
@@ -2746,7 +2777,9 @@ export function connectStoreEffects(
                 return;
               }
               lateSaved('名前の変更');
-              enqueue(() => renamed(st));
+              // 🔴 待つ間にまた名前を変えていたら、刻みは置かず(新しい改名が置く)、リンクの字はいちばん新しい題名へ(#2333)
+              if (stillLatest(`rename:${ev.lid}`, renameGen)) enqueue(() => renamed(st));
+              else enqueue(() => renamed(null, latestTitles.get(ev.lid) ?? ev.title));
             });
             if (!settled) refused(errorText(e));
           }
@@ -2823,6 +2856,7 @@ export function connectStoreEffects(
          */
         {
           const lids = ev.entries.map((r) => r.lid);
+          const gens = ev.entries.map((r) => nextGen(`order:${r.lid}`));
           const notFound = (lid: string): void => {
             dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替え: ノートが見つかりません(${lid})`, lids });
           };
@@ -2850,10 +2884,12 @@ export function connectStoreEffects(
            * ⚠ 直す前は 2 枚目のタブで 1 行目の返事が 10 秒来ないと「保存できませんでした」と言って 2 行目を書かず、1 行目は後から
            *   書かれた ── 入れ替える 2 つのうち 1 つ目だけが保存に載った(同じ並びの値が 2 つ残る)。
            */
-          const writeRows = async (from: number): Promise<boolean> => {
+          const writeRows = async (from: number, late = false): Promise<boolean> => {
             for (let i = from; i < ev.entries.length; i += 1) {
               const row = ev.entries[i]!;
               if (disposed) return false;
+              // 🔴 遅れた返事の後の続きは、あとから同じノートを並べ替えていたら書かない(新しい並べ替えが自分の値を書く。#2333)
+              if (late && !stillLatest(`order:${row.lid}`, gens[i]!)) continue;
               try {
                 /**
                  * 🔴 **本文に触らない**(#178 の残り、2026-08-24)。
@@ -2880,7 +2916,7 @@ export function connectStoreEffects(
                   if (i + 1 >= ev.entries.length) lateSaved('並べ替え');
                   else
                     enqueue(async () => {
-                      if (await writeRows(i + 1)) lateSaved('並べ替え');
+                      if (await writeRows(i + 1, true)) lateSaved('並べ替え');
                     });
                 });
                 if (!settled) refused(errorText(e));
