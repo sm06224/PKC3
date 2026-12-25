@@ -57,11 +57,11 @@ describe('🔴 #2344(Q-054): 同じ番号があっても 1 段だけ動く', () 
     expect(orderOf(m1, 'e1')).toEqual(['e2', 'e1', 'e3']);
   });
 
-  it('交換した値が第三者と同じになる形でも 1 段だけ(A=3・B=5・C=5、C の lid が B より前)', () => {
-    // 並び: A(3)・C(5, lid c0)・B(5, lid c1) ── A を「下へ」→ C・A・B
-    const m0 = mapOf([meta('a', 3), meta('c0', 5), meta('c1', 5)]);
-    expect(orderOf(m0, 'a')).toEqual(['a', 'c0', 'c1']);
-    expect(orderOf(apply(m0, 'a', 'down'), 'a')).toEqual(['c0', 'a', 'c1']);
+  it('交換した値が第三者と同じになる形でも 1 段だけ(M=3・C0=5・C1=5、C1 の lid が M より前)', () => {
+    // 並び: M(3)・C0(5)・C1(5) ── M を「下へ」→ C0・M・C1。⚠ 交換だけだと M=5 が C1 と同じ番号になり、lid の順で C1 の後ろ(2 段)
+    const m0 = mapOf([meta('m', 3), meta('c0', 5), meta('c1', 5)]);
+    expect(orderOf(m0, 'm')).toEqual(['m', 'c0', 'c1']);
+    expect(orderOf(apply(m0, 'm', 'down'), 'm')).toEqual(['c0', 'm', 'c1']);
   });
 
   it('対照群: 同じ番号が無ければ今までどおり 2 行の交換だけ', () => {
