@@ -1297,6 +1297,26 @@ describe('🔴 居場所の張り替え(2026-08-05。フォルダ整理)', () =>
       expect(await parentOf('cz-a')).toBeNull();
     });
 
+    /**
+     * 🔴 #2264(外部レビュー Q-022): X > A > B で A だけゴミ箱へ入れると、画面では X と B が無関係に並ぶのに
+     *   X を B の中へ移すと断られる(A を通るつながりが残る)。断るのは変えず、理由と次の一手を言う。
+     */
+    it('🔴 間のフォルダがゴミ箱に居る輪は、そう言って断る。移す先を先にほかへ移すと通る(#2264)', async () => {
+      await write('ct-x', '# X\n');
+      await write('ct-a', '# A\n');
+      await write('ct-b', '# B\n');
+      await write('ct-n', '# N\n');
+      await move('ct-a', 'ct-x', 'ct-1');
+      await move('ct-b', 'ct-a', 'ct-2'); // X > A > B
+      await request({ op: 'deleteEntry', cid: 'c1', lid: 'ct-a' }); // A だけゴミ箱へ
+      await expect(move('ct-x', 'ct-b', 'ct-3')).rejects.toThrow(/ゴミ箱に入っているフォルダを通って/);
+      expect(await parentOf('ct-x')).toBeNull();
+      // 次の一手: B をほかのフォルダ(N)へ移すと、X を B の中へ移せる
+      await move('ct-b', 'ct-n', 'ct-4');
+      await move('ct-x', 'ct-b', 'ct-5');
+      expect(await parentOf('ct-x')).toBe('ct-b');
+    });
+
     it('自分自身の中へも断る', async () => {
       await write('cs-a', '# A\n');
       await expect(move('cs-a', 'cs-a', 'cs-1')).rejects.toThrow(/移そうとした先/);

@@ -454,6 +454,41 @@ export function wouldMakeCycle(
   return false;
 }
 
+/**
+ * 🔴 **ゴミ箱のフォルダを通る輪で断る理由**(#2264)── 何が起きているかと、次の一手(移す先を先にほかへ移す)を言う。
+ * ⚠ 保存側(`storage-worker.ts`)と画面側(`binder.ts` の `moveEntries`)で同じ字を使う。
+ */
+export const TRASH_CYCLE_REASON =
+  '移す先のフォルダが、ゴミ箱に入っているフォルダを通って、移すフォルダの中につながっているため移せません。移す先のフォルダを先にほかのフォルダへ移すと、移せるようになります';
+
+/**
+ * 🔴 **輪になるときの道**(#2264)── `newParent` から親を辿って `lid` に着く道(両端を含む。`newParent` が先頭)。
+ * 輪にならなければ `null`。判定は {@link wouldMakeCycle} と同じ辿り方(訪問済みで止める)。
+ * ⚠ 断る理由を言い分けるために使う ── 道の途中にゴミ箱のフォルダが居ると、画面では無関係に見えるのに断られる。
+ */
+export function cyclePath(
+  lid: string,
+  newParent: string,
+  parentsOf: (child: string) => Iterable<string>,
+): string[] | null {
+  const from = new Map<string, string | null>([[newParent, null]]);
+  const queue = [newParent];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === lid) {
+      const path: string[] = [];
+      for (let x: string | null = cur; x !== null; x = from.get(x) ?? null) path.unshift(x);
+      return path;
+    }
+    for (const p of parentsOf(cur)) {
+      if (from.has(p)) continue;
+      from.set(p, cur);
+      queue.push(p);
+    }
+  }
+  return null;
+}
+
 /** 居場所の辺すべてから「子 → 親たち」を引く関数を作る(`wouldMakeCycle` の画面側の引き方)。 */
 export function structuralParentsLookup(
   relations: readonly Relation[],
