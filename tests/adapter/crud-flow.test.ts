@@ -339,6 +339,22 @@ describe('delete (P3-7a)', () => {
     expect((await undoOffer())?.lids, '戻す材料を持っていない').toEqual(['b']);
   });
 
+  it('🔴 #2336(Q-052): 中のフォルダはフォルダと数える(ノートと合わせて「ノート N 件」と言わない)', async () => {
+    const { d, q } = setup(
+      [meta('f', 1, { archetype: 'folder' }), meta('g', 2, { archetype: 'folder' }), meta('n1', 3), meta('x', 4)],
+      { f: '', g: '', n1: 'N1', x: 'X' },
+    );
+    d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'g', parentLid: 'f', relationId: 'r1' });
+    d.dispatch({ type: 'SET_ENTRY_PARENT', lid: 'n1', parentLid: 'f', relationId: 'r2' });
+    d.dispatch({ type: 'SELECT_ENTRY', lid: 'f' });
+    await tick();
+    q<HTMLElement>('[data-pkc-action="delete-entry"]')!.click();
+    await tick(20);
+    expect(d.getState().notice).toBe(
+      '「t-f」をゴミ箱へ移しました(中のノート 1 件とフォルダ 1 件は消えずにルートに出ています / ゴミ箱はフォルダの一覧のいちばん下にあります)',
+    );
+  });
+
   it('🔴 フォルダを移したら、中のノートがルートに出たことも言う(中身ごと消えたと読ませない)', async () => {
     const { d, q } = setup(
       [meta('f', 1, { archetype: 'folder' }), meta('n1', 2), meta('n2', 3), meta('x', 4)],

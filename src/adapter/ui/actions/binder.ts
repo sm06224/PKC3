@@ -2066,15 +2066,19 @@ const dualTabIndex = (target: HTMLElement): number | null => {
  * ゴミ箱へ移したフォルダの中に居て、**親を失ってルートに出た**ノートの数(#1087 の見直し 2026-10-13)。
  * ⚠ 別のフォルダにも入っていたノートはそちらに残るので数えない(「ルートに出た」だけを言う)。
  */
-const leftAtRoot = (before: AppState, after: AppState): number => {
+const leftAtRoot = (before: AppState, after: AppState): { notes: number; folders: number } => {
   const was = resolveCanonicalParents(before.entryMetas, before.relations);
   const now = resolveCanonicalParents(after.entryMetas, after.relations);
-  let n = 0;
+  let notes = 0;
+  let folders = 0;
   for (const [child, parent] of was) {
     if (after.entryMetas.has(parent) || !after.entryMetas.has(child)) continue;
-    if (!now.has(child)) n += 1;
+    if (now.has(child)) continue;
+    // 🔴 中のフォルダはフォルダと数える(#2336、外部レビュー Q-052)
+    if (after.entryMetas.get(child)?.archetype === 'folder') folders += 1;
+    else notes += 1;
   }
-  return n;
+  return { notes, folders };
 };
 
 /**
