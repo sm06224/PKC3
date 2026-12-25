@@ -63,7 +63,7 @@ test('Q-034: 行がずれて断られた後、案内どおりに付箋をダブ�
       /* noop */
     }
   });
-  const BODY = ':::format{.pkc-place x=40 y=40 w=240 h=100}\nえー\n:::\n\n:::format{.pkc-place x=320 y=40 w=240 h=100}\nびー\n:::\n';
+  const BODY = ':::format{.pkc-place x=40 y=40 w=240 h=300}\nえー\n:::\n\n:::format{.pkc-place x=320 y=40 w=240 h=300}\nびー\n:::\n';
   await makeNote(page, 'Q034 板', BODY);
   const b = page.locator('[data-pkc-region="detail"] .pkc-place').nth(1);
   await b.dblclick();
@@ -88,7 +88,7 @@ test('Q-034: 行がずれて断られた後、案内どおりに付箋をダブ�
   const refusal = await note(page).textContent();
   // 案内どおりに付箋 b をダブルクリック
   console.log('Q034 step: dblclick b');
-  await page.locator('[data-pkc-region="detail"] .pkc-place').nth(1).dblclick({ position: { x: 20, y: 90 } });
+  await page.locator('[data-pkc-region="detail"] .pkc-place').nth(1).dblclick({ position: { x: 20, y: 270 } });
   await page.waitForTimeout(500);
   const afterDbl = await note(page).textContent();
   const value = await field(page).inputValue();
