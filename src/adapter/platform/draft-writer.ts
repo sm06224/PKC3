@@ -19,6 +19,7 @@ import type { Dispatcher } from '../state/dispatcher';
 import { isCodeDraft, type AppState, type PartialDraft } from '../state/app-state';
 import {
   DraftThrottle,
+  countLineBlock,
   fingerprint,
   fitsDraft,
   sameDraftPart,
@@ -131,6 +132,8 @@ export function partOf(d: PartialDraft): DraftPart {
         ...(d.count !== undefined ? { count: d.count } : {}),
         ...(d.index !== undefined ? { index: d.index } : {}),
         ...(d.path !== undefined ? { path: d.path } : {}),
+        ...(d.pathCount !== undefined ? { pathCount: d.pathCount } : {}),
+        ...(d.pathIndex !== undefined ? { pathIndex: d.pathIndex } : {}),
       }
     : { kind: 'section', heading: d.heading, original: d.original };
 }
@@ -213,6 +216,8 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
       return;
     }
     appendWritten.add(p.lid);
+    // 🔴 控えた時点で、打った字の行の塊が本文に何回あったか(#2263)── 「送った」を字の一部の一致で読まない
+    const ob = dispatcher.getState().openBody;
     const rec: DraftRecord = {
       cid,
       lid: p.lid,
@@ -222,6 +227,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
       at: deps.clock.now(),
       tab,
       append: true,
+      ...(ob !== null && ob.lid === p.lid ? { seen: countLineBlock(ob.body, p.text) } : {}),
     };
     enqueue(() => store.put(rec));
   };

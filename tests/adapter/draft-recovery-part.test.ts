@@ -189,7 +189,7 @@ describe('draft-writer(欄に打った字を控える側)', () => {
     // 🔴 #2253: どの枠かを確かめる物差し(同じ身元の枠の数・何番目か・上の見出しの道)も控える
     expect(rec?.part).toEqual({
       kind: 'code', line: CODE_LINE, openLine: '```js', quote: 0, original: 'let a = 1;',
-      count: 1, index: 0, path: '# 買い物\n## 予定',
+      count: 1, index: 0, path: '# 買い物\n## 予定', pathCount: 1, pathIndex: 0,
     });
   });
 
@@ -694,9 +694,33 @@ describe('locateDraftPart / judgePartDraft / isDraftPart(純関数)', () => {
     expect(judgePartDraft(rec(sec, 'x'), NOTE)).toBe('plain');
     expect(judgePartDraft(rec(sec, 'x'), NOTE.replace('会議', '別'))).toBe('moved');
     expect(judgePartDraft(rec(sec, '## 予定\n別\n'), '# 買い物\n\n## 予定\n別\n')).toBe('same');
-    expect(judgePartDraft(rec(code, 'let a = 2;'), NOTE)).toBe('plain');
-    expect(judgePartDraft(rec(code, 'let a = 2;'), NOTE.replace('let a = 1;', 'let a = 2;'))).toBe('same');
-    expect(judgePartDraft(rec(code, 'let a = 2;'), NOTE.replace('let a = 1;', 'let a = 3;'))).toBe('moved');
+    // 🔴 枠の「済んだ」は控えた枠そのもので見る(#2262)── 物差し(見出しの道・道の中の何番目か)を持つ控え
+    const own: DraftPart = { ...code, count: 1, index: 0, path: '# 買い物\n## 予定', pathCount: 1, pathIndex: 0 };
+    expect(judgePartDraft(rec(own, 'let a = 2;'), NOTE)).toBe('plain');
+    expect(judgePartDraft(rec(own, 'let a = 2;'), NOTE.replace('let a = 1;', 'let a = 2;'))).toBe('same');
+    expect(judgePartDraft(rec(own, 'let a = 2;'), NOTE.replace('let a = 1;', 'let a = 3;'))).toBe('moved');
+    // 物差しを持たない古い控えは、済んだかを決めない(迷ったら残す)
+    expect(judgePartDraft(rec(code, 'let a = 2;'), NOTE.replace('let a = 1;', 'let a = 2;'))).toBe('moved');
+  });
+
+  /**
+   * 🔴 #2262(外部レビュー Q-020): 打った字が**別の枠**の中身とたまたま同じだと、保存していない書きかけを
+   *   「済んだ」と読んで、知らせずに控えを消していた。
+   */
+  it('🔴 打った字が別の枠と同じでも、控えた枠が元のままなら「済んだ」と読まない(#2262)', () => {
+    const rec = (part: DraftPart, body: string): DraftRecord & { part: DraftPart } => ({
+      cid: CID, lid: 'n1', body, title: '', base: '', at: 1, tab: 'T', part,
+    });
+    const body = ['# 手順', '', '## A', '', '```sh', 'NEW', '```', '', '## B', '', '```sh', 'todo', '```'].join('\n');
+    const b: DraftPart = {
+      kind: 'code', line: 10, openLine: '```sh', quote: 0, original: 'todo',
+      count: 1, index: 0, path: '# 手順\n## B', pathCount: 1, pathIndex: 0,
+    };
+    expect(judgePartDraft(rec(b, 'NEW'), body), '別の枠の字で済んだと読んだ').toBe('plain');
+    expect(judgePartDraft(rec(b, 'NEW'), body.replace('```sh\ntodo', '```sh\nNEW'))).toBe('same');
+    // 空にした書きかけも、ほかに空の枠があるだけでは済んだと読まない
+    const emptyA = body.replace('```sh\nNEW\n```', '```sh\n```');
+    expect(judgePartDraft(rec({ ...b, line: 9 }, ''), emptyA)).toBe('plain');
   });
 
   it('isDraftPart:形が壊れた物は欄の控えと読まない(別の欄を開かない)', () => {

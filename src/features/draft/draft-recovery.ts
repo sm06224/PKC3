@@ -52,6 +52,9 @@ export type DraftPart =
       readonly count?: number;
       readonly index?: number;
       readonly path?: string;
+      /** 🔴 同じ見出しの道の(中身を問わない)枠の数・何番目か(#2262。「保存は済んだか」を見る)。 */
+      readonly pathCount?: number;
+      readonly pathIndex?: number;
     };
 
 /** 身元が同じ欄か。 */
@@ -77,7 +80,9 @@ export function isDraftPart(v: unknown): v is DraftPart {
       typeof r.quote === 'number' &&
       opt('count', 'number') &&
       opt('index', 'number') &&
-      opt('path', 'string')
+      opt('path', 'string') &&
+      opt('pathCount', 'number') &&
+      opt('pathIndex', 'number')
     );
   }
   return false;
@@ -108,6 +113,34 @@ export interface DraftRecord {
    * `base` = 空。全文編集・章の編集の控えとは**別の鍵**で持つ(同じ鍵だと、章の編集の控えと取り合って消し合う)。
    */
   readonly append?: true;
+  /**
+   * 🔴 追記欄の控えのとき、控えた時点で、打った字の行の塊が本文に何回あったか(#2263)。
+   * ⚠ 省略 = この欄を持たない古い控え(済んだかを決めず、残す側に置く)。
+   */
+  readonly seen?: number;
+}
+
+/**
+ * 🔴 **`text` の行の塊が、`body` に行として何回あるか**(#2263)。行の終わりの空白は見ない。
+ * ⚠ 字の一部(「牛乳プリンを買った」の中の「牛乳」)は数えない ── 行がまるごと同じときだけ。
+ */
+export function countLineBlock(body: string, text: string): number {
+  const norm = (t: string): string[] => t.split(/\r?\n/).map((l) => l.replace(/\s+$/, ''));
+  const want = norm(text.trim());
+  if (want.length === 0 || (want.length === 1 && want[0] === '')) return 0;
+  const lines = norm(body);
+  let n = 0;
+  for (let i = 0; i + want.length <= lines.length; i += 1) {
+    let ok = true;
+    for (let k = 0; k < want.length; k += 1) {
+      if (lines[i + k] !== want[k]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) n += 1;
+  }
+  return n;
 }
 
 /**
@@ -182,13 +215,20 @@ export const MOVED_TAIL = '。別の場所で更新されています。戻し�
  * - `gone`  ノートが無い ── 黙って片付ける
  * - `same`  字が空 / もう本文に入っている(送った後に控えが残った)── 聞くことが無い(片付ける)
  * - `plain` 戻せる
- * ⚠ 「本文に入っている」は**字がそのまま含まれるか**で見る(追記は字を足すだけで、書き換えない)。
+ * ⚠ 「本文に入っている」は**打った字の行の塊が、控えた時点より増えたか**で見る(#2263。字の一部の一致では見ない)。
  */
 export function judgeAppendDraft(draft: DraftRecord, storedBody: string | null): 'gone' | 'same' | 'plain' {
   if (storedBody === null) return 'gone';
   const text = draft.body.trim();
-  if (text === '' || storedBody.includes(text)) return 'same';
-  return 'plain';
+  if (text === '') return 'same';
+  /**
+   * 🔴 **字が本文のどこかに含まれるだけでは「送った」と読まない**(#2263、外部レビュー Q-021)。
+   * ⚠ 直す前は `includes` だけで見ていた ── 「牛乳プリンを買った」のノートで「牛乳」と打った控えを、
+   *   送っていないのに黙って片付けていた(短い追記ほど起きやすい)。
+   * 🔑 打った字の行の塊が、控えた時点より**行として増えた**ときだけ「送った」。物差しの無い古い控えは残す。
+   */
+  if (draft.seen === undefined) return 'plain';
+  return countLineBlock(storedBody, text) > draft.seen ? 'same' : 'plain';
 }
 
 /** 起動時の 1 行(追記欄の控え)。題名は空のとき「無題」。 */
