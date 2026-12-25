@@ -85,6 +85,7 @@ export function closePlaceInline(host: Element): boolean {
   const el = placeInlineOf(host);
   if (el === null) return false;
   anchors.delete(el);
+  noteFrom.delete(el);
   el.remove();
   return true;
 }
@@ -234,7 +235,7 @@ export function showPlaceInlineNote(el: HTMLElement, text: string | null): void 
 /**
  * 🔴 **断りの理由は「出た時の事実」**(#2281、外部レビュー Q-033)── 理由が無くなったら字も消す。
  * ⚠ 直す前は、章の編集をやめた後も「章を編集中は使えません(…)」が欄の下に残り、字を信じると確定をためらった
- *   (実際にはもう書けた)。理由を出した時の画面の状態の鍵(`key`)を覚え、鍵が変わったら({@link refreshPlaceInlineNote})
+ *   (実際にはもう書けた)。理由を出した時の画面の状態の鍵(`key`)を覚え、鍵が変わったら(binder.ts の見張り、`placeInlineNoteKey`)
  *   消す。字を打ち直したときも消す(下の `input` の聞き手)。
  */
 const noteFrom = new WeakMap<HTMLElement, string>();
@@ -242,10 +243,14 @@ export function showPlaceInlineNoteUntil(el: HTMLElement, text: string, key: str
   showPlaceInlineNote(el, text);
   noteFrom.set(el, key);
 }
-/** 理由を出した時と鍵が変わっていれば、理由を消す。 */
-export function refreshPlaceInlineNote(el: HTMLElement, key: string): void {
-  const was = noteFrom.get(el);
-  if (was !== undefined && was !== key) showPlaceInlineNote(el, null);
+/**
+ * 理由を出した時の鍵(出していなければ・消したら・欄を閉じたら `undefined`)。
+ * 🔴 見張る側はこれで見張りを外す(#2287)── 欄が画面から外れているか(`isConnected`)では外さない:
+ *   章の編集を始める・やめる時、欄はいったん画面から外され(同じノートなので預かる、#2258)、
+ *   描き直しの後に戻る。外れている間に見張りを外すと、戻った後に理由を消す者がいなかった。
+ */
+export function placeInlineNoteKey(el: HTMLElement): string | undefined {
+  return noteFrom.get(el);
 }
 
 /**
