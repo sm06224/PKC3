@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
 import { initialState, type AppState, type DomainEvent } from '../../src/adapter/state/app-state';
-import { bindActions } from '../../src/adapter/ui/actions/binder';
+import { bindActions, PLACE_INLINE_MOVED_NOTE } from '../../src/adapter/ui/actions/binder';
 import { applyPlaceLayout } from '../../src/adapter/ui/render/place-board';
 import { applyBodyRewrite, type BodyRewrite } from '../../src/features/markdown/body-rewrite';
 import { placeTextOf, setPlaceText } from '../../src/features/markdown/place-notation';
@@ -181,3 +181,50 @@ describe('付箋をダブルクリックして字を入れる(#1662 1)', () => {
     expect(s.d.getState().error ?? '').toContain('付箋の字を直してください');
   });
 });
+
+/**
+ * 🔴 #2256(外部レビュー Q-030)/ #2257(Q-028): 欄を開いた後に本文が動いても、別の付箋へ書かない。
+ *   断られたら、何度目でも欄と字を残す。
+ */
+describe('付箋の字の欄は、開いた付箋にだけ書く・断られても字を残す(#2256 / #2257)', () => {
+  it('🔴 欄を開いた後に上へ行が足され、別の付箋がちょうどその行に来たら、その付箋へ書かずに断る(字は欄に残る)', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2')); // 開き行は 5 行目
+    s.field()!.value = 'りんご';
+    // 別の窓が上に 5 行足した ── p1 の開き行が、ちょうど 5 行目に来る
+    const shifted = ['追記1', '追記2', '追記3', '追記4', '追記5', BOARD].join('\n');
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: shifted });
+    expect(shifted.split('\n')[5], '前提が崩れている: p1 が 5 行目に来ていない').toContain('#p1');
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.some((e) => e.type === 'REQUEST_BODY_REWRITE'), '別の付箋(p1)の字を書き換えた').toBe(false);
+    expect(s.field()!.value, '打った字が消えた').toBe('りんご');
+    expect(s.host.querySelector('[data-pkc-field="place-inline-note"]')?.textContent).toBe(PLACE_INLINE_MOVED_NOTE);
+  });
+
+  it('対照: 本文が動いていなければ、今までどおり書けて閉じる', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'りんご';
+    key(s.field()!, 'Enter');
+    await tick();
+    expect(s.events.some((e) => e.type === 'REQUEST_BODY_REWRITE')).toBe(true);
+    expect(s.field()).toBeNull();
+  });
+
+  it('🔴 同じ理由で 2 回断られても、欄も字も残る(前と同じ字のエラーを「書けた」と読まない)', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'りんご';
+    s.d.dispatch({ type: 'START_EDIT' }); // 欄を開いた後に、ノートの編集が始まった
+    for (const n of [1, 2]) {
+      key(s.field()!, 'Enter');
+      await tick();
+      expect(s.field(), `${String(n)} 回目に欄が閉じた`).not.toBeNull();
+      expect(s.field()!.value, `${String(n)} 回目に字が消えた`).toBe('りんご');
+    }
+    expect(s.events.some((e) => e.type === 'REQUEST_BODY_REWRITE')).toBe(false);
+    expect(s.host.querySelector('[data-pkc-field="place-inline-note"]')?.textContent ?? '').toContain('付箋の字を直してください');
+  });
+});
+
