@@ -12,7 +12,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
-import { connectDraftWriter } from '../../src/adapter/platform/draft-writer';
+import { connectDraftWriter, DRAFT_NOT_KEPT_NOTICE } from '../../src/adapter/platform/draft-writer';
 import { MemoryDraftStore } from '../../src/adapter/platform/draft-store';
 import {
   DRAFT_TAB_OPEN,
@@ -326,6 +326,33 @@ describe('追記欄の控え(依頼 330)', () => {
     append(d, '新しい字2', ta);
     await settle(f, w);
     expect(store.map.size).toBe(1);
+  });
+
+  it('🔴 答えていない追記の控えが在るノートで打つと知らせる。追記が通った後の次の追記でも、続けて全文の編集を始めても知らせる(#2293 Q-038)', async () => {
+    const pending = new Set<string>(['n1']);
+    const { d, store, f, w, ta } = setup({ pending: (lid) => pending.has(lid) });
+    const notKept = (): boolean => d.getState().notice === DRAFT_NOT_KEPT_NOTICE;
+    append(d, 'ひとつめ', ta);
+    await settle(f, w);
+    expect(notKept(), '1 つめの追記で知らせない').toBe(true);
+    expect(store.map.size, '答えていない控えを上書きした').toBe(0);
+    // 同じ追記を打ち足しても 2 度は知らせない
+    d.dispatch({ type: 'OP_NOTICE', message: '別の知らせ' });
+    append(d, 'ひとつめ+', ta);
+    await settle(f, w);
+    expect(notKept(), '同じ追記の中で何度も知らせた').toBe(false);
+    // 追記が通る → 次の追記を打つ
+    d.dispatch({ type: 'ENTRY_APPENDED', gen: 0, lid: 'n1', body: DISK + '\nひとつめ+\n', status: null, date: null, archived: false, inserted: ['ひとつめ+'] } as never);
+    append(d, 'ふたつめ', ta);
+    await settle(f, w);
+    expect(notKept(), 'Q-038: 追記が通った後の次の追記で知らせない').toBe(true);
+    expect(store.map.size).toBe(0);
+    // 追記欄で知らせた後に、全文の編集を始めて打つ
+    d.dispatch({ type: 'OP_NOTICE', message: '別の知らせ' });
+    d.dispatch({ type: 'START_EDIT' });
+    d.dispatch({ type: 'UPDATE_OPEN_BODY', body: DISK + '\nひとつめ+\nパン\n' });
+    await settle(f, w);
+    expect(notKept(), 'Q-038: 追記欄で知らせた後の全文の編集で知らせない').toBe(true);
   });
 
   it('大きすぎる字は控えない(編集は続く)', async () => {

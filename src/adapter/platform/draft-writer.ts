@@ -187,10 +187,15 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
   };
 
   /** 控えていないと知らせたノート(1 回の編集で 1 度。編集が終わったら忘れる)。 */
+  /**
+   * ⚠ 追記欄の分は別に覚える(#2293、外部レビュー Q-038)── 同じ鍵だと、追記欄で知らせた後は全文の編集でも知らせず、
+   *   追記が通った後の次の追記でも知らせなかった。追記欄の分は追記が通ったら忘れる(`trackAppend`)。
+   */
   const warnedNotKept = new Set<string>();
-  const warnNotKept = (lid: string): void => {
-    if (warnedNotKept.has(lid)) return;
-    warnedNotKept.add(lid);
+  const warnNotKept = (lid: string, append = false): void => {
+    const k = append ? `${lid}\u0000append` : lid;
+    if (warnedNotKept.has(k)) return;
+    warnedNotKept.add(k);
     dispatcher.dispatch({ type: 'OP_NOTICE', message: DRAFT_NOT_KEPT_NOTICE });
   };
 
@@ -232,7 +237,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     appendPending = null;
     // 🔴 答えていない追記の控えが在るノートは触らない(全文編集と同じ)── 打った字があれば知らせる(#2289)
     if (deps.isPending?.(p.lid, true) === true) {
-      if (p.text !== '') warnNotKept(p.lid);
+      if (p.text !== '') warnNotKept(p.lid, true);
       return;
     }
     if (p.text === '' || !fitsDraft(p.text, '')) {
@@ -269,19 +274,20 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     if (session === null || st.phase !== 'editing' || !st.openBody) return;
     if (st.openBody.lid !== session.lid) return;
     const lid = session.lid;
-    // 🔴 答えていない控えが在るノートは触らない(古い控えを残す)── 打った字があれば、控えていないと知らせる(#2289)
-    if (deps.isPending?.(lid) === true) {
-      const title = deps.readTitle() ?? session.lastTitle;
-      if (st.openBody.body !== st.openBody.baseline || title !== session.startTitle) warnNotKept(lid);
-      return;
-    }
     // 🔴 行の欄に打ちかけがあれば、それを継ぎ足した本文を控える(#1163 依頼 248)
     // 🔴 行の欄の本文は frontmatter を外した物 ── 付け直さないと「戻す」→保存で前書きが消える(#2252)
+    // 🔴 読むのは「答えていない控え」の判定より先(#2292、外部レビュー Q-037 の残り)── 後に読むと、1 画面の編集で
+    //   行の欄に打っている間は打った字が本文に入っておらず、「打っていない」と読んで知らせなかった
     const row = deps.readRowBody?.() ?? null;
     const body = row === null ? st.openBody.body : withFrontmatterOf(st.openBody.body, row);
     const title = deps.readTitle() ?? session.lastTitle;
     session.lastTitle = title;
     const unchanged = body === st.openBody.baseline && title === session.startTitle;
+    // 🔴 答えていない控えが在るノートは触らない(古い控えを残す)── 打った字があれば、控えていないと知らせる(#2289)
+    if (deps.isPending?.(lid) === true) {
+      if (!unchanged) warnNotKept(lid);
+      return;
+    }
     if (unchanged || !fitsDraft(body, title)) {
       // 打って消した / 大きすぎる ── 古い控えを残すと「戻す」で新しい字が失われて見える
       enqueue(() => store.remove(cid, lid, tab));
@@ -411,6 +417,7 @@ export function connectDraftWriter(deps: DraftWriterDeps): DraftWriter {
     lastAppendSeen = landed;
     if (landed === null) return;
     const lid = landed.lid;
+    warnedNotKept.delete(`${lid}\u0000append`);
     if (appendPending?.lid === lid) appendPending = null;
     if (!appendWritten.delete(lid)) return;
     enqueue(() => store.remove(cid, lid, undefined, true));
