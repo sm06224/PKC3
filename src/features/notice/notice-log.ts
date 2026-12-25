@@ -168,7 +168,7 @@ export function noticeDate(id: string): string {
  */
 export const NOTICES: readonly Notice[] = [
   {
-    id: 'fix-chart-bind-landing-2313',
+    id: '2026-12-25-chart-bind-landing',
     title: '本文に連動するグラフ: 「前へ／次へ」の途中で本文を動かしても、読んでいる所の図に戻ります',
     items: [
       '「前へ」「次へ」で本文が動いている途中に、自分で別の場所へスクロールすると、グラフが押した所の図のまま残っていました。',
