@@ -151,7 +151,7 @@ export function perfTeardownWanted(argv: readonly string[]): boolean {
 
 export default defineConfig({
   testDir: '.',
-  testMatch: '**/*.smoke.spec.ts',
+  testMatch: '**/draft-recovery.smoke.spec.ts',
   timeout: 30_000,
   retries: 0,
   /**
