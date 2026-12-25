@@ -2835,6 +2835,15 @@ export function connectStoreEffects(
               lids,
             });
           };
+          /** 書けた 1 行の刻みを置く。行が見つからなかったら言って偽(遅れて書けた時も同じ 1 か所)。 */
+          const placed = (lid: string, stamps: EntryStamps | null): boolean => {
+            if (stamps === null) {
+              notFound(lid);
+              return false;
+            }
+            stamp(lid, stamps);
+            return true;
+          };
           /**
            * `from` 行目から順に書く。
            * 🔴 **返事が遅れているだけなら、残りの行は返事を待ってから書く**(#2331、外部レビュー Q-050)。
@@ -2859,11 +2868,7 @@ export function connectStoreEffects(
                  */
                 const stamps = await store.reorderEntry(row.lid, row.entryOrder);
                 if (disposed) return false;
-                if (stamps === null) {
-                  notFound(row.lid);
-                  return false; // 残りの行は試さない(片側だけ載せない)
-                }
-                stamp(row.lid, stamps);
+                if (!placed(row.lid, stamps)) return false; // 残りの行は試さない(片側だけ載せない)
               } catch (e) {
                 if (disposed) return false;
                 const settled = whenLate(e, '並べ替え', (r) => {
@@ -2871,12 +2876,7 @@ export function connectStoreEffects(
                     refused(r.error);
                     return;
                   }
-                  const st = r.result as EntryStamps | null;
-                  if (st === null) {
-                    notFound(row.lid);
-                    return;
-                  }
-                  stamp(row.lid, st);
+                  if (!placed(row.lid, r.result as EntryStamps | null)) return;
                   if (i + 1 >= ev.entries.length) lateSaved('並べ替え');
                   else
                     enqueue(async () => {
