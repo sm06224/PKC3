@@ -454,7 +454,7 @@ import {
   showPlaceInlineNote,
   showPlaceInlineNoteUntil,
   setPlaceInlineSaving,
-  refreshPlaceInlineNote,
+  placeInlineNoteKey,
 } from '../render/place-inline';
 import { MAX_TAG_CHARS, overlongTagNames, splitTags } from '@features/flavor/tags';
 import { TAGS_KEY, TEMPLATE_KEY } from '@features/query/group-by';
@@ -6353,6 +6353,33 @@ function placeRefusalKey(st: AppState, lid: string): string {
   const draft = d === null ? '' : `${d.lid}\u0000${isCodeDraft(d) ? d.openLine : d.heading}\u0000${String(d.saving)}`;
   return [st.phase, draft, st.writeLock?.lid ?? '', st.openBody?.lid ?? '', screenBodyOf(st, lid) ?? ''].join('\u0001');
 }
+/**
+ * 🔴 **いまも書けない理由**(#2287 / #2288、外部レビュー Q-033・Q-036)── 理由の鍵({@link placeRefusalKey})が変わったときに、
+ *   出ている理由を消すか・入れ替えるかを決める。`null` = もう書ける(消す)。
+ * - 本文を書けない状態(編集中・章の欄・追記の書込中)が続いていれば、その理由。
+ * - 付箋の字の欄で、開いた時の付箋といまの付箋が違えば、その理由(相手の字が別の窓から届いた時も消さない。Q-036)。
+ * ⚠ 保存側の断り(Q-035)は鍵が変わるまで残る。本文が変わって付箋が開いた時のままなら消す(次の Enter で書ける)。
+ */
+function placeRefusalNow(st: AppState, el: HTMLElement, lid: string): string | null {
+  const blocked = bodyWriteBlockReason(st, lid);
+  if (blocked !== null) return blockedWithSuffix(blocked, '、付箋の字を直してください');
+  if (el.getAttribute('data-pkc-mode') !== 'text') return null;
+  return placeTextStaleNote(st, el, lid);
+}
+/** 付箋の字の欄が、開いた時の付箋をもう指していない理由(指していれば `null`)。確定と見張りの 1 本(#2288)。 */
+function placeTextStaleNote(st: AppState, el: HTMLElement, lid: string): string | null {
+  const line = Number(el.getAttribute('data-pkc-place-line'));
+  const shown = screenBodyOf(st, lid);
+  const before = shown === null ? null : placeTextOf(shown, line);
+  // 🔴 #2282(外部レビュー Q-034): 打ちかけの欄があると、ダブルクリックでは開き直せない(#2274)── 先に「やめる」を案内する
+  if (shown === null || before === null) return PLACE_INLINE_GONE_NOTE;
+  const opened = placeInlineOpened(el);
+  if (opened === null) return null;
+  const openLine = shown.split('\n')[line] ?? '';
+  if (opened.openLine === openLine && opened.before !== before) return PLACE_INLINE_CHANGED_NOTE;
+  if (opened.openLine !== openLine || opened.before !== before) return PLACE_INLINE_MOVED_NOTE;
+  return null;
+}
 const placeNoteWatch = new WeakMap<Dispatcher, Map<HTMLElement, string>>();
 function notePlaceRefusal(dispatcher: Dispatcher, el: HTMLElement, lid: string, why: string): void {
   showPlaceInlineNoteUntil(el, why, placeRefusalKey(dispatcher.getState(), lid));
@@ -6363,11 +6390,19 @@ function notePlaceRefusal(dispatcher: Dispatcher, el: HTMLElement, lid: string, 
     placeNoteWatch.set(dispatcher, map);
     dispatcher.onState((st) => {
       for (const [field, fieldLid] of map) {
-        if (!field.isConnected) {
+        const was = placeInlineNoteKey(field);
+        // 理由が消えた・欄を閉じた ── 見張りを外す。⚠ 画面から外れているだけでは外さない(#2287)
+        if (was === undefined) {
           map.delete(field);
           continue;
         }
-        refreshPlaceInlineNote(field, placeRefusalKey(st, fieldLid));
+        const key = placeRefusalKey(st, fieldLid);
+        if (key === was) continue;
+        const why = placeRefusalNow(st, field, fieldLid);
+        if (why === null) {
+          showPlaceInlineNote(field, null);
+          map.delete(field);
+        } else showPlaceInlineNoteUntil(field, why, key);
       }
     });
   }
@@ -6380,6 +6415,12 @@ function notePlaceRefusal(dispatcher: Dispatcher, el: HTMLElement, lid: string, 
  */
 export const PLACE_INLINE_MOVED_NOTE =
   '欄を開いた後に本文が変わり、この付箋を確かめられないため書けません(打った字は欄に残してあります。コピーしてから「やめる」を押し、付箋をもう一度ダブルクリックしてください)';
+/** 欄を開いた後に、同じ付箋の字が別のタブまたはウィンドウで変わったときの字(#2288、外部レビュー Q-036)。 */
+export const PLACE_INLINE_CHANGED_NOTE =
+  'この付箋の字が、欄を開いた後に別のタブまたはウィンドウで変わりました(打った字は欄に残してあります。コピーしてから「やめる」を押し、付箋をもう一度ダブルクリックすると、いまの字が見えます)';
+/** 欄を開いた付箋が本文に見つからないときの字(#2282)。 */
+export const PLACE_INLINE_GONE_NOTE =
+  'この付箋が見つかりません(本文が変わったかもしれません。打った字をコピーしてから「やめる」を押し、付箋をもう一度ダブルクリックしてください)';
 
 /** 付箋の上の欄を確定する(追記 / 題名 / 付箋の字)。⚠ 断られたら**欄を閉じず、字を残して理由を言う**。 */
 async function commitPlaceInline(
@@ -6416,22 +6457,23 @@ async function commitPlaceInline(
     const st = dispatcher.getState();
     const shown = screenBodyOf(st, lid);
     const before = shown === null ? null : placeTextOf(shown, line);
-    if (shown === null || before === null) {
-      // 🔴 #2282(外部レビュー Q-034): 打ちかけの欄があると、ダブルクリックでは開き直せない(#2274)── 先に「やめる」を案内する
-      refuse('この付箋が見つかりません(本文が変わったかもしれません。打った字をコピーしてから「やめる」を押し、付箋をもう一度ダブルクリックしてください)');
-      return;
-    }
-    const openLine = shown.split('\n')[line] ?? '';
     /**
      * 🔴 **開いたときと同じ付箋か**(#2256、外部レビュー Q-030)── 行番号だけで相手を決めると、上に行が
      *   足されて別の付箋がちょうどその行に来たとき、その付箋の字を断りなく置き換えていた。
-     *   開いたときの開き行と字が、いまのその行と違えば書かない(打った字は欄に残す)。
+     *   開いたときの開き行と字が、いまのその行と違えば書かない(打った字は欄に残す)。理由は見張りと同じ 1 本(#2288)。
      */
-    const opened = placeInlineOpened(el);
-    if (opened !== null && (opened.openLine !== openLine || opened.before !== before)) {
-      refuse(PLACE_INLINE_MOVED_NOTE);
+    const stale = placeTextStaleNote(st, el, lid);
+    if (stale !== null || shown === null || before === null) {
+      // 🔑 別の窓が同じ付箋を、打った字と同じ字にしていたら、書く物は無い ── 黙って閉じる(#2288、外部レビュー Q-036)
+      const norm0 = (t: string): string => t.replace(/^\n+/, '').replace(/\s+$/, '');
+      if (stale === PLACE_INLINE_CHANGED_NOTE && before !== null && norm0(text) === norm0(before)) {
+        closePlaceInline(host);
+        return;
+      }
+      refuse(stale ?? PLACE_INLINE_GONE_NOTE);
       return;
     }
+    const openLine = shown.split('\n')[line] ?? '';
     const norm = (t: string): string => t.replace(/^\n+/, '').replace(/\s+$/, '');
     if (norm(text) === norm(before)) {
       closePlaceInline(host);

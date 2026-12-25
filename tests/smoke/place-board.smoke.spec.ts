@@ -1434,6 +1434,8 @@ test('🔴 entry= の塊は題名の帯 + 中身(読み取り専用)になり、
  *   実ブラウザでしか見えない(padding / 枠線 / スクロール位置が効く当の所)。
  */
 test('🔴 本文を右クリックして「ここに付箋を置く」と、押した位置に板が書かれる (#676)', async ({ page, context }) => {
+  // ⑥ の道中が長い(別のウィンドウを開き、届くのを待つ回が 3 つ ── #2275 / #2287 / #2288)
+  test.setTimeout(90_000);
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await gotoApp(page);
@@ -1898,7 +1900,8 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await page.fill('[data-pkc-field="editor-title"]', '字を直す板');
   await page.fill(
     '[data-pkc-field="editor-body"]',
-    ':::format{#zz .pkc-place x=40 y=40 w=240 h=100}\nもとの字\n:::\n\n:::format{#zy .pkc-place x=320 y=40 w=240 h=100}\nそのまま\n:::\n',
+    // 先頭の章は ⑥-3(#2287 Q-033)で章の編集を開くため
+    '## 板の章\n\n:::format{#zz .pkc-place x=40 y=40 w=240 h=100}\nもとの字\n:::\n\n:::format{#zy .pkc-place x=320 y=40 w=240 h=100}\nそのまま\n:::\n',
   );
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="commit-edit"]');
   await page.waitForSelector('[data-pkc-action="start-edit"]');
@@ -1965,6 +1968,61 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   await expect(zz, 'Q-031: 確定した字が、打っていた付箋に映っていない').toContainText('うちかけのじ', { timeout: 5000 });
   await expect(zy, 'Q-031: 隣の付箋が書き換わった').toContainText('そのまま');
   await expect(inline).toHaveCount(0);
+
+  /**
+   * ⑥-3 🔴 **欄の下の断りは、理由が無くなったら消え、理由が続く間は消えない**(#2287 Q-033 の残り / #2288 Q-036)。新しい起動は増やさない。
+   * ⚠ #2283 の確かめは全文の編集で断りを出していて、欄が画面から外れない形しか通っていなかった。
+   *   章の編集を始める・やめる時は欄がいったん外れる(#2258)── 直す前は、やめた後も断りの字が残った
+   *   (枝 `claude/probe-q033-q036-main` の smoke で実測)。
+   */
+  const inlineNote = page.locator('[data-pkc-region="detail"] [data-pkc-field="place-inline-note"]');
+  await zz.dblclick({ timeout: 5000 });
+  await expect(inline, '付箋の字の欄が開かない').toHaveCount(1, { timeout: 5000 });
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('しょうのあいだ');
+  // ⚠ 見出しは付箋の板と重なりうる(上に行が足された後)── 実マウスではなく見出しそのものへ右クリックを送る
+  const boardHeading = page.locator('[data-pkc-region="detail"] h2', { hasText: '板の章' });
+  await expect(boardHeading, '台の前提: 章の見出しが描かれていない').toHaveCount(1, { timeout: 5000 });
+  const headBox = (await boardHeading.boundingBox())!;
+  await boardHeading.dispatchEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: headBox.x + 5, clientY: headBox.y + 5 });
+  await expect(page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]'), '見出しの右クリックに「章を編集」が出ない').toHaveCount(1, { timeout: 5000 });
+  // 送った右クリックには座標が無いので、メニューは画面の外に出る ── 項目そのものへ押下を送る(押す先の身元は項目が持つ)
+  await page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]').dispatchEvent('click');
+  await expect(page.locator('[data-pkc-field="section-draft-input"]'), '章の欄が開かない').toBeVisible({ timeout: 5000 });
+  await inline.focus();
+  await page.keyboard.press('Enter');
+  await expect(inlineNote, '前提: 章の編集中に断りが出ていない').toContainText('章を編集中は使えません');
+  await page.locator('[data-pkc-action="cancel-section-draft"]').click();
+  await expect(page.locator('[data-pkc-field="section-draft-input"]')).toHaveCount(0);
+  await expect(inlineNote, 'Q-033: 章の編集をやめた後も断りの字が残る').toBeHidden({ timeout: 5000 });
+  await expect(inline, '打った字が消えた').toHaveValue('しょうのあいだ');
+  // ⚠ Esc は焦点の在る所に効く(章の欄を閉じた後は欄に焦点が無い)── 欄の「やめる」を押す
+  await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
+  await expect(inline).toHaveCount(0);
+
+  // Q-036: 保存を断られた後に、別のウィンドウの字(同じ付箋)が届いても、理由を消さない
+  await zz.dblclick({ timeout: 5000 });
+  await expect(inline).toHaveCount(1, { timeout: 5000 });
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('きょうそう');
+  await clickReal(win, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
+  const raced = (await winBody.inputValue()).replace('うちかけのじ', 'むこうのじ');
+  expect(raced, '前提: 別のウィンドウの本文に #zz の字が無い').toContain('むこうのじ');
+  await winBody.fill(raced);
+  await Promise.all([
+    win.locator('[data-pkc-action="commit-edit"]').click(),
+    (async () => {
+      await page.waitForTimeout(80);
+      await inline.press('Enter');
+    })(),
+  ]);
+  await expect(zz, '別のウィンドウの字が届かない').toContainText('むこうのじ', { timeout: 15_000 });
+  await page.waitForTimeout(800);
+  await expect(inline, 'Q-036: 打った字が消えた').toHaveValue('きょうそう');
+  await expect(inlineNote, 'Q-036: 相手の字が届いた後に理由が消えた').toContainText('別のタブまたはウィンドウで変わりました');
+  await page.locator('[data-pkc-region="detail"] [data-pkc-action="place-inline-cancel"]').click();
+  await expect(inline).toHaveCount(0);
+
   await win.close();
   expect(winErrors, `別窓の error: ${winErrors.join(' / ')}`).toEqual([]);
 
