@@ -447,6 +447,8 @@ describe('draft-offer(起動のとき 1 行で聞く側)', () => {
       live?: Set<string> | null;
       waitMs?: number;
       enterEdit?: (d: Dispatcher, body: string) => void;
+      /** 1 画面の編集の行の欄の打ちかけ(#2292)。 */
+      readRowBody?: () => string | null;
     } = {},
   ) {
     const d = boot();
@@ -466,6 +468,9 @@ describe('draft-offer(起動のとき 1 行で聞く側)', () => {
       tab: 'NEW',
       clock: f.clock,
       readTitle: () => null,
+      ...(opts.readRowBody === undefined
+        ? {}
+        : { readRowBody: opts.readRowBody, isRowInput: (t: Element) => t.getAttribute('data-pkc-field') === 'row-source' }),
       isPending: (lid) => holder.offer?.has(lid) === true,
       onEnded: (lid, committed) => holder.offer?.editEnded(lid, committed),
     });
@@ -758,6 +763,27 @@ describe('draft-offer(起動のとき 1 行で聞く側)', () => {
     await w.settled();
     expect(store.map.get(`${CID}\u0000n2`)?.body).toBe('予定を直した');
     expect(d.getState().notice, '控えたノートで「控えていない」と知らせた').toBe('別の知らせ');
+  });
+
+  it('🔴 1 画面の編集で行の欄に打っている間(本文にはまだ入っていない)も、控えていないと知らせる(#2292 Q-037 の残り)', async () => {
+    let row: string | null = null;
+    const { d, store, f, w, offer } = offerSetup({ readRowBody: () => row });
+    const old = draft();
+    put(store, old);
+    await offer.present();
+    d.dispatch({ type: 'START_EDIT' });
+    // 行の欄に打つ ── 画面の本文(openBody.body)は基準のまま
+    d.dispatch({ type: 'OP_NOTICE', message: '別の知らせ' });
+    const rowField = document.createElement('textarea');
+    rowField.setAttribute('data-pkc-field', 'row-source');
+    document.body.append(rowField);
+    row = DISK + '行の欄に打った字\n';
+    rowField.dispatchEvent(new Event('input', { bubbles: true }));
+    f.advance(10_000);
+    await w.settled();
+    expect(d.getState().openBody?.body, '台の前提: 行の欄の字が本文に入っている').toBe(DISK);
+    expect(d.getState().notice, 'Q-037 の残り: 行の欄に打っている間に知らせない').toBe(DRAFT_NOT_KEPT_NOTICE);
+    expect(store.map.get(key), '答えていない控えが上書きされた').toEqual(old);
   });
 
   it('消す:控えが消え、1 行も消える。ノートの本文は動かない', async () => {

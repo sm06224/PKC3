@@ -206,6 +206,27 @@ test('消す:1 行も控えも消え、開き直しても出ない', async ({ pa
   await expect(appendOffer.locator('[data-pkc-field="draft-offer-text"]')).toHaveText(
     /^保存していない追記が残っています\(.+\)$/,
   );
+  /**
+   * 🔴 答えずに追記欄へ打つと「控えていない」と出る。追記を送った後の次の追記でも、また出る(#2293 Q-038)。
+   * ⚠ 同じ字の知らせは出たままだと見分けられない ── 1 度目を × で閉じてから見る。
+   *   直す前は 2 度目が出なかった(枝 `claude/probe-q037b-q038-q039` の smoke で実測)。
+   */
+  const statusQ = again.locator('[data-pkc-region="status"]');
+  await again.locator('[data-pkc-region="filer-table"] [data-pkc-entry]').first().click();
+  await expect(again.locator('[data-pkc-field="detail-body"]')).toContainText('牛乳');
+  await box.fill('答えずにひとつめ');
+  await expect(statusQ, '答えずに追記欄へ打っても知らせない').toContainText('いま打っている字は控えていません', { timeout: 10_000 });
+  await clickReal(again, '[data-pkc-region="status"] [data-pkc-action="dismiss-toast"]');
+  await expect(statusQ).not.toContainText('控えていません');
+  await clickReal(again, '[data-pkc-action="append-entry"]');
+  await expect(again.locator('[data-pkc-field="detail-body"]')).toContainText('答えずにひとつめ', { timeout: 10_000 });
+  await box.fill('答えずにふたつめ');
+  await expect(statusQ, 'Q-038: 追記を送った後の次の追記で知らせない').toContainText('いま打っている字は控えていません', {
+    timeout: 10_000,
+  });
+  // 答えていない控えは上書きされていない
+  expect((await storedDrafts(again)).map((d) => d.body), '答えていない追記の控えが上書きされた').toEqual([APPENDED]);
+  await box.fill('');
   await clickReal(again, '[data-pkc-action="restore-draft"]');
   await expect(again.locator('[data-pkc-field="append-input"]'), '追記欄に字が戻っていない').toHaveValue(
     APPENDED,
@@ -254,6 +275,29 @@ test('🔴 既定のライブエディタでも、戻すと字と題名が入り
   await gotoApp(next);
   const offer = next.locator('[data-pkc-region="draft-offer"]');
   await expect(offer).toBeVisible({ timeout: 15_000 });
+  /**
+   * 🔴 答えずに 1 画面の編集で行の欄に打つと、打っている間に「控えていない」と出る(#2292 Q-037 の残り)。
+   * ⚠ 行の欄の字は確定するまで本文に入らない。直す前は「打っていない」と読み、行が確定するまで出なかった
+   *   (枝 `claude/probe-q037b-q038-q039` の smoke で実測)。⚠ 上の流れは 2 ペインの編集 ── ここは既定の 1 画面の編集を通す。
+   */
+  await next.locator('[data-pkc-region="filer-table"] [data-pkc-entry]').first().click();
+  await expect(next.locator('[data-pkc-field="detail-body"]')).toContainText('牛乳');
+  await clickReal(next, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
+  const liveQ = next.locator('[data-pkc-region="editor-live"]');
+  await modClickReal(next, '[data-pkc-region="editor-live"] p:nth-of-type(1)');
+  await liveQ.locator('[data-pkc-field="row-source"]').fill('牛乳 答えずに打った字');
+  await expect(next.locator('[data-pkc-region="status"]'), 'Q-037 の残り: 行の欄に打っている間に知らせない').toContainText(
+    'いま打っている字は控えていません',
+    { timeout: 10_000 },
+  );
+  expect(
+    await next.evaluate(() => document.activeElement?.getAttribute('data-pkc-field')),
+    '前提: 行の欄から離れて行が確定した(打っている間を見ていない)',
+  ).toBe('row-source');
+  await next.keyboard.press('Tab');
+  await clickReal(next, '[data-pkc-action="cancel-edit"]');
+  await clickReal(next, '[data-pkc-field="dialog-ok"]');
+  await expect(offer, 'やめたら 1 行が戻らない').toBeVisible({ timeout: 10_000 });
   await clickReal(next, '[data-pkc-action="restore-draft"]');
   const liveNext = next.locator('[data-pkc-region="editor-live"]');
   await expect(liveNext, 'ライブエディタで編集に入っていない').toBeVisible();
