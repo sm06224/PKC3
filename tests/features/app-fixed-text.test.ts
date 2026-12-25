@@ -212,6 +212,8 @@ describe('#2084 ⑤ main.ts の配線(原文で pin)', () => {
   it('OP_FAILED の積み口は固定の頭を優先し、表の終わりも渡す', () => {
     expect(main).toContain('const tableParts = fixedPartsOfAppText(errorText);');
     expect(main).toContain("fixedHead: fixedHeadOfOpError(state.error) || (tableParts.fixedHead ?? ''),");
-    expect(main).toContain('...(tableParts.fixedTail !== undefined ? { fixedTail: tableParts.fixedTail } : {}),');
+    // 🔴 #2309(Q-025): 前置きの後ろに付いたアプリの断りの理由(`fixedTailOfOpError`)を、表の終わりより先に見る
+    expect(main).toContain('const fixedTail = fixedTailOfOpError(errorText) ?? tableParts.fixedTail;');
+    expect(main).toContain('...(fixedTail !== undefined ? { fixedTail } : {}),');
   });
 });

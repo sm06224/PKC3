@@ -242,7 +242,7 @@ const MARKED_NAME_RE = /\u2060[^\u2061]*(?:\u2061|$)/g;
 export function markName(name: string): string {
   return `${NAME_OPEN}${name.replace(/[\u2060\u2061]/g, '')}${NAME_CLOSE}`;
 }
-const MAX_MESSAGE_TEXT_LENGTH = 80;
+export const MAX_MESSAGE_TEXT_LENGTH = 80;
 
 /**
  * 🔴 **改行の類は全部空白へ**(#1087)。⚠ `splitSections` の `^` は `\n` だけでなく `\r` / U+2028 / U+2029 の
