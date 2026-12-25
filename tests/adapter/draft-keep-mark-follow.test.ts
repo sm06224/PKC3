@@ -10,7 +10,7 @@
  * - 古い控えを答えなしに上書きしない(印は出すが、控えは書かない)
  * - #2304(Q-043): 打った後で前の控えに「消す」と答えると、もう 1 字打たなくても欄の字が控えられ、印が消える(対照: 空の欄では作らない)
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Dispatcher } from '../../src/adapter/state/dispatcher';
 import { buildShell } from '../../src/adapter/ui/render/shell';
 import { AppendBoxRenderer } from '../../src/adapter/ui/render/append-box';
@@ -80,7 +80,7 @@ function setup(pending: ReadonlySet<string>) {
   const store = new MemoryDraftStore();
   const f = fakeClock();
   const input = (): HTMLTextAreaElement => root.querySelector<HTMLTextAreaElement>('[data-pkc-field="append-input"]')!;
-  const w = connectDraftWriter({
+  const w = track(connectDraftWriter({
     dispatcher: d,
     store,
     cid: CID,
@@ -92,7 +92,7 @@ function setup(pending: ReadonlySet<string>) {
     isAppendInput: (el) => el.getAttribute('data-pkc-field') === 'append-input',
     notifyNotKept: () => {},
     onKeepState: (slot, reason) => setDraftKeepMark(document, slot, reason),
-  });
+  }));
   d.dispatch({ type: 'SYS_BOOTED', cid: CID, metas: [meta('n1', '甲'), meta('n2', '乙')], relations: [] });
   const open = (lid: string): void => {
     d.dispatch({ type: 'SELECT_ENTRY', lid });
@@ -112,8 +112,21 @@ function setup(pending: ReadonlySet<string>) {
   return { d, store, input, open, type, wait, mark, w };
 }
 
+/**
+ * ⚠ 書き手は `document` の `input` と入れ替わりの合図を聞く ── 前の test の書き手を外さないと、この test の欄の合図で
+ *   前の書き手が自分の控え置き場へ書き、その結果で(同じ `document` の)印を消す。test ごとに外す。
+ */
+const writers: { dispose(): void }[] = [];
+const track = <T extends { dispose(): void }>(w: T): T => {
+  writers.push(w);
+  return w;
+};
+
 beforeEach(() => {
   document.body.textContent = '';
+});
+afterEach(() => {
+  for (const w of writers.splice(0)) w.dispose();
 });
 
 describe('#2303 追記欄の印は、ノートを移っても今のノートの字に合う(Q-042)', () => {
@@ -196,7 +209,7 @@ describe('#2304 追記の控えに「消す」で答えたら、欄の字を控�
     region.hidden = true;
     document.body.append(region);
     const holder: { offer: DraftOffer | null } = { offer: null };
-    const w = connectDraftWriter({
+    const w = track(connectDraftWriter({
       dispatcher: d,
       store,
       cid: CID,
@@ -208,7 +221,7 @@ describe('#2304 追記の控えに「消す」で答えたら、欄の字を控�
       isAppendInput: (el) => el.getAttribute('data-pkc-field') === 'append-input',
       notifyNotKept: () => {},
       onKeepState: (slot, reason) => setDraftKeepMark(document, slot, reason),
-    });
+    }));
     d.dispatch({ type: 'SYS_BOOTED', cid: CID, metas: [meta('n1', '甲'), meta('n2', '乙')], relations: [] });
     const offer = createDraftOffer({
       region,
