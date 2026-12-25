@@ -319,6 +319,7 @@ import { announceDraftTab, watchDraftTabs } from '@adapter/platform/draft-tab-wa
 import { DRAFT_LEFT_MESSAGE, type DraftClock } from '@features/draft/draft-recovery';
 import {
   fixedHeadOfOpError,
+  fixedTailOfOpError,
   messageTextOfOpError,
   messageKindForOpError,
   quotaCaution,
@@ -3231,13 +3232,15 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       const errorText = messageTextOfOpError(state.error);
       // 🔴 文の終わりの固定の案内(「(「使われていない添付を消す」で消えた可能性があります)」等)も残す(#2084)
       const tableParts = fixedPartsOfAppText(errorText);
+      // 🔴 前置きの後ろに付いたアプリの断りの理由も切らない(#2309 Q-025 ── 詳細メッセージ画面で「次にすること」が落ちていた)
+      const fixedTail = fixedTailOfOpError(errorText) ?? tableParts.fixedTail;
       appMessagePost.post({
         kind: messageKindForOpError(state.error),
         source: 'app',
         text: errorText,
         // 🔴 アプリが書いた固定の断り文は括弧も字数も潰さない(案内のボタン名と次の一手を残す。#1087)
         fixedHead: fixedHeadOfOpError(state.error) || (tableParts.fixedHead ?? ''),
-        ...(tableParts.fixedTail !== undefined ? { fixedTail: tableParts.fixedTail } : {}),
+        ...(fixedTail !== undefined ? { fixedTail } : {}),
       });
     }
     /**

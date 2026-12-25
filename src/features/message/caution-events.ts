@@ -19,6 +19,8 @@ import { CORRUPT_REFUSAL } from '../storage/db-corruption';
 import { quotaBootNotice, type QuotaEstimate } from '../storage/quota-watch';
 import { WRITE_QUOTA_REFUSAL, WRITE_QUOTA_REFUSAL_BODY_SAVE, WRITE_QUOTA_REFUSAL_EDITING } from '../storage/write-quota';
 import type { MessageKind } from './message-log';
+import { TRASH_CYCLE_REASON } from '../relation/tree';
+import { WORKSPACES_REMAIN_MESSAGE } from '../storage/workspace-guard';
 
 /**
  * 編集に入ろうとして、別のタブ・ウィンドウが握っていたときの断り文。
@@ -73,6 +75,40 @@ export function fixedHeadOfOpError(error: string): string {
     if (error.startsWith(head)) return head;
   }
   return '';
+}
+
+/**
+ * 🔴 **アプリが書いた断りの理由(文の終わり)**(#2309、外部レビュー Q-025)── `sanitizeMessageText` の `fixedTail` へ渡す。
+ * ⚠ worker などが投げる断りは、`store-effects.ts` で「フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 」の
+ *   ような前置きの**後ろ**に付く。頭の表(`fixedHeadOfOpError`)は文の頭と一致したときだけ効くので、前置きと合わせて
+ *   80 字を超えると、詳細メッセージ画面では「次にすること」が切れていた(ゴミ箱を通る輪の断りで、画面で確認)。
+ * 🔑 上限と括弧の潰しは外さない ── 通すのはこの表の字そのものだけ。前置き(題名などが入りうる)は今までどおり潰して切る。
+ * ⚠ 抜けの見張り: worker 側(`src/adapter/platform`)で投げる、差し込みの無い日本語の断りのうち 44 字以上(最も長い前置き
+ *   約 36 字の後ろで 80 字を超える物)は全部ここに載せる ── `tests/features/refusal-tail.test.ts` が数える。
+ */
+export const APP_REFUSAL_REASONS: readonly string[] = [
+  TRASH_CYCLE_REASON,
+  WORKSPACES_REMAIN_MESSAGE,
+  WRITE_QUOTA_REFUSAL,
+  WRITE_QUOTA_REFUSAL_BODY_SAVE,
+  WRITE_QUOTA_REFUSAL_EDITING,
+  CORRUPT_REFUSAL,
+  'フォルダへの所属を書き込めませんでした(同じ番号が既に使われています)。ウィンドウを 2 つ開いている場合は 1 つ閉じて、もう一度お試しください。',
+  '移そうとした先が、移すフォルダの中に入っています(別のウィンドウで先に移されたかもしれません)。画面を読み込み直してから、もう一度お試しください。',
+  '自分のファイルを書く: 保管先が ETag を返しません(保管先の CORS の設定で ETag を見せるようにしてください)',
+  'このタブの PKC3 が古いままのため、.sqlite を DuckDB で調べられません。再読み込みしてください',
+  '除いたデータの検索用の記録を片付けられませんでした。人に渡す画像は書き出していません(元のデータは変わりません)',
+  'export default でコンポーネントを書くか、App という名前のコンポーネントを書いてください',
+  '差分ファイルが、アプリ自身のノート(システム領域)を書き換えようとしています。取り込みを中止しました',
+  'DB 画像は :memory: にしか流し込めません(memory: true と一緒に渡すこと)',
+  'このバージョンでは DuckDB の結果をファイルに書き出せません。再読み込みしてください',
+];
+
+const REASONS_LONGEST_FIRST = [...APP_REFUSAL_REASONS].sort((a, b) => b.length - a.length);
+
+/** `OP_FAILED` の字の終わりが、アプリが書いた断りの理由か(#2309)。⚠ 理由の途中で終わる字・後ろに字が続く字は通さない。 */
+export function fixedTailOfOpError(error: string): string | undefined {
+  return REASONS_LONGEST_FIRST.find((r) => error.endsWith(r));
 }
 
 /**
