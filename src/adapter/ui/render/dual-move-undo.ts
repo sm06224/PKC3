@@ -13,6 +13,7 @@
  * | 次の知らせが来た | 字が変わるので「元に戻す」だけ畳む(`status-open.ts` の作法) |
  * | 次に移した | 置き換わる(戻せるのは直前の 1 回) |
  * | 移した物が保存側に断られ、画面で元へ戻された | 知らせごと降ろし、画面の札からも取り下げる(エラーの行は残る。#2260 / #2317) |
+ * | まとめて移して一部だけ断られた | 断られていない分の知らせと「元に戻す」を、残りの時間だけ出し直す(#2325) |
  *
  * ## 戻し方
  *
@@ -54,6 +55,8 @@ interface Pending {
   readonly message: string;
   readonly dispatcher: Dispatcher;
   timer: ReturnType<typeof setTimeout> | null;
+  /** 「元に戻す」を降ろす時刻(`Date.now()` の値)。一部だけ断られて出し直す時は、この時刻まで(#2325)。 */
+  until: number;
   /** 移した物が保存側に断られて戻されたかを見張る購読(#2260)。外すのは `clearDualMoveOffer`。 */
   unwatch?: () => void;
 }
@@ -100,15 +103,19 @@ export function offerDualMoveUndo(
   dispatcher: Dispatcher,
   moves: readonly DualMove[],
   message: string,
+  ms: number = DUAL_MOVE_OFFER_MS,
 ): void {
   if (moves.length === 0) return;
-  const p: Pending = { moves, created: [], message, dispatcher, timer: null };
-  begin(p);
+  const p: Pending = { moves, created: [], message, dispatcher, timer: null, until: 0 };
+  begin(p, ms);
   /**
    * 🔴 **保存側に断られて戻された移動の「移しました」と「元に戻す」は引っ込める**(#2260、外部レビュー Q-024)。
    * ⚠ 直す前は、断られて画面が元へ戻った後も「1 件を「B」へ移しました」が残り(エラーの行より長く)、
-   *   「元に戻す」を押すと違う理由で断られた。移す前の居場所へ戻された物が 1 つでも出たら、この 1 手の知らせごと降ろす
-   *   (エラーの行は残る ── 断られた理由はそちらが言う)。
+   *   「元に戻す」を押すと違う理由で断られた。
+   * 🔴 **まとめて移して一部だけ断られたら、断られていない分の「元に戻す」は残す**(#2325、外部レビュー Q-047)。
+   * ⚠ 直す前は 1 つでも断られるとこの 1 手の知らせごと降ろしたので、移った分を戻す手が消え、1 件ずつ手で戻すしかなかった。
+   *   断られていない分だけの知らせ(「2 件を「B」へ移しました(1 件は移せず、元の場所に戻しました)」)と「元に戻す」を、
+   *   残りの時間だけ出し直す。
    */
   if (pending === p) {
     /**
@@ -120,16 +127,50 @@ export function offerDualMoveUndo(
       const now = st.relations.filter((r) => r.kind === 'structural' && r.toLid === m.lid).map((r) => r.fromLid);
       return now.length === origin.length && origin.every((x) => now.includes(x));
     };
-    // 🔑 保存側の戻しは、居場所を戻した直後にエラーを出す(`store-effects.ts` の `REQUEST_SET_PARENT`)。
-    //   エラーが 1 つ出た後に、移す前の居場所へ戻っている物が居れば、断られて戻された物と読む
-    //   (エラー無しに自分で元の場所へ動かし直した物は「戻された」と読まない ── ほかの物の「元に戻す」は残す)
-    const seq0 = dispatcher.getState().errorSeq;
-    p.unwatch = dispatcher.onState((st) => {
-      if (pending !== p || st.errorSeq === seq0) return;
-      // 🔴 画面の札からも取り下げる(#2317)── 状態の `notice` を降ろすだけでは、札が自分で持つ字が 30 秒まで残った
-      if (moves.some((m) => reverted(st, m))) clearDualMoveOffer(true);
-    });
+    // 🔑 保存側の戻しは、居場所を戻した直後にエラーを出し、どのノートの断りかを `errorAbout` に控える(`store-effects.ts` の
+    //   `REQUEST_SET_PARENT`)。断りに入っていて、移す前の居場所へ戻っている物を「断られた物」と読む
+    const lids = moves.map((m) => m.lid);
+    const onRefused = (refusedLids: readonly string[]): void => {
+      if (pending !== p) return;
+      const st = dispatcher.getState();
+      const refused = moves.filter((m) => refusedLids.includes(m.lid) && reverted(st, m));
+      // 断りに入っていても居場所が戻っていなければ、この移動の断りではない(別の書込の断り)── 知らせはそのまま、見張りを張り直す
+      if (refused.length === 0) {
+        p.unwatch = watchRefusedWrite(dispatcher, lids, onRefused);
+        return;
+      }
+      const rest = moves.filter((m) => !refused.includes(m));
+      offerAgain(
+        p,
+        rest.length === 0
+          ? null
+          : () => offerDualMoveUndo(dispatcher, rest, partialMoveText(st, rest, refused.length), p.until - Date.now()),
+      );
+    };
+    p.unwatch = watchRefusedWrite(dispatcher, lids, onRefused);
   }
+}
+
+/** 一部だけ断られた後の知らせ(#2325)。行き先が 1 つで名前が引ければ名前を言う。 */
+function partialMoveText(
+  st: { readonly entryMetas: ReadonlyMap<string, { readonly title: string }> },
+  rest: readonly DualMove[],
+  refused: number,
+): string {
+  const to = rest[0]?.to ?? null;
+  const same = rest.every((m) => m.to === to);
+  const name = !same ? '' : to === null ? 'ルート' : (st.entryMetas.get(to)?.title ?? '');
+  const head = name === '' ? `${String(rest.length)} 件を移しました` : `${String(rest.length)} 件を「${name}」へ移しました`;
+  return `${head}(${String(refused)} 件は移せず、元の場所に戻しました)`;
+}
+
+/**
+ * 断られた後の後始末(#2325)。いまの知らせを札からも取り下げ、`again` があれば残りの時間で出し直す。
+ * ⚠ 残りの時間が無ければ出し直さない(7 秒を延ばさない)。
+ */
+function offerAgain(p: Pending, again: (() => void) | null): void {
+  clearDualMoveOffer(true);
+  if (again !== null && p.until - Date.now() > 0) again();
 }
 
 /**
@@ -140,27 +181,43 @@ export function offerDualCopyUndo(
   dispatcher: Dispatcher,
   created: readonly string[],
   message: string,
+  ms: number = DUAL_MOVE_OFFER_MS,
 ): void {
   if (created.length === 0) return;
-  const p: Pending = { moves: [], created, message, dispatcher, timer: null };
-  begin(p);
+  const p: Pending = { moves: [], created, message, dispatcher, timer: null, until: 0 };
+  begin(p, ms);
   /**
    * 🔴 **保存側に断られたコピーの「コピーしました」と「元に戻す」は引っ込める**(#2319)。
    * ⚠ 直す前は断られた後も残り、「元に戻す」を押すと書けていない複製をゴミ箱へ入れようとして
    *   「コピーした 1 件をゴミ箱へ入れました(ゴミ箱から戻せます)」と言った(ゴミ箱には何も無い。開発版の形の実ブラウザで確認)。
+   * 🔴 一部だけ断られたら、書けた複製の「元に戻す」は残りの時間だけ出し直す(#2325)。
    */
   if (pending === p)
-    p.unwatch = watchRefusedWrite(dispatcher, created, () => {
-      if (pending === p) clearDualMoveOffer(true);
+    p.unwatch = watchRefusedWrite(dispatcher, created, (refused) => {
+      if (pending !== p) return;
+      const rest = created.filter((l) => !refused.includes(l));
+      offerAgain(
+        p,
+        rest.length === 0
+          ? null
+          : () =>
+              offerDualCopyUndo(
+                dispatcher,
+                rest,
+                `コピーした ${String(created.length)} 件のうち ${String(rest.length)} 件を保存しました(${String(created.length - rest.length)} 件は保存できませんでした)`,
+                p.until - Date.now(),
+              ),
+      );
     });
 }
 
-function begin(p: Pending): void {
+function begin(p: Pending, ms: number): void {
   clearDualMoveOffer();
   pending = p;
+  p.until = Date.now() + ms;
   p.timer = setTimeout(() => {
     if (pending === p) clearDualMoveOffer();
-  }, DUAL_MOVE_OFFER_MS);
+  }, ms);
   p.dispatcher.dispatch({ type: 'OP_NOTICE', message: p.message });
 }
 

@@ -25,15 +25,29 @@ export function refusedSince(st: RefusalView, seq0: number, lids: readonly strin
   return a.lids.some((l) => lids.includes(l));
 }
 
-/** `lids` の書込が断られたら 1 度だけ `onRefused` を呼ぶ。返り値で見張りを外す。 */
-export function watchRefusedWrite(dispatcher: Dispatcher, lids: readonly string[], onRefused: () => void): () => void {
+/** 🔴 いまの断りに入っている `lids` の物(純関数。`refusedSince` が真の時に呼ぶ)。 */
+export function refusedLidsOf(st: RefusalView, lids: readonly string[]): string[] {
+  const about = st.errorAbout?.lids ?? [];
+  return lids.filter((l) => about.includes(l));
+}
+
+/**
+ * `lids` の書込が断られたら 1 度だけ `onRefused` を呼ぶ。返り値で見張りを外す。
+ * 🔴 `onRefused` には**断られた物だけ**を渡す(#2325、外部レビュー Q-047)── まとめて操作して一部だけ断られた時、
+ *   呼び側が断られていない分の「元に戻す」を出し直せるように。
+ */
+export function watchRefusedWrite(
+  dispatcher: Dispatcher,
+  lids: readonly string[],
+  onRefused: (refused: readonly string[]) => void,
+): () => void {
   const seq0 = dispatcher.getState().errorSeq;
   let off: (() => void) | null = null;
   off = dispatcher.onState((st) => {
     if (off === null || !refusedSince(st, seq0, lids)) return;
     off();
     off = null;
-    onRefused();
+    onRefused(refusedLidsOf(st, lids));
   });
   return () => {
     off?.();
