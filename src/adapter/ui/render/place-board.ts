@@ -25,7 +25,14 @@
  */
 
 import { OVERLAY_ATTR } from './apply-blocks';
-import { closePlaceInline, positionPlaceInline } from './place-inline';
+import {
+  closePlaceInline,
+  placeInlineDirty,
+  placeInlineOf,
+  PLACE_INLINE_LOST_NOTE,
+  positionPlaceInline,
+  showPlaceInlineNote,
+} from './place-inline';
 import {
   anchorSpell,
   ANCHOR_DEN_MAX,
@@ -767,7 +774,10 @@ export function applyPlaceLayout(
     host.classList.remove('pkc-board-host');
     host.style.removeProperty('min-height');
     host.removeAttribute(PLACE_FOCUS_ATTR); // 返す先が無い ── 印だけ残さない
-    closePlaceInline(host); // 付箋が 1 枚も無い ── 欄の行き先が無い(#529 W5)
+    // 付箋が 1 枚も無い ── 欄の行き先が無い(#529 W5)。🔴 ただし打ちかけの字がある欄は閉じず理由を出す(#2275)
+    const open = placeInlineOf(host);
+    if (open !== null && placeInlineDirty(open)) showPlaceInlineNote(open, PLACE_INLINE_LOST_NOTE);
+    else closePlaceInline(host);
     // ⚠ **前に引いた線を残さない** ── 板を全部消した本文で、線だけが宙に残る。
     //   🔑 ただし**線の宣言そのものには断りを出す** ── 板を全部消した user に
     //   「線の機能ごと無くなった」と読ませない(動線レビュー ①と同じ向き)。

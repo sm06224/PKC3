@@ -14,6 +14,7 @@ import { Dispatcher } from '../../src/adapter/state/dispatcher';
 import { initialState, type AppState, type DomainEvent } from '../../src/adapter/state/app-state';
 import { bindActions, PLACE_INLINE_MOVED_NOTE } from '../../src/adapter/ui/actions/binder';
 import { applyPlaceLayout } from '../../src/adapter/ui/render/place-board';
+import { placeInlineDirtyNote, PLACE_INLINE_LOST_NOTE, PLACE_INLINE_TEXT_LABEL } from '../../src/adapter/ui/render/place-inline';
 import { applyBodyRewrite, type BodyRewrite } from '../../src/features/markdown/body-rewrite';
 import { placeTextOf, setPlaceText } from '../../src/features/markdown/place-notation';
 
@@ -228,3 +229,72 @@ describe('付箋の字の欄は、開いた付箋にだけ書く・断られて�
   });
 });
 
+/** 板を描き直す(付箋の塊を作り直す。欄は重ね物なので残る)。`shift` 行だけ下へずらして焼く。 */
+function rerender(host: HTMLElement, shift: number, drop: readonly string[] = []): void {
+  for (const b of [...host.querySelectorAll('.pkc-place')]) b.remove();
+  const tpl = document.createElement('div');
+  tpl.innerHTML = RENDERED.replace(/data-pkc-source-line="(\d+)" data-pkc-source-end="(\d+)"/g, (_m, a: string, b: string) =>
+    `data-pkc-source-line="${String(Number(a) + shift)}" data-pkc-source-end="${String(Number(b) + shift)}"`,
+  );
+  for (const id of drop) tpl.querySelector(`#${id}`)?.remove();
+  host.prepend(...tpl.children);
+  applyPlaceLayout(host, () => null, 0);
+}
+
+describe('打ちかけの付箋の字を黙って消さない(#2274 Q-032 / #2275 Q-031)', () => {
+  it('🔴 打ちかけのまま別の付箋をダブルクリックしても、前の欄は閉じず、理由を出して字を残す(#2274)', () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'うちかけ';
+    s.dbl(s.sticky('p1'));
+    const fields = s.host.querySelectorAll<HTMLTextAreaElement>('[data-pkc-field="place-inline-input"]');
+    expect(fields.length).toBe(1);
+    expect(fields[0]!.value, '打ちかけの字が消えた').toBe('うちかけ');
+    expect(s.host.querySelector('[data-pkc-field="place-inline"]')!.getAttribute('data-pkc-place-line'), '別の付箋の欄へ移った').toBe('5');
+    expect(s.host.querySelector('[data-pkc-field="place-inline-note"]')?.textContent).toBe(placeInlineDirtyNote(PLACE_INLINE_TEXT_LABEL));
+  });
+
+  it('対照: 字を打ち変えていなければ、今までどおり別の付箋の欄へ移る(#2274)', () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.dbl(s.sticky('p1'));
+    expect(s.field()!.value).toBe('買い出し\n- 牛乳');
+    expect(s.host.querySelector('[data-pkc-field="place-inline"]')!.getAttribute('data-pkc-place-line')).toBe('0');
+  });
+
+  it('🔴 打っている間に上へ行が足され、付箋が作り直されても、名前で同じ付箋を引き直し、その付箋へ書く(#2275)', async () => {
+    const s = setup();
+    s.dbl(s.sticky('p2')); // 開き行は 5 行目
+    s.field()!.value = 'うっている';
+    const shifted = ['上に足した行', '', BOARD].join('\n');
+    s.d.dispatch({ type: 'BODY_LOADED', lid: 'n1', body: shifted });
+    rerender(s.host, 2);
+    expect(s.field(), '欄ごと消えた').not.toBeNull();
+    expect(s.field()!.value, '打った字が消えた').toBe('うっている');
+    expect(s.host.querySelector('[data-pkc-field="place-inline"]')!.getAttribute('data-pkc-place-line'), '書く先が同じ付箋の行へ移っていない').toBe('7');
+    key(s.field()!, 'Enter');
+    await tick();
+    const ev = s.events.find((e) => e.type === 'REQUEST_BODY_REWRITE');
+    expect(ev, '書換が頼まれていない').toBeDefined();
+    const rw = (ev as { rewrite: BodyRewrite }).rewrite;
+    expect(rw).toMatchObject({ kind: 'place-text', line: 7, text: 'うっている' });
+    const after = applyBodyRewrite(shifted, rw);
+    expect(after).toContain(':::format{#p2 .pkc-place x=460 y=40 w=240 h=120}\nうっている\n:::');
+    expect(after, '別の付箋(p1)を書き換えた').toContain('買い出し\n- 牛乳');
+  });
+
+  it('🔴 付箋そのものが無くなっても、打ちかけの字があれば欄を閉じず理由を出す / 打っていなければ閉じる(#2275)', () => {
+    const s = setup();
+    s.dbl(s.sticky('p2'));
+    s.field()!.value = 'うっている';
+    rerender(s.host, 0, ['p2']);
+    expect(s.field(), '欄ごと消えた').not.toBeNull();
+    expect(s.field()!.value).toBe('うっている');
+    expect(s.host.querySelector('[data-pkc-field="place-inline-note"]')?.textContent).toBe(PLACE_INLINE_LOST_NOTE);
+    // 対照: 打っていない欄は今までどおり閉じる
+    const t = setup();
+    t.dbl(t.sticky('p2'));
+    rerender(t.host, 0, ['p2']);
+    expect(t.field(), '打っていない欄が残った').toBeNull();
+  });
+});

@@ -1433,7 +1433,7 @@ test('🔴 entry= の塊は題名の帯 + 中身(読み取り専用)になり、
  * ⚠ unit(happy-dom)では器の rect が 0 なので、「器の左上からの差」という座標変換は
  *   実ブラウザでしか見えない(padding / 枠線 / スクロール位置が効く当の所)。
  */
-test('🔴 本文を右クリックして「ここに付箋を置く」と、押した位置に板が書かれる (#676)', async ({ page }) => {
+test('🔴 本文を右クリックして「ここに付箋を置く」と、押した位置に板が書かれる (#676)', async ({ page, context }) => {
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1400, height: 900 });
   await gotoApp(page);
@@ -1919,6 +1919,54 @@ test('🔴 本文を右クリックして「ここに付箋を置く」と、押
   expect(textSaved, '古い字が本文に残っている').not.toContain('もとの字');
   expect(textSaved, '隣の付箋まで書き換わった').toContain('そのまま');
   await clickReal(page, '[data-pkc-region="detail"] [data-pkc-action="cancel-edit"]');
+
+  /**
+   * ⑥-2 🔴 **打ちかけの付箋の字を黙って消さない**(#2274 Q-032 / #2275 Q-031)。新しい起動は増やさない。
+   * ⚠ 観測点は**欄の中の字**(画面に残っているか)。直す前は Q-032 で「そのまま」の欄に移り、
+   *   Q-031 で欄が 1 つも無くなった(枝 `claude/loop-20261225-q031-probe` の smoke で実測)。
+   */
+  const zy = page.locator('[data-pkc-region="detail"] #zy');
+  await zz.dblclick();
+  await expect(inline, '付箋の字の欄が開かない').toHaveCount(1, { timeout: 5000 });
+  await page.keyboard.press('Control+a');
+  await page.keyboard.type('うちかけのじ');
+  await zy.dblclick();
+  await expect(inline, 'Q-032: 別の付箋の欄へ移った / 欄が消えた').toHaveCount(1);
+  await expect(inline, 'Q-032: 打ちかけの字が消えた').toHaveValue('うちかけのじ');
+  await expect(page.locator('[data-pkc-field="place-inline-note"]'), 'Q-032: 移れない理由が出ていない').toContainText('打ちかけの字があります');
+
+  // Q-031: 打っている間に、別のウィンドウで本文の先頭に行を足す
+  await context.addInitScript(() => {
+    try {
+      if (window === window.top) localStorage.setItem('pkc3.editor-mode', 'split');
+    } catch {
+      /* sandbox の frame ── 無関係 */
+    }
+  });
+  const popup = context.waitForEvent('page');
+  await clickReal(page, '[data-pkc-action="open-note-window"]');
+  const win = await popup;
+  const winErrors = collectPageErrors(win);
+  await expect(win.locator('[data-pkc-boot="ready"]')).toBeAttached({ timeout: 20_000 });
+  await expect(win.locator('[data-pkc-region="detail"] #zz'), '別のウィンドウに付箋が描かれていない').toHaveCount(1, { timeout: 15_000 });
+  await clickReal(win, '[data-pkc-bar="read"] > [data-pkc-action="start-edit"]');
+  const winBody = win.locator('[data-pkc-field="editor-body"]');
+  await winBody.fill(`上に足した行\n\n${await winBody.inputValue()}`);
+  await clickReal(win, '[data-pkc-action="commit-edit"]');
+  await expect(win.locator('[data-pkc-bar="read"] > [data-pkc-action="start-edit"]')).toBeVisible({ timeout: 10_000 });
+  // 🔑 足した行がこちらの窓へ届くまで待つ ── 届く前に見ると「消えていない」で必ず緑になる
+  await expect(page.locator('[data-pkc-region="detail"]'), '足した行がこちらの窓へ届かない').toContainText('上に足した行', { timeout: 15_000 });
+  await page.waitForTimeout(800);
+  await expect(inline, 'Q-031: 上に行が足されたら欄ごと消えた').toHaveCount(1);
+  await expect(inline, 'Q-031: 打っていた字が消えた').toHaveValue('うちかけのじ');
+  // 続けて確定すると、同じ付箋(#zz)へ書かれ、隣(#zy)は書き換わらない
+  await inline.focus();
+  await page.keyboard.press('Enter');
+  await expect(zz, 'Q-031: 確定した字が、打っていた付箋に映っていない').toContainText('うちかけのじ', { timeout: 5000 });
+  await expect(zy, 'Q-031: 隣の付箋が書き換わった').toContainText('そのまま');
+  await expect(inline).toHaveCount(0);
+  await win.close();
+  expect(winErrors, `別窓の error: ${winErrors.join(' / ')}`).toEqual([]);
 
   // ほかのノートを置く(右クリック → 「ノートを置く…」→ 題名で選ぶ)
   const hostBox2 = (await page.locator('[data-pkc-field="detail-body"]').boundingBox())!;

@@ -220,13 +220,21 @@ describe('追記の欄', () => {
     expect(t.inline()!.style.left).toBe('10px');
   });
 
-  it('🔴 欄は同時に 1 つ。別の付箋の「追記」を押すと前の欄は閉じて移る(開き直しても打ちかけは消えない)', () => {
+  it('🔴 欄は同時に 1 つ。打っていなければ、別の付箋の「追記」を押すと前の欄は閉じて移る(開き直しても打ちかけは消えない)', () => {
     const t = rig();
     t.appendBtn('a')!.click();
     t.type('途中');
     // 同じ付箋をもう一度押しても作り直さない(打ちかけを消さない)
     t.appendBtn('a')!.click();
     expect(t.input()!.value).toBe('途中');
+    // 🔴 打ちかけのまま別の付箋を押しても、前の欄は閉じない(#2274、外部レビュー Q-032)── 理由を出して残す
+    t.appendBtn('b')!.click();
+    expect(t.host.querySelectorAll(INLINE)).toHaveLength(1);
+    expect(t.inline()!.getAttribute('data-pkc-entry'), '打ちかけの欄が別の付箋へ移った').toBe('n2');
+    expect(t.input()!.value, '打ちかけの字が消えた').toBe('途中');
+    expect(t.host.querySelector('[data-pkc-field="place-inline-note"]')?.textContent ?? '').toContain('打ちかけの字があります');
+    // 消して(打っていない形に戻して)から押すと、今までどおり移る
+    t.type('');
     t.appendBtn('b')!.click();
     expect(t.host.querySelectorAll(INLINE)).toHaveLength(1);
     expect(t.inline()!.getAttribute('data-pkc-entry')).toBe('n3');
