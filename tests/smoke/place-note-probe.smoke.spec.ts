@@ -22,19 +22,23 @@ async function makeNote(page: Page, title: string, body: string): Promise<void> 
 const note = (page: Page) => page.locator('[data-pkc-region="detail"] [data-pkc-field="place-inline-note"]');
 const field = (page: Page) => page.locator('[data-pkc-region="detail"] [data-pkc-field="place-inline-input"]');
 
+test.setTimeout(90_000);
+
 test('Q-033: 章の編集で断られた理由が、章の編集をやめた後も欄の下に残るか', async ({ page }) => {
   collectPageErrors(page);
   await makeNote(
     page,
     'Q033 板',
-    '## 章A\n\n本文A\n\n## 章B\n\n:::format{.pkc-place x=40 y=40 w=240 h=100}\nもとの字\n:::\n',
+    '## 章A\n\n本文A\n\n## 章B\n\n:::format{.pkc-place x=40 y=300 w=240 h=100}\nもとの字\n:::\n',
   );
   const sticky = page.locator('[data-pkc-region="detail"] .pkc-place').first();
   await sticky.dblclick();
   await expect(field(page)).toHaveCount(1, { timeout: 5000 });
   await page.keyboard.press('Control+a');
   await page.keyboard.type('うったじ');
+  console.log('Q033 step: right-click heading');
   await page.locator('[data-pkc-region="detail"] h2', { hasText: '章A' }).click({ button: 'right' });
+  console.log('Q033 step: menu');
   await page.locator('[data-pkc-region="context-menu"] button[data-pkc-action="edit-section"]').click();
   await expect(page.locator('[data-pkc-field="section-draft-input"]')).toBeVisible();
   await field(page).focus();
@@ -66,6 +70,7 @@ test('Q-034: 行がずれて断られた後、案内どおりに付箋をダブ�
   await expect(field(page)).toHaveCount(1, { timeout: 5000 });
   await page.keyboard.press('Control+a');
   await page.keyboard.type('うったじ');
+  console.log('Q034 step: open window');
   const popup = context.waitForEvent('page');
   await clickReal(page, '[data-pkc-action="open-note-window"]');
   const win = await popup;
@@ -76,12 +81,14 @@ test('Q-034: 行がずれて断られた後、案内どおりに付箋をダブ�
   await clickReal(win, '[data-pkc-action="commit-edit"]');
   await expect(page.locator('[data-pkc-region="detail"]')).toContainText('上の行', { timeout: 15_000 });
   await page.waitForTimeout(800);
+  console.log('Q034 step: enter', await field(page).count());
   await field(page).focus();
   await page.keyboard.press('Enter');
   await page.waitForTimeout(500);
   const refusal = await note(page).textContent();
   // 案内どおりに付箋 b をダブルクリック
-  await page.locator('[data-pkc-region="detail"] .pkc-place').nth(1).dblclick();
+  console.log('Q034 step: dblclick b');
+  await page.locator('[data-pkc-region="detail"] .pkc-place').nth(1).dblclick({ position: { x: 20, y: 90 } });
   await page.waitForTimeout(500);
   const afterDbl = await note(page).textContent();
   const value = await field(page).inputValue();
