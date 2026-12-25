@@ -403,6 +403,43 @@ describe('S3 互換の保管先(段 4a-4)', () => {
     expect(await connecting).toBe(true);
   });
 
+  it('🔴 #2340: 接続の保存を待つ間に「今すぐ同期」を押したら、その回が最初の回(続けて 2 回まわらない)', async () => {
+    const s3 = fakeS3(SECRET);
+    const A = await rig('A', s3);
+    await A.d.put('n1', 'メモ', '本文');
+    // ⚠ 接続の最後の保存(同期の記録)で止める ── 実ブラウザでは IndexedDB の書き込みの間に、user の押した回が先に始まる
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const atSave = new Promise<void>((r) => (reached = r));
+    const realSave = A.store.save.bind(A.store);
+    let gated = true;
+    A.store.save = async (cid, v) => {
+      if (gated) {
+        gated = false;
+        reached();
+        await gate;
+      }
+      return realSave(cid, v);
+    };
+    const connecting = A.sf.connectRemote(FORM);
+    await atSave;
+    const clicked = A.sf.syncNow(true);
+    release();
+    expect(await connecting).toBe(true);
+    await clicked;
+    expect(A.sf.view().phase).toBe('idle');
+    // 対照群: 押さずに接続した端末(同じ中身・別の保管先)── 接続の確かめ + 最初の回 1 回
+    const s3b = fakeS3(SECRET);
+    const B = await rig('B', s3b);
+    await B.d.put('n1', 'メモ', '本文');
+    expect(await B.sf.connectRemote(FORM)).toBe(true);
+    const lists = (seen: typeof s3.seen): number => seen.filter((x) => /list-type=2/.test(String(x.url))).length;
+    expect(lists(s3b.seen), '前提: 一覧を読んでいない(数え方の空振り)').toBeGreaterThan(0);
+    // 🔑 直す前は、押した回のあとに接続の最初の回がもう 1 回まわり、一覧の読みが 1 回分多かった
+    expect(lists(s3.seen), '押した回のあとに、接続の最初の回がもう 1 回まわった').toBe(lists(s3b.seen));
+  });
+
   it('📌 file:// で開き直したら、保管先の記録は消さずに理由を言う(HTTPS で開き直せば続きから)', async () => {
     const s3 = fakeS3(SECRET);
     const A = await rig('A', s3);

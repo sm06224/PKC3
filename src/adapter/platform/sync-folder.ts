@@ -409,6 +409,11 @@ export class SyncFolder {
   private timer: unknown = null;
   private failures = 0;
   private lastRunMs = 0;
+  /**
+   * 回を撃った数(#2340)。⚠ 接続の最初の回は「接続してから 1 回も回っていない」ときだけ撃つ ── 接続の保存を待つ間に
+   *   user が「今すぐ同期」を押していたら、その回が最初の回である(後ろにもう 1 回並べると、続けて 2 回まわる)。
+   */
+  private roundStarts = 0;
   private pending = new Set<string>();
   /** 🔴 確認待ちの相手の変更サマリの知らせ(#2119 C。相手の端末 id → 字)。 */
   private reviews = new Map<string, string>();
@@ -956,6 +961,7 @@ export class SyncFolder {
     } finally {
       this.connecting = false;
     }
+    const startsAtSwap = this.roundStarts;
     try {
       await this.persist();
     } catch (e) {
@@ -963,7 +969,13 @@ export class SyncFolder {
     }
     this.changed();
     // 🔴 引き継ぎ(#2146)は暗号化キーを開いてから最初の回を撃つ(開く前に回すと「パスフレーズを入れてください」で 1 度止まって見える)
-    if (opts.firstSync !== false) await this.syncNow(true);
+    // 🔴 保存を待つ間に「今すぐ同期」が押されて回が始まっていたら、それが最初の回(#2340)── 終わるのを待つだけにする。
+    //   ⚠ 直す前は後ろにもう 1 回(手で押した扱いの回)を並べ、続けて 2 回まわった。間に一瞬「最終同期」と出るので、
+    //   それを見て押した「今すぐ同期」が 2 回目の回の間ずっと押せなかった(実ブラウザの smoke が間欠的に落ちた)
+    if (opts.firstSync !== false) {
+      if (this.roundStarts === startsAtSwap) await this.syncNow(true);
+      else await this.waitCurrent();
+    }
     return true;
   }
 
@@ -1556,6 +1568,8 @@ export class SyncFolder {
         await body();
       }
     };
+    // ⚠ 数えるのは回を撃った時(排他の口を待つ前)── 待っている間も「もう回っている」と見る(#2340)
+    this.roundStarts += 1;
     this.current = run().finally(() => {
       this.current = null;
     });
