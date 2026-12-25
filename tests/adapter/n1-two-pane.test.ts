@@ -622,7 +622,7 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
     // 保存側に断られた(store-effects が撃つのと同じ 2 つ)
     const ask = t.events.find((e) => e.type === 'REQUEST_SET_PARENT') as { previous?: Relation[]; previousOrder?: number };
     t.d.dispatch({ type: 'ROLLBACK_ENTRY_PARENT', lid: 'a', previous: ask.previous ?? [], previousOrder: ask.previousOrder });
-    t.d.dispatch({ type: 'OP_FAILED', error: 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 輪' });
+    t.d.dispatch({ type: 'OP_FAILED', error: 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 輪', lids: ['a'] });
     expect(currentDualMoveOffer(), '断られたのに「元に戻す」が残っている').toBeNull();
     expect(t.d.getState().notice ?? '', '断られたのに「移しました」が残っている').not.toBe(said);
     expect(t.d.getState().error ?? '', 'エラーの行まで消した').toContain('フォルダへの所属を変えられませんでした');
@@ -681,7 +681,7 @@ describe('115-4 A: 書けなかった移動は、画面を元に戻して赤い�
   const refuse = (t: ReturnType<typeof mount>, lid: string): void => {
     const ask = t.events.filter((e) => e.type === 'REQUEST_SET_PARENT').at(-1) as { previous?: Relation[]; previousOrder?: number };
     t.d.dispatch({ type: 'ROLLBACK_ENTRY_PARENT', lid, previous: ask.previous ?? [], previousOrder: ask.previousOrder });
-    t.d.dispatch({ type: 'OP_FAILED', error: 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 輪' });
+    t.d.dispatch({ type: 'OP_FAILED', error: 'フォルダへの所属を変えられませんでした(画面は元の場所に戻しました): 輪', lids: [lid] });
   };
 
   it('🔴 断られて戻された移動の「移しました」は、画面の札からも取り下げる(#2317)', () => {
