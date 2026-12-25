@@ -120,6 +120,7 @@ import { installMessagePopover, snapshotKeptActions } from '@adapter/ui/render/m
 import { buildSyncIndicatorModel, installSyncPopover, type SyncIndicatorModel } from '@adapter/ui/render/sync-indicator';
 import { installToastLift } from '@adapter/ui/render/toast-lift';
 import { createErrorAutoHide, createStatusNotices, ErrorOccurrence, type StatusNotices } from '@adapter/ui/render/status-lifetime';
+import { setNoticeWithdrawer } from '@adapter/ui/render/notice-withdraw';
 import {
   createStatusPoster,
   shouldPostNotice,
@@ -2753,6 +2754,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     isHeld: toastHeld,
   });
   const showStatus = (text: string, opts?: StatusOptions): void => statusNotices!.show(text, opts);
+  // 🔴 断られて取り消した操作の「…しました」を札から取り下げる口(#2317、Q-024 の直し残し)
+  setNoticeWithdrawer((text) => statusNotices?.withdraw(text));
   /**
    * 🔴 **PDF を PKC の画面で読む窓**(#275 段①。設定で選んだ人だけ ── 呼ぶのは `viewAsset`)。
    * ⚠ **最初に使うときまで作らない**(放送の口を使わない人に開かない)。窓の合図は全部ここへ来る。

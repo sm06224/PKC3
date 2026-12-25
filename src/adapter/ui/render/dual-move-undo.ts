@@ -12,7 +12,7 @@
  * | 数秒経つ(`DUAL_MOVE_OFFER_MS`) | 知らせごと降ろす |
  * | 次の知らせが来た | 字が変わるので「元に戻す」だけ畳む(`status-open.ts` の作法) |
  * | 次に移した | 置き換わる(戻せるのは直前の 1 回) |
- * | 移した物が保存側に断られ、画面で元へ戻された | 知らせごと降ろす(エラーの行は残る。#2260) |
+ * | 移した物が保存側に断られ、画面で元へ戻された | 知らせごと降ろし、画面の札からも取り下げる(エラーの行は残る。#2260 / #2317) |
  *
  * ## 戻し方
  *
@@ -20,6 +20,7 @@
  * ⚠ 移した後に別の場所へ動かした物は戻さない(いまの場所が「移した先」の物だけ)。
  */
 import type { Dispatcher } from '@adapter/state/dispatcher';
+import { withdrawShownNotice } from './notice-withdraw';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ ゴミ箱の `TRASH_OFFER_MS` と同じ。 */
 export const DUAL_MOVE_OFFER_MS = 7000;
@@ -58,8 +59,12 @@ interface Pending {
 
 let pending: Pending | null = null;
 
-/** 持っている物を捨て、知らせがまだ載っていれば降ろす。 */
-export function clearDualMoveOffer(): void {
+/**
+ * 持っている物を捨て、知らせがまだ載っていれば降ろす。
+ * @param withdraw 🔴 断られて取り消した時だけ真(#2317)── 画面の札からも「移しました」を取り下げる。
+ *   ⚠ 時間で降ろす時(7 秒)は偽のまま ── 札の字は札の寿命に任せる(今までどおり)。
+ */
+export function clearDualMoveOffer(withdraw = false): void {
   const p = pending;
   pending = null;
   if (p === null) return;
@@ -67,6 +72,7 @@ export function clearDualMoveOffer(): void {
   p.unwatch?.();
   if (p.dispatcher.getState().notice === p.message)
     p.dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: p.message });
+  if (withdraw) withdrawShownNotice(p.message);
 }
 
 /** 画面の下の「元に戻す」を出してよいか(いま出ている知らせがこの 1 手の知らせそのものか)。 */
@@ -119,7 +125,8 @@ export function offerDualMoveUndo(
     const seq0 = dispatcher.getState().errorSeq;
     p.unwatch = dispatcher.onState((st) => {
       if (pending !== p || st.errorSeq === seq0) return;
-      if (moves.some((m) => reverted(st, m))) clearDualMoveOffer();
+      // 🔴 画面の札からも取り下げる(#2317)── 状態の `notice` を降ろすだけでは、札が自分で持つ字が 30 秒まで残った
+      if (moves.some((m) => reverted(st, m))) clearDualMoveOffer(true);
     });
   }
 }
