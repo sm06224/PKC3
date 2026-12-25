@@ -1221,6 +1221,14 @@ export const CODE_SAVE_NOT_FOUND_NOTE = partialDraftNotFoundNote('code');
 export const SECTION_SAVE_ANOTHER_WINDOW_NOTE =
   '別のタブまたはウィンドウがこのノートを書き換えたため、保存できませんでした(もう一度押してください)';
 
+/**
+ * 🔴 **同じ字の見出しが本文に 2 つ以上あるので、章の編集を開かない**ときの字(#2255)。
+ * ⚠ 何をすればよいか(全文の編集で開く)まで言う ── 理由の無い行き止まりにしない。
+ */
+export function sectionDuplicateHeadingNote(heading: string): string {
+  return `同じ字の見出し「${heading}」が本文に 2 つ以上あるため、この章だけは開けません(「ノートを編集する」で開いて直してください)`;
+}
+
 /** {@link replaceSectionByHeading} の失敗理由 → user に見せる字。 */
 export function sectionSaveFailureNote(reason: 'missing' | 'ambiguous' | 'mismatch'): string {
   return reason === 'ambiguous' ? SECTION_SAVE_AMBIGUOUS_NOTE : SECTION_SAVE_MISMATCH_NOTE;
