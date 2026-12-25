@@ -7773,7 +7773,18 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       now: () => Date.now(),
     }),
   );
-  storeEffects = connectStoreEffects(dispatcher, storePort, {
+  const probeFail = (globalThis as { __pkcProbeFail?: Set<string> });
+  const probePort = new Proxy(storePort, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r) as unknown;
+      if (typeof v !== 'function') return v;
+      return (...a: unknown[]) => {
+        if (probeFail.__pkcProbeFail?.has(String(k))) return Promise.reject(new Error('probe refusal'));
+        return (v as (...x: unknown[]) => unknown).apply(t, a);
+      };
+    },
+  });
+  storeEffects = connectStoreEffects(dispatcher, probePort, {
     // #148 組み込みタイル ── 一式が入っている端末にだけ Office のタイルを出す。
     // 控えは起動時と設置/削除の直後に setMeta で合っている(officeOpener と同じ値)
     // 動かないブラウザには出さない(押しても行き止まり。添付の入口と同じ規則 = isOfficeUsable)
