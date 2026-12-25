@@ -48,6 +48,10 @@ export interface ImportUndoDeps {
   dispatch(action: Dispatchable): void;
   /** 画面下の帯へ 1 行。 */
   notify(message: string): void;
+  /**
+   * 🔴 **書けた時だけ残る 1 行**(#2319)── `lids` の書込が保存側に断られたら札から取り下げる。⚠ 省略可(無い配線は `notify`)。
+   */
+  notifyUnlessRefused?(lids: readonly string[], message: string): void;
   /** 注意の面を畳む(戻した後に「取り消す」を残さない)。 */
   clear(): void;
   /**
@@ -185,7 +189,8 @@ export function createImportUndo(deps: ImportUndoDeps): ImportUndo {
         deps.fail(`${blocked}取り込みを取り消してください`);
         return;
       }
-      deps.dispatch({ type: 'DELETE_ENTRIES', lids: [...lids] });
+      const trashed = [...lids];
+      deps.dispatch({ type: 'DELETE_ENTRIES', lids: trashed });
       const removing = colorsToRemove;
       const keptNote = colorsKept;
       const removingPins = pinsToRemove;
@@ -197,13 +202,15 @@ export function createImportUndo(deps: ImportUndoDeps): ImportUndo {
       labelsToRemove = [];
       colorsKept = false;
       deps.clear();
-      deps.notify(
+      // 🔴 保存側に断られたら「ゴミ箱へ入れました」を引っ込める(#2319。赤い字が理由を言う)
+      const undone =
         '取り込んだ分をゴミ箱へ入れました。ゴミ箱から戻せます' +
-          (keptNote ? '(取り込んだタグの色は残ります)' : '') +
-          (removing.length > 0 ? '。取り込みで足したタグの色も外しました' : '') +
-          (removingPins.length > 0 ? '。取り込みで足したピン留めも外しました' : '') +
-          (removingLabels.length > 0 ? '。取り込みで足した色ラベルも外しました' : ''),
-      );
+        (keptNote ? '(取り込んだタグの色は残ります)' : '') +
+        (removing.length > 0 ? '。取り込みで足したタグの色も外しました' : '') +
+        (removingPins.length > 0 ? '。取り込みで足したピン留めも外しました' : '') +
+        (removingLabels.length > 0 ? '。取り込みで足した色ラベルも外しました' : '');
+      if (deps.notifyUnlessRefused !== undefined) deps.notifyUnlessRefused(trashed, undone);
+      else deps.notify(undone);
       // 🔴 足した色ラベルを外す(#1982 段 4)。外せなくても取り消しは済んでいる ── 失敗は言う
       if (removingLabels.length > 0 && deps.removeNoteLabels !== undefined) {
         deps.removeNoteLabels(removingLabels).catch(() => {

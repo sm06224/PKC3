@@ -511,6 +511,7 @@ import {
 } from '@adapter/ui/render/dual-move-undo';
 import { resolveRelationTarget } from '@features/relation/target-label';
 import { renameOfferingUndo, takeRenameUndo } from '@adapter/ui/render/rename-undo';
+import { noticeUnlessRefused } from '@adapter/ui/render/refusal-watch';
 import { offerStackClearUndo, takeStackUndo } from '@adapter/ui/render/stack-undo';
 import { offerJumpBack, restoreScroll, snapshotScroll, takeJumpBack } from '@adapter/ui/render/jump-back';
 import { appPhone } from '@adapter/ui/render/phone-layout';
@@ -7692,7 +7693,9 @@ function createDateNote(
   // ⚠ 作れなかった回(lid 衝突 ── reducer が理由を立てる)は、知らせで上書きしない
   if (!dispatcher.getState().entryMetas.has(lid)) return;
   // 🔑 「作る」の口を畳む(知らせの字が変わると、`paintStatusCreate` が畳む)
-  dispatcher.dispatch({ type: 'OP_NOTICE', message: `${date} のノートを作りました` });
+  // 🔴 保存側に断られたら「作りました」を引っ込める(#2319)
+  const made = `${date} のノートを作りました`;
+  noticeUnlessRefused(dispatcher, [lid], made, () => dispatcher.dispatch({ type: 'OP_NOTICE', message: made }));
   appPhone.showNote();
 }
 
@@ -7786,13 +7789,19 @@ function newTabLidOf(state: AppState, el: HTMLElement, viaMod: boolean): string 
   return null;
 }
 
-function applyPlanOps(dispatcher: Dispatcher, planOps: readonly PlanOp[]): { refusedMoves: number; made: ReadonlyMap<string, string> } {
+function applyPlanOps(
+  dispatcher: Dispatcher,
+  planOps: readonly PlanOp[],
+): { refusedMoves: number; made: ReadonlyMap<string, string>; touched: readonly string[] } {
     /** この案で作ったフォルダ(`@名前` → いま作った lid)。 */
     const made = new Map<string, string>();
+    /** 書いたノート(#2319 ── 保存側に断られたら「適用しました」を引っ込める)。 */
+    const touched: string[] = [];
     let refusedMoves = 0;
     for (const op of planOps) {
       if (op.kind === 'rename') {
         dispatcher.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: op.lid, title: op.title });
+        touched.push(op.lid);
         continue;
       }
       const parentLid = resolvePlanTarget(op.parent, made);
@@ -7809,6 +7818,7 @@ function applyPlanOps(dispatcher: Dispatcher, planOps: readonly PlanOp[]): { ref
           edit: false,
         });
         if (op.alias !== null) made.set(op.alias, lid);
+        touched.push(lid);
         continue;
       }
       const now = dispatcher.getState();
@@ -7822,8 +7832,9 @@ function applyPlanOps(dispatcher: Dispatcher, planOps: readonly PlanOp[]): { ref
       });
       // 🔴 断られた移動を数える(#1087)── `moveEntries` と同じ見方。直す前は数えずに全件「適用しました」と言っていた
       if (dispatcher.getState().relations === before) refusedMoves += 1;
+      else touched.push(op.lid);
     }
-    return { refusedMoves, made };
+    return { refusedMoves, made, touched };
 }
 
 /**
@@ -12804,11 +12815,10 @@ const ACTIONS: Record<string, ActionHandler> = {
      * ⚠ 直す前は欄が空になるだけで、足した人が一覧に出ず、知らせも無かった(「足したのに出てこない」)。
      * 🔑 当たるかの判定は一覧と同じ `matchContact`(2 か所で判定しない)。
      */
-    if (tel === '' && email === '')
-      dispatcher.dispatch({
-        type: 'OP_NOTICE',
-        message: `「${title}」を作りました(電話かメールを書くと連絡先に並びます)`,
-      });
+    // 🔴 保存側に断られたら「作りました / 足しました」を引っ込める(#2319)
+    const sayContact = (message: string): void =>
+      noticeUnlessRefused(dispatcher, [lid], message, () => dispatcher.dispatch({ type: 'OP_NOTICE', message }));
+    if (tel === '' && email === '') sayContact(`「${title}」を作りました(電話かメールを書くと連絡先に並びます)`);
     else if (
       !matchContact(
         { name: title, org, tels: tel === '' ? [] : [tel], emails: email === '' ? [] : [email] } as unknown as ContactCard,
@@ -12816,10 +12826,7 @@ const ACTIONS: Record<string, ActionHandler> = {
         dispatcher.getState().filterQuery,
       )
     )
-      dispatcher.dispatch({
-        type: 'OP_NOTICE',
-        message: `「${title}」を足しました(左の探す欄の語に当たらないので、一覧には出ていません)`,
-      });
+      sayContact(`「${title}」を足しました(左の探す欄の語に当たらないので、一覧には出ていません)`);
     for (const f of ['name', 'tel', 'email', 'org']) {
       const el = field(f);
       if (el) el.value = '';
@@ -13964,19 +13971,22 @@ const ACTIONS: Record<string, ActionHandler> = {
       }
       dispatcher.dispatch({ type: 'DELETE_ENTRIES', lids });
       const gone = lids.filter((l) => !dispatcher.getState().entryMetas.has(l)).length;
-      dispatcher.dispatch({
-        type: 'OP_NOTICE',
-        message:
-          gone > 0
-            ? `コピーした ${String(gone)} 件をゴミ箱へ入れました(ゴミ箱から戻せます)`
-            : '戻せませんでした(コピーした物をゴミ箱へ入れられませんでした)',
-      });
+      const message =
+        gone > 0
+          ? `コピーした ${String(gone)} 件をゴミ箱へ入れました(ゴミ箱から戻せます)`
+          : '戻せませんでした(コピーした物をゴミ箱へ入れられませんでした)';
+      // 🔴 保存側に断られたら「ゴミ箱へ入れました」を引っ込める(#2319)
+      noticeUnlessRefused(dispatcher, gone > 0 ? lids : [], message, () =>
+        dispatcher.dispatch({ type: 'OP_NOTICE', message }),
+      );
       return;
     }
     const moves = taken.moves;
     const st = dispatcher.getState();
     const parents = resolveCanonicalParents(st.entryMetas, st.relations);
     let back = 0;
+    /** 戻した物(#2319 ── 保存側に断られたら「戻しました」を引っ込める)。 */
+    const backLids: string[] = [];
     // 🔴 元のフォルダが無くなっていて、いちばん上の階層へ戻した件数(台帳 #1852 N1 / 依頼 155 ②。直す前は「元の場所に戻しました」と言っていたが、実際は元の場所ではなかった)
     let toRoot = 0;
     dispatcher.batch(() => {
@@ -14003,6 +14013,7 @@ const ACTIONS: Record<string, ActionHandler> = {
         // 🔴 実際に動いた分だけ数える(#1087)── 元の場所がその後このノートの中へ入っていると、輪になるので断られる
         if (dispatcher.getState().relations !== before) {
           back += 1;
+          backLids.push(m.lid);
           if (m.from !== null && parentLid === null) toRoot += 1;
           // 🔴 移す前の並びの位置へ戻す(依頼 154 ②)。⚠ ほかの物の値は動いていないので、この 1 件の値を戻すだけで元の位置になる
           if (m.entryOrder !== undefined)
@@ -14010,17 +14021,18 @@ const ACTIONS: Record<string, ActionHandler> = {
         }
       }
     });
-    dispatcher.dispatch({
-      type: 'OP_NOTICE',
-      message:
-        back === 0
-          ? '戻せるものがありません(移した後に、別の場所へ動かしています)'
-          : toRoot === 0
-            ? `${String(back)} 件を元の場所に戻しました`
-            : toRoot === back
-              ? `元のフォルダが無いので、${String(back)} 件をいちばん上の階層に戻しました`
-              : `${String(back)} 件を戻しました(うち ${String(toRoot)} 件は元のフォルダが無いので、いちばん上の階層に戻しました)`,
-    });
+    const backMessage =
+      back === 0
+        ? '戻せるものがありません(移した後に、別の場所へ動かしています)'
+        : toRoot === 0
+          ? `${String(back)} 件を元の場所に戻しました`
+          : toRoot === back
+            ? `元のフォルダが無いので、${String(back)} 件をいちばん上の階層に戻しました`
+            : `${String(back)} 件を戻しました(うち ${String(toRoot)} 件は元のフォルダが無いので、いちばん上の階層に戻しました)`;
+    // 🔴 保存側に断られたら「元の場所に戻しました」を引っ込める(#2319)── 画面は効果層が元へ戻し、赤い字が理由を言う
+    noticeUnlessRefused(dispatcher, backLids, backMessage, () =>
+      dispatcher.dispatch({ type: 'OP_NOTICE', message: backMessage }),
+    );
   },
   /**
    * 🔴 **まとめてタグを付けた直後の「元に戻す」**(台帳 #1852 G1 / 依頼 109 A)。口は `status-undo`(出し入れは `status-open.ts`)。
@@ -14072,7 +14084,9 @@ const ACTIONS: Record<string, ActionHandler> = {
       return;
     }
     restoreRenamedTitle(dispatcher, r.lid, r.from, r.withFile);
-    dispatcher.dispatch({ type: 'OP_NOTICE', message: `題名を「${r.from}」に戻しました` });
+    // 🔴 保存側に断られたら「戻しました」を引っ込める(#2319)
+    const backTitle = `題名を「${r.from}」に戻しました`;
+    noticeUnlessRefused(dispatcher, [r.lid], backTitle, () => dispatcher.dispatch({ type: 'OP_NOTICE', message: backTitle }));
   },
   /**
    * 🔴 **スタックを全部降ろした直後の「元に戻す」**(依頼 98-2)。口は `status-undo`(出し入れは `status-open.ts`)。
@@ -17898,7 +17912,9 @@ const ACTIONS: Record<string, ActionHandler> = {
       if (nameEl) nameEl.value = '';
       if (urlEl) urlEl.value = '';
     }
-    services.showStatus?.(`「${title}」を足しました`);
+    // 🔴 保存側に断られたら「足しました」を引っ込める(#2319)
+    const added = `「${title}」を足しました`;
+    noticeUnlessRefused(dispatcher, [lid], added, () => services.showStatus?.(added));
   },
   /**
    * 🔴 **リンクを足す欄を開閉する**(#1442 S3-2。「+ リンクを追加」)。実体は `setLauncherAddOpen` の 1 本
@@ -18390,11 +18406,13 @@ const ACTIONS: Record<string, ActionHandler> = {
     }
     const plan = parsePlan(ta.value, st.entryMetas);
     if (!canApplyPlan(plan)) return;
-    const { refusedMoves } = applyPlanOps(dispatcher, plan.ops);
+    const { refusedMoves, touched } = applyPlanOps(dispatcher, plan.ops);
     // 🔑 当てたら欄を空にする ── 残すと「もう一度押せる」ように見える(二重適用)
     ta.value = '';
     paintPlan(root, dispatcher, '');
-    services.showStatus?.(`整理案を適用しました(${plan.ops.length - refusedMoves} 件)`);
+    // 🔴 保存側に断られたら「適用しました」を引っ込める(#2319)
+    const applied = `整理案を適用しました(${plan.ops.length - refusedMoves} 件)`;
+    noticeUnlessRefused(dispatcher, touched, applied, () => services.showStatus?.(applied));
     if (refusedMoves > 0) {
       dispatcher.dispatch({
         type: 'OP_FAILED',
@@ -19309,11 +19327,17 @@ const ACTIONS: Record<string, ActionHandler> = {
         edit: false,
         keepSelection: true,
       });
-      dispatcher.dispatch({
-        type: 'OP_NOTICE',
-        message: `「${title}」に ${String(items.length)} 件の並びを保存しました`,
-        open: lid,
-      });
+      // 🔴 作れなかった回(読み込み中・保存に失敗して止まっている間は reducer が黙って捨てる)は「保存しました」と言わない(#2319)
+      if (!dispatcher.getState().entryMetas.has(lid)) {
+        const why = phaseBlockReason(dispatcher.getState().phase);
+        if (why !== null) dispatcher.dispatch({ type: 'OP_FAILED', error: `スタックを保存できませんでした。${why}保存してください` });
+        return;
+      }
+      // 🔴 保存側に断られたら「保存しました」と「開く」を引っ込める(#2319)
+      const savedStack = `「${title}」に ${String(items.length)} 件の並びを保存しました`;
+      noticeUnlessRefused(dispatcher, [lid], savedStack, () =>
+        dispatcher.dispatch({ type: 'OP_NOTICE', message: savedStack, open: lid }),
+      );
     });
   },
   /**
@@ -22120,7 +22144,11 @@ const ACTIONS: Record<string, ActionHandler> = {
       const lidU = stU.restoreUndo?.lid ?? stU.selectedLid;
       if (lidU === null || lidU === undefined || !stU.entryMetas.has(lidU)) return;
       restoreRenamedTitle(dispatcher, lidU, undoTitle, false);
-      dispatcher.dispatch({ type: 'OP_NOTICE', message: `題名を「${undoTitle}」に戻しました` });
+      // 🔴 保存側に断られたら「戻しました」を引っ込める(#2319)
+      const backTitleU = `題名を「${undoTitle}」に戻しました`;
+      noticeUnlessRefused(dispatcher, [lidU], backTitleU, () =>
+        dispatcher.dispatch({ type: 'OP_NOTICE', message: backTitleU }),
+      );
       return;
     }
     if (!revId) return;
@@ -26413,7 +26441,13 @@ export function bindActions(
     const seq = edge === 'before' ? movable : [...movable].reverse();
     // 🔴 動いた件だけ数える(もう収まっている物を「並べ替えました」と言わない)
     let moved = 0;
-    for (const lid of seq) if (stepTo(lid, targetLid, edge)) moved += 1;
+    /** 並べ替えた物(#2319 ── 保存側に断られたら「並べ替えました」を引っ込める)。⚠ 入れ替えの相手も書くので、相手の断りも拾う */
+    const touched = new Set<string>([targetLid]);
+    for (const lid of seq)
+      if (stepTo(lid, targetLid, edge)) {
+        moved += 1;
+        touched.add(lid);
+      }
     const skipped = lids.filter((l) => l !== targetLid && !movable.includes(l)).length;
     if (skipped > 0) {
       dispatcher.dispatch({
@@ -26421,7 +26455,10 @@ export function bindActions(
         error: `${skipped} 件は別のフォルダの物なので並べ替えていません`,
       });
     }
-    if (moved > 0) services.showStatus?.(`${moved} 件を並べ替えました`);
+    if (moved > 0) {
+      const said = `${moved} 件を並べ替えました`;
+      noticeUnlessRefused(dispatcher, [...touched], said, () => services.showStatus?.(said));
+    }
   };
   /** 1 件を `targetLid` の直前 / 直後まで、隣との入れ替えで運ぶ。 */
   const stepTo = (lid: string, targetLid: string, edge: 'before' | 'after'): boolean => {
