@@ -11,10 +11,10 @@ import { describe, expect, it } from 'vitest';
 import { listSiblings, reorderSibling } from '../../src/features/relation/tree';
 import type { EntryMeta, Relation } from '../../src/core/model/entry-meta';
 
-const meta = (lid: string, order: number): EntryMeta => ({
+const meta = (lid: string, order: number, archetype = 'text'): EntryMeta => ({
   lid,
   title: lid,
-  archetype: 'text',
+  archetype,
   createdAt: null,
   updatedAt: null,
   entryOrder: order,
@@ -97,8 +97,9 @@ describe('🔴 #2344(Q-054): 同じ番号があっても 1 段だけ動く', () 
   });
 
   it('動かすのは同じフォルダの中だけ(別のフォルダの値に触らない)', () => {
-    const m0 = mapOf([meta('F', 1), meta('G', 2), meta('a', 3), meta('b', 3), meta('c', 4), meta('y', 3), meta('z', 4)]);
+    const m0 = mapOf([meta('F', 1, 'folder'), meta('G', 2, 'folder'), meta('a', 3), meta('b', 3), meta('c', 4), meta('y', 3), meta('z', 4)]);
     const rels = [rel('F', 'a'), rel('F', 'b'), rel('F', 'c'), rel('G', 'y'), rel('G', 'z')];
+    expect(orderOf(m0, 'a', rels), '前提: F の中の 3 件だけが兄弟').toEqual(['a', 'b', 'c']);
     const moves = reorderSibling('a', 'down', m0, rels);
     for (const mv of moves) expect(['a', 'b', 'c'], `${mv.lid} は別のフォルダ`).toContain(mv.lid);
     expect(orderOf(apply(m0, 'a', 'down', rels), 'a', rels)).toEqual(['b', 'a', 'c']);
