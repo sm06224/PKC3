@@ -943,7 +943,7 @@ test.only('🔴 打っている間は画面の外の図を先読みせず、止�
         if (pane === null) continue;
         const p = pane.getBoundingClientRect();
         const b = h.getBoundingClientRect();
-        w.__pkcBakeStarts.push({ t, off: b.bottom < p.top || b.top > p.bottom, path: h.getAttribute('data-pkc-probe-path') } as Start);
+        w.__pkcBakeStarts.push({ t, off: b.bottom < p.top || b.top > p.bottom, path: h.getAttribute('data-pkc-probe-path'), b: [Math.round(b.top), Math.round(b.bottom)], p: [Math.round(p.top), Math.round(p.bottom)], i: [...document.querySelectorAll('[data-pkc-region="editor-preview"] [data-pkc-mermaid-src]')].indexOf(h) } as Start);
       }
     }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['aria-busy'] });
     // 🔑 差し替えの記録 ── 絵が入った**その時**(読み込み前)の器の高さと、絵が読めた後の高さを控える。

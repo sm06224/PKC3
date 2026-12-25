@@ -152,7 +152,7 @@ export function perfTeardownWanted(argv: readonly string[]): boolean {
 export default defineConfig({
   testDir: '.',
   testMatch: '**/mermaid.smoke.spec.ts',
-  repeatEach: 30,
+  repeatEach: 40,
   timeout: 30_000,
   retries: 0,
   /**
@@ -191,7 +191,7 @@ export default defineConfig({
    * 🔑 だから**落とす**。2 でも **182 秒 → 122 秒(1.5 倍)**で、
    *   全量は 13.2 分 → 約 7 分になる。⚠ 速さのために赤を買わない。
    */
-  workers: 2,
+  workers: 4,
   /**
    * ⚠ **同じ file の中は順番どおり**(`fullyParallel: false`)。
    * spec は「作る → 書く → 読み直す」の**物語**で書いてあるので、
