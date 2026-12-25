@@ -218,7 +218,11 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
   win.on('pageerror', (e) => winErrors.push(e.message));
   // 🔑 窓の大きさを決める ── 既定(1000x860)だと、上のバーに「注釈をページに書き込んで保存」が加わって折り返し、一覧が低くなって
   //    末尾の絵が「見える範囲の前後」の外に出る(一覧の絵は見える所の前後だけを描くので、10 枚が同時には揃わない)
+  // 🔬 probe: 重い回の順番(窓を広げる前に頁が描き終わる)をわざと作る
+  await expect(win.locator('[data-pkc-field="pdf-page-image"]').first()).toBeAttached({ timeout: 20_000 });
+  await win.waitForTimeout(1500);
   await win.setViewportSize({ width: 1400, height: 1000 });
+  console.log('PDFFIX-AFTER-RESIZE', await win.evaluate(() => (window as unknown as { __revoked: string[] }).__revoked.length));
   // 🔑 窓の幅が変わると、読み手は 200 ミリ秒まとめてから幅に合わせ直し(`fitWidth` → `applyScale`)、前の倍率で描いた頁の絵を
   //    返す(`cache.clear()`)── 外れた絵を返すのは正しい。CI の重い回では、窓を広げる前に既定の幅で頁が描かれ終わっていて、
   //    ここで 3 枚が返る(枝 `claude/probe-pdf-revoke` で、返した所が `applyScale` だと記録した)。軽い回は描く前に広がるので 0 枚。
@@ -282,6 +286,7 @@ test('🔴 PDF を PKC3 の PDF ビューアで読み、字を選んでノート
   const first = await livePages();
   expect(first, '先頭の頁が絵になっていない').toContain('1');
   expect(first, '見えていない遠い頁まで描いている(焼く範囲は前後 2 頁)').not.toContain(String(PAGES));
+  console.log('PDFFIX-AT-FIT', revokedAtFit);
   expect(await shownButRevoked(), '出ている頁の絵の URL を返している(絵が壊れる)').toEqual([]);
   expect(await revoked(), '幅に合わせ直した後、何も外れていないのに revoke している').toBe(revokedAtFit);
 
