@@ -4715,6 +4715,8 @@ export function connectStoreEffects(
               dispatcher.dispatch({
                 type: 'OP_FAILED',
                 error: ENTRY_GONE_NOTE + typedCellNote(ev.rewrite),
+                // 🔴 先に「入れました」と言った側が取り下げる手がかり(#2319)
+                ...rewriteRefusedLids(ev.lid, ev.rewrite.kind),
               });
               return;
             }
@@ -4743,6 +4745,7 @@ export function connectStoreEffects(
                   (bodyRewriteRefusal(body, ev.rewrite) ??
                     '本文が変わっているため反映できませんでした(開き直してください)') +
                   typedCellNote(ev.rewrite),
+                ...rewriteRefusedLids(ev.lid, ev.rewrite.kind),
               });
               return;
             }
@@ -4892,6 +4895,7 @@ export function connectStoreEffects(
                     ? 'ファイル名は変えられませんでした(別のタブまたはウィンドウがこのノートを書き換えました。もう一度変えてください)'
                     : '別のタブまたはウィンドウがこのノートを書き換えたため、反映できませんでした(もう一度押してください)' +
                       typedCellNote(ev.rewrite),
+                ...rewriteRefusedLids(ev.lid, ev.rewrite.kind),
               });
               return;
             }
@@ -5043,6 +5047,7 @@ export function connectStoreEffects(
                   ev.rewrite.kind === 'attachment-name'
                     ? `ファイル名は変えられませんでした(${errorText(e)})`
                     : errorText(e) + typedCellNote(ev.rewrite),
+                ...rewriteRefusedLids(ev.lid, ev.rewrite.kind),
               });
           }
         });
@@ -5085,4 +5090,13 @@ export function connectStoreEffects(
     }
   };
   return dispose;
+}
+
+/**
+ * 🔴 **本文の書き換えが断られたノート**(#2319)── 先に「ドロップした所に入れました」等と言った側が取り下げる手がかり(`errorAbout`)。
+ * ⚠ ファイル名の書き換え(`attachment-name`)は載せない ── 題名は先に書けているので、「題名を…に変えました」は事実のまま
+ *   (断りの字が「ファイル名は変えられませんでした」と言う)。
+ */
+function rewriteRefusedLids(lid: string, kind: string): { lids?: readonly string[] } {
+  return kind === 'attachment-name' ? {} : { lids: [lid] };
 }

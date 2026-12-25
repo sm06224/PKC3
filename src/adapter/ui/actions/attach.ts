@@ -26,6 +26,7 @@ import { identifyAsset, assetKeyFromHash } from '@adapter/platform/storage/asset
 import { SHRINK_REMEMBER_LABEL, shrinkPlan, shrinkQuestion } from '@features/asset/image-shrink';
 import { generateLid } from './binder';
 import { isAppendable } from '@features/flavor/append-spec';
+import { noticeUnlessRefused } from '@adapter/ui/render/refusal-watch';
 
 export interface AttachDeps {
   /**
@@ -656,14 +657,15 @@ export async function attachFiles(
      */
     // 🔴 同じファイルがあった回は、締めの 1 行にも言う(#1163 依頼 213 ── 1 枚ごとの行を上書きするので、ここでも言わないと消える)
     const lead = `${tally.dup > 0 ? duplicateAttachSummary(tally.dup) : ''}${why}`;
+    // 🔴 入れた先の本文の書込が保存側に断られたら、締めの 1 行も札から取り下げる(#2319)
+    const intoLid = into.lid;
+    const sayUnlessRefused = (text: string, open?: string): void =>
+      noticeUnlessRefused(dispatcher, intoLid === null ? [] : [intoLid], text, () => notify(text, open));
     if (elsewhere) {
-      notify(
-        `${lead}${tally.put} 件を『${dropped!.title}』の本文に入れました(「${tally.last}」ほか)`,
-        at!.lid,
-      );
+      sayUnlessRefused(`${lead}${tally.put} 件を『${dropped!.title}』の本文に入れました(「${tally.last}」ほか)`, at!.lid);
       return;
     }
-    notify(
+    sayUnlessRefused(
       namedTitle === undefined
         ? `${lead}${tally.put} 件を本文に入れました(「${tally.last}」ほか)`
         : `${lead}${tally.put} 件を『${namedTitle}』の本文に入れました(「${tally.last}」ほか)`,

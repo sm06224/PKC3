@@ -2801,7 +2801,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       });
       return lid;
     },
-    notify: (text, openLid) => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid }),
+    // 🔴 保存した添付が保存側に断られたら「保存しました」を札から取り下げる(#2319)
+    notify: (text, openLid) =>
+      noticeUnlessRefused(dispatcher, [openLid], text, () => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid })),
   });
   /**
    * 🔴 **PDF の窓の「添付から選ぶ」に出す、この collection の PDF の添付**(#275 結合)。⚠ 配線だけ ──
@@ -3011,8 +3013,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       {
         dispatch: (action) => dispatcher.dispatch(action),
         hasEntry: (lid) => dispatcher.getState().entryMetas.has(lid),
+        // 🔴 作ったノートが保存側に断られたら「作りました」を札から取り下げる(#2319)
         notifyOpen: (message, lid) =>
-          dispatcher.dispatch({ type: 'OP_NOTICE', message, open: lid }),
+          noticeUnlessRefused(dispatcher, [lid], message, () => dispatcher.dispatch({ type: 'OP_NOTICE', message, open: lid })),
         notify: (message) => showStatus(message),
         generateLid,
       },
@@ -5013,7 +5016,9 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
         ...args,
         onDirty: (dirty) => unloadGuard.setWriting(dirty, `image-draw:${args.windowName}`),
       }),
-    notify: (text, openLid) => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid }),
+    // 🔴 保存した画像が保存側に断られたら「保存しました」を札から取り下げる(#2319)
+    notify: (text, openLid) =>
+      noticeUnlessRefused(dispatcher, [openLid], text, () => dispatcher.dispatch({ type: 'OP_NOTICE', message: text, open: openLid })),
   });
 
   /**

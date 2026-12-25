@@ -19016,7 +19016,9 @@ const ACTIONS: Record<string, ActionHandler> = {
           adopted: Object.fromEntries(adopted),
         });
         if (blocked !== null) return;
-        services.showStatus?.(`外部の画像 ${adopted.size} 枚を手元に取り込みました`);
+        // 🔴 本文の書き換えが保存側に断られたら「取り込みました」を札から取り下げる(#2319)
+        const adoptedSaid = `外部の画像 ${adopted.size} 枚を手元に取り込みました`;
+        noticeUnlessRefused(dispatcher, [lid], adoptedSaid, () => services.showStatus?.(adoptedSaid));
       }
       /**
        * 🔴 **理由は必ず出す**(段②)。⚠ `state.error` は **1 枠**なので、
