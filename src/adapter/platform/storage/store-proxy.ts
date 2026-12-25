@@ -69,6 +69,32 @@ export function timeoutText(op: StorageRequest['op'], busy: HolderBusy | null = 
     ? 'メインのタブから応答がありません。この変更は、あとから保存されることがあります(ノートを開き直して確かめてから、もう一度操作してください)'
     : 'メインのタブと通信できません(応答がありません)';
 }
+/** 遅れて来た返事(#2326)。⚠ reject しない形にする(誰も聞いていない時に「捕まえていない失敗」を出さない)。 */
+export type LateReply = { readonly ok: true; readonly result: unknown } | { readonly ok: false; readonly error: string };
+
+/**
+ * 🔴 **書き込みの返事が上限までに来なかった失敗**(#2326、外部レビュー Q-046)── 「断られた」とは別の種類。
+ *
+ * ⚠ 頼んだ物はメインのタブに並んでいて、塞がりが解けると実行される(取り消す口は無い)。直す前は時間切れを
+ *   断りと同じ失敗にしていたので、呼び側(`store-effects.ts`)は画面を元へ戻し、遅れて来た返事は捨てていた ──
+ *   画面は元の場所、保存は移した先、と食い違ったまま残った。
+ * 🔑 `late` は遅れて来た返事で決まる(来なければ決まらない)。呼び側はこれを待って、書けたらそのまま・断られたら
+ *   その時に画面を戻す。読みだけの要求は今までどおりのただの失敗(後から何も起きない)。
+ */
+export class ReplyTimeoutError extends Error {
+  readonly late: Promise<LateReply>;
+  readonly busy: HolderBusy | null;
+  constructor(message: string, late: Promise<LateReply>, busy: HolderBusy | null) {
+    super(message);
+    this.name = 'ReplyTimeoutError';
+    this.late = late;
+    this.busy = busy;
+  }
+}
+
+/** 遅れて来る返事を待つ数の上限(古い物から手放す ── 来なかった物を溜め続けない)。 */
+export const LATE_REPLY_MAX = 200;
+
 /**
  * 編集ロックの生存確認間隔(follower → holder)と、掃除の閾値。
  * ⚠ TTL は **crash した follower の置き土産**を掃除するためだけの物 ──
@@ -692,6 +718,8 @@ export class ProxyStoreClient implements StoreClientLike, TabSync {
   private readonly holderBackListeners = new Set<() => void>();
   private realClient: StoreClientLike | null = null;
   private buffered: Array<{ req: StorageRequest; resolve: (v: unknown) => void; reject: (e: Error) => void }> = [];
+  /** 上限を過ぎた書き込みの、遅れて来る返事の受け口(#2326)。入れた順(古い物から手放す)。 */
+  private readonly late = new Map<number, (r: LateReply) => void>();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private terminated = false;
   initResult: InitResult | null = null;
@@ -776,7 +804,20 @@ export class ProxyStoreClient implements StoreClientLike, TabSync {
       };
       p.timer = setT(() => {
         this.pending.delete(id);
-        reject(new Error(timeoutText(req.op, this.holderBusy)));
+        const text = timeoutText(req.op, this.holderBusy);
+        if (!MUTATING_OPS.has(req.op)) {
+          reject(new Error(text));
+          return;
+        }
+        // 🔴 書き込みは「分からない」で返し、遅れて来る返事を受ける口を残す(#2326)
+        const late = new Promise<LateReply>((settle) => {
+          this.late.set(id, settle);
+        });
+        if (this.late.size > LATE_REPLY_MAX) {
+          const oldest = this.late.keys().next().value;
+          if (oldest !== undefined) this.late.delete(oldest);
+        }
+        reject(new ReplyTimeoutError(text, late, this.holderBusy));
       }, this.deps.requestTimeoutMs ?? REQUEST_TIMEOUT_MS);
       this.pending.set(id, p);
       this.ch.postMessage({ kind: 'req', from: this.id, id, req } satisfies ProxyWire);
@@ -1057,7 +1098,14 @@ export class ProxyStoreClient implements StoreClientLike, TabSync {
       case 'res': {
         if (msg.to !== this.id) return;
         const p = this.pending.get(msg.id);
-        if (!p) return;
+        if (!p) {
+          // 🔴 上限を過ぎた書き込みの返事が遅れて来た(#2326)── 捨てずに呼び側へ渡す
+          const settle = this.late.get(msg.id);
+          if (settle === undefined) return;
+          this.late.delete(msg.id);
+          settle(msg.ok ? { ok: true, result: msg.result } : { ok: false, error: msg.error });
+          return;
+        }
         this.pending.delete(msg.id);
         if (p.timer !== null) (this.deps.clearTimeoutFn ?? clearTimeout)(p.timer);
         if (msg.ok) p.resolve(msg.result);

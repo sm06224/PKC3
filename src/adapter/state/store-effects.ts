@@ -6,7 +6,7 @@
  * 直列化する。worker handler が将来 async 化しても、app 側から見た op 順序は
  * ここで保証される(「init 以外は同期」という暗黙 invariant に依存しない)。
  */
-import { moveRefusedText } from '@features/message/caution-events';
+import { moveRefusedText, notYetSavedText } from '@features/message/caution-events';
 import type { DataflowEvalRequest, DataflowEvalResult } from '@features/dataflow/eval-request';
 import { bodySaveEditingText, bodySaveErrorText, errorText } from '@features/error-text';
 import type { EntryStamps, EntryUpsert } from '@adapter/platform/storage/schema';
@@ -22,7 +22,7 @@ import { contentHash64Hex } from '@adapter/platform/storage/content-hash';
  * ⚠ **follower の諦める時刻を、こちらの上限の根拠にする**(#681 段②)── 2 か所に
  *   別の数を書かない(§7 同じ値が複数の場所にある)。
  */
-import { REQUEST_TIMEOUT_MS } from '@adapter/platform/storage/store-proxy';
+import { REQUEST_TIMEOUT_MS, ReplyTimeoutError, type LateReply } from '@adapter/platform/storage/store-proxy';
 import { appendBlock } from '@features/markdown/text-ops';
 import { endsInsideOpenBlock } from '@features/markdown/place-notation';
 import {
@@ -1202,6 +1202,23 @@ export function connectStoreEffects(
     });
   };
 
+  /**
+   * 🔴 **返事が遅れているだけの失敗か**(#2326、外部レビュー Q-046)── 2 枚目のタブの書き込みで、メインのタブの返事が上限までに
+   *   来なかった時(`ReplyTimeoutError`)。そうなら「まだ確かめられていません」と言い、遅れて来た返事で `then` を呼んで真を返す。
+   * ⚠ 頼んだ物はメインのタブに並んでいて後から実行される ── ここで画面を戻すと、保存と食い違う。
+   */
+  const whenLate = (e: unknown, what: string, then: (r: LateReply) => void): boolean => {
+    if (!(e instanceof ReplyTimeoutError)) return false;
+    dispatcher.dispatch({ type: 'OP_FAILED', error: notYetSavedText(what, e.busy === 'vacuum') });
+    void e.late.then((r) => {
+      if (!disposed) then(r);
+    });
+    return true;
+  };
+  /** 遅れて来た返事で書けたと分かった時の知らせ(#2326)。 */
+  const lateSaved = (what: string): void => {
+    dispatcher.dispatch({ type: 'OP_NOTICE', message: `${what}を保存しました(メインのタブから遅れて返事が来ました)` });
+  };
   const stamp = (lid: string, s: EntryStamps): void => {
     if (disposed) return;
     void persistOnce.ensure().then(tellPersist);
@@ -2419,36 +2436,29 @@ export function connectStoreEffects(
           }
         });
         break;
-      case 'REQUEST_SET_PARENT':
-        enqueue(async () => {
-          if (disposed) return;
-          try {
-            await store.setEntryParent(ev.lid, ev.parentLid, ev.relationId, ev.alsoIn);
-          } catch (e) {
-            // ⚠ 画面は既に動かしている(楽観)── 失敗は**必ず言う**。
-            //    黙ると「移したつもりで disk は元のまま」になり、次の再読込で戻る
-            if (!disposed) {
-              // 🔴 画面の移動を元に戻して、赤い字だけを出す(台帳 #1852 N1 / 依頼 115-4 A)。直す前は画面だけ先に移ったままだった
-              dispatcher.dispatch({
-                type: 'ROLLBACK_ENTRY_PARENT',
-                lid: ev.lid,
-                previous: ev.previous ?? [],
-                // 🔴 並びも戻す(#2261)── 末尾へ並べた分は disk へ書いていない(下の `reorder` は居場所が書けてから)
-                ...(ev.previousOrder !== undefined ? { previousOrder: ev.previousOrder } : {}),
-              });
-              dispatcher.dispatch({
-                type: 'OP_FAILED',
-                // 🔴 どのノートの断りかを言う(#2323、外部レビュー Q-048)── まとめて移して 2 件断られると、同じ字が 2 回並ぶだけだった
-                error: moveRefusedText(dispatcher.getState().entryMetas.get(ev.lid)?.title ?? '', errorText(e)),
-                lids: [ev.lid],
-              });
-            }
-            return;
-          }
-          /**
-           * 🔴 **居場所が書けてから、移し先の末尾への並びを書く**(#2261、外部レビュー Q-026)。
-           * ⚠ 直す前は並びを別の依頼で書いていて、居場所を断られても並びだけ書けた(動かなかった物が一覧の終わりへ)。
-           */
+      case 'REQUEST_SET_PARENT': {
+        const title = (): string => dispatcher.getState().entryMetas.get(ev.lid)?.title ?? '';
+        // 🔴 画面の移動を元に戻して、赤い字だけを出す(台帳 #1852 N1 / 依頼 115-4 A)。直す前は画面だけ先に移ったままだった
+        const refuse = (why: string): void => {
+          dispatcher.dispatch({
+            type: 'ROLLBACK_ENTRY_PARENT',
+            lid: ev.lid,
+            previous: ev.previous ?? [],
+            // 🔴 並びも戻す(#2261)── 末尾へ並べた分は disk へ書いていない(下の `reorder` は居場所が書けてから)
+            ...(ev.previousOrder !== undefined ? { previousOrder: ev.previousOrder } : {}),
+          });
+          dispatcher.dispatch({
+            type: 'OP_FAILED',
+            // 🔴 どのノートの断りかを言う(#2323、外部レビュー Q-048)── まとめて移して 2 件断られると、同じ字が 2 回並ぶだけだった
+            error: moveRefusedText(title(), why),
+            lids: [ev.lid],
+          });
+        };
+        /**
+         * 🔴 **居場所が書けてから、移し先の末尾への並びを書く**(#2261、外部レビュー Q-026)。
+         * ⚠ 直す前は並びを別の依頼で書いていて、居場所を断られても並びだけ書けた(動かなかった物が一覧の終わりへ)。
+         */
+        const writeOrder = async (): Promise<void> => {
           const row = ev.reorder;
           if (row === undefined || disposed) return;
           try {
@@ -2463,8 +2473,37 @@ export function connectStoreEffects(
             if (!disposed)
               dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替えを保存できませんでした: ${errorText(e)}` });
           }
+        };
+        enqueue(async () => {
+          if (disposed) return;
+          try {
+            await store.setEntryParent(ev.lid, ev.parentLid, ev.relationId, ev.alsoIn);
+          } catch (e) {
+            // ⚠ 画面は既に動かしている(楽観)── 失敗は**必ず言う**。
+            //    黙ると「移したつもりで disk は元のまま」になり、次の再読込で戻る
+            if (disposed) return;
+            /**
+             * 🔴 **返事が遅れているだけなら、画面は戻さない**(#2326、外部レビュー Q-046)。
+             * ⚠ 直す前は 2 枚目のタブで、メインのタブが 10 秒より長く塞がると「変えられませんでした(画面は元の場所に戻しました)」と
+             *   言って画面を戻したが、頼んだ移動は後から実際に通った ── 画面は元の場所、保存は移した先、と食い違った。
+             * 🔑 その間は「まだ確かめられていません」と言い、遅れて来た返事で決める(書けたら並びも書く・断られたらその時に戻す)。
+             */
+            const settled = whenLate(e, `「${title()}」の移動`, (r) => {
+              if (!r.ok) {
+                refuse(r.error);
+                return;
+              }
+              lateSaved(`「${title()}」の移動`);
+              enqueue(writeOrder);
+            });
+            if (settled) return;
+            refuse(errorText(e));
+            return;
+          }
+          await writeOrder();
         });
         break;
+      }
       case 'REQUEST_SET_ARCHETYPE':
         /**
          * 🔴 **ノートの種類を書く**(台帳 #1852 I2 / 依頼 157)。本文は 1 バイトも変えない。
@@ -2480,6 +2519,23 @@ export function connectStoreEffects(
           const rollback = (): void => {
             if (!disposed)
               dispatcher.dispatch({ type: 'SET_ENTRY_ARCHETYPE_ROLLBACK', lid: ev.lid, from: ev.archetype, to: ev.oldArchetype });
+          };
+          const written = (stamps: EntryStamps): void => {
+            if (stamps.conflict === true) {
+              rollback();
+              dispatcher.dispatch({
+                type: 'OP_FAILED',
+                error:
+                  '別のタブまたはウィンドウがこのノートを書き換えたため、種類を変えられませんでした(もう一度押してください)',
+              });
+              return;
+            }
+            stamp(ev.lid, stamps);
+            dispatcher.dispatch({ type: 'OP_NOTICE', message: kindChangedNotice(ev.archetype) });
+          };
+          const refused = (why: string): void => {
+            rollback();
+            if (!disposed) dispatcher.dispatch({ type: 'OP_FAILED', error: `種類を変えられませんでした: ${why}` });
           };
           try {
             const body = await store.getBody(ev.lid);
@@ -2504,21 +2560,16 @@ export function connectStoreEffects(
               { expectHash: contentHash64Hex(body) },
             );
             if (disposed) return;
-            if (stamps.conflict === true) {
-              rollback();
-              dispatcher.dispatch({
-                type: 'OP_FAILED',
-                error:
-                  '別のタブまたはウィンドウがこのノートを書き換えたため、種類を変えられませんでした(もう一度押してください)',
-              });
-              return;
-            }
-            stamp(ev.lid, stamps);
-            dispatcher.dispatch({ type: 'OP_NOTICE', message: kindChangedNotice(ev.archetype) });
+            written(stamps);
           } catch (e) {
-            rollback();
-            if (!disposed)
-              dispatcher.dispatch({ type: 'OP_FAILED', error: `種類を変えられませんでした: ${errorText(e)}` });
+            // 🔴 返事が遅れているだけなら、画面は戻さず遅れて来た返事で決める(#2326、外部レビュー Q-046)
+            const settled =
+              !disposed &&
+              whenLate(e, `「${ev.title}」の種類の変更`, (r) => {
+                if (r.ok) written(r.result as EntryStamps);
+                else refused(r.error);
+              });
+            if (!settled) refused(errorText(e));
           }
         });
         break;
@@ -2609,8 +2660,18 @@ export function connectStoreEffects(
             await upsert({ id: ev.id, fromLid: ev.fromLid, toLid: ev.toLid, kind: ev.kind });
           } catch (e) {
             // 🔴 画面を disk に合わせる(足したままだと、再読み込みで消えて見える)
-            if (!disposed) dispatcher.dispatch({ type: 'ROLLBACK_RELATION', change: 'added', id: ev.id });
-            dispatcher.dispatch({ type: 'OP_FAILED', error: `つながりを保存できません: ${errorText(e)}` });
+            const refused = (why: string): void => {
+              if (!disposed) dispatcher.dispatch({ type: 'ROLLBACK_RELATION', change: 'added', id: ev.id });
+              dispatcher.dispatch({ type: 'OP_FAILED', error: `つながりを保存できません: ${why}` });
+            };
+            // 🔴 返事が遅れているだけなら、画面は戻さず遅れて来た返事で決める(#2326)
+            const settled =
+              !disposed &&
+              whenLate(e, 'つながりの追加', (r) => {
+                if (r.ok) lateSaved('つながりの追加');
+                else refused(r.error);
+              });
+            if (!settled) refused(errorText(e));
           }
         });
         break;
@@ -2624,9 +2685,19 @@ export function connectStoreEffects(
             await remove(ev.id);
           } catch (e) {
             // 🔴 画面を disk に合わせる(消えたままだと、再読み込みで戻って見える)
-            if (!disposed && ev.relation !== undefined)
-              dispatcher.dispatch({ type: 'ROLLBACK_RELATION', change: 'removed', relation: ev.relation });
-            dispatcher.dispatch({ type: 'OP_FAILED', error: `つながりを消せません: ${errorText(e)}` });
+            const refused = (why: string): void => {
+              if (!disposed && ev.relation !== undefined)
+                dispatcher.dispatch({ type: 'ROLLBACK_RELATION', change: 'removed', relation: ev.relation });
+              dispatcher.dispatch({ type: 'OP_FAILED', error: `つながりを消せません: ${why}` });
+            };
+            // 🔴 返事が遅れているだけなら、画面は戻さず遅れて来た返事で決める(#2326)
+            const settled =
+              !disposed &&
+              whenLate(e, 'つながりの削除', (r) => {
+                if (r.ok) lateSaved('つながりの削除');
+                else refused(r.error);
+              });
+            if (!settled) refused(errorText(e));
           }
         });
         break;
