@@ -21,6 +21,7 @@ import {
   SECTION_DRAFT_CLOSED_BY_SYSTEM_NOTICE,
   SECTION_DRAFT_NOTE,
   SECTION_SAVE_MISMATCH_NOTE,
+  sectionDuplicateHeadingNote,
   unsavedTypingLidOf,
   type AppState,
   type Dispatchable,
@@ -104,6 +105,22 @@ describe('OPEN_SECTION_DRAFT(#1044 段2)', () => {
     }).state;
     expect(s.sectionDraft, '見出しが無いのに開いた').toBeNull();
     expect(s.error ?? '', '断った理由が出ていない').toContain('章の範囲を読めませんでした');
+  });
+
+  /**
+   * 🔴 #2255(外部レビュー Q-017): 同じ字の見出しが 2 つあると、下書きだけ作って欄が出ない行き止まりだった。
+   *   開かずに理由を言う(欄を出す所・保存・控えは見出しの字で探し直すので、今は開けない)。
+   */
+  it('🔴 同じ字の見出しが 2 つ以上ある章は、開かずに理由を言う。対照: 字が違えば開く(#2255)', () => {
+    const weekly = ['# 週報', '', '## 1週目', '', '### 予定', '', '会議A', '', '## 2週目', '', '### 予定', '', '会議B', ''].join('\n');
+    const s = reduce(booted(weekly), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 10 }).state;
+    expect(s.sectionDraft, '欄の出ない下書きを作った(行き止まり)').toBeNull();
+    expect(s.error).toBe(sectionDuplicateHeadingNote('予定'));
+    expect(s.error).toContain('「ノートを編集する」');
+    const renamed = weekly.replace('## 2週目\n\n### 予定', '## 2週目\n\n### 別名');
+    const ok = reduce(booted(renamed), { type: 'OPEN_SECTION_DRAFT', lid: 'n1', line: 10 }).state;
+    expect(sectionDraftOf(ok).heading).toBe('別名');
+    expect(ok.sectionDraft!.original).toBe(['### 別名', '', '会議B', ''].join('\n'));
   });
 
   it('🔴 phase が ready でなければ開かない(無言で何もしない)', () => {
