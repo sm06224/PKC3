@@ -56,6 +56,7 @@ import {
   syncCanvasMinimapLive,
   type EdgePanner,
 } from './canvas-viewport';
+import { errorMark, newErrorSince } from '@adapter/state/error-raise';
 
 /** 押すと掴むの境目(px)。 */
 const DRAG_SLOP = 4;
@@ -571,8 +572,8 @@ export function installPlaceDrag(
     // 2. 状態の監視: 非同期エラー発生で戻す / 描画完了で成功終了
     // ⚠ 同期の門(bodyWriteBlockReason / 編集開始中など)で断られた場合は下の !requested で即時戻す。
     //   非同期(worker 競合など)で断られた場合は state.error の変化で戻す。
-    //   なお、非同期の断り文が直前と同一の場合は文字列比較で拾えないため、タイムアウト(2000ms)で戻る。
-    const startError = dispatcher.getState().error;
+    //   🔴 断り文が直前と同じ字でも、エラーの番号(`errorSeq`)が進めば拾う(#2259 段ウ。直す前は 2000ms の期限まで待った)。
+    const startError = errorMark(dispatcher.getState());
     // 🔴 書込が着いた印 ── 画面の本文が書く前から変わったら、書込は着いている(`BODY_REWRITTEN` が本文を差し替える)。
     //   着いた後は戻さない: 遅れて立った別の理由のエラーや 2000ms の期限で、書けた位置から跳び戻らせない。
     const startBody = screenBodyOf(dispatcher.getState(), action.lid);
@@ -584,7 +585,7 @@ export function installPlaceDrag(
           return;
         }
       }
-      if (state.error && state.error !== startError) {
+      if (newErrorSince(state, startError) !== null) {
         rollback();
         return;
       }

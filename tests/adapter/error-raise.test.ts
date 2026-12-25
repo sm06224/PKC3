@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { initialState, reduce, type AppState } from '../../src/adapter/state/app-state';
-import { raised } from '../../src/adapter/state/error-raise';
+import { errorMark, newErrorSince, raised } from '../../src/adapter/state/error-raise';
 import { ErrorOccurrence } from '../../src/adapter/ui/render/status-lifetime';
 
 describe('raised(#2259 段イ)', () => {
@@ -42,5 +42,31 @@ describe('reducer が直に置く断り(#2259 段イ)', () => {
   it('対照: 断りの無い action は番号を進めない', () => {
     const next = reduce(ready, { type: 'NOTICE_EXPIRED', message: 'x' }).state;
     expect(next.errorSeq).toBe(ready.errorSeq);
+  });
+});
+
+/**
+ * 🔴 **「失敗したか」を字の一致だけで読まない**(#2259 段ウ)。
+ * ⚠ 直す前の 9 か所(取り出し・加工・切り出し・描き込みの保存、ゴミ箱、付箋の移動、予定の移動 2、ウィジェットの消去)は
+ *   「字が控えと違うか」で見ていたので、前と同じ字の断りがもう一度出ても「失敗していない」と読んだ。
+ */
+describe('newErrorSince(#2259 段ウ)', () => {
+  const ready = { ...initialState, phase: 'ready' } as AppState;
+
+  it('🔴 前と同じ字の断りがもう一度出たら、新しいエラーとして拾う', () => {
+    const first = reduce(ready, { type: 'OP_FAILED', error: 'だめ' }).state;
+    const mark = errorMark(first);
+    const again = reduce(first, { type: 'OP_FAILED', error: 'だめ' }).state;
+    expect(again.error, '前提: 同じ字').toBe(first.error);
+    expect(newErrorSince(again, mark), '同じ字の 2 回目を「失敗していない」と読んだ').toBe('だめ');
+  });
+
+  it('対照: 何も起きていなければ null / 別の字なら拾う / 消えた(null・空)は拾わない', () => {
+    const first = reduce(ready, { type: 'OP_FAILED', error: 'だめ' }).state;
+    const mark = errorMark(first);
+    expect(newErrorSince(first, mark)).toBeNull();
+    expect(newErrorSince({ error: 'ちがう', errorSeq: first.errorSeq }, mark)).toBe('ちがう');
+    expect(newErrorSince({ error: null, errorSeq: first.errorSeq + 1 }, mark)).toBeNull();
+    expect(newErrorSince({ error: '', errorSeq: first.errorSeq + 1 }, mark)).toBeNull();
   });
 });

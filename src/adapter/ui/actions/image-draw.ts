@@ -30,6 +30,7 @@ import type {
 import { canDrawOnImage, drawnImageName } from '@features/asset/image-draw';
 import { phaseBlockReason, type AppPhase } from '@adapter/state/app-state';
 import type { AttachItem, AttachedOne } from './attach';
+import { errorMark, newErrorSince } from '@adapter/state/error-raise';
 
 /**
  * 保存できないときの断り文。
@@ -177,17 +178,17 @@ export function createImageDrawer(deps: ImageDrawDeps): ImageDrawer {
       try {
         const newName = opts.saveName();
         // attachOne が理由を先に OP_FAILED で出すので、撃つ前の値を控えて取り違えない
-        const errorBefore = deps.dispatcher.getState().error;
+        const errorBefore = errorMark(deps.dispatcher.getState());
         const attached = await deps.attach(
           { name: newName, type: 'image/png', size: png.size, blob: png },
           // 読んでいるノートも選択も動かさない。置くのは元と同じフォルダ
           { parentLid: opts.parentLid, keepSelection: true },
         );
         if (attached === null) {
-          const now = deps.dispatcher.getState().error;
+          // 🔴 同じ字の断りがもう一度出た回も、その字を出す(#2259 段ウ)
           return {
             ok: false,
-            message: now !== null && now !== errorBefore ? now : '保存できませんでした。',
+            message: newErrorSince(deps.dispatcher.getState(), errorBefore) ?? '保存できませんでした。',
           };
         }
         deps.notify(`描き込んだ画像を保存しました:「${newName}」`, attached.lid);

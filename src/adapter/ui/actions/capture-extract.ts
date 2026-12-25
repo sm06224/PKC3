@@ -26,6 +26,7 @@ import type { AudioTrimResult } from '@adapter/platform/audio/audio-codec';
 import type { VideoPictureResult } from '@adapter/platform/video/video-codec';
 import type { AttachItem, AttachedOne } from './attach';
 import { canWriteBody } from './writable-queue';
+import { errorMark, newErrorSince } from '@adapter/state/error-raise';
 
 /** 断る理由(音の取り出しと絵の取り出しの両方)。⚠ user が読む字なので内部の綴りを出さない。 */
 const REFUSAL_TEXT: Readonly<Record<string, string>> = {
@@ -150,7 +151,7 @@ export function createCaptureExtractor(deps: CaptureExtractDeps): CaptureExtract
         // 🔴 置き場は元の添付と同じフォルダ。⚠ 読んでいるノートも選択も動かさない
         const parentLid = deps.parentOf(lid);
         // ⚠ 空き容量が足りない等の理由は `attachOne` が先に出す ── 撃つ前の値を控え、変わっていたら残す
-        const errorBefore = deps.dispatcher.getState().error;
+        const errorBefore = errorMark(deps.dispatcher.getState());
         const attached = await deps.attach(
           {
             name,
@@ -161,7 +162,7 @@ export function createCaptureExtractor(deps: CaptureExtractDeps): CaptureExtract
           { parentLid, keepSelection: true },
         );
         if (attached === null) {
-          if (deps.dispatcher.getState().error === errorBefore) {
+          if (newErrorSince(deps.dispatcher.getState(), errorBefore) === null) {
             fail(canWriteBody(deps.dispatcher) ? '取り出したものを保存できませんでした。' : BUSY_BODY_TEXT);
           }
           return;

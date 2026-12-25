@@ -15,3 +15,23 @@ export function raised(
 ): { error: string | null; errorSeq: number } {
   return { error, errorSeq: error === null ? state.errorSeq : state.errorSeq + 1 };
 }
+
+/** 🔴 いま出ているエラーの控え(撃つ前に取る。#2259 段ウ)。 */
+export interface ErrorMark {
+  readonly error: string | null;
+  readonly errorSeq: number;
+}
+export function errorMark(state: ErrorMark): ErrorMark {
+  return { error: state.error, errorSeq: state.errorSeq };
+}
+
+/**
+ * 🔴 **控えの後に新しいエラーが出たか**(#2259 段ウ、外部レビュー Q-027)。出ていればその字、無ければ `null`。
+ * ⚠ 直す前は「字が控えと違うか」だけで見ていた ── **前と同じ字**の断りがもう一度出ても「失敗していない」と読み、
+ *   汎用の字で上書きしたり、書けたものとして進んだりした。番号(`errorSeq`)が進んだかも見る。
+ */
+export function newErrorSince(state: ErrorMark, mark: ErrorMark): string | null {
+  const e = state.error;
+  if (e === null || e === '') return null;
+  return state.errorSeq !== mark.errorSeq || e !== mark.error ? e : null;
+}
