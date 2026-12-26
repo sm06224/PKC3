@@ -248,13 +248,14 @@ describe('設定の節の描画と押し口 #1455(実 DOM)', () => {
     expect(dlg?.textContent ?? '').toContain('中のノート 3 件・フォルダ 5 件ごと削除します');
     await answerDialog('cancel');
     await flush();
-    expect(f.calls).toEqual([]);
+    // 🔑 確認の前の読み直しは書込の列に載る(#2347)── 消す書込はまだ無い
+    expect(f.calls).toEqual(['run']);
     del().click();
     await flush();
     await answerDialog('ok');
     await flush();
     await flush();
-    expect(f.calls).toEqual(['run', 'remove:c2']);
+    expect(f.calls).toEqual(['run', 'run', 'run', 'remove:c2']);
   });
 
   it('🔴 #2345(Q-055): システムを開き直すと件数を読み直す / 削除の確認は押した時の件数で聞く', async () => {
@@ -453,6 +454,65 @@ describe('current と next が食い違う行(#1455 レビュー テストの穴
     expect(acts('c1')).toEqual(['workspace-rename']);
     expect(acts('c2')).toEqual(['workspace-switch', 'workspace-rename']);
     expect(acts('c3')).toEqual(['workspace-switch', 'workspace-rename', 'workspace-delete']);
+  });
+});
+
+describe('🔴 #2347(Q-055 の残り): システムを開いたまま物が増減したら、件数を読み直す', () => {
+  const meta = (lid: string, archetype = 'text') => ({
+    lid,
+    title: lid,
+    archetype,
+    createdAt: null,
+    updatedAt: null,
+    entryOrder: 1,
+    status: null,
+    date: null,
+    archived: false,
+    bodyChars: null,
+  });
+  const stateWith = (lids: Array<[string, string?]>) => ({
+    ...initialState,
+    entryMetas: new Map(lids.map(([l, a]) => [l, meta(l, a)] as const)),
+  });
+  const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+  it('フォルダをゴミ箱へ移すと一覧も読み直す / 題名だけの変更では読まない / 書込の列の後ろで読む', async () => {
+    resetAppDialogForTest();
+    document.body.textContent = '';
+    const host = document.createElement('div');
+    document.body.append(host);
+    const f = fake();
+    const w = new Workspaces();
+    w.attach(f.deps, 'c1');
+    let lists = 0;
+    const list = f.deps.list;
+    f.deps.list = async () => {
+      lists += 1;
+      return list();
+    };
+    const R = SettingsRenderer as unknown as new (...a: unknown[]) => SettingsRenderer;
+    const args: unknown[] = new Array(WORKSPACES_ARG_INDEX + 1).fill(undefined);
+    args[0] = host;
+    args[WORKSPACES_ARG_INDEX] = w;
+    const view = new R(...args);
+    const s0 = stateWith([['n1'], ['F1', 'folder'], ['F2', 'folder']]);
+    view.render(s0);
+    await flush();
+    expect(lists, '前提: 組んだ時に 1 回読む').toBe(1);
+    const name = (): string | null | undefined => host.querySelectorAll('[data-pkc-field="workspace-name"]')[0]?.textContent;
+    expect(name()).toBe('仕事用(ノート 12 件)');
+    // 題名だけ変わった(Map は替わるが数は同じ)── 読まない
+    view.render({ ...s0, entryMetas: new Map([...s0.entryMetas].map(([k, m]) => [k, { ...m, title: m.title + '!' }])) });
+    await wait(350);
+    expect(lists, '数が変わらないのに読み直した').toBe(1);
+    // フォルダを 1 つゴミ箱へ(このタブの一覧から消えた)── 保存側も 1 つ減った
+    f.table[0]!.kinds = { notes: 12, attachments: 0, folders: 4, smart: 0 };
+    view.render(stateWith([['n1'], ['F1', 'folder']]));
+    await wait(350);
+    await flush();
+    expect(lists, '開いたまま減ったのに読み直さない').toBe(2);
+    expect(f.calls.at(-1), '書込の列に載せて読んでいない').toBe('run');
+    expect(name(), '一覧の件数が古いまま').toBe('仕事用(ノート 12 件・フォルダ 4 件)');
   });
 });
 

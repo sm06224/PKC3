@@ -111,7 +111,7 @@ import { createCopyHistorySection } from './settings/copy-history';
 import { createTooNarrowSection } from './settings/too-narrow';
 import { createPersistSection } from './settings/persist';
 import { createNoticesSection, createNoticeListSection } from './settings/notices';
-import { kindPhrase } from '@features/entry-kind-count';
+import { kindPhrase, tallyKinds } from '@features/entry-kind-count';
 
 
 export class SettingsRenderer {
@@ -412,7 +412,40 @@ export class SettingsRenderer {
    * 🔑 組んだ後に開き直したら、一覧を読み直す(初めて開いた時は `render` の組み立てが読む ── 2 回読まない)。
    */
   onShown(): void {
-    if (this.built) void this.workspaces.refresh();
+    if (!this.built) return;
+    // 🔑 開き直しの読みが今の数を拾うので、見張りの基準は次の描画で置き直す(続けてもう 1 回読まない。#2347)
+    this.countsSeen = null;
+    this.countsKey = null;
+    void this.workspaces.refresh();
+  }
+
+  /** 件数の見張り(#2347)── 最後に見た一覧の Map と、その種類ごとの数。 */
+  private countsSeen: AppState['entryMetas'] | null = null;
+  private countsKey: string | null = null;
+  private countsTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * 🔴 **開いたまま物が増えた・減ったら、ワークスペースの件数を読み直す**(#2347、外部レビュー Q-055 の残り)。
+   * ⚠ #2345 は開き直した時だけ読み直した ── システムを開いたままフォルダをゴミ箱へ移すと、件数の行(右のペイン)は
+   *   11 → 10 に変わるのに、ワークスペースの一覧は 11 のままだった。
+   * 🔑 一覧の Map が替わった時だけ種類ごとに数え、数が変わった時だけ読む(題名の変更などでは読まない)。続けて変わる間は
+   *   まとめて 1 回(300 ミリ秒)。読むのは書込の列の後ろ(増減の書込が保存に届いてから数える)。
+   */
+  private watchCounts(state: AppState): void {
+    if (state.entryMetas === this.countsSeen) return;
+    this.countsSeen = state.entryMetas;
+    const t = tallyKinds(state.entryMetas.values());
+    const key = `${t.notes}/${t.attachments}/${t.folders}/${t.smart}`;
+    const first = this.countsKey === null;
+    if (key === this.countsKey) return;
+    this.countsKey = key;
+    // 組んだ時は組み立てが読む(2 回読まない)
+    if (first) return;
+    if (this.countsTimer !== null) clearTimeout(this.countsTimer);
+    this.countsTimer = setTimeout(() => {
+      this.countsTimer = null;
+      void this.workspaces.refresh({ afterWrites: true });
+    }, 300);
   }
 
   render(state: AppState): void {
@@ -423,6 +456,8 @@ export class SettingsRenderer {
       this.refilter?.();
       // 🔴 開いている間に大きさが動きうる ── 測り直す(間隔は係が持つ)
       this.vacuum.refresh();
+      // 🔴 開いている間に物が増減しうる ── ワークスペースの件数を読み直す(#2347)
+      this.watchCounts(state);
       return;
     }
     this.built = true;
@@ -644,6 +679,8 @@ export class SettingsRenderer {
     this.workspaces.subscribe(() => this.syncWorkspaces());
     this.syncWorkspaces();
     void this.workspaces.refresh();
+    // 🔑 見張りの基準(いまの数)を置く ── 組み立ての読みと同じ時点の数
+    this.watchCounts(state);
   }
 
   /**
