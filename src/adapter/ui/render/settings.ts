@@ -406,6 +406,15 @@ export class SettingsRenderer {
   }
 
 
+  /**
+   * 🔴 **システムを開き直した**(#2345、外部レビュー Q-055)。⚠ 中身は 1 度だけ組み、組んだ時にワークスペースの一覧を
+   *   1 回だけ読んでいた ── 別の画面でノートを足してからシステムを開き直しても、件数は最初に開いた時のままだった。
+   * 🔑 組んだ後に開き直したら、一覧を読み直す(初めて開いた時は `render` の組み立てが読む ── 2 回読まない)。
+   */
+  onShown(): void {
+    if (this.built) void this.workspaces.refresh();
+  }
+
   render(state: AppState): void {
     if (this.built) {
       // 🔴 未読・許可・件数などは毎 state で変わりうる ── 登録表の全部を映す。

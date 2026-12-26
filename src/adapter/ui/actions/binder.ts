@@ -1497,7 +1497,7 @@ import { isNoteLabelColor, NOTE_LABEL_NAMES } from '@features/note-label';
 import { appNotePins } from '@adapter/platform/note-pin-store';
 import { pinRefusal } from '@features/relation/note-pins';
 import { errorMark, newErrorSince } from '@adapter/state/error-raise';
-import { EMPTY_KIND_TALLY, kindPhrase, tallyKinds, type KindTally } from '@features/entry-kind-count';
+import { kindPhrase, tallyKinds, type KindTally } from '@features/entry-kind-count';
 
 type ActionHandler = (
   dispatcher: Dispatcher,
@@ -16164,16 +16164,23 @@ const ACTIONS: Record<string, ActionHandler> = {
   'workspace-delete': (dispatcher, target, _services, root) => {
     const cid = target.getAttribute('data-pkc-cid');
     if (cid === null) return;
-    const cur = appWorkspaces.view().rows.find((r) => r.cid === cid);
-    void confirmInApp(
-      root,
-      `ワークスペース「${cur?.title ?? ''}」を、中の${kindPhrase(cur?.kinds ?? EMPTY_KIND_TALLY)}ごと削除します。元に戻せません。${
-        appWorkspaces.view().canCheckOpen ? '' : WORKSPACE_OPEN_UNCHECKED_TEXT
-      }`,
-      { okLabel: '削除する', cancelLabel: 'やめる', danger: true },
-    ).then((answer) => {
+    // 🔴 確認に出す件数は、押した時に読み直す(#2345、Q-055 ── 一覧を読んだ後に増えた・減った分を古いまま言わない)。
+    //   ⚠ 読めなかったときは手元の数で聞く(`refresh` は失敗を係の中で持つ ── 確認を出さずに止めない)
+    void appWorkspaces.refresh().then(async () => {
+      const cur = appWorkspaces.view().rows.find((r) => r.cid === cid);
+      if (cur === undefined) {
+        dispatcher.dispatch({ type: 'OP_FAILED', error: 'そのワークスペースは一覧にありません(開き直してください)' });
+        return;
+      }
+      const answer = await confirmInApp(
+        root,
+        `ワークスペース「${cur.title}」を、中の${kindPhrase(cur.kinds)}ごと削除します。元に戻せません。${
+          appWorkspaces.view().canCheckOpen ? '' : WORKSPACE_OPEN_UNCHECKED_TEXT
+        }`,
+        { okLabel: '削除する', cancelLabel: 'やめる', danger: true },
+      );
       if (answer !== 'ok') return;
-      void appWorkspaces.remove(cid).then((r) => sayWorkspace(dispatcher, r));
+      sayWorkspace(dispatcher, await appWorkspaces.remove(cid));
     });
   },
   /** 予定の面の「一覧 / 日」(#855 段 A-1)。値は押したボタンの `data-pkc-mode`。 */

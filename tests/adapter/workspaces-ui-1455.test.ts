@@ -7,7 +7,7 @@
  * 3. 押し口が係に届く(実 DOM のクリック → 切り替えで書込の列 → 印 → 読み込み直し、の順)
  * 4. 配線が無い環境(可搬の単一 HTML)では節ごと隠す
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   Workspaces,
   appWorkspaces,
@@ -189,7 +189,7 @@ describe('設定の節の描画と押し口 #1455(実 DOM)', () => {
     view.render(initialState);
     const d = new Dispatcher();
     bindActions(root, d);
-    return { root, host, f, w, d };
+    return { root, host, f, w, d, view };
   }
 
   it('節が出て、使っている器には「使用中」だけ / 別の器には「切り替える」「削除」', async () => {
@@ -255,6 +255,30 @@ describe('設定の節の描画と押し口 #1455(実 DOM)', () => {
     await flush();
     await flush();
     expect(f.calls).toEqual(['run', 'remove:c2']);
+  });
+
+  it('🔴 #2345(Q-055): システムを開き直すと件数を読み直す / 削除の確認は押した時の件数で聞く', async () => {
+    const { host, f, view } = await setup();
+    const names = (): (string | null | undefined)[] =>
+      [...host.querySelectorAll('[data-pkc-field="workspace-name"]')].map((e) => e.textContent);
+    expect(names()[1]).toBe('個人用(ノート 3 件・フォルダ 5 件)');
+    // 別の画面でノートを 2 件足した(一覧はまだ古い)
+    f.table[1]!.kinds = { notes: 5, attachments: 0, folders: 5, smart: 0 };
+    view.render(initialState);
+    await flush();
+    expect(names()[1], '前提: 開き直さないうちは読み直さない(空振りの対照)').toBe('個人用(ノート 3 件・フォルダ 5 件)');
+    view.onShown();
+    await flush();
+    await flush();
+    expect(names()[1], '開き直しても件数が古いまま').toBe('個人用(ノート 5 件・フォルダ 5 件)');
+    // さらに 1 件足してから「削除」── 確認は押した時の数で言う(一覧を開き直していなくても)
+    f.table[1]!.kinds = { notes: 6, attachments: 0, folders: 5, smart: 0 };
+    host.querySelector<HTMLElement>('[data-pkc-action="workspace-delete"]')!.click();
+    await flush();
+    await flush();
+    expect(openDialog()?.textContent ?? '').toContain('中のノート 6 件・フォルダ 5 件ごと削除します');
+    await answerDialog('cancel');
+    await flush();
   });
 
   it('名前の変更は小窓で聞く', async () => {
@@ -429,5 +453,28 @@ describe('current と next が食い違う行(#1455 レビュー テストの穴
     expect(acts('c1')).toEqual(['workspace-rename']);
     expect(acts('c2')).toEqual(['workspace-switch', 'workspace-rename']);
     expect(acts('c3')).toEqual(['workspace-switch', 'workspace-rename', 'workspace-delete']);
+  });
+});
+
+describe('🔴 #2345(Q-055): 中央の面の切り替えがシステムの「開き直し」を伝える', () => {
+  it('システムへ切り替えるたびに onShown を呼ぶ(同じ面の描き直しでは呼ばない)', async () => {
+    const { CenterRouter } = await import('../../src/adapter/ui/render/center');
+    document.body.textContent = '';
+    const root = document.createElement('div');
+    root.setAttribute('data-pkc-slot', 'root');
+    document.body.append(root);
+    const spy = vi.spyOn(SettingsRenderer.prototype, 'onShown');
+    try {
+      const center = new CenterRouter(root);
+      const settings = { ...initialState, viewMode: 'settings' as const };
+      center.render(settings);
+      center.render(settings);
+      expect(spy, '同じ面の描き直しで読み直した').toHaveBeenCalledTimes(1);
+      center.render(initialState);
+      center.render(settings);
+      expect(spy, '開き直しても読み直さない').toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
