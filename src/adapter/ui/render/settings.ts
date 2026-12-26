@@ -456,8 +456,7 @@ export class SettingsRenderer {
       this.refilter?.();
       // 🔴 開いている間に大きさが動きうる ── 測り直す(間隔は係が持つ)
       this.vacuum.refresh();
-      // 🔴 開いている間に物が増減しうる ── ワークスペースの件数を読み直す(#2347)
-      this.watchCounts(state);
+
       return;
     }
     this.built = true;
