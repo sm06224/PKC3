@@ -232,7 +232,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
         }
       }
       // 🔴 断られた時の字が 2 件で同じにならない題名(#2353、Q-057 の残り)── 消す前の題名が全部そろうここで作る
-      const titles = distinctRefusalTitles(targets.map((lid) => state.entryMetas.get(lid)?.title ?? ''));
+      const titles = targets.map((lid) => state.entryMetas.get(lid)?.title ?? '');
       for (const [i, lid] of targets.entries()) {
         const r = removeEntryFromState(next, lid, [{ type: 'REQUEST_DELETE', lid, title: titles[i] ?? '' }], {
           pickSuccessor: false,
