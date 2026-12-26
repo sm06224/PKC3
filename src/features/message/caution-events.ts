@@ -176,11 +176,67 @@ const MOVE_REFUSED_TITLE_MAX = 24;
  * @param rolledBack 画面を元へ戻したか(続けて移した分が返事待ちなら偽。Q-049)
  */
 export function moveRefusedText(title: string, reason: string, rolledBack = true): string {
-  const t = Array.from(title.trim());
-  const name = t.length === 0 ? '' : `「${t.length > MOVE_REFUSED_TITLE_MAX ? `${t.slice(0, MOVE_REFUSED_TITLE_MAX).join('')}…` : t.join('')}」を`;
+  const q = quotedTitle(title);
+  const name = q === '' ? '' : `${q}を`;
   // 🔴 続けて移した、あとの移動がまだ返事待ちの時は画面を動かさない(Q-049)── 「元の場所に戻しました」と言わない
   const screen = rolledBack ? '画面は元の場所に戻しました' : '画面は、続けて移した分の結果に合わせます';
   return `${name}フォルダへ移せませんでした(${screen}): ${reason}`;
+}
+
+/**
+ * 断りの字に置く題名(「」つき・長ければ切る)。空なら `''`。
+ * ⚠ 1 つの文に題名を 2 つ置くときは、間をつなぎの語(「から」「へ」など ── `message-log.ts` の `CONNECTOR_GAP_RE`)だけにする。
+ *   それ以外の字を挟むと、詳細メッセージ画面の記録で 2 つの題名と間の字が 1 つの「…」に潰れる(中身を出さない側の規則)。
+ */
+export function quotedTitle(title: string): string {
+  const t = Array.from(title.trim());
+  if (t.length === 0) return '';
+  return `「${t.length > MOVE_REFUSED_TITLE_MAX ? `${t.slice(0, MOVE_REFUSED_TITLE_MAX).join('')}…` : t.join('')}」`;
+}
+
+/**
+ * 🔴 **ゴミ箱へ移すのを断られた時の字**(#2351、外部レビュー Q-057)── 移動(#2323、Q-048)と同じく、断られた物の題名を頭に置く。
+ * ⚠ 直す前は「ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): …」だけで、まとめて移して 2 件断られると同じ字が 2 回並んだ。
+ */
+export function trashRefusedText(title: string, reason: string): string {
+  const q = quotedTitle(title);
+  return `${q === '' ? '' : `${q}を`}ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): ${reason}`;
+}
+
+/**
+ * 🔴 **名前の変更を断られた時の字**(#2351)── 画面の題名は新しいまま(再読み込みで戻る)なので、置くのは**新しい名前の 1 つ**。
+ * ⚠ 前置きは「フォルダへ移す」の断りと同じくらいの長さに収める(記録では後ろの理由まで含めて 80 字で切る)。
+ */
+export function renameRefusedText(newTitle: string, reason: string): string {
+  const q = quotedTitle(newTitle);
+  return `${q === '' ? '名前' : `${q}に名前`}を変えられませんでした(再読み込みで元の名前に戻ります): ${reason}`;
+}
+
+/** 🔴 **種類の変更を断られた時の字**(#2351)。 */
+export function kindRefusedText(title: string, reason: string): string {
+  const q = quotedTitle(title);
+  return `${q === '' ? '' : `${q}の`}種類を変えられませんでした: ${reason}`;
+}
+
+/** 🔴 **つながりの追加・削除を断られた時の字**(#2351)。2 つの題名の間は「から」だけ。 */
+export function relationRefusedText(fromTitle: string, toTitle: string, removing: boolean, reason: string): string {
+  const a = quotedTitle(fromTitle);
+  const b = quotedTitle(toTitle);
+  const what = a !== '' && b !== '' ? `${a}から${b}へのつながり` : 'つながり';
+  return `${what}を${removing ? '消せません' : '保存できません'}: ${reason}`;
+}
+
+/** 🔴 **並べ替えを断られた時の字**(#2351)── 動かした物の題名(2 件以上なら「ほか N 件」)。 */
+export function reorderRefusedText(titles: readonly string[], reason: string): string {
+  const q = quotedTitle(titles[0] ?? '');
+  const rest = titles.length > 1 ? `ほか ${titles.length - 1} 件` : '';
+  return `${q === '' ? '' : `${q}${rest}の`}並べ替えを保存できませんでした: ${reason}`;
+}
+
+/** 🔴 **並べ替えで物が見つからなかった時の字**(#2351)── 内部の ID ではなく題名で言う。 */
+export function reorderMissingText(title: string): string {
+  const q = quotedTitle(title);
+  return q === '' ? '並べ替え: ノートが見つかりません' : `並べ替え: ${q}が見つかりません(別のタブで消されたかもしれません)`;
 }
 
 /**

@@ -640,7 +640,7 @@ describe('reducer edges (P3-7a)', () => {
     const only = boot([meta('x', 1)]);
     const r2 = reduce({ ...only, selectedLid: 'x' }, { type: 'DELETE_ENTRY', lid: 'x' });
     expect(r2.state.selectedLid).toBeNull();
-    expect(r2.events).toEqual([{ type: 'REQUEST_DELETE', lid: 'x' }]);
+    expect(r2.events).toEqual([{ type: 'REQUEST_DELETE', lid: 'x', title: 't-x' }]);
   });
 
   it('RENAME_ENTRY_TITLE: trim / 空・同一は no-op / 楽観 meta 更新 + snapshot event', () => {

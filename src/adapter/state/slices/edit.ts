@@ -332,7 +332,7 @@ export function reduceEdit(state: AppState, action: EditAction): ReduceResult {
         const meta = state.entryMetas.get(lid);
         const untouched = meta !== undefined && baseline === seedBodyFor(meta.archetype);
         return removeEntryFromState(state, lid, [
-          untouched ? { type: 'REQUEST_DELETE', lid, untouched: true } : { type: 'REQUEST_DELETE', lid },
+          untouched ? { type: 'REQUEST_DELETE', lid, untouched: true } : { type: 'REQUEST_DELETE', lid, title: meta?.title ?? '' },
         ]);
       }
       // draft 破棄。disk 先行(diskAhead)なら disk を採用(review #4)。

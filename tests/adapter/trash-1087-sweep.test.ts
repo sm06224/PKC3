@@ -220,7 +220,7 @@ describe('3. 新規 → 何も打たず Esc の空のノートは、ゴミ箱へ
     expect(made.state.freshLid).toBe('n1');
     const r = reduce(made.state, { type: 'CANCEL_EDIT' });
     expect(r.state.entryMetas.has('n1')).toBe(false);
-    expect(r.events.filter((e) => e.type === 'REQUEST_DELETE')).toEqual([{ type: 'REQUEST_DELETE', lid: 'n1' }]);
+    expect(r.events.filter((e) => e.type === 'REQUEST_DELETE')).toEqual([{ type: 'REQUEST_DELETE', lid: 'n1', title: '新しいノート' }]);
   });
 
   it('対照群: 打った後の Esc はノートを残す(消さない)', () => {
@@ -233,7 +233,7 @@ describe('3. 新規 → 何も打たず Esc の空のノートは、ゴミ箱へ
 
   it('対照群: 通常のゴミ箱へ移す操作は untouched を付けない', () => {
     const r = reduce(boot(), { type: 'DELETE_ENTRY', lid: 'a' });
-    expect(r.events).toEqual([{ type: 'REQUEST_DELETE', lid: 'a' }]);
+    expect(r.events).toEqual([{ type: 'REQUEST_DELETE', lid: 'a', title: 't-a' }]);
   });
 
   it('🔴 effect は untouched を store へ運び、立てない削除には運ばない', async () => {

@@ -217,6 +217,6 @@ describe('B5. ゴミ箱へ移せなかったとき', () => {
     d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [meta('e1'), meta('e2')], relations: [] });
     d.dispatch({ type: 'DELETE_ENTRY', lid: 'e2' });
     await tick(40);
-    expect(d.getState().error).toBe('ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): disk I/O error');
+    expect(d.getState().error).toBe('「t-e2」をゴミ箱へ移せませんでした(再読み込みすると元に戻ります): disk I/O error');
   });
 });

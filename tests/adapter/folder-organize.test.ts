@@ -731,6 +731,7 @@ describe('並べ替え(reducer)', () => {
           { lid: 'a', title: 't-a', archetype: 'text', entryOrder: 2 },
           { lid: 'b', title: 't-b', archetype: 'text', entryOrder: 1 },
         ],
+        moved: 'a',
       },
     ]);
   });
@@ -813,6 +814,7 @@ describe('並べ替え(reducer)', () => {
       {
         type: 'REQUEST_REORDER',
         entries: [{ lid: 'b', title: 't-b', archetype: 'text', entryOrder: 4 }],
+        moved: 'b',
       },
     ]);
   });

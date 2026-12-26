@@ -750,7 +750,7 @@ describe('effect layer: serialized store I/O', () => {
     d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [meta('a', 1)], relations: [] });
     d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'a', title: '新しい名前' });
     await until(() => d.getState().error !== null);
-    expect(d.getState().error).toContain('名前を保存できませんでした');
+    expect(d.getState().error).toContain('名前を変えられませんでした(再読み込みで元の名前に戻ります)');
     expect(d.getState().error).toContain('disk full');
     off();
   });

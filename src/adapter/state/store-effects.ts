@@ -6,7 +6,17 @@
  * 直列化する。worker handler が将来 async 化しても、app 側から見た op 順序は
  * ここで保証される(「init 以外は同期」という暗黙 invariant に依存しない)。
  */
-import { moveRefusedText, notYetSavedText } from '@features/message/caution-events';
+import {
+  kindRefusedText,
+  moveRefusedText,
+  notYetSavedText,
+  quotedTitle,
+  relationRefusedText,
+  renameRefusedText,
+  reorderMissingText,
+  reorderRefusedText,
+  trashRefusedText,
+} from '@features/message/caution-events';
 import type { DataflowEvalRequest, DataflowEvalResult } from '@features/dataflow/eval-request';
 import { bodySaveEditingText, bodySaveErrorText, errorText } from '@features/error-text';
 import type { EntryStamps, EntryUpsert } from '@adapter/platform/storage/schema';
@@ -1214,6 +1224,9 @@ export function connectStoreEffects(
     });
   };
 
+  /** 断りの字に置く題名(#2351、Q-057)── 画面にまだ在れば題名、無ければ空(字は題名を置かない形になる)。 */
+  const titleOf = (lid: string | undefined): string =>
+    lid === undefined ? '' : (dispatcher.getState().entryMetas.get(lid)?.title ?? '');
   /**
    * 🔴 **返事が遅れているだけの失敗か**(#2326、外部レビュー Q-046)── 2 枚目のタブの書き込みで、メインのタブの返事が上限までに
    *   来なかった時(`ReplyTimeoutError`)。そうなら「まだ確かめられていません」と言い、遅れて来た返事で `then` を呼んで真を返す。
@@ -2502,7 +2515,7 @@ export function connectStoreEffects(
             const refused = (why: string): void => {
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: `ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): ${why}`,
+                error: trashRefusedText(ev.title ?? '', why),
                 // 🔴 先に出した「ゴミ箱へ移しました」と「元に戻す」を取り下げる手がかり(#2319)
                 lids: [ev.lid],
               });
@@ -2583,13 +2596,13 @@ export function connectStoreEffects(
             const stamps = await store.reorderEntry(row.lid, row.entryOrder);
             if (disposed) return;
             if (stamps === null) {
-              dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替え: ノートが見つかりません(${row.lid})` });
+              dispatcher.dispatch({ type: 'OP_FAILED', error: reorderMissingText(titleOf(row.lid)) });
               return;
             }
             stamp(row.lid, stamps);
           } catch (e) {
             if (!disposed)
-              dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替えを保存できませんでした: ${errorText(e)}` });
+              dispatcher.dispatch({ type: 'OP_FAILED', error: reorderRefusedText([titleOf(row.lid)], errorText(e)) });
           }
         };
         enqueue(async () => {
@@ -2656,8 +2669,8 @@ export function connectStoreEffects(
               rollback();
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error:
-                  '別のタブまたはウィンドウがこのノートを書き換えたため、種類を変えられませんでした(もう一度押してください)',
+                // 🔴 どのノートかを言う(#2351、Q-057)
+                error: `別のタブまたはウィンドウが${quotedTitle(ev.title) || 'このノート'}を書き換えたため、種類を変えられませんでした(もう一度押してください)`,
               });
               return;
             }
@@ -2666,7 +2679,7 @@ export function connectStoreEffects(
           };
           const refused = (why: string): void => {
             rollback();
-            if (!disposed) dispatcher.dispatch({ type: 'OP_FAILED', error: `種類を変えられませんでした: ${why}` });
+            if (!disposed) dispatcher.dispatch({ type: 'OP_FAILED', error: kindRefusedText(ev.title, why) });
           };
           try {
             const body = await store.getBody(ev.lid);
@@ -2782,7 +2795,7 @@ export function connectStoreEffects(
             const refused = (why: string): void => {
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: `名前を保存できませんでした(再読み込みすると元の名前に戻ります): ${why}`,
+                error: renameRefusedText(ev.title, why),
                 // 🔴 先に出した「題名を…に変えました」と「元に戻す」を取り下げる手がかり(#2319)
                 lids: [ev.lid],
               });
@@ -2826,7 +2839,7 @@ export function connectStoreEffects(
             // 🔴 画面を disk に合わせる(足したままだと、再読み込みで消えて見える)
             const refused = (why: string): void => {
               if (!disposed) dispatcher.dispatch({ type: 'ROLLBACK_RELATION', change: 'added', id: ev.id });
-              dispatcher.dispatch({ type: 'OP_FAILED', error: `つながりを保存できません: ${why}` });
+              dispatcher.dispatch({ type: 'OP_FAILED', error: relationRefusedText(titleOf(ev.fromLid), titleOf(ev.toLid), false, why) });
             };
             // 🔴 返事が遅れているだけなら、画面は戻さず遅れて来た返事で決める(#2326)
             const settled =
@@ -2852,7 +2865,10 @@ export function connectStoreEffects(
             const refused = (why: string): void => {
               if (!disposed && ev.relation !== undefined)
                 dispatcher.dispatch({ type: 'ROLLBACK_RELATION', change: 'removed', relation: ev.relation });
-              dispatcher.dispatch({ type: 'OP_FAILED', error: `つながりを消せません: ${why}` });
+              dispatcher.dispatch({
+                type: 'OP_FAILED',
+                error: relationRefusedText(titleOf(ev.relation?.fromLid), titleOf(ev.relation?.toLid), true, why),
+              });
             };
             // 🔴 返事が遅れているだけなら、画面は戻さず遅れて来た返事で決める(#2326)
             const settled =
@@ -2881,13 +2897,16 @@ export function connectStoreEffects(
           const lids = ev.entries.map((r) => r.lid);
           const gens = ev.entries.map((r) => nextGen(`order:${r.lid}`));
           const notFound = (lid: string): void => {
-            dispatcher.dispatch({ type: 'OP_FAILED', error: `並べ替え: ノートが見つかりません(${lid})`, lids });
+            dispatcher.dispatch({ type: 'OP_FAILED', error: reorderMissingText(ev.entries.find((r) => r.lid === lid)?.title ?? titleOf(lid)), lids });
           };
           const refused = (why: string): void => {
             // ⚠ 画面は既に動かしている(楽観)── 失敗は必ず言う
             dispatcher.dispatch({
               type: 'OP_FAILED',
-              error: `並べ替えを保存できませんでした: ${why}`,
+              error: reorderRefusedText(
+                [...ev.entries].sort((x, y) => Number(y.lid === ev.moved) - Number(x.lid === ev.moved)).map((r) => r.title),
+                why,
+              ),
               // 🔴 先に出した「並べ替えました」を取り下げる手がかり(#2319)
               lids,
             });

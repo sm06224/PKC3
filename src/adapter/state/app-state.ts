@@ -4866,6 +4866,8 @@ export type DomainEvent =
       lid: string;
       /** 🔴 何も書かれていない作りたてのノートだけ立てる ── ゴミ箱を経由せず消す(#1087) */
       untouched?: boolean;
+      /** 🔴 断られた時の字に置く題名(#2351、Q-057)── 画面からはもう消えているので、発火時に運ぶ */
+      title?: string;
     }
   | {
       /**
@@ -4901,6 +4903,8 @@ export type DomainEvent =
        */
       type: 'REQUEST_REORDER';
       entries: Array<{ lid: string; title: string; archetype: string; entryOrder: number }>;
+      /** 🔴 user が動かした物(#2351)── 断りの字の頭に置く題名。押し出された隣は「ほか N 件」 */
+      moved?: string;
     }
   /** 関係の永続化(#185)。⚠ 1 件ずつ ── 作る操作も消す操作も 1 度に 1 つである。 */
   /** 🔴 言及をリンクに変える(`LINK_MENTIONS`。#1966 4-1)。 */

@@ -258,7 +258,7 @@ describe('保存側の断りが「どのノートか」を持つ(store-effects)'
     expect(d.getState().errorAbout).toEqual({ seq: d.getState().errorSeq, lids: ['a'] });
     d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'b', title: 'いい' });
     await tick(20);
-    expect(d.getState().error ?? '').toContain('名前を保存できませんでした');
+    expect(d.getState().error ?? '').toContain('名前を変えられませんでした');
     expect(d.getState().errorAbout).toEqual({ seq: d.getState().errorSeq, lids: ['b'] });
   });
 });

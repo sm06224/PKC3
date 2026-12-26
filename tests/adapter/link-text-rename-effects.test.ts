@@ -111,7 +111,7 @@ describe('改名 → ほかのノートのリンクの字', () => {
     await flush();
     const err = d.getState().error ?? '';
     expect(err).toContain('名前は変えましたが');
-    expect(err).not.toContain('名前を保存できませんでした');
+    expect(err).not.toContain('名前を変えられませんでした');
   });
 
   it('題名が変わらない改名は口を呼ばない', async () => {
