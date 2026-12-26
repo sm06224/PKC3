@@ -23,6 +23,7 @@ import type { EntryMeta } from '@core/model/entry-meta';
 import { NO_KINDS, entryFilterOf, visibleOrder } from '@features/filter/title-filter';
 import { extractMeta, seedBodyFor } from '@features/flavor';
 import { kindChangeTarget } from '@features/flavor/kind-change';
+import { distinctRefusalTitles } from '@features/message/caution-events';
 import { STRUCTURAL } from '@features/relation/kinds';
 import { reorderSibling, structuralParentsLookup, wouldMakeCycle } from '@features/relation/tree';
 import { SMART_ARCHETYPE } from '@features/smart/smart-spec';
@@ -230,8 +231,10 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
           successor = kept[Math.min(pos, kept.length - 1)] ?? null;
         }
       }
-      for (const lid of targets) {
-        const r = removeEntryFromState(next, lid, [{ type: 'REQUEST_DELETE', lid, title: state.entryMetas.get(lid)?.title ?? '' }], {
+      // 🔴 断られた時の字が 2 件で同じにならない題名(#2353、Q-057 の残り)── 消す前の題名が全部そろうここで作る
+      const titles = distinctRefusalTitles(targets.map((lid) => state.entryMetas.get(lid)?.title ?? ''));
+      for (const [i, lid] of targets.entries()) {
+        const r = removeEntryFromState(next, lid, [{ type: 'REQUEST_DELETE', lid, title: titles[i] ?? '' }], {
           pickSuccessor: false,
         });
         next = r.state;
