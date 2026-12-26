@@ -189,6 +189,9 @@ describe('設定の節の描画と押し口 #1455(実 DOM)', () => {
     view.render(initialState);
     const d = new Dispatcher();
     bindActions(root, d);
+    // 🔑 組み立ての読みは書込の列に載る(#2349)── 押した操作の記録だけを見るので、ここで空にする
+    await flush();
+    f.calls.length = 0;
     return { root, host, f, w, d, view };
   }
 
@@ -513,6 +516,49 @@ describe('🔴 #2347(Q-055 の残り): システムを開いたまま物が増�
     expect(lists, '開いたまま減ったのに読み直さない').toBe(2);
     expect(f.calls.at(-1), '書込の列に載せて読んでいない').toBe('run');
     expect(name(), '一覧の件数が古いまま').toBe('仕事用(ノート 12 件・フォルダ 4 件)');
+  });
+});
+
+describe('🔴 #2349(Q-055 の小さな残り): 書込が済む前に開いても、書込の後の数を読む', () => {
+  it('初めて開いた時も開き直した時も、書込の列が空くまで一覧を読まない', async () => {
+    resetAppDialogForTest();
+    document.body.textContent = '';
+    const host = document.createElement('div');
+    document.body.append(host);
+    const f = fake();
+    // 書込の列に、フォルダを消す書込が 1 つ残っている(まだ保存に届いていない)
+    let release!: () => void;
+    let gate = new Promise<void>((r) => (release = r));
+    f.deps.run = async (job) => {
+      await gate;
+      return job();
+    };
+    const w = new Workspaces();
+    w.attach(f.deps, 'c1');
+    const R = SettingsRenderer as unknown as new (...a: unknown[]) => SettingsRenderer;
+    const args: unknown[] = new Array(WORKSPACES_ARG_INDEX + 1).fill(undefined);
+    args[0] = host;
+    args[WORKSPACES_ARG_INDEX] = w;
+    const view = new R(...args);
+    const name = (): string | null | undefined => host.querySelectorAll('[data-pkc-field="workspace-name"]')[0]?.textContent;
+    view.render(initialState);
+    await flush();
+    expect(name(), '書込が済む前に一覧を読んだ(古い数を出した)').toBeUndefined();
+    // 書込が保存に届いた(フォルダが 1 つ減った)── そのあとで読む
+    f.table[0]!.kinds = { notes: 12, attachments: 0, folders: 4, smart: 0 };
+    release();
+    await flush();
+    await flush();
+    expect(name()).toBe('仕事用(ノート 12 件・フォルダ 4 件)');
+    // 開き直しも同じ: 別の画面で 1 つ減らし、その書込がまだ列に居る間に開き直す
+    gate = new Promise<void>((r) => (release = r));
+    view.onShown();
+    await flush();
+    f.table[0]!.kinds = { notes: 12, attachments: 0, folders: 3, smart: 0 };
+    release();
+    await flush();
+    await flush();
+    expect(name(), '開き直しの読みが書込の前に走った').toBe('仕事用(ノート 12 件・フォルダ 3 件)');
   });
 });
 
