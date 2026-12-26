@@ -416,8 +416,7 @@ export class SettingsRenderer {
     // 🔑 開き直しの読みが今の数を拾うので、見張りの基準は次の描画で置き直す(続けてもう 1 回読まない。#2347)
     this.countsSeen = null;
     this.countsKey = null;
-    // 🔴 書込の列の後ろで読む(#2349、Q-055 の小さな残り)── 増減の書込が保存に届く前に開くと、古い数を読んでいた
-    void this.workspaces.refresh({ afterWrites: true });
+    void this.workspaces.refresh();
   }
 
   /** 件数の見張り(#2347)── 最後に見た一覧の Map と、その種類ごとの数。 */
@@ -681,8 +680,7 @@ export class SettingsRenderer {
     // 🔴 ワークスペース(#1455)── 係の表示が変わるたびに映す
     this.workspaces.subscribe(() => this.syncWorkspaces());
     this.syncWorkspaces();
-    // 🔴 初めて開いた時も書込の列の後ろで読む(#2349)── 直前に足した・消した物の書込が保存に届いてから数える
-    void this.workspaces.refresh({ afterWrites: true });
+    void this.workspaces.refresh();
     // 🔑 見張りの基準(いまの数)を置く ── 組み立ての読みと同じ時点の数
     this.watchCounts(state);
   }
