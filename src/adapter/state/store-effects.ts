@@ -2515,7 +2515,7 @@ export function connectStoreEffects(
             const refused = (why: string): void => {
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: trashRefusedText(ev.title ?? '', why),
+                error: trashRefusedText('', why),
                 // 🔴 先に出した「ゴミ箱へ移しました」と「元に戻す」を取り下げる手がかり(#2319)
                 lids: [ev.lid],
               });
