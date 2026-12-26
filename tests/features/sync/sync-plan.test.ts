@@ -206,6 +206,30 @@ describe('#2355 片方だけが書き足し続けても競合にしない(Q-063)
   });
 });
 
+describe('#2357 相手がフォルダへ移しただけ(Q-063 の残り)', () => {
+  const v1 = note('a', 'メモ', '1回目');
+  const v2 = note('a', 'メモ', '1回目\n2回目');
+  const v3 = note('a', 'メモ', '1回目\n2回目\n3回目');
+  const base = { a: { content: st(v1).content, place: st(v1).place } };
+  const plan = (remote: DiffNote) => {
+    const i = input({ remoteNotes: [remote], localStates: [st(v3)], localTitles: new Map([['a', 'メモ']]), baseline: base });
+    i.remote.container.peerBase = fpList([st(v2)]);
+    return planSyncImport(i);
+  };
+
+  it('🔴 相手は字を受け取っただけでフォルダへ移した → 競合にせず、こちらの字と相手の置き場所を合わせる', () => {
+    const moved = note('a', 'メモ', '1回目\n2回目', 'f');
+    expect(st(moved).place, '前提: 置き場所が違う').not.toBe(st(v2).place);
+    const p = plan(moved);
+    expect(p.conflicts).toEqual([]);
+    expect(p.summary.merged, '移動と書き足しを合わせる').toBe(1);
+  });
+
+  it('🔴 対照: 相手が移した上に字も直していれば、今までどおり競合', () => {
+    expect(plan(note('a', 'メモ', '1回目\n2回目\nB が足した', 'f')).conflicts.length).toBe(1);
+  });
+});
+
 describe('planExport', () => {
   const s1 = st(note('a', 't', 'a'));
   const s2 = st(note('b', 't', 'b'));

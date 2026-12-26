@@ -660,3 +660,65 @@ describe('#2355 片方だけが書き足す同期(Q-063)', () => {
     expect(b).toEqual(a);
   });
 });
+
+/**
+ * 🔴 **片方がフォルダへ移しただけでも、競合のコピーが増えない**(#2357、外部レビュー Q-063 の残り)。
+ * ⚠ #2355 の後も、A が書き足し続ける間に B がノートをフォルダへ移しただけだと、相手の今の版は置き場所が違うので
+ *   「受け取っただけ」と読まれず、字の欄で競合のコピーが増えた。
+ * 見る物: 移動も本文も黙って失われない(両方の端末でフォルダの中・最後の書き足しまで)/ 対照: 両方が字を書いた時はコピーが残る。
+ */
+describe('#2357 片方が移し、もう片方が書き足す同期(Q-063 の残り)', () => {
+  const round = async (A: Rig, B: Rig): Promise<void> => {
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(false);
+    expect(A.fails, 'A の回が失敗した').toEqual([]);
+    expect(B.fails, 'B の回が失敗した').toEqual([]);
+  };
+  const parentOf = async (d: SyncDevice, lid: string): Promise<string | null> =>
+    (await d.request({ op: 'listRelations', cid: d.cid })).find((r) => r.kind === 'structural' && r.to_lid === lid)?.from_lid ?? null;
+
+  it('🔴 B がフォルダへ移し、A が書き足し続けても、コピーは増えず、移動も本文も両方の端末に残る', async () => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put('f1', 'フォルダ', '', { archetype: 'folder' });
+    await A.d.put('n1', 'メモ', '前からの本文\n');
+    await A.sf.pick();
+    await B.sf.pick();
+    for (let i = 0; i < 2; i++) await round(A, B);
+    let text = '前からの本文\n';
+    for (let i = 1; i <= 5; i++) {
+      text += `${i} 回目の書き足し\n`;
+      await A.d.put('n1', 'メモ', text);
+      if (i === 1) await B.d.request({ op: 'setEntryParent', cid: B.d.cid, lid: 'n1', parentLid: 'f1', relationId: 'mv1' });
+      await round(A, B);
+    }
+    await round(A, B);
+    expect(await titles(A.d), 'A に競合のコピーが増えた').toEqual(['フォルダ', 'メモ']);
+    expect(await titles(B.d), 'B に競合のコピーが増えた').toEqual(['フォルダ', 'メモ']);
+    expect(await bodyOf(A.d, 'n1'), 'A の書き足しが失われた').toBe(text);
+    expect(await bodyOf(B.d, 'n1'), 'B に最後の書き足しまで届いていない').toBe(text);
+    expect(await parentOf(B.d, 'n1'), 'B の移動が失われた').toBe('f1');
+    expect(await parentOf(A.d, 'n1'), 'A に移動が届いていない').toBe('f1');
+  });
+
+  it('🔴 対照: 片方が移しても、両方が字を書いた時は今までどおり競合のコピーが残る', async () => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put('f1', 'フォルダ', '', { archetype: 'folder' });
+    await A.d.put('n1', 'メモ', '初稿');
+    await A.sf.pick();
+    await B.sf.pick();
+    for (let i = 0; i < 2; i++) await round(A, B);
+    await B.d.request({ op: 'setEntryParent', cid: B.d.cid, lid: 'n1', parentLid: 'f1', relationId: 'mv1' });
+    await round(A, B);
+    await A.d.put('n1', 'メモ', 'A の版');
+    await B.d.put('n1', 'メモ', 'B の版');
+    await round(A, B);
+    await round(A, B);
+    const a = await titles(A.d);
+    expect(a.filter((t) => t.includes('同期の競合')).length, 'A に競合のコピーが無い').toBe(1);
+    expect(await titles(B.d)).toEqual(a);
+  });
+});

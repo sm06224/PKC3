@@ -179,7 +179,24 @@ export function effectiveBaseline(
      * 🔑 相手がその版の後で自分でも直していれば、相手の今の版は見た版と違う ── 今までどおり両方が変えた(競合のコピーが残る)。
      */
     const r = remote?.get(p.key);
-    if (r !== undefined && fpEqual(r, pf)) out[p.key] = pf;
+    if (r !== undefined && fpEqual(r, pf)) {
+      out[p.key] = pf;
+      continue;
+    }
+    /**
+     * 🔴 **字(content)と置き場所(place)は別々に比べる**(#2357、Q-063 の残り)── 相手がフォルダへ移しただけの時、相手の今の版は
+     *   置き場所が違うので上の「丸ごと同じ」に当たらず、字は受け取っただけなのに「両方が字を変えた」と読まれて競合のコピーが増えた。
+     * 🔑 欄ごとに、こちらか相手のどちらかがまだ相手の見た値のままなら、その欄の共通の祖先を見た値にする。どちらも変えた欄は
+     *   保存してある記録のまま(本当に両方が直した欄は今までどおり競合)。記録が無い(初めての同期)欄は混ぜない。
+     */
+    const s0 = stored[p.key];
+    const contentSeen = l.content === pf.content || r?.content === pf.content;
+    const placeSeen = l.place === pf.place || (r !== undefined && r.place === pf.place);
+    if (!contentSeen && !placeSeen) continue;
+    if (s0 === undefined) continue;
+    const content = contentSeen ? pf.content : s0.content;
+    const place = placeSeen ? pf.place : s0.place;
+    out[p.key] = place === undefined ? { content } : { content, place };
   }
   return out;
 }
