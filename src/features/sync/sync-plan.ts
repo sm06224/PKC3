@@ -155,31 +155,14 @@ function relEndsOf(key: string): [string, string] {
  * **こちらがまだその版のまま**のキーだけ、相手が見た版を共通の祖先にする(こちらは変えていないので、相手の変更だけを取り込む)。
  * これで、お互いが同じ版から別々に直した後の往復で、競合のコピーが増え続けない。
  */
-export function effectiveBaseline(
-  stored: Baseline,
-  peerBase: readonly { key: string; c: string; p?: string }[],
-  local: readonly KeyedState[],
-  remote?: ReadonlyMap<string, Fp>,
-): Baseline {
+export function effectiveBaseline(stored: Baseline, peerBase: readonly { key: string; c: string; p?: string }[], local: readonly KeyedState[]): Baseline {
   const out = Object.assign(Object.create(null) as Record<string, Fp>, stored);
   const lmap = new Map(local.map((s) => [s.key, s] as const));
   for (const p of peerBase) {
     const l = lmap.get(p.key);
     if (l === undefined) continue;
     const pf: Fp = p.p === undefined ? { content: p.c } : { content: p.c, place: p.p };
-    if (fpEqual(l, pf)) {
-      out[p.key] = pf;
-      continue;
-    }
-    /**
-     * 🔴 **相手の今の版が、相手が見たこちらの版のまま**なら、相手はこちらの版を受け取っただけ(#2355、外部レビュー Q-063)──
-     *   その版を共通の祖先にする(こちらの変更だけが残る)。
-     * ⚠ 直す前は、片方の端末だけで書き足し続けても、3 回目から「(同期の競合 日付)」のコピーが増えた: 相手のファイルには
-     *   「こちらが 1 つ前に書いた版」が入っていて、こちらの記録はさらにその前の版なので、「両方が変えた」と読まれた。
-     * 🔑 相手がその版の後で自分でも直していれば、相手の今の版は見た版と違う ── 今までどおり両方が変えた(競合のコピーが残る)。
-     */
-    const r = remote?.get(p.key);
-    if (r !== undefined && fpEqual(r, pf)) out[p.key] = pf;
+    if (fpEqual(l, pf)) out[p.key] = pf;
   }
   return out;
 }
@@ -246,7 +229,7 @@ export function planSyncImport(input: PlanInput): SyncPlan {
         return lp === undefined || p.p === undefined ? p : { ...p, p: lp };
       })
     : c.peerBase;
-  const fullBaseline = effectiveBaseline(input.baseline, peerBase, input.localStates, remoteFp);
+  const fullBaseline = effectiveBaseline(input.baseline, peerBase, input.localStates);
   const baseline: Baseline = carriesAttrs
     ? fullBaseline
     : Object.fromEntries(Object.entries(fullBaseline).filter(([k]) => !isAttrKey(k)));
