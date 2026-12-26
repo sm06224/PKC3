@@ -432,9 +432,11 @@ export class SettingsRenderer {
    *   まとめて 1 回(300 ミリ秒)。読むのは書込の列の後ろ(増減の書込が保存に届いてから数える)。
    */
   private watchCounts(state: AppState): void {
-    if (state.entryMetas === this.countsSeen) return;
-    this.countsSeen = state.entryMetas;
-    const t = tallyKinds(state.entryMetas.values());
+    // ⚠ 手で組んだ state(テストの断片など)には一覧が無いことがある ── 無ければ見張らない
+    const metas = state.entryMetas as AppState['entryMetas'] | undefined;
+    if (metas === undefined || metas === this.countsSeen) return;
+    this.countsSeen = metas;
+    const t = tallyKinds(metas.values());
     const key = `${t.notes}/${t.attachments}/${t.folders}/${t.smart}`;
     const first = this.countsKey === null;
     if (key === this.countsKey) return;
