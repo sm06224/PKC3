@@ -603,3 +603,60 @@ describe('同期フォルダ(段 3)', () => {
     expect(A.d.failures.join('\n') + A.fails.join('\n')).toContain('ファイル名と中身の端末が違う');
   });
 });
+
+/**
+ * 🔴 **片方の端末だけで書き足し続けても、競合のコピーが増えない**(#2355、外部レビュー Q-063)。
+ * ⚠ 直す前は、端末 2 台を開いたまま A だけが書き足して「A → B」の順に回すと、3 回目の書き足しから「(同期の競合 日付)」の
+ *   コピーが増えた(B は A の版を受け取っただけなのに、A が「両方が変えた」と読んだ)。書いた字は失われなかった。
+ * 対照: 本当に両方が書いた時は、今までどおり競合のコピーが残る。
+ */
+describe('#2355 片方だけが書き足す同期(Q-063)', () => {
+  const round = async (A: Rig, B: Rig): Promise<void> => {
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(false);
+    expect(A.fails, 'A の回が失敗した').toEqual([]);
+    expect(B.fails, 'B の回が失敗した').toEqual([]);
+  };
+
+  it.each([
+    ['新しいノート', false],
+    ['前からあるノート', true],
+  ] as const)('🔴 %s: A だけが 5 回書き足しても、両方の端末にノートは 1 つ(コピーが増えない)', async (_label, preexisting) => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    if (preexisting) await A.d.put('n1', 'メモ', '前からの本文');
+    await A.sf.pick();
+    await B.sf.pick();
+    if (preexisting) for (let i = 0; i < 2; i++) await round(A, B);
+    let text = preexisting ? '前からの本文' : '';
+    for (let i = 1; i <= 5; i++) {
+      text += `${i} 回目の書き足し\n`;
+      await A.d.put('n1', 'メモ', text);
+      await round(A, B);
+    }
+    await round(A, B);
+    expect(await titles(A.d), 'A に競合のコピーが増えた').toEqual(['メモ']);
+    expect(await titles(B.d), 'B に競合のコピーが増えた').toEqual(['メモ']);
+    expect(await bodyOf(B.d, 'n1'), '最後の書き足しまで B に届く').toBe(text);
+    expect(await bodyOf(A.d, 'n1')).toBe(text);
+  });
+
+  it('🔴 対照: 両方が同じノートを書いた時は、今までどおり競合のコピーが残る(字は失われない)', async () => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put('n1', 'メモ', '初稿');
+    await A.sf.pick();
+    await B.sf.pick();
+    for (let i = 0; i < 2; i++) await round(A, B);
+    await A.d.put('n1', 'メモ', 'A の版');
+    await B.d.put('n1', 'メモ', 'B の版');
+    await round(A, B);
+    await round(A, B);
+    const a = await titles(A.d);
+    const b = await titles(B.d);
+    expect(a.filter((t) => t.includes('同期の競合')).length, 'A に競合のコピーが無い').toBe(1);
+    expect(b).toEqual(a);
+  });
+});

@@ -176,6 +176,36 @@ describe('effectiveBaseline: 相手が見たこちらの版(peerBase)', () => {
   });
 });
 
+describe('#2355 片方だけが書き足し続けても競合にしない(Q-063)', () => {
+  // こちら(A)が v1 → v2 → v3 と書き足し、相手(B)は A の v2 を受け取っただけ。A の記録はまだ v1(A が B の v1 を読んだ時の合意)
+  const v1 = note('a', 'メモ', '1回目');
+  const v2 = note('a', 'メモ', '1回目\n2回目');
+  const v3 = note('a', 'メモ', '1回目\n2回目\n3回目');
+  const base = { a: { content: st(v1).content, place: st(v1).place } };
+  const plan = (remote: DiffNote, peerSaw: DiffNote | null) => {
+    const i = input({ remoteNotes: [remote], localStates: [st(v3)], localTitles: new Map([['a', 'メモ']]), baseline: base });
+    if (peerSaw !== null) i.remote.container.peerBase = fpList([st(peerSaw)]);
+    return planSyncImport(i);
+  };
+
+  it('🔴 相手の今の版が、相手が見たこちらの版のまま(受け取っただけ)なら、競合にせずこちらを残す', () => {
+    const p = plan(v2, v2);
+    expect(p.conflicts).toEqual([]);
+    expect(p.upserts, 'こちらの v3 を相手の v2 で上書きしない・コピーを作らない').toEqual([]);
+    expect(p.baseline.a, '記録は相手の版へ進む(次の回も競合にしない)').toEqual({ content: st(v2).content, place: st(v2).place });
+  });
+
+  it('⚠ 対照: 直す前の読み(相手が見た版が無い)では、同じ形が競合になる ── この test が何を見ているかの確かめ', () => {
+    expect(plan(v2, null).conflicts.length).toBe(1);
+  });
+
+  it('🔴 対照: 相手が受け取った後で自分でも直していれば、今までどおり競合のコピーが残る(本当に両方が書いた時)', () => {
+    const theirs = note('a', 'メモ', '1回目\n2回目\nB が足した');
+    const p = plan(theirs, v2);
+    expect(p.conflicts.length).toBe(1);
+  });
+});
+
 describe('planExport', () => {
   const s1 = st(note('a', 't', 'a'));
   const s2 = st(note('b', 't', 'b'));
