@@ -94,7 +94,7 @@ describe('並べ替え(Q-050)', () => {
     t.once.settle({ ok: false, error: '輪' });
     await tick(20);
     expect(t.written).toEqual([]);
-    expect(t.d.getState().error).toBe('並べ替えを保存できませんでした: 輪');
+    expect(t.d.getState().error).toBe('「い」ほか 1 件の並べ替えを保存できませんでした: 輪');
     expect(t.d.getState().errorAbout?.lids.length).toBe(2);
   });
 });
@@ -109,7 +109,7 @@ describe('ゴミ箱へ移す・名前を変える・保存(Q-046 の残り)', ()
     expect(d.getState().errorAbout, '返事待ちの字で「ゴミ箱へ移しました」を取り下げる手がかりを出した').toBeNull();
     once.settle({ ok: false, error: '断った' });
     await tick(20);
-    expect(d.getState().error).toBe('ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): 断った');
+    expect(d.getState().error).toBe('「あ」をゴミ箱へ移せませんでした(再読み込みすると元に戻ります): 断った');
     expect(d.getState().errorAbout?.lids).toEqual(['a']);
   });
   it('🔴 ゴミ箱: 遅れて書けたら、そう言う', async () => {
@@ -146,7 +146,7 @@ describe('ゴミ箱へ移す・名前を変える・保存(Q-046 の残り)', ()
     await tick(20);
     once.settle({ ok: false, error: '断った' });
     await tick(20);
-    expect(d.getState().error).toBe('名前を保存できませんでした(再読み込みすると元の名前に戻ります): 断った');
+    expect(d.getState().error).toBe('「ああ」に名前を変えられませんでした(再読み込みで元の名前に戻ります): 断った');
     expect(d.getState().errorAbout?.lids).toEqual(['a']);
   });
   it('🔴 作ったノート(コピー)の保存: 返事が来ないうちは「保存できませんでした」と言わない / 遅れて書けたら保存済みにする', async () => {
@@ -177,6 +177,6 @@ describe('ゴミ箱へ移す・名前を変える・保存(Q-046 の残り)', ()
     });
     d.dispatch({ type: 'DELETE_ENTRY', lid: 'a' });
     await tick(20);
-    expect(d.getState().error).toBe('ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): 断った');
+    expect(d.getState().error).toBe('「あ」をゴミ箱へ移せませんでした(再読み込みすると元に戻ります): 断った');
   });
 });

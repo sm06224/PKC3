@@ -188,7 +188,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       // UI からは即時に消す(楽観)── worker 側 op は relations / revisions 込みの
       // 同 tx 掃除(P3-6b)。失敗は OP_FAILED 通知(reload で再出現 = 非破壊)
       return removeEntryFromState(state, action.lid, [
-        { type: 'REQUEST_DELETE', lid: action.lid },
+        { type: 'REQUEST_DELETE', lid: action.lid, title: state.entryMetas.get(action.lid)?.title ?? '' },
       ]);
     }
     case 'DELETE_ENTRIES': {
@@ -231,7 +231,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
         }
       }
       for (const lid of targets) {
-        const r = removeEntryFromState(next, lid, [{ type: 'REQUEST_DELETE', lid }], {
+        const r = removeEntryFromState(next, lid, [{ type: 'REQUEST_DELETE', lid, title: state.entryMetas.get(lid)?.title ?? '' }], {
           pickSuccessor: false,
         });
         next = r.state;
@@ -479,7 +479,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
         .map((m) => m.lid);
       return {
         state: { ...state, entryMetas, order },
-        events: [{ type: 'REQUEST_REORDER', entries: rows }],
+        events: [{ type: 'REQUEST_REORDER', entries: rows, moved: action.lid }],
       };
     }
     /**

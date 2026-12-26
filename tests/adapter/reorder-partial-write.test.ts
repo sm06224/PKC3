@@ -67,6 +67,6 @@ describe('並べ替えの 2 行書き', () => {
     d.dispatch({ type: 'MOVE_ENTRY_ORDER', lid: 'a', direction: 'down' });
     await tick();
     expect(attempted).toHaveLength(1);
-    expect(d.getState().error ?? '').toContain('並べ替え: ノートが見つかりません');
+    expect(d.getState().error ?? '').toMatch(/^並べ替え: 「.+」が見つかりません/);
   });
 });

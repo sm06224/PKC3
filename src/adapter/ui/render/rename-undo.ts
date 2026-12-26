@@ -102,7 +102,7 @@ export function renameOfferingUndo(
     clearRenameOffer();
   }, RENAME_OFFER_MS);
   // 🔴 保存側に断られたら「変えました」と「元に戻す」を引っ込める(#2319)── 画面の題名は新しいまま(再読み込みで戻る)なので、
-  //   赤い字(「名前を保存できませんでした(再読み込みすると元の名前に戻ります)」)だけを残す
+  //   赤い字(「「新しい名前」に名前を変えられませんでした(再読み込みで元の名前に戻ります)」)だけを残す
   p.unwatch = watchRefusedWrite(dispatcher, [lid], () => {
     if (pending === p) clearRenameOffer(true);
   });
