@@ -136,12 +136,16 @@ export class Workspaces {
     };
   }
 
-  /** 一覧を読み直す。設定を開いたときと、操作の後に呼ぶ。 */
-  async refresh(): Promise<void> {
+  /**
+   * 一覧を読み直す。設定を開いたときと、操作の後に呼ぶ。
+   * @param opts.afterWrites 🔴 書込の列に載せて読む(#2347、Q-055 の残り)── このタブで物を増やした・減らした直後は、
+   *   その書込が保存に届いてから数える(先に読むと、増減の前の数が返る)。
+   */
+  async refresh(opts: { afterWrites?: boolean } = {}): Promise<void> {
     const d = this.deps;
     if (d === null) return;
     try {
-      const list = await d.list();
+      const list = opts.afterWrites === true ? await d.run(() => d.list()) : await d.list();
       this.rows = list.workspaces.map((w) => ({
         cid: w.cid,
         title: w.title === '' ? '(名前なし)' : w.title,
