@@ -190,8 +190,42 @@ export function moveRefusedText(title: string, reason: string, rolledBack = true
  */
 export function quotedTitle(title: string): string {
   const t = Array.from(title.trim());
-  if (t.length === 0) return '';
-  return `「${t.length > MOVE_REFUSED_TITLE_MAX ? `${t.slice(0, MOVE_REFUSED_TITLE_MAX).join('')}…` : t.join('')}」`;
+  return t.length === 0 ? '' : `「${headTitle(t)}」`;
+}
+
+/** 題名を断りの字の長さに切った形(「」なし)。`quotedTitle` にもう一度通しても変わらない。 */
+function headTitle(points: readonly string[]): string {
+  return points.length > MOVE_REFUSED_TITLE_MAX ? `${points.slice(0, MOVE_REFUSED_TITLE_MAX).join('')}…` : points.join('');
+}
+
+/** 尻尾形の頭と終わりの字数(合わせて `…` を含め 24 字 ── `quotedTitle` で切られない)。 */
+const TAIL_FORM_HEAD = 10;
+const TAIL_FORM_TAIL = 13;
+
+/**
+ * 🔴 **一緒に移した物の断りの字が同じにならない題名**(#2353、外部レビュー Q-057 の残り)。
+ * ⚠ 題名は 24 字で切るので、頭の 24 字が同じ 2 件を断られると、同じ赤い字が 2 回並んだ。
+ * 🔑 まず全員を今の形(頭の 24 字＋…)で作り、**同じ字になった物だけ**頭 10 字＋…＋終わり 13 字(尻尾形)に替える。
+ *   尻尾形にしても同じなら今の形のまま出す。⚠ いつも尻尾形にはしない ── 14 字目だけ違う 2 件は今の形で見分けられるのに、
+ *   尻尾形では同じ字になる。
+ * ⚠ 字数はコードポイントで数える(絵文字を半分に切らない)。返す字は `quotedTitle` に通しても変わらない。
+ */
+export function distinctRefusalTitles(titles: readonly string[]): string[] {
+  const points = titles.map((t) => Array.from(t.trim()));
+  const heads = points.map(headTitle);
+  const seen = new Map<string, number>();
+  for (const h of heads) seen.set(h, (seen.get(h) ?? 0) + 1);
+  const tails = points.map((p, i) =>
+    (seen.get(heads[i]!) ?? 0) > 1 && p.length > MOVE_REFUSED_TITLE_MAX
+      ? `${p.slice(0, TAIL_FORM_HEAD).join('')}…${p.slice(-TAIL_FORM_TAIL).join('')}`
+      : null,
+  );
+  const tailSeen = new Map<string, number>();
+  for (const t of tails) if (t !== null) tailSeen.set(t, (tailSeen.get(t) ?? 0) + 1);
+  return heads.map((h, i) => {
+    const t = tails[i];
+    return t !== null && t !== undefined && (tailSeen.get(t) ?? 0) === 1 ? t : h;
+  });
 }
 
 /**
