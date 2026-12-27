@@ -375,7 +375,7 @@ export const syncE2EPeerPlainNote = (ds: readonly string[]): string =>
 export const syncE2EPeerEncNote = (ds: readonly string[]): string =>
   `暗号化されたファイルを置いている端末があります(${shortDevices(ds)})。この端末でも暗号化をオンにしてください(オンにするまで、その端末のファイルは読めません)`;
 /** 平文の同期ファイルの「同じファイルか」の鍵(#2359)── 書き出した時刻。暗号化の識別子と混ざらないよう頭を付ける。 */
-const plainContentId = (p: { seq: number; exportedAt: string }): string => `plain:${p.seq}:${p.exportedAt}`;
+const plainContentId = (p: { seq: number; exportedAt: string }): string => ['plain', String(p.seq), p.exportedAt].join('|');
 export const syncE2ERollbackNote = (dev: string, kind: 'rollback' | 'replaced'): string =>
   (kind === 'rollback'
     ? `端末 ${dev.slice(0, 8)} のファイルは、取り込み済みのものより古いため取り込みませんでした`
