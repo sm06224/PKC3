@@ -722,3 +722,70 @@ describe('#2357 片方が移し、もう片方が書き足す同期(Q-063 の残
     expect(await titles(B.d)).toEqual(a);
   });
 });
+
+/**
+ * 🔴 **平文の同期ファイルが古い物に戻っても、その後に作ったノートをゴミ箱へ移さない**(#2359、外部レビュー Q-068)。
+ * ⚠ 直す前は、連番を見比べるのは暗号化したファイルだけで、平文の相手のファイルがクラウドの「以前の版へ戻す」などで古い物に戻ると、
+ *   その後に作ったノートを「相手で消えた」と読み、両方の端末でゴミ箱へ移した。
+ * 見る物: 古いファイルは取り込まずに知らせる / 対照: 更新日時だけ変わった同じファイルは断らない / 相手が次に書けば、また取り込む。
+ */
+describe('#2359 平文の同期ファイルの差し戻し(Q-068)', () => {
+  const round = async (A: Rig, B: Rig): Promise<void> => {
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(false);
+  };
+  const said = (r: Rig): string => [...r.fails, ...r.says].join('\n');
+
+  async function setupRolledBack(): Promise<{ folder: FakeFolder; A: Rig; B: Rig; nameA: string }> {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put('n1', '前からのメモ', '本文');
+    await A.sf.pick();
+    await B.sf.pick();
+    for (let i = 0; i < 2; i++) await round(A, B);
+    const nameA = folderFileName(await deviceId(A.d));
+    const old = folder.files.get(nameA)!.blob;
+    await A.d.put('n2', '後で作ったメモ', '新しい本文');
+    for (let i = 0; i < 2; i++) await round(A, B);
+    expect(await titles(B.d), '前提: B にも後で作ったノートが届いている').toEqual(['前からのメモ', '後で作ったメモ']);
+    // クラウドの「以前の版へ戻す」と同じ形: A のファイルの中身を、後で作ったノートより前の物へ戻す
+    folder.files.set(nameA, { blob: old, mtime: ++folder.clock });
+    return { folder, A, B, nameA };
+  }
+
+  it('🔴 A のファイルが古い物に戻っても、後で作ったノートは両方の端末に残り、B は取り込まずに知らせる', async () => {
+    const { A, B } = await setupRolledBack();
+    await B.sf.syncNow(false);
+    expect(await titles(B.d), 'B でゴミ箱へ移った').toEqual(['前からのメモ', '後で作ったメモ']);
+    expect(said(B), '古いファイルを取り込まなかったことを知らせていない').toContain('取り込み済みのものより古いため取り込みませんでした');
+    for (let i = 0; i < 2; i++) await round(A, B);
+    expect(await titles(A.d), 'A でゴミ箱へ移った').toEqual(['前からのメモ', '後で作ったメモ']);
+    expect(await titles(B.d)).toEqual(['前からのメモ', '後で作ったメモ']);
+  });
+
+  it('🔴 A が次に書けば(連番が進む)、B はまた取り込む', async () => {
+    const { A, B } = await setupRolledBack();
+    await B.sf.syncNow(false);
+    await A.d.put('n3', 'さらに作ったメモ', '本文 3');
+    await round(A, B);
+    await round(A, B);
+    expect(await titles(B.d)).toEqual(['さらに作ったメモ', '前からのメモ', '後で作ったメモ']);
+  });
+
+  it('⚠ 対照: 中身が同じで更新日時だけ変わったファイルは断らない', async () => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put('n1', 'メモ', '本文');
+    await A.sf.pick();
+    await B.sf.pick();
+    for (let i = 0; i < 2; i++) await round(A, B);
+    const nameA = folderFileName(await deviceId(A.d));
+    const same = folder.files.get(nameA)!.blob;
+    folder.files.set(nameA, { blob: same, mtime: ++folder.clock });
+    await B.sf.syncNow(true);
+    expect(said(B)).not.toContain('取り込みませんでした');
+    expect(await titles(B.d)).toEqual(['メモ']);
+  });
+});
