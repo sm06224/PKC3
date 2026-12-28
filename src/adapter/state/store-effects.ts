@@ -372,7 +372,7 @@ export interface StorePort {
     wrote: Array<{ lid: string; body: string; stamps: EntryStamps }>;
     links: number;
     /** 🔴 書き換えなかった `[[旧い題名]]` を持つノートの数と理由(#2406)。省略 = 無い(旧い worker も返さない)。 */
-    kept?: { notes: number; reason: 'same-title' | 'unwritable' };
+    kept?: { notes: number; reason: 'same-title' | 'old-title-shared' | 'unwritable' };
   }>;
   persistEntry(
     entry: EntryUpsert,
@@ -5484,10 +5484,13 @@ const KEPT_TITLE_MAX = 24;
  * 🔴 **書き換えなかった `[[旧い題名]]` の 1 行**(#2406 / 外部レビュー Q-086)。無ければ `''`。
  * ⚠ 題名は「」で囲む(メッセージに残す時に中身を伏せる ── `sanitizeMessageText`)。
  */
-export function renameKeptLinksLine(oldTitle: string, kept: { notes: number; reason: 'same-title' | 'unwritable' } | undefined): string {
+export function renameKeptLinksLine(oldTitle: string, kept: { notes: number; reason: 'same-title' | 'old-title-shared' | 'unwritable' } | undefined): string {
   if (kept === undefined || kept.notes <= 0) return '';
   const t = [...oldTitle.trim()];
   const shown = t.length > KEPT_TITLE_MAX ? `${t.slice(0, KEPT_TITLE_MAX).join('')}…` : t.join('');
+  // 🔴 **今どうなったかを先に書く**(#2410 / Q-086 の足し)── 直す前は理由だけで、リンクが今どこを指すか分からなかった
+  const head = `${kept.notes} 件のノートの「[[${shown}]]」は`;
+  if (kept.reason === 'old-title-shared') return `${head}、同じ題名のほかのノートを指します(書き換えていません)`;
   const why = kept.reason === 'same-title' ? '同じ題名のノートがほかにあるので' : '新しい題名は [[ ]] の中に書けない字を含むので';
-  return `${why}、${kept.notes} 件のノートの「[[${shown}]]」は書き換えていません`;
+  return `${head}、リンク先が無くなりました(${why}、書き換えていません)`;
 }

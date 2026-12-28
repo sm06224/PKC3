@@ -45,7 +45,7 @@ function wire(
   result: (c: Call) => Promise<{
     wrote: Array<{ lid: string; body: string; stamps: ReturnType<typeof stubStamps> }>;
     links: number;
-    kept?: { notes: number; reason: 'same-title' | 'unwritable' };
+    kept?: { notes: number; reason: 'same-title' | 'old-title-shared' | 'unwritable' };
   }>,
 ) {
   const calls: Call[] = [];
@@ -136,7 +136,7 @@ describe('#2406 書き換えなかった [[題名]] を知らせる', () => {
     const { d } = wire(async () => ({ wrote: [], links: 0, kept: { notes: 2, reason: 'same-title' } }));
     d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
     await flush();
-    expect(d.getState().notice).toBe('同じ題名のノートがほかにあるので、2 件のノートの「[[旧い題名]]」は書き換えていません');
+    expect(d.getState().notice).toBe('2 件のノートの「[[旧い題名]]」は、リンク先が無くなりました(同じ題名のノートがほかにあるので、書き換えていません)');
   });
 
   it('🔴 書き換えた物と並べて 1 行に書く', async () => {
@@ -147,7 +147,7 @@ describe('#2406 書き換えなかった [[題名]] を知らせる', () => {
     }));
     d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
     await flush();
-    expect(d.getState().notice).toBe('1 件のノートのリンクの字も更新しました。同じ題名のノートがほかにあるので、1 件のノートの「[[旧い題名]]」は書き換えていません');
+    expect(d.getState().notice).toBe('1 件のノートのリンクの字も更新しました。1 件のノートの「[[旧い題名]]」は、リンク先が無くなりました(同じ題名のノートがほかにあるので、書き換えていません)');
   });
 
   it('対照: 書き換えなかった物が無く、書き換えた物も無ければ、知らせない(改名の知らせを消さない)', async () => {

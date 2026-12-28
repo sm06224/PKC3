@@ -3816,6 +3816,16 @@ function writeBack(
  * ⚠ 鍵は 2 ペインの同じ操作と揃えてある(`F2` 改名 / `F6` 移す / `Shift+F4` 作る)──
  *   同じ操作は同じ鍵(`keymap.ts` の注記)。
  */
+/**
+ * 🔴 **一覧の鍵を編集中に断るときの字の末尾**(#2411 / Q-089)── 押した鍵の操作の名前で言う。
+ * ⚠ 直す前は F2(名前を変える)も「フォルダの操作をしてください」と言い、ノートの名前を変えようとした人に
+ *   フォルダの話をしていた。ほかの鍵(上の階層へ・全部選ぶ…)は今までどおり「フォルダの操作」。
+ */
+export function listKeyBlockTail(cmd: string): string {
+  if (cmd === 'filer-rename' || cmd === 'dual-rename') return '名前を変えてください';
+  return 'フォルダの操作をしてください';
+}
+
 const FILER_KEY_ACTION: Readonly<Record<string, string>> = {
   'filer-rename': 'rename-entry-begin',
   'filer-move': 'move-to-folder',
@@ -28870,7 +28880,7 @@ export function bindActions(
     if (st.phase !== 'ready') {
       dispatcher.dispatch({
         type: 'OP_FAILED',
-        error: `${phaseBlockReason(st.phase)}フォルダの操作をしてください`,
+        error: `${phaseBlockReason(st.phase)}${listKeyBlockTail(cmd)}`,
       });
       return true;
     }
@@ -29032,7 +29042,7 @@ export function bindActions(
     if (st.phase !== 'ready') {
       dispatcher.dispatch({
         type: 'OP_FAILED',
-        error: `${phaseBlockReason(st.phase)}フォルダの操作をしてください`,
+        error: `${phaseBlockReason(st.phase)}${listKeyBlockTail(cmd)}`,
       });
       return true;
     }
