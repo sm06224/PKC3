@@ -13,11 +13,6 @@ import { cleanLine, peerDisplayName, type PeerKind, type PeerPref } from './sync
 export const REVIEW_TITLE_LIMIT = 8;
 /** 題名 1 件の上限(字)。 */
 export const REVIEW_TITLE_CHARS = 40;
-/**
- * 🔴 **ゴミ箱へ移すノートの題名の上限(件)**(#2370 / Q-074)。ほかの題名とは別に数える ── 直した物が多いと、消える物が
- * 「他 N 件」に隠れて、人は何が消えるか知らないまま「取り込む」を押していた。
- */
-export const REVIEW_TRASH_LIMIT = 20;
 
 export interface SyncReview {
   /** 相手の呼び名(`peerDisplayName`)。 */
@@ -31,16 +26,10 @@ export interface SyncReview {
   assets: number;
   /** つながり・色ラベル・ピン留めの変更。 */
   others: number;
-  /** 影響するノートの題名(上限まで)。⚠ ゴミ箱へ移す物は入れない(`trashTitles`)。 */
+  /** 影響するノートの題名(上限まで)。 */
   titles: string[];
   /** 上限を超えて載せなかった題名の数。 */
   more: number;
-  /**
-   * 🔴 ゴミ箱へ移すノートの題名(上限まで。#2370)。ピン留め・色ラベルの付いた物を先に並べ、その印を題名の後に書く。
-   */
-  trashTitles: string[];
-  /** 上限を超えて載せなかった、ゴミ箱へ移すノートの数。 */
-  trashMore: number;
   /** 反映する物が 1 つでもあるか(無ければ確認を出さない)。 */
   hasChanges: boolean;
   /** 🔴 初めて接続する相手か(これまでにこの相手から取り込んだことが無い)。確認に 1 行添える。 */
@@ -57,9 +46,6 @@ export interface ReviewInput {
   newAssets?: number;
   /** 初めて接続する相手か(この相手との前回の同期の記録が無い)。省略 = 偽。 */
   firstContact?: boolean;
-  /** 🔴 こちらでピン留め・色ラベルが付いているノート(#2370 ── ゴミ箱へ移す物にその印を書く)。省略 = 無し。 */
-  pinnedLids?: ReadonlySet<string>;
-  labeledLids?: ReadonlySet<string>;
 }
 
 const cleanTitle = (t: string): string => {
@@ -87,19 +73,8 @@ export function buildSyncReview(input: ReviewInput): SyncReview {
   };
   for (const c of plan.conflicts) push(c.lid, c.title);
   for (const u of plan.upserts) push(u.lid, u.content?.title);
+  for (const lid of plan.trash) push(lid, undefined);
   const titles = all.slice(0, REVIEW_TITLE_LIMIT);
-  // 🔴 ゴミ箱へ移す物は別に並べる(#2370)。印の付いた物を先に(印の数が多い順、同じなら計画の順)
-  const pinned = input.pinnedLids ?? new Set<string>();
-  const labeled = input.labeledLids ?? new Set<string>();
-  const trashRows = plan.trash
-    .filter((lid) => !seen.has(lid))
-    .map((lid, i) => {
-      const marks = [pinned.has(lid) ? 'ピン留め' : null, labeled.has(lid) ? '色ラベル' : null].filter((x): x is string => x !== null);
-      const t = cleanTitle(localTitles.get(lid) ?? lid);
-      return { text: marks.length === 0 ? t : `${t}(${marks.join('・')})`, weight: marks.length, i };
-    })
-    .sort((a, b) => b.weight - a.weight || a.i - b.i);
-  const trashTitles = trashRows.slice(0, REVIEW_TRASH_LIMIT).map((x) => x.text);
   const kindIsAi = peer.pref?.kind === 'ai' || peer.kind === 'ai';
   return {
     peer: peerDisplayName(peer.device, peer.pref, { ...(peer.kind === undefined ? {} : { kind: peer.kind }), ...(peer.label === undefined ? {} : { label: peer.label }) }),
@@ -112,8 +87,6 @@ export function buildSyncReview(input: ReviewInput): SyncReview {
     others,
     titles,
     more: all.length - titles.length,
-    trashTitles,
-    trashMore: trashRows.length - trashTitles.length,
     hasChanges: added + updated + deleted + conflicts + others > 0 || plan.upserts.length > 0 || plan.trash.length > 0,
     firstContact: input.firstContact === true,
   };
@@ -124,12 +97,6 @@ export function reviewCountsLine(r: SyncReview): string {
   const parts = [`追加 ${r.added}`, `更新 ${r.updated}`, `削除 ${r.deleted}`, `競合 ${r.conflicts}`, `添付 ${r.assets}`];
   if (r.others > 0) parts.push(`つながり・色ラベル・ピン留め ${r.others}`);
   return parts.join('・');
-}
-
-/** 🔴 ゴミ箱へ移すノートの 1 行(無ければ `null`。#2370)。 */
-export function reviewTrashLine(r: SyncReview): string | null {
-  if (r.trashTitles.length === 0) return null;
-  return `ゴミ箱へ移すノート: ${r.trashTitles.map((t) => `「${t}」`).join('')}${r.trashMore > 0 ? ` 他 ${r.trashMore} 件` : ''}(ゴミ箱から戻せます)`;
 }
 
 /** 対象ノートの 1 行(無ければ `null`)。 */
@@ -147,7 +114,6 @@ export function reviewConfirmText(r: SyncReview, from: string): string {
     `${r.peer}から届いた変更を取り込みますか?`,
     r.firstContact ? REVIEW_FIRST_CONTACT_LINE : null,
     reviewCountsLine(r),
-    reviewTrashLine(r),
     reviewTitlesLine(r),
     '相手だけが変えたノートは相手の版に置き換えます(前の本文は履歴に残ります)。両方で変えたノートは競合として両方残し、こちらのノートは上書きしません。',
     '取り込んだ後は「取り込みを取り消す」で 1 回分戻せます。やめると何も書き換えません。',
@@ -159,6 +125,5 @@ export function reviewConfirmText(r: SyncReview, from: string): string {
 
 /** 自動の同期で確認待ちにしたときの知らせ。 */
 export function reviewPendingText(r: SyncReview): string {
-  // 🔴 件数は確認と同じ行(#2370 / Q-069 ── 削除・添付・つながりの件数も出す。削除だけが届いても「全部 0」と読めないように)
-  return `${r.peer}から変更が届いています(${reviewCountsLine(r)}${r.firstContact ? '・初めて接続する相手' : ''})。「今すぐ同期」を押すと、内容を確認してから取り込みます`;
+  return `${r.peer}から変更が届いています(追加 ${r.added}・更新 ${r.updated}・競合 ${r.conflicts}${r.firstContact ? '・初めて接続する相手' : ''})。「今すぐ同期」を押すと、内容を確認してから取り込みます`;
 }

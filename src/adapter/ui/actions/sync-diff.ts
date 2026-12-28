@@ -788,9 +788,6 @@ export async function applySyncDiff(
         newAssets: newAssets.size,
         // 🔴 初めて接続する相手(この相手との前回の同期の記録が無い)は、確認にそう添える
         firstContact: snap.bases[peerDevice] === undefined,
-        // 🔴 ゴミ箱へ移すノートにピン留め・色ラベルが付いていれば、その印も書く(#2370 / Q-074)
-        pinnedLids: new Set(snap.pins),
-        labeledLids: new Set(snap.labels.map((l) => l.lid)),
       });
       if (review.hasChanges) {
         if (auto) return quiet({ pending: 'review', review });
