@@ -40,12 +40,13 @@ describe('取り込みの失敗を注意の面へ (依頼 70-C1)', () => {
     expect(d.getState().error, '画面下の 1 行にも出ている(消える方へ出している)').toBeNull();
   });
 
-  it('🔴 バックアップを 2 つ選んだ断りも、面の口へ出る', async () => {
+  it('🔴 2 つ選んで 2 つとも取り込めなかった理由も、名前つきで 1 回だけ面の口へ出る(#2361 からは 1 つずつ試す)', async () => {
     const d = booted();
     const { failed, deps } = withFailure();
     await importFiles(d, deps, [new File(['{}'], 'a.json'), new File(['{}'], 'b.json')]);
     expect(failed).toHaveLength(1);
-    expect(failed[0]).toContain('1 つずつ');
+    expect(failed[0]).toContain('「a.json」を取り込めませんでした');
+    expect(failed[0]).toContain('「b.json」を取り込めませんでした');
     expect(d.getState().error).toBeNull();
   });
 
