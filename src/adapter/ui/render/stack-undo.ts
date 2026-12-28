@@ -20,6 +20,7 @@
  * 新しい書込経路は作らない(スタックは画面の状態で、ノートは書かない)。降ろす前の並びを、下から順に `PIN_SPLIT_ENTRY` で載せ直す
  * (載せたものが一番上に来る規則なので、元の順に戻る)。⚠ 降ろした後に載せ直していた分は、元の並びの上に積まれる。
  */
+import { keepOfferActions } from './offer-keep';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 
 /** 「元に戻す」を出しておく長さ(ms)。⚠ ゴミ箱の `TRASH_OFFER_MS` と同じ。 */
@@ -33,6 +34,11 @@ interface Pending {
 }
 
 let pending: Pending | null = null;
+/**
+ * 🔴 **時間で消えた後の控え**(#2388 / Q-079)── 時計で降ろす時に、押し口を「直前の操作」へ写し(`keepOfferActions`)、中身をここへ移す。
+ *   「直前の操作」から押された時(`take…(true)`)だけ使う。次に出したら捨てる。
+ */
+let expired: Pending | null = null;
 
 /** 持っている物を捨て、知らせがまだ載っていれば降ろす。 */
 export function clearStackOffer(): void {
@@ -64,14 +70,23 @@ export function offerStackClearUndo(dispatcher: Dispatcher, lids: readonly strin
   const message = `スタックから ${String(lids.length)} 件を降ろしました(ノートは消えていません。並びを残すときは先に「スタックを保存…」を押します)`;
   const p: Pending = { lids: [...lids], message, dispatcher, timer: null };
   pending = p;
+  expired = null;
   p.timer = setTimeout(() => {
-    if (pending === p) clearStackOffer();
+    if (pending !== p) return;
+    keepOfferActions();
+    clearStackOffer();
+    expired = p;
   }, STACK_OFFER_MS);
   dispatcher.dispatch({ type: 'OP_NOTICE', message });
 }
 
 /** 「元に戻す」の本体。降ろす前の並びを返し、持っている物を忘れる(載せ直すのは呼び側)。無ければ `null`。 */
-export function takeStackUndo(): readonly string[] | null {
+export function takeStackUndo(kept = false): readonly string[] | null {
+  if (pending === null && kept && expired !== null) {
+    const e = expired;
+    expired = null;
+    pending = e;
+  }
   const p = pending;
   if (p === null) return null;
   pending = null;

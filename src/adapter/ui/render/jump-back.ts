@@ -19,6 +19,7 @@
  * 書込は無い(スクロール位置だけ)。飛ぶ前に、飛び先の見出しを包む**スクロールする箱すべて**の位置を控え、戻すときに書き戻す。
  * ⚠ どの箱が動くかは画面の幅・畳みで変わる(中央の列か、ページ全体か)ので、箱を決め打たず、祖先を全部控える。
  */
+import { keepOfferActions } from './offer-keep';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 
 /** 「元の位置へ戻る」を出しておく長さ(ms)。⚠ ゴミ箱の `TRASH_OFFER_MS` と同じ。 */
@@ -41,6 +42,11 @@ interface Pending {
 }
 
 let pending: Pending | null = null;
+/**
+ * 🔴 **時間で消えた後の控え**(#2388 / Q-079)── 時計で降ろす時に、押し口を「直前の操作」へ写し(`keepOfferActions`)、中身をここへ移す。
+ *   「直前の操作」から押された時(`take…(true)`)だけ使う。次に出したら捨てる。
+ */
+let expired: Pending | null = null;
 
 /** `from` を包む箱すべての、いまのスクロール位置を控える(ページ全体の箱も含む)。 */
 export function snapshotScroll(from: Element): ScrollSnapshot {
@@ -95,14 +101,23 @@ export function offerJumpBack(dispatcher: Dispatcher, snapshot: ScrollSnapshot, 
   const message = `「${shorten(title.trim())}」へ移動しました`;
   const p: Pending = { lid, snapshot: keep, message, dispatcher, timer: null };
   pending = p;
+  expired = null;
   p.timer = setTimeout(() => {
-    if (pending === p) clearJumpBackOffer();
+    if (pending !== p) return;
+    keepOfferActions();
+    clearJumpBackOffer();
+    expired = p;
   }, JUMP_BACK_OFFER_MS);
   dispatcher.dispatch({ type: 'OP_NOTICE', message });
 }
 
 /** 「元の位置へ戻る」の本体。控えとノートを返し、持っている物を忘れる(書き戻すのは呼び側)。無ければ `null`。 */
-export function takeJumpBack(): { readonly lid: string | null; readonly snapshot: ScrollSnapshot } | null {
+export function takeJumpBack(kept = false): { readonly lid: string | null; readonly snapshot: ScrollSnapshot } | null {
+  if (pending === null && kept && expired !== null) {
+    const e = expired;
+    expired = null;
+    pending = e;
+  }
   const p = pending;
   if (p === null) return null;
   pending = null;

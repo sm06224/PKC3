@@ -20,6 +20,7 @@
  * ⚠ 変えた後にさらに題名を変えていたら戻さない(いまの題名が「変えた後」の物だけ戻す)。
  * ⚠ 「変わったか」は撃つ前後の題名で見る ── 空白だけ・同じ題名・取り込み中の断りは reducer が持つので、ここに判定を書かない。
  */
+import { keepOfferActions } from './offer-keep';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
 import { noticeUnlessRefused, watchRefusedWrite } from './refusal-watch';
@@ -41,6 +42,11 @@ interface Pending {
 }
 
 let pending: Pending | null = null;
+/**
+ * 🔴 **時間で消えた後の控え**(#2388 / Q-079)── 時計で降ろす時に、押し口を「直前の操作」へ写し(`keepOfferActions`)、中身をここへ移す。
+ *   「直前の操作」から押された時(`take…(true)`)だけ使う。次に出したら捨てる。
+ */
+let expired: Pending | null = null;
 
 /** 知らせの中の題名の長さの上限(長い題名で 1 行が溢れない)。 */
 const SHOW_MAX = 24;
@@ -94,12 +100,15 @@ export function renameOfferingUndo(
   const message = `題名を「${shorten(from)}」から「${shorten(to)}」に変えました`;
   const p: Pending = { lid, from, to, withFile, message, dispatcher, timer: null };
   pending = p;
+  expired = null;
   p.timer = setTimeout(() => {
     if (pending !== p) return;
     // 🔴 7 秒で「元に戻す」は降ろすが、断りの見張りは札が消えるまで続ける(#2326、Q-024 の残り)── 断りが遅れて
     //    (2 枚目のタブで返事が 10 秒遅れた時など)届くと、直す前は「…しました」だけの札が残った
     noticeUnlessRefused(dispatcher, [p.lid], p.message, () => {});
+    keepOfferActions();
     clearRenameOffer();
+    expired = p;
   }, RENAME_OFFER_MS);
   // 🔴 保存側に断られたら「変えました」と「元に戻す」を引っ込める(#2319)── 画面の題名は新しいまま(再読み込みで戻る)なので、
   //   赤い字(「「新しい名前」に名前を変えられませんでした(再読み込みで元の名前に戻ります)」)だけを残す
@@ -110,12 +119,17 @@ export function renameOfferingUndo(
 }
 
 /** 「元に戻す」の本体。戻す対象を返し、持っている物を忘れる(撃つのは呼び側)。無ければ `null`。 */
-export function takeRenameUndo(): {
+export function takeRenameUndo(kept = false): {
   readonly lid: string;
   readonly from: string;
   readonly to: string;
   readonly withFile: boolean;
 } | null {
+  if (pending === null && kept && expired !== null) {
+    const e = expired;
+    expired = null;
+    pending = e;
+  }
   const p = pending;
   if (p === null) return null;
   pending = null;
