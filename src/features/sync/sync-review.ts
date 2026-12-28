@@ -126,10 +126,14 @@ export function reviewCountsLine(r: SyncReview): string {
   return parts.join('・');
 }
 
-/** 🔴 ゴミ箱へ移すノートの 1 行(無ければ `null`。#2370)。 */
-export function reviewTrashLine(r: SyncReview): string | null {
+/**
+ * 🔴 ゴミ箱へ移すノートの 1 行(無ければ `null`。#2370)。`withCount` は件数を添える(初めての端末の確認。#2395 / Q-082 ──
+ *   その確認の次に件数の行が無いので、ここで「何件のうち、どれ」かを言う)。
+ */
+export function reviewTrashLine(r: SyncReview, withCount = false): string | null {
   if (r.trashTitles.length === 0) return null;
-  return `ゴミ箱へ移すノート: ${r.trashTitles.map((t) => `「${t}」`).join('')}${r.trashMore > 0 ? ` 他 ${r.trashMore} 件` : ''}(ゴミ箱から戻せます)`;
+  const head = withCount ? `ゴミ箱へ移すノート ${String(r.trashTitles.length + r.trashMore)} 件` : 'ゴミ箱へ移すノート';
+  return `${head}: ${r.trashTitles.map((t) => `「${t}」`).join('')}${r.trashMore > 0 ? ` 他 ${r.trashMore} 件` : ''}(ゴミ箱から戻せます)`;
 }
 
 /** 対象ノートの 1 行(無ければ `null`)。 */
