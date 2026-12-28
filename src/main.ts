@@ -2587,8 +2587,7 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     syncIndicator.setModel(syncIndicatorModel());
     syncIndicator.setModel(syncAiIndicatorModel());
     errorAutoHide.track(rawParts.errorLine, errorNo);
-    // 新しい知らせが出たら、前の「直前の操作」は役目を終える
-    if (rawParts.noticeLine !== '') messageEntry.setKeptActions([]);
+    // ⚠ 新しい知らせで「直前の操作」を空にするのは `statusNotices` の `onNewNotice`(#2393)── 描画のたびには消さない
     const parts = toastDismissal.apply(rawParts);
     /**
      * 🔴 **何を出すかを決めるのは `composeStatusModel` 1 本**(`status-line.ts`。判断は `main.ts` に置かない ──
@@ -2756,6 +2755,8 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: text });
     },
     isHeld: toastHeld,
+    // 🔴 新しい知らせが出た時だけ、前の「直前の操作」を空にする(#2393。字が出ている間の描画では消さない)
+    onNewNotice: () => messageEntry.setKeptActions([]),
   });
   // 🔴 時計で消える「元に戻す」「○○を戻す」も、消える前に「直前の操作」へ控える(#2384・#2388。寿命の口と同じ控え方)
   setOfferKeeper(() => {
