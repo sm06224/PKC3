@@ -21268,6 +21268,20 @@ const ACTIONS: Record<string, ActionHandler> = {
     }
     // 🔴 同期がオフ・未接続(#2160 段 1 の LED から来た)── 内訳の節は畳まれているので、「端末間の同期」の欄そのものへ
     const toggle = root.querySelector<HTMLElement>(`[data-pkc-field="${channel === 'ai' ? 'sync-ai-enabled' : 'sync-enabled'}"]`);
+    /**
+     * 🔴 **オンで接続先が無い時は、接続先を選ぶ欄へ**(#2389 / Q-080)── 直す前はオンの欄へ移り、接続先を選ぶ欄は画面の下に
+     *   切れて見えなかった(開発版の画面、幅 1440・高さ 813)。⚠ オフの時は今までどおりオンの欄へ。
+     */
+    const box = toggle instanceof HTMLInputElement ? toggle : toggle?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (box?.checked === true) {
+      const folder = root.querySelector<HTMLElement>(`[data-pkc-region="${syncRegionName('settings-sync-folder', channel)}"]`);
+      const pick = folder?.querySelector<HTMLElement>('[data-pkc-action="pick-sync-folder"]');
+      if (folder !== null && folder !== undefined && pick !== null && pick !== undefined && folder.closest('[hidden]') === null) {
+        folder.scrollIntoView({ block: 'center' });
+        pick.focus({ preventScroll: true });
+        return;
+      }
+    }
     toggle?.scrollIntoView({ block: 'center' });
     toggle?.focus({ preventScroll: true });
   },
