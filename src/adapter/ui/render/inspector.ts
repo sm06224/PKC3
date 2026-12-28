@@ -2091,7 +2091,14 @@ export class InspectorRenderer {
     row('大きさ', 'inspector-file-size');
     row('中身', 'inspector-children');
     row('全体の字数', 'inspector-stats');
-    row('チェック項目', 'inspector-tasks');
+    /**
+     * 🔴 **字は「チェック」**(2026-12-29 実機評価)。⚠ 以前の「チェック項目」(6 字)はこのカードでいちばん長い字で、
+     *   左の列を広げ、右の「作成」「更新」の日時(`2026-12-28 16:45`)を既定の幅で 2 行に折っていた ── しかも
+     *   チェックの無いノートでは列が狭いまま 1 行なので、ノートを替えると下の行が上下に動いた。
+     *   🔑 このカードの字は「全体の字数」(5 字)より長くしない(`tests/adapter/inspector-tasks.test.ts` が見張る)。
+     *   書式のボタンも「チェック」なので、同じ物を同じ字で呼ぶ。
+     */
+    row('チェック', 'inspector-tasks');
     /**
      * 🔴 **ノート 1 件の日付**(#292 段④。frontmatter の `date:`)。
      *

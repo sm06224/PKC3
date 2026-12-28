@@ -72,15 +72,32 @@ const TEN = [
   '- [ ] 10',
 ].join('\n');
 
-describe('右の列の「チェック項目」(#1216)', () => {
-  it('🔴 10 件中 4 件済みなら「4 / 10 完了 (40%)」と、左の字「チェック項目」で出る', () => {
+describe('右の列の「チェック」(#1216)', () => {
+  it('🔴 10 件中 4 件済みなら「4 / 10 完了 (40%)」と、左の字「チェック」で出る', () => {
     const { region, r } = mount();
     r.render(stateOf(META(), TEN));
     const dd = tasks(region);
     expect(dd.hidden).toBe(false);
     expect(dd.textContent).toBe('4 / 10 完了 (40%)');
     expect(dtOf(dd).hidden).toBe(false);
-    expect(dtOf(dd).textContent).toBe('チェック項目');
+    expect(dtOf(dd).textContent).toBe('チェック');
+  });
+
+  /**
+   * 🔴 **基本のカードの左の字は「全体の字数」(5 字)より長くしない**(2026-12-29 実機評価)。
+   * ⚠ 「チェック項目」(6 字)だった頃は、チェックのあるノートだけ左の列が広がり、
+   *   「作成」「更新」の日時が既定の幅(1440px)で 2 行に折れた ── ノートを替えるたびに下の行が上下に動いた。
+   */
+  it('🔴 基本のカードで、どの左の字も「全体の字数」より長くない(日時を 2 行に折らない)', () => {
+    const { region, r } = mount();
+    r.render(stateOf(META(), TEN));
+    const card = region.querySelector<HTMLElement>('dl[data-pkc-card="basic"]')!;
+    const labels = [...card.querySelectorAll(':scope > dt')].map((d) => d.textContent ?? '');
+    // 空振り防止: 基準の字と、見張る字が実際に在る
+    expect(labels).toContain('全体の字数');
+    expect(labels).toContain('チェック');
+    const limit = [...'全体の字数'].length;
+    expect(labels.filter((l) => [...l].length > limit)).toEqual([]);
   });
 
   it('🔴 「文字数」の直下に並ぶ(行の順が崩れない)', () => {
