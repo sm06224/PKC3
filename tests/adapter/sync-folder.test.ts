@@ -1535,3 +1535,40 @@ describe('#2383 初めての端末の確認(Q-066)', () => {
     expect(asks[0]).not.toContain('戻ることがあります');
   });
 });
+
+/**
+ * 🔴 **初めての端末を迎える確認に、ゴミ箱へ移るノートの題名を書く**(#2395 / 外部レビュー Q-082)と、確認の字の順番(Q-066 の続き)。
+ * 同期フォルダの道では、この確認の次に「取り込みますか?」は出ない(確認の要る相手でなければ)── 直す前は「ゴミ箱へ移すノート 1 件」と
+ * 件数だけで、どのノートが消えるか分からないまま進んだ(部品で確認)。
+ */
+describe('#2395 初めての端末の確認にゴミ箱へ移るノートの題名(Q-082)', () => {
+  it('🔴 ゴミ箱へ移るノートの題名が、同意の行のすぐ下に出る / 題名が違う時の注意は先頭', async () => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    await A.d.put('c1', '共通1', '本文1');
+    await A.d.put('c2', '共通2', '本文2');
+    await A.sf.pick();
+    const C = await rig('C', folder);
+    await C.sf.pick();
+    for (let i = 0; i < 2; i++) for (const r of [A, C]) await r.sf.syncNow(false);
+    await A.d.del('c1');
+    await A.sf.syncNow(true);
+    // B は同じ 2 件を持っていて、後から同じ同期フォルダへ来る
+    const B = await rig('B', folder);
+    await B.d.put('c1', '共通1', '本文1');
+    await B.d.put('c2', '共通2', '本文2');
+    await B.sf.pick();
+    const asks = B.d.confirms.filter((m) => m.includes('同じ物として取り込みますか'));
+    expect(asks.length, '前提: 初めての相手の確認が出ない').toBeGreaterThan(0);
+    const withTrash = asks.find((m) => m.includes('ゴミ箱へ移す'));
+    expect(withTrash, '前提: ゴミ箱へ移すノートがある確認が無い').toBeDefined();
+    expect(withTrash!, 'ゴミ箱へ移るノートの題名が無い').toContain('ゴミ箱へ移すノート 1 件: 「共通1」(ゴミ箱から戻せます)');
+    const lines = withTrash!.split('\n');
+    // 順番: (題名の注意) → 同意 → ゴミ箱 → 件数と戻りうること → 手順 → 端末と日時
+    const iAsk = lines.findIndex((l) => l.includes('同じ物として取り込みますか'));
+    const iTrash = lines.findIndex((l) => l.startsWith('ゴミ箱へ移すノート'));
+    expect(iTrash, 'ゴミ箱の行が同意のすぐ下に無い').toBe(iAsk + 1);
+    expect(lines[0], '題名が違う時の注意が先頭に無い').toBe('題名が違います。別のワークスペースのつもりなら、いったんやめてください。');
+    expect(lines.at(-1)!.startsWith('('), '端末と日時が最後に無い').toBe(true);
+  });
+});
