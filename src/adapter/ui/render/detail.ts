@@ -1885,6 +1885,13 @@ export class DetailRenderer {
     }
     const body = state.openBody?.body ?? null;
     /**
+     * 🔴 **題名だけが変わった回も、見出しを追随させる**(#2401)── 下の指紋(本文・段階・版の枠)には題名が無く、章の下書きの
+     *   早期 return もあるので、一覧で改名しても読む面の見出しが古い題名のまま残った(開発版の画面 1 回)。
+     * 🔑 見出しの字を替えるだけ(本文の器は作り直さない ── 読んでいる位置も節点もそのまま)。編集の面はここまで来ない
+     *   (上の早期 return)ので、打ちかけの題名には触らない。
+     */
+    this.syncViewTitle(state);
+    /**
      * 🔴 **章の下書きが開いている間は、本文を描き直さない**(#1044 段2)。
      *
      * ⚠ アプリ全体は編集中にならない(`phase` は `ready` のまま)ので、上の
@@ -1962,6 +1969,15 @@ export class DetailRenderer {
     )
       return;
     this.renderView(state, body);
+  }
+
+  /** 読む面の見出しを、いまの題名に合わせる(#2401)。⚠ 骨組みが同じノートの時だけ(別のノートへ移る回は描き直しが入れる)。 */
+  private syncViewTitle(state: AppState): void {
+    if (this.mode !== 'view' || this.titleEl === null) return;
+    const lid = this.pinnedLid ?? state.selectedLid;
+    if (lid === null || lid !== this.skeletonLid) return;
+    const title = state.entryMetas.get(lid)?.title ?? (isSystemMessageLid(lid) ? titleForMessageLid(lid) : '');
+    if (this.titleEl.textContent !== title) this.titleEl.textContent = title;
   }
 
   private title(state: AppState, lid: string): HTMLElement {
