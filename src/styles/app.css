@@ -6076,6 +6076,13 @@ dd[data-pkc-field='inspector-toc'] {
   color: var(--muted);
   text-decoration: underline dotted;
 }
+/* 🔴 同じ題名のノートがほかにも在る `[[題名]]` は、小さく「(+N)」を添える(#2417)── 指の端末には重ねる操作が無いので字で見せる */
+[data-pkc-prose] .pkc-title-link[data-pkc-link-others]::after {
+  content: '(+' attr(data-pkc-link-others) ')';
+  color: var(--muted);
+  font-size: 0.8em;
+  margin-left: 0.15em;
+}
 
 /**
  * 🔴 **日付に見えるのに読めない `@…` の横の「日付として読めません」**(台帳 #1852 束 E1 ── 依頼 283 の B)。

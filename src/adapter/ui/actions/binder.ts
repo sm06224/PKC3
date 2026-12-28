@@ -9118,7 +9118,7 @@ export function runGlobalCommand(
       (query) => {
         const now = dispatcher.getState();
         const lids = knownSplitLids(now.splitLids, now.entryMetas);
-        const items = entryPickRows(now.entryMetas, lids, query, null);
+        const items = entryPickRows(now.entryMetas, lids, query, null, undefined, now.relations);
         return { items, note: entryPickNote(items.length, entryPickTotal(now.entryMetas, lids, query, null)) };
       },
       { title: 'スタックから開く(選んだ物が一番上に来ます)' },
@@ -10130,7 +10130,7 @@ export function runCommandRow(
       env.root,
       (query) => {
         const now = env.dispatcher.getState();
-        const items = entryPickRows(now.entryMetas, now.order, query, null);
+        const items = entryPickRows(now.entryMetas, now.order, query, null, undefined, now.relations);
         return {
           items,
           note: entryPickNote(items.length, entryPickTotal(now.entryMetas, now.order, query, null)),
@@ -14538,7 +14538,7 @@ const ACTIONS: Record<string, ActionHandler> = {
     void pickEntryInApp(root, (query) => {
       const st = dispatcher.getState();
       const self = st.selectedLid;
-      const items = entryPickRows(st.entryMetas, st.order, query, self);
+      const items = entryPickRows(st.entryMetas, st.order, query, self, undefined, st.relations);
       return { items, note: entryPickNote(items.length, entryPickTotal(st.entryMetas, st.order, query, self)) };
     }).then((lid) => {
       if (lid === null) return;
@@ -14581,7 +14581,7 @@ const ACTIONS: Record<string, ActionHandler> = {
     void pickEntryInApp(root, (query) => {
       const st = dispatcher.getState();
       const only = new Map([...st.entryMetas].filter(([, m]) => m.archetype === 'attachment'));
-      const items = entryPickRows(only, st.order, query, null);
+      const items = entryPickRows(only, st.order, query, null, undefined, st.relations);
       const total = entryPickTotal(only, st.order, query, null);
       return {
         items,
@@ -17403,7 +17403,7 @@ const ACTIONS: Record<string, ActionHandler> = {
       root,
       (query) => {
         const st = dispatcher.getState();
-        const items = entryPickRows(st.entryMetas, st.order, query, lid);
+        const items = entryPickRows(st.entryMetas, st.order, query, lid, undefined, st.relations);
         return { items, note: entryPickNote(items.length, entryPickTotal(st.entryMetas, st.order, query, lid)) };
       },
       { title: 'ノートを板に置く' },
@@ -27833,7 +27833,7 @@ export function bindActions(
           }));
           return [...formats, ...tools];
         }
-        return atChoices(trigger.query, new Date(), st.entryMetas, st.order, st.selectedLid).map(
+        return atChoices(trigger.query, new Date(), st.entryMetas, st.order, st.selectedLid, st.relations).map(
           (c): CompleteItem =>
             c.kind === 'date'
               ? {

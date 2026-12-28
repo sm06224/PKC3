@@ -21,20 +21,41 @@
  * ⚠ `title` は user が付けたものを潰さない(空のときだけ書き、消すのも自分の字のときだけ)。
  */
 import type { EntryMeta } from '@core/model/entry-meta';
-import { titleNoteIndex } from '@features/schedule/today-note';
+import { titleNoteStats } from '@features/schedule/today-note';
 import { getTipTitle, setTipTitle } from './tooltip';
 
 export const TITLE_LINK_MISSING_HINT = 'まだ無いノートです(押すと作る案内が出ます)';
 const ATTR = 'data-pkc-link-missing';
+/**
+ * 🔴 **同じ題名のノートがほかにも在る `[[題名]]` の印**(#2417 / 外部レビュー Q-090 の残り)── 改名・フォルダへの移動・
+ *   並べ替え・ゴミ箱のどれで開く先が入れ替わっても、字も見た目も同じなので気づけなかった。印は 1 か所(ここ)で付ける。
+ * 🔑 開く先は変えない(一覧でいちばん上の 1 件)。印は小さな「(+N)」(`app.css`)と、押す前の案内(`title`)。
+ */
+const SHARED_ATTR = 'data-pkc-link-others';
+export function titleLinkSharedHint(others: number): string {
+  return `同じ題名のノートがほかに ${String(others)} 件あります(押すと一覧でいちばん上のノートを開きます)`;
+}
+const isSharedHint = (t: string): boolean => /^同じ題名のノートがほかに \d+ 件あります/.test(t);
 
 
 export function applyTitleLinks(host: ParentNode, metas: Iterable<EntryMeta>): void {
   const links = host.querySelectorAll<HTMLElement>('.pkc-title-link[data-pkc-title]');
   if (links.length === 0) return;
-  // 🔑 「ある」の規則は `findTodayNote`(押したときに開くノートを選ぶ関数)と同じ 1 本 ── `titleNoteIndex`
-  const titles = titleNoteIndex(metas);
+  // 🔑 「ある」の規則は `findTodayNote`(押したときに開くノートを選ぶ関数)と同じ 1 本 ── `titleNoteStats`(`titleNoteIndex` と同じ規則)
+  const titles = titleNoteStats(metas);
   for (const el of links) {
-    const missing = !titles.has(el.getAttribute('data-pkc-title') ?? '');
+    const stat = titles.get(el.getAttribute('data-pkc-title') ?? '');
+    const missing = stat === undefined;
+    const others = stat === undefined ? 0 : stat.count - 1;
+    if (others > 0) {
+      const v = String(others);
+      if (el.getAttribute(SHARED_ATTR) !== v) el.setAttribute(SHARED_ATTR, v);
+      const cur = getTipTitle(el);
+      if (cur.trim() === '' || isSharedHint(cur)) setTipTitle(el, titleLinkSharedHint(others));
+    } else if (el.hasAttribute(SHARED_ATTR)) {
+      el.removeAttribute(SHARED_ATTR);
+      if (isSharedHint(getTipTitle(el))) setTipTitle(el, null);
+    }
     if (missing) {
       if (!el.hasAttribute(ATTR)) el.setAttribute(ATTR, '');
       const cur = getTipTitle(el);
