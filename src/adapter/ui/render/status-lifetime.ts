@@ -113,6 +113,7 @@ export interface StatusNoticesDeps {
    * 🔴 **新しい知らせが出た**(進行中の字は数えない)── 前の「直前の操作」は役目を終える(#2393 / Q-079)。
    * ⚠ 直す前は `main.ts` の描画が「画面下に字が出ている間は毎回」消していた。時計で降ろす押し口(ゴミ箱・情報ペイン …)は、
    *   控えた直後も札に同じ字が残る(札の寿命は 30 秒)ので、控えたそばから消され、「直前の操作」に何も残らなかった(開発版の画面)。
+   * 🔑 描いた**後**に呼ぶ(#2397)── 受け手は、新しい知らせが押し口を持つかを描いた画面で見て、持つ時だけ空にする。
    */
   readonly onNewNotice?: () => void;
 }
@@ -222,7 +223,6 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
         deps.paintActions();
         return;
       }
-      deps.onNewNotice?.();
       deps.post(text, opts);
       // 🔴 待たされた処理の結果か(#2138 ⑦)── 進行中を長く出した後に届いた結果だけ長く残す
       waited = progressSince !== null && now() - progressSince >= LONG_PROGRESS_MS;
@@ -237,6 +237,8 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
       kind = opts?.kind ?? 'result';
       deps.paint();
       apply(deps.paintActions());
+      // 🔴 描いた**後**に呼ぶ(#2397)── 新しい知らせが押し口を持つかを、受け手が描いた画面で見られるように
+      deps.onNewNotice?.();
     },
     dismiss() {
       cancel();

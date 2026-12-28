@@ -2755,8 +2755,15 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: text });
     },
     isHeld: toastHeld,
-    // 🔴 新しい知らせが出た時だけ、前の「直前の操作」を空にする(#2393。字が出ている間の描画では消さない)
-    onNewNotice: () => messageEntry.setKeptActions([]),
+    /**
+     * 🔴 新しい知らせが**自分の押し口を持つ**時だけ、前の「直前の操作」を空にする(#2393・#2397)。
+     * ⚠ #2393 は新しい知らせなら何でも空にしたので、「リンクをコピーしました」のような戻す物の無い知らせで、
+     *   7 秒の後に残した「元に戻す」が消えた(Q-079 の続き、ミュゼの画面 1 回)。押し口を持つ知らせなら、その押し口が
+     *   次の控えになる(同じ種類の「元に戻す」が古い控えのまま新しい操作を戻すことは無い)。
+     */
+    onNewNotice: () => {
+      if (snapshotKeptActions(regions.status).length > 0) messageEntry.setKeptActions([]);
+    },
   });
   // 🔴 時計で消える「元に戻す」「○○を戻す」も、消える前に「直前の操作」へ控える(#2384・#2388。寿命の口と同じ控え方)
   setOfferKeeper(() => {
