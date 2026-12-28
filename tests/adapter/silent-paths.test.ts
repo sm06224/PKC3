@@ -166,15 +166,21 @@ describe('C: リンクの上に出るカードは、種類を画面の名前で�
   });
 });
 
-describe('D: 2 つ選んだときの断りは、バックアップにも PKC2 の書き出しにも当てはまる', () => {
-  it('バックアップを 2 つ選ぶと、バックアップのことも言う', async () => {
+describe('D: 2 つ選んで取り込めなかったときも黙らない(#2361 からは 1 つずつ試す)', () => {
+  it('バックアップを 2 つ選んで 2 つとも読めないと、両方の名前と理由を言う', async () => {
     const d = new Dispatcher();
+    d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [], relations: [] });
     const files = [new File(['x'], 'a.pkc3-full.zip'), new File(['y'], 'b.pkc3-full.zip')];
     await importFiles(d, {} as never, files);
     const err = d.getState().error ?? '';
-    expect(err).toContain('バックアップ');
-    expect(err).toContain('PKC2 の書き出し');
-    expect(err).toContain('1 つずつ');
+    expect(err).toContain('「a.pkc3-full.zip」を取り込めませんでした');
+    expect(err).toContain('「b.pkc3-full.zip」を取り込めませんでした');
+    expect(err).toContain('取り込めない形式です');
+  });
+  it('対照: 読み込みが終わる前なら、1 つ目の理由で止めて言う(残りは試さない)', async () => {
+    const d = new Dispatcher();
+    await importFiles(d, {} as never, [new File(['x'], 'a.pkc3-full.zip'), new File(['y'], 'b.pkc3-full.zip')]);
+    expect(d.getState().error ?? '').toContain('取り込んでください');
   });
 });
 
