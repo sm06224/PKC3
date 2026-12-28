@@ -4152,15 +4152,6 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
       deleteSetting(database, syncScope(cid), SYNC_KEY_TOMB_PREFIX + u.lid);
     }
     // ── 2 周目: 親フォルダ(宛先が無い・輪になるときはルートへ置く)
-    /**
-     * 🔴 **断られた物は、残りを動かした後でもう一度試す**(#2371 / Q-072)。
-     * ⚠ 直す前は 1 件ずつ 1 回だけ試していた。入れ子を逆にした(F の中の G を出してから、F を G の中へ)変更を受け取ると、
-     *   先に F を G の中へ入れようとした時に G がまだ F の中に居るので輪と見て断り、F をいちばん上へ置いたままにしていた
-     *   (G が出た後にやり直さない)。どちらがいちばん上へ出るかは ID の順しだいだった。
-     * 🔑 1 回でも置けた物があればもう一度回す(進む間はやり直す)。1 つも置けなくなったら、残りだけをいちばん上へ置く
-     *   (本当の輪は今までどおり断る)。⚠ 断られた時、その物は古い親から外れてもういちばん上に居る(`writeParent` は先に外す)。
-     */
-    let pending: Array<{ lid: string; parent: string }> = [];
     for (const u of work) {
       if (u.place === undefined || !liveRow(database, cid, u.lid)) continue;
       note(u.lid);
@@ -4171,26 +4162,9 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
         writeParent(database, cid, u.lid, parent, newStructuralId());
       } catch {
         writeParent(database, cid, u.lid, null, newStructuralId());
-        if (parent !== null) pending.push({ lid: u.lid, parent });
-        else result.placedAtRoot++;
+        result.placedAtRoot++;
       }
       if (u.content === undefined) result.written++;
-    }
-    while (pending.length > 0) {
-      const still: typeof pending = [];
-      for (const p of pending) {
-        try {
-          writeParent(database, cid, p.lid, p.parent, newStructuralId());
-        } catch {
-          writeParent(database, cid, p.lid, null, newStructuralId());
-          still.push(p);
-        }
-      }
-      if (still.length === pending.length) {
-        result.placedAtRoot += still.length;
-        break;
-      }
-      pending = still;
     }
     // ── ゴミ箱へ(削除の記録も 1 回のまとめ書きで残す)
     const toTrash = trashLids.filter((lid) => liveRow(database, cid, lid) !== undefined);
