@@ -36,7 +36,7 @@ import { assetSourceSize, readAssetSource, type ReadableAssetSource } from '@fea
 import type { NoticeAction } from './import-undo';
 import { peerNeedsReview, type PeerKind, type PeerPref } from '@features/sync/sync-peers';
 import { aiChannelNeedsReview } from '@features/sync/ai-channel';
-import { buildSyncReview, reviewConfirmText, type SyncReview } from '@features/sync/sync-review';
+import { buildSyncReview, reviewConfirmText, reviewTrashLine, type SyncReview } from '@features/sync/sync-review';
 import type { ResultMap, StorageRequest, SyncUndoToken } from '@adapter/platform/storage/protocol';
 
 type SyncOp = 'syncSnapshot' | 'syncCommitExport' | 'syncApply' | 'syncUndo' | 'syncSeed' | 'syncMeasureNotes' | 'getBodies' | 'listAssetMetas';
@@ -521,21 +521,23 @@ export const UNDO_LIMIT_LINE = '取り消せるのは最新の取り込み 1 回
 
 /** 結果の一覧を、画面に出す文にする(取り込み結果の面へ)。 */
 /**
- * 🔴 **初めての相手から取り込む時に書く 2 行**(#2383 / Q-066)── 何が入るか(件数)と、この端末で消したノートが戻りうること。
+ * 🔴 **初めての相手から取り込む時に書く 1 行**(#2383 / Q-066)── 何が入るか(件数)と、この端末で消したノートが戻りうること。
  * ⚠ 字は計画の件数だけから作る(相手のファイルの題名・本文は入れない)。
+ * `trashShown` = ゴミ箱へ移すノートを、題名つきの別の行で書いた(#2395 / Q-082)── ここでは件数を繰り返さない。
  */
-export function firstContactLines(plan: Pick<SyncPlan, 'summary'>): string[] {
+export function firstContactLines(plan: Pick<SyncPlan, 'summary'>, trashShown = false): string[] {
   const s = plan.summary;
   const parts = [
     s.created > 0 ? `新しく入るノート ${s.created} 件` : '',
     s.updated + s.merged > 0 ? `相手の版に合わせるノート ${s.updated + s.merged} 件` : '',
     s.restored > 0 ? `ゴミ箱から戻るノート ${s.restored} 件` : '',
-    s.trashed > 0 ? `ゴミ箱へ移すノート ${s.trashed} 件` : '',
+    s.trashed > 0 && !trashShown ? `ゴミ箱へ移すノート ${s.trashed} 件` : '',
     s.conflicts > 0 ? `両方で違うので別のノートとして足す物 ${s.conflicts} 件` : '',
   ].filter((x) => x !== '');
-  const out = [parts.length === 0 ? '取り込んでも、変わるノートはありません。' : `取り込むと: ${parts.join(' / ')}`];
-  if (s.created + s.restored > 0) out.push('この端末で消したノートでも、相手が持っていれば戻ることがあります(ゴミ箱や「取り込みを取り消す」で戻せます)。');
-  return out;
+  const head = parts.length === 0 ? (trashShown ? '' : '取り込んでも、変わるノートはありません。') : `取り込むと: ${parts.join(' / ')}。`;
+  const back = s.created + s.restored > 0 ? 'この端末で消したノートでも、相手が持っていれば戻ることがあります(ゴミ箱や「取り込みを取り消す」で戻せます)。' : '';
+  const line = `${head}${back}`;
+  return line === '' ? [] : [line];
 }
 
 export function summaryLines(
@@ -841,11 +843,35 @@ export async function applySyncDiff(
      */
     if (knownPeerCid === undefined && !confirmedThere) {
       const same = diff.manifest.title === deps.title();
-      const msg =
-        `相手の端末のワークスペース「${diff.manifest.title}」を、このワークスペース「${deps.title()}」と同じ物として取り込みますか?(次からは確認しません)` +
-        `\n${firstContactLines(plan).join('\n')}` +
-        (same ? '' : '\n題名が違います。別のワークスペースへ取り込むときは、いったんやめて、先に切り替えるか新しく作ってから取り込んでください。') +
-        `\n(${from})`;
+      /**
+       * 🔴 **ゴミ箱へ移るノートの題名を、同意の行のすぐ下に書く**(#2395 / Q-082)。同期フォルダの道では、この確認の次に
+       *   「取り込みますか?」は出ない(確認の要る相手でなければ)── 直す前は件数だけで、どのノートが消えるか分からないまま進んだ。
+       *   題名の出し方とピン留め・色ラベルの印は、取り込む前の確認(#2370 / Q-074)と同じ部品。題名はこの端末のノートの物。
+       * 🔴 **字の順番**(Q-066 の続き。表 67 行 H): 題名が違う時の注意 → 同意 → ゴミ箱へ移すノート → 件数と戻りうること →
+       *   切り替えの手順 → 端末と日時。
+       */
+      const trashLine = reviewTrashLine(
+        buildSyncReview({
+          plan,
+          localTitles: new Map(snap.notes.map((n) => [n.lid, n.title] as const)),
+          peer: { device: peerDevice },
+          newAssets: 0,
+          firstContact: true,
+          pinnedLids: new Set(snap.pins),
+          labeledLids: new Set(snap.labels.map((l) => l.lid)),
+        }),
+        true,
+      );
+      const msg = [
+        same ? null : '題名が違います。別のワークスペースのつもりなら、いったんやめてください。',
+        `相手の端末のワークスペース「${diff.manifest.title}」を、このワークスペース「${deps.title()}」と同じ物として取り込みますか?(次からは確認しません)`,
+        trashLine,
+        ...firstContactLines(plan, trashLine !== null),
+        same ? null : '別のワークスペースへ取り込むときは、先に切り替えるか新しく作ってから取り込んでください。',
+        `(${from})`,
+      ]
+        .filter((x): x is string => x !== null)
+        .join('\n');
       if (!(await deps.confirmAction(msg, { okLabel: '同じ物として取り込む', cancelLabel: 'やめる' }))) {
         deps.notify?.(SYNC_DECLINED_PAIR);
         return quiet({ declined: true });
