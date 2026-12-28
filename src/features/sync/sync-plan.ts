@@ -291,8 +291,8 @@ export function planSyncImport(input: PlanInput): SyncPlan {
   // 🔴 戻した記録(#2363): こちらが憶えている物と相手が運んできた物の、どちらかで取り消された削除の記録は判定に入れない
   const remoteRevivals: Revival[] = (c.revivals ?? []).map((r) => ({ key: r.key, device: r.device, seq: r.seq }));
   const revivals = mergeRevivals(input.localRevivals ?? [], remoteRevivals);
-  const liveTombs = dropCancelled(c.tombstones, revivals);
-  const localTombstones = dropCancelled(input.localTombstones, revivals);
+  const liveTombs = [...c.tombstones];
+  const localTombstones = [...input.localTombstones];
   const remoteTombs: Tombstone[] = placeFree ? liveTombs.map((t) => ({ ...t, lastFp: ownPlace(t.key, t.lastFp) })) : [...liveTombs];
   if (remoteSelective) {
     const tombKeys = new Set(remoteTombs.map((t) => t.key));
