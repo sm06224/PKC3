@@ -113,7 +113,9 @@ function oldVersionDeps(d: SyncDevice): ReturnType<SyncDevice['deps']> {
   const request = (async (req: { op: string; input?: Record<string, unknown> }) => {
     if (req.op === 'syncSnapshot') return { ...(await d.request(req as never)), revivals: [] };
     if (req.op === 'syncApply' && req.input !== undefined) {
-      const { trashNames: _n, revivals: _r, ...rest } = req.input;
+      const rest = { ...req.input };
+      delete rest.trashNames;
+      delete rest.revivals;
       return d.request({ ...req, input: rest } as never);
     }
     return d.request(req as never);
@@ -953,12 +955,15 @@ describe('#2363 古い版の端末と混ざったとき(まねた古い端末)',
     await notLost(rs);
   });
 
-  it('④ 古い版(A)が消し、新しい版(B)で戻すと、B には残るが A には戻らない(食い違ったまま止まる。字は A のゴミ箱に残る)', async () => {
-    const { A, B, rs } = await setup('A');
-    await restore(B);
+  /**
+   * ⚠ 古い版(A)は戻ってきたノートを「こちらで消した」と読んで残さず、次の全件のファイルから外す。新しい版(B)は戻した記録で
+   *   A の削除の記録を判定に入れないが、A の全件のファイルに無いこと(と、A が見た B の版)から「A が消した」と読んで、やはりゴミ箱へ移す。
+   */
+  it('④ 古い版(A)が消し、新しい版(B)で戻しても、やがて両方のゴミ箱へ移る(直す前と同じ。字はゴミ箱に残る)', async () => {
+    const { rs } = await setup('A');
+    await restore(rs[1] as Rig);
     await roundAll(rs, 4);
-    expect(await titles(B.d), 'B').toEqual(['戻すメモ', '残るメモ']);
-    expect(await titles(A.d), 'A').toEqual(['残るメモ']);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name}`).toEqual(['残るメモ']);
     noFailures(rs);
     await notLost(rs);
   });
