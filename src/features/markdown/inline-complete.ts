@@ -94,6 +94,15 @@ const fold = (s: string): string => foldText(s.normalize('NFKC'));
 
 /** `/` の候補。⚠ 並びは「自分のテンプレート → 書式 → 図」(帯と雛形の一覧と同じ表から引く)。 */
 export function slashChoices(items: readonly SnippetItem[], query: string): SnippetChoice[] {
+  return slashHits(items, query).slice(0, COMPLETE_LIMIT);
+}
+
+/** `/` の候補に合う数(切る前)。小窓の下の「N 件のうち M 件」に使う(#2424 / 外部レビュー Q-095)。 */
+export function slashTotal(items: readonly SnippetItem[], query: string): number {
+  return slashHits(items, query).length;
+}
+
+function slashHits(items: readonly SnippetItem[], query: string): SnippetChoice[] {
   const base = snippetMenu(items);
   const mine = base.filter((c) => c.kind === 'snippet');
   const diagrams = base.filter((c) => c.kind === 'diagram');
@@ -111,7 +120,7 @@ export function slashChoices(items: readonly SnippetItem[], query: string): Snip
           : [c.title, c.id];
     return keys.some((k) => fold(k).includes(q));
   };
-  return all.filter(hit).slice(0, COMPLETE_LIMIT);
+  return all.filter(hit);
 }
 
 /**
@@ -142,7 +151,7 @@ export function slashToolChoices(query: string): SlashTool[] {
 
 export type AtChoice =
   | { readonly kind: 'date'; readonly id: DateShortcut; readonly title: string; readonly date: string }
-  | { readonly kind: 'note'; readonly lid: string; readonly title: string; readonly sub: string };
+  | { readonly kind: 'note'; readonly lid: string; readonly title: string; readonly sub: string; readonly sameTitle: boolean };
 
 /** `@` の候補。日付(今日・明日…)が先、ノートが後。 */
 export function atChoices(
@@ -161,7 +170,7 @@ export function atChoices(
   }
   const rest = Math.max(0, COMPLETE_LIMIT - dates.length);
   const notes: AtChoice[] = entryPickRows(entryMetas, order, query, selfLid, rest, relations).map(
-    (r: EntryPickRow) => ({ kind: 'note', lid: r.lid, title: r.title, sub: r.kind }),
+    (r: EntryPickRow) => ({ kind: 'note', lid: r.lid, title: r.title, sub: r.kind, sameTitle: r.sameTitle === true }),
   );
   return [...dates, ...notes];
 }
@@ -189,11 +198,31 @@ export function assetChoices(rows: readonly AssetRow[], query: string): AssetCho
   const q = fold(query);
   const out: AssetChoice[] = [];
   for (const row of rows) {
-    if (q !== '' && !fold(row.name).includes(q) && !fold(mimeLabel(row.mime)).includes(q)) continue;
+    if (!assetHit(row, q)) continue;
     out.push({ row, sub: row.size === null ? mimeLabel(row.mime) : `${mimeLabel(row.mime)} · ${humanBytes(row.size)}` });
     if (out.length >= COMPLETE_LIMIT) break;
   }
   return out;
+}
+
+const assetHit = (row: AssetRow, q: string): boolean =>
+  q === '' || fold(row.name).includes(q) || fold(mimeLabel(row.mime)).includes(q);
+
+/** `(asset:` の候補に合う数(切る前。`assetChoices` と同じ条件)。 */
+export function assetTotal(rows: readonly AssetRow[], query: string): number {
+  const q = fold(query);
+  let n = 0;
+  for (const row of rows) if (assetHit(row, q)) n++;
+  return n;
+}
+
+/**
+ * 🔴 **候補を切った時の 1 行**(#2424 / 外部レビュー Q-095)── 小窓は `COMPLETE_LIMIT` 件で切るが、黙って切ると
+ *   9 件目を探している人は「無い」と読み、同じ物をもう一度作る。切っていなければ `''`(何も出さない)。
+ * ⚠ 字は「ノートリンクを挿入」の知らせ(`entryPickNote`)と同じ形。
+ */
+export function completeCutNote(shown: number, total: number): string {
+  return shown < total ? `${String(total)} 件のうち ${String(shown)} 件を出しています。続けて打つと絞れます` : '';
 }
 
 export interface AssetEdit {

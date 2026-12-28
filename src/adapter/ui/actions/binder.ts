@@ -426,7 +426,16 @@ import { insertSnippet, nextSnippetSlot } from '@features/snippet/snippet-expand
 import { SAMPLE_TEMPLATES, sampleById, sampleLabel } from '@features/snippet/sample-templates';
 import { stampTemplateOrigin } from '@features/snippet/template-origin';
 import { abbrBeforeCaret, type SnippetItem } from '@features/snippet/snippet-table';
-import { assetChoices, assetInsertEdit, atChoices, slashChoices, slashToolChoices } from '@features/markdown/inline-complete';
+import {
+  assetChoices,
+  assetInsertEdit,
+  assetTotal,
+  atChoices,
+  completeCutNote,
+  slashChoices,
+  slashToolChoices,
+  slashTotal,
+} from '@features/markdown/inline-complete';
 import { createAssetIndex } from './asset-complete-index';
 import { snippetMenu, snippetMenuNote, type SnippetChoice } from '@features/snippet/snippet-menu';
 import { appendHeadingFor, isAppendable } from '@features/flavor/append-spec';
@@ -624,7 +633,7 @@ import {
 } from '../render/format-bar';
 import { closePageSetupPanel, paintPageSetupPanel, pageSetupPanelOf, togglePageSetupPanel } from '../render/page-setup-panel';
 import { applyTextColor, refusalOf, textColorValue } from '@features/markdown/word-format';
-import { bindInlineComplete, type CompleteItem } from '../render/inline-complete';
+import { bindInlineComplete, withCompleteNote, type CompleteItem } from '../render/inline-complete';
 import { bindCurrentLine } from '../render/current-line';
 import { appCurrentLine } from '../render/current-line-setting';
 import { appLogOrder, type LogOrder } from '../render/log-order-setting';
@@ -27777,7 +27786,7 @@ export function bindActions(
           return assetIndex.rows(st.entryMetas, st.order, read).then(
             (rows) => {
               assetReadFailed = false;
-              return assetChoices(rows, trigger.query).map(
+              const items = assetChoices(rows, trigger.query).map(
               (c): CompleteItem => ({
                 title: c.row.name,
                 sub: c.sub,
@@ -27789,6 +27798,8 @@ export function bindActions(
                 },
               }),
               );
+              // 🔴 切った時は「N 件のうち M 件」を小窓の下に(#2424 / 外部レビュー Q-095)
+              return withCompleteNote(items, completeCutNote(items.length, assetTotal(rows, trigger.query)));
             },
             () => {
               // 🔴 添付の一覧を読めなかった ── 黙って候補が出ないままにしない(続けて打っても連続では知らせない)
@@ -27831,9 +27842,16 @@ export function bindActions(
               if (c.kind === 'format' && isLineOp(c.op)) ta.setSelectionRange(ta.selectionEnd, ta.selectionEnd);
             },
           }));
-          return [...formats, ...tools];
+          return withCompleteNote(
+            [...formats, ...tools],
+            completeCutNote(formats.length + tools.length, slashTotal(snippets, trigger.query) + tools.length),
+          );
         }
-        return atChoices(trigger.query, new Date(), st.entryMetas, st.order, st.selectedLid, st.relations).map(
+        const at = atChoices(trigger.query, new Date(), st.entryMetas, st.order, st.selectedLid, st.relations);
+        // 🔴 ノートを切った時は「N 件のうち M 件」を小窓の下に(#2424 / 外部レビュー Q-095)。⚠ 数えるのはノートだけ(日付は切らない)
+        const shownNotes = at.filter((c) => c.kind === 'note').length;
+        const atNote = completeCutNote(shownNotes, entryPickTotal(st.entryMetas, st.order, trigger.query, st.selectedLid));
+        return withCompleteNote(at.map(
           (c): CompleteItem =>
             c.kind === 'date'
               ? {
@@ -27847,12 +27865,14 @@ export function bindActions(
               : {
                   title: c.title,
                   sub: c.sub,
+                  // 🔴 同じ題名の見分けの字を足した行は 2 段(#2423 / 外部レビュー Q-094)
+                  stacked: c.sameTitle,
                   accept: (ta) => {
                     ta.focus();
                     insertText(ta, formatEntryLink(c.title, c.lid));
                   },
                 },
-        );
+        ), atNote);
       },
     }),
   );

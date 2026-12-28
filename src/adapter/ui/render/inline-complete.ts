@@ -27,10 +27,24 @@ export interface CompleteItem {
   /** 右に薄く出す添え書き(種類 / 日付など)。 */
   readonly sub?: string;
   /**
+   * 🔴 題名を上の段・添え書きを下の段に分けて、題名を切らずに折り返す(#2423 / 外部レビュー Q-094)── 同じ題名の見分けの字を
+   *   足した行は、1 段だと題名が「…」で切れ、頭が同じ題名どうしの違いが見えなかった。⚠ 立てるのは見分けの字を足した行だけ。
+   */
+  readonly stacked?: boolean;
+  /**
    * 選ばれたときに呼ぶ。⚠ 呼ばれる時点で、欄の選択は「引き金の字〜caret」に合わせてある
    * (`insertText` で置き換えれば 1 手で戻せる)。
    */
   readonly accept: (ta: HTMLTextAreaElement, trigger: CompleteTrigger) => void;
+}
+
+/**
+ * 候補の並びに、小窓の下へ出す 1 行(`note`)を添えた物(#2424 / 外部レビュー Q-095 ── 切った時の「N 件のうち M 件」)。
+ * ⚠ 選べる行ではない(`↑` `↓` でも止まらない)。`withCompleteNote` で作る。
+ */
+export type CompleteList = readonly CompleteItem[] & { readonly note?: string };
+export function withCompleteNote(items: readonly CompleteItem[], note: string): CompleteList {
+  return note === '' ? items : Object.assign([...items], { note });
 }
 
 export interface InlineCompleteDeps {
@@ -130,6 +144,7 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
       row.setAttribute('data-pkc-field', 'inline-complete-item');
       row.setAttribute('data-pkc-index', String(i));
       row.setAttribute('aria-selected', i === o.index ? 'true' : 'false');
+      if (it.stacked === true) row.setAttribute('data-pkc-stacked', '');
       const t = root.ownerDocument.createElement('span');
       t.textContent = it.title;
       row.append(t);
@@ -141,6 +156,16 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
       }
       o.el.append(row);
     });
+    // 🔴 切った時の 1 行(#2424)── 選べない。読み上げには小窓の説明としてつなぐ(`aria-describedby`)
+    const note = (o.items as CompleteList).note ?? '';
+    if (note !== '') {
+      const n = root.ownerDocument.createElement('div');
+      n.setAttribute('data-pkc-field', 'inline-complete-note');
+      n.id = 'pkc-inline-complete-note';
+      n.textContent = note;
+      o.el.append(n);
+      o.el.setAttribute('aria-describedby', n.id);
+    } else o.el.removeAttribute('aria-describedby');
     const sel = o.el.querySelector('[aria-selected="true"]');
     (sel as { scrollIntoView?: (a?: unknown) => void } | null)?.scrollIntoView?.({ block: 'nearest' });
   };
@@ -330,6 +355,11 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
       // 欄の焦点を奪わない(奪うと caret の位置が分からなくなる)
       ev.preventDefault();
       accept(open, Number(row.getAttribute('data-pkc-index')));
+      return;
+    }
+    // 🔴 小窓の中の選べない所(下の「N 件のうち M 件」── #2424)を押しても閉じない・焦点を奪わない
+    if (t !== null && open.el.contains(t)) {
+      ev.preventDefault();
       return;
     }
     if (fieldOf(ev.target) !== open.ta) close();

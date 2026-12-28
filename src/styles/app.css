@@ -1175,6 +1175,26 @@ img[data-pkc-action='view-big']:focus-visible {
   color: var(--muted);
   font-size: var(--btn-fs-sm);
 }
+/* 🔴 同じ題名の見分けの字を足した行は 2 段(#2423 / 外部レビュー Q-094)── 題名は切らずに折り返し、見分けの字は下の段 */
+[data-pkc-field='inline-complete-item'][data-pkc-stacked] {
+  flex-direction: column;
+  gap: 0;
+  white-space: normal;
+}
+[data-pkc-field='inline-complete-item'][data-pkc-stacked] > span:first-child {
+  overflow-wrap: anywhere;
+}
+/* 🔴 候補を切った時の 1 行(#2424 / 外部レビュー Q-095)── 選べない。小窓の中で送っても下に残す */
+[data-pkc-field='inline-complete-note'] {
+  position: sticky;
+  bottom: 0;
+  padding: 3px 8px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--btn-fs-sm);
+  white-space: normal;
+}
 [data-pkc-region='context-menu'] button {
   justify-content: flex-start;
   border: none;
