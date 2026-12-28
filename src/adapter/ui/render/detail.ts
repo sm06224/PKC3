@@ -55,7 +55,9 @@ import { applyExternalLinks } from './external-link';
 import { applyCardTitles, applyMissingLinks, clearMissingLinks } from './link-missing';
 import { applyBodyTocLinks } from './toc-links';
 import { appMissingLinks } from './missing-links';
-import { applyTitleLinks } from './title-links';
+import { applyTitleLinks, titleLinkTargetWhere } from './title-links';
+import { resolveCanonicalParents } from '@features/relation/tree';
+import type { EntryMeta } from '@core/model/entry-meta';
 import { applyPlaceLayout } from './place-board';
 import { syncBoardView } from './canvas-viewport';
 import { PlaceEmbeds } from './place-embed';
@@ -548,6 +550,11 @@ export class DetailRenderer {
    * (`paint`)もここから読む(閉じ込めた古い `state` を読まない)。
    */
   private metasRef: AppState['entryMetas'] | null = null;
+  /**
+   * 🔴 **いま見ている `relations`**(#2421)── `[[題名]]` の案内が言う「開くノートのフォルダ」の材料。フォルダへ移しただけでは
+   *   `entryMetas` が変わらないので、これが変わった回も案内だけを当て直す。⚠ 指紋には入れない(`metasRef` と同じ理由)。
+   */
+  private relationsRef: AppState['relations'] | null = null;
   private cidRef = '';
   /**
    * 🔴 **いま見ている `placeBodies`**(#529 W3-①)。⚠ **指紋には入れない**(`metasRef` と同じ理由)──
@@ -1554,7 +1561,18 @@ export class DetailRenderer {
     if (appMissingLinks.enabled()) applyMissingLinks(host, (l) => metas.has(l), this.cidRef);
     else clearMissingLinks(host);
     // 🔴 `[[題名]]` の「ある / まだ無い」(#1174 段②)。⚠ 設定に依らない(これが機能の核)。上の clear の後に当てる
-    applyTitleLinks(host, metas.values());
+    applyTitleLinks(host, metas.values(), this.titleLinkWhere(metas));
+  }
+
+  /** `[[題名]]` の案内が言う、開くノートの居場所(#2421)。親の解決は、同じ題名が在るリンクに初めて当たった時に 1 回だけ。 */
+  private titleLinkWhere(metas: NonNullable<DetailRenderer['metasRef']>): (note: EntryMeta) => string {
+    const relations = this.relationsRef ?? [];
+    let parents: Map<string, string> | null = null;
+    return (note) => {
+      parents ??= resolveCanonicalParents(metas, relations);
+      const parent = parents.get(note.lid);
+      return titleLinkTargetWhere(parent === undefined ? null : (metas.get(parent)?.title ?? null), note.updatedAt);
+    };
   }
 
   /**
@@ -1825,11 +1843,18 @@ export class DetailRenderer {
      */
     if (state.entryMetas !== this.metasRef) {
       this.metasRef = state.entryMetas;
+      this.relationsRef = state.relations;
       this.cidRef = selfContainerId(state);
       this.syncMissingLinks();
       this.syncPlaceTitles();
       // 🔴 節の埋め込みの題・中身(改名 / ごみ箱)も当て直す(#1087 N5)。冪等 ── 器の中だけを触る
       this.syncPlaceEmbeds();
+    } else if (state.relations !== this.relationsRef) {
+      // 🔴 フォルダへ移しただけの回(#2421)── `[[題名]]` の案内のフォルダだけを当て直す(本文は描き直さない)
+      this.relationsRef = state.relations;
+      if (this.bodyHost !== null && this.bodyKind === 'md' && this.metasRef !== null) {
+        applyTitleLinks(this.bodyHost, this.metasRef.values(), this.titleLinkWhere(this.metasRef));
+      }
     }
     /**
      * 🔴 **板のための抜粋が動いたら、本文は描き直さず中身の器だけ当て直す**(#529 W3-①)。
