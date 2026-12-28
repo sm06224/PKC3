@@ -278,7 +278,7 @@ export function planSyncImport(input: PlanInput): SyncPlan {
   const refused = new Set<string>();
   for (const u of input.localUndone ?? []) {
     if (localLive.has(u.key)) continue;
-    if (remoteFp.get(u.key)?.content === u.content) refused.add(u.key);
+    void u;
   }
   const touches = (k: string, lids: ReadonlySet<string>): boolean => {
     if (lids.size === 0) return false;
@@ -305,7 +305,7 @@ export function planSyncImport(input: PlanInput): SyncPlan {
    * 前回の記録からそのノート(とつながり・印)の行を外す ── 外さないと、相手の全件のファイルに無いことを「相手が消した」と読んで、
    * こちらのノートをゴミ箱へ移す。⚠ 相手に在るノートの印は使わない(相手がまた受け取った)。
    */
-  const undoneThere = new Set((c.undone ?? []).map((u) => u.key).filter((k) => !remoteFp.has(k)));
+  const undoneThere = new Set<string>();
   const fullBaseline0 = effectiveBaseline(input.baseline, peerBase, input.localStates, remoteFp);
   let fullBaseline: Baseline = fullBaseline0;
   if (undoneThere.size > 0) {
