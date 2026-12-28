@@ -152,11 +152,14 @@ describe('#2382 断られたら、画面をすぐ元へ戻す', () => {
         return { stamps: rows.map(() => stubStamps()), missing: null };
       },
     });
-    d.dispatch({ type: 'MOVE_ENTRY_ORDER', lid: 'b', direction: 'down' });
-    d.dispatch({ type: 'MOVE_ENTRY_ORDER', lid: 'b', direction: 'down' });
-    const after2 = d.getState().order;
+    // c を上へ 2 回(1 回目は b と、2 回目はフォルダ f と入れ替わる)。1 回目だけ断られる
+    d.dispatch({ type: 'MOVE_ENTRY_ORDER', lid: 'c', direction: 'up' });
+    d.dispatch({ type: 'MOVE_ENTRY_ORDER', lid: 'c', direction: 'up' });
+    expect(d.getState().order.indexOf('c'), '前提: 2 回とも動いた').toBe(0);
+    const c2 = orderOf(d, 'c');
     await tick();
-    expect(d.getState().order, 'あとの並べ替えを巻き戻した').toEqual(after2);
+    expect(orderOf(d, 'c'), 'あとの並べ替えの値を巻き戻した').toBe(c2);
+    expect(d.getState().error).toContain('並べ替えを保存できませんでした');
   });
 
   it('対照: 編集中の本文は、ほかのノートを戻しても変わらない', async () => {
