@@ -210,6 +210,11 @@ const UNRESOLVED: readonly string[] = [
    * 🔑 `undo-move` と同じ器(`paintStatusUndo` が `data-pkc-action` を実行時に書き換える)ので、静的な字が source に無い。
    */
   'undo-agent-append',
+  /**
+   * ⚠ **2026-12-28(#2380 / 外部レビュー Q-078)で 1 件増えた** ── 境目の線で畳んだ直後の「○○を戻す」(`restore-pane`)。
+   * 🔑 `undo-move` と同じ器(`paintStatusUndo` が `data-pkc-action` を実行時に書き換える)ので、静的な字が source に無い。
+   */
+  'restore-pane',
   'view-big',
 ];
 

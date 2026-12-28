@@ -88,10 +88,14 @@ function paneOf(el: Element | null): SizedPaneId | null {
  * 決まった姿を画面と保存へ反映する。⚠ **掴みも鍵もここを通す** ──
  * 通さないと「鍵でだけ畳めない」のような食い違いが静かに生まれる(§7)。
  */
-function commit(root: HTMLElement, id: SizedPaneId, outcome: ReturnType<typeof resizeOutcome>): void {
+function commit(root: HTMLElement, id: SizedPaneId, outcome: ReturnType<typeof resizeOutcome>, onFold?: (id: SizedPaneId) => void): void {
   if (outcome.kind === 'collapse') {
     // ⚠ **大きさは覚えたまま**にする ── 戻したときに元の幅で開く
-    if (!appPanes.getHidden().includes(id)) applyPaneVisibility(root, appPanes.toggle(id));
+    if (!appPanes.getHidden().includes(id)) {
+      applyPaneVisibility(root, appPanes.toggle(id));
+      // 🔴 線を引いて畳んだ直後は、戻し方を短く知らせる(#2380 / Q-078。鍵で畳んだ時は呼ばない)
+      onFold?.(id);
+    }
     // 🔴 掴んでいる間に置いた途中の幅を、覚えている幅へ戻す ── 戻さないと、
     //    畳んだ帯を押して開いたとき途中の幅(例: 130px)で開く(再読込まで直らない)
     setPaneSizeVar(root, id, appPaneSizes.get()[id] ?? null);
@@ -111,7 +115,11 @@ function applyPaneSize(root: HTMLElement, id: SizedPaneId, px: number): void {
  * root へ 1 度だけ配線する(`installColumnFit` と同じ作法)。
  * @returns 外す関数。⚠ アプリ本体では外さない(同寿命)が、test は外せる必要がある。
  */
-export function installPaneResize(root: HTMLElement): () => void {
+export function installPaneResize(
+  root: HTMLElement,
+  /** 🔴 線を引いて畳んだ時(#2380 / Q-078)。⚠ 鍵(矢印キー)で畳んだ時は呼ばない。 */
+  opts: { onGripFold?: (id: SizedPaneId) => void } = {},
+): () => void {
   const doc = root.ownerDocument;
   let drag: Drag | null = null;
   /** 直後の `click` を捨てるか。⚠ 上の「⚠ 押すと掴むを取り違えない」を参照。 */
@@ -237,7 +245,7 @@ export function installPaneResize(root: HTMLElement): () => void {
     const spec = PANE_SIZE_SPECS[d.id];
     const delta = spec.axis === 'x' ? e.clientX - d.startX : e.clientY - d.startY;
     // 🔴 掴みは遊びつき(#2367 ── 少しずれただけで追記欄を畳まない)
-    commit(root, d.id, dragOutcome(d.id, d.startPx, delta));
+    commit(root, d.id, dragOutcome(d.id, d.startPx, delta), opts.onGripFold);
   };
 
   const onCancel = (e: PointerEvent): void => {

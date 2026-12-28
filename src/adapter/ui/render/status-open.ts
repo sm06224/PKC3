@@ -205,6 +205,7 @@ import { dualMoveUndoShown } from './dual-move-undo';
 import { renameUndoShown } from './rename-undo';
 import { stackUndoShown } from './stack-undo';
 import { jumpBackShown } from './jump-back';
+import { paneFoldShown, paneRestoreLabel } from './pane-fold-offer';
 import { dateNoteCreateLabel, dateNoteMissingNotice } from '@features/schedule/today-note';
 
 /**
@@ -322,7 +323,14 @@ export function paintStatusUndo(btn: HTMLElement, state: StatusUndoState, shownL
     !bulkTag &&
     !stack &&
     jumpBackShown(shownLine);
-  const show = move || agent || append || schedule || trash || restore || dualMove || rename || bulkTag || stack || jump;
+  /**
+   * 🔴 **境目の線で畳んだ直後の「○○を戻す」**(#2380 / Q-078)。出す条件は 1 つ ── いま出ている 1 行が、その 1 手の知らせ
+   * そのもの(`paneFoldShown`)。別の知らせが上書きしたら畳む(ほかの押し口と同じ作法)。
+   */
+  const foldPane =
+    !move && !append && !schedule && !trash && !restore && !dualMove && !rename && !bulkTag && !stack && !jump ? paneFoldShown(shownLine) : null;
+  const pane = foldPane !== null;
+  const show = move || agent || append || schedule || trash || restore || dualMove || rename || bulkTag || stack || jump || pane;
   // ⚠ **押し先も切り替える** ── 同じ器で 2 つの取り消しを出すので、
   //    字だけ出して受け手を替え忘れると「押すと別の物が戻る」になる
   // 🔴 **字も対象に合わせて切り替える**(#1046)── 器を 1 つで済ませているので、
@@ -333,6 +341,8 @@ export function paintStatusUndo(btn: HTMLElement, state: StatusUndoState, shownL
       'data-pkc-action',
       agent
         ? 'undo-agent-append'
+        : pane
+          ? 'restore-pane'
         : jump
           ? 'undo-jump'
         : restore
@@ -366,8 +376,13 @@ export function paintStatusUndo(btn: HTMLElement, state: StatusUndoState, shownL
       btn.removeAttribute('data-pkc-undo-title');
       btn.removeAttribute('data-pkc-undo');
     }
+    // ⚠ 戻すペインは畳んだ口だけが持つ(他の押し口へ切り替えたら外す)
+    if (foldPane !== null) btn.setAttribute('data-pkc-pane', foldPane);
+    else btn.removeAttribute('data-pkc-pane');
     btn.textContent = agent
       ? '書き足しを元に戻す'
+      : foldPane !== null
+        ? paneRestoreLabel(foldPane)
       : jump
         ? '元の位置へ戻る'
       : trash || schedule || restore || dualMove || rename || bulkTag || stack
