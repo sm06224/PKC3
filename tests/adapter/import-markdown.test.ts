@@ -351,11 +351,14 @@ describe('振り分け(import-file)', () => {
     expect(h.d.getState().error).toContain('分けて');
   });
 
-  it('PKC2 の書き出しが複数なら断る(1 件目だけ黙って取り込まない)', async () => {
+  it('🔴 PKC2 の書き出しが複数なら、選んだ順に全部取り込む(1 件目だけ黙って取り込まない ── #2361 から断らない)', async () => {
     const h = harness();
-    expect(await importFiles(h.d, h.deps, [pkc2Html(), pkc2Html()])).toBe(null);
-    expect(h.opLog).toEqual([]);
-    expect(h.d.getState().error).toContain('1 つずつ');
+    expect(await importFiles(h.d, h.deps, [pkc2Html(), pkc2Html()])).toBe(2);
+    expect(h.opLog.filter((x) => x === 'entries'), '2 つとも書いていない').toHaveLength(2);
+    expect(h.written.map((e) => e.title)).toEqual(['PKC2 の記事', 'PKC2 の記事']);
+    expect(h.importedLids, '取り消しの控えは 1 回にまとめる').toHaveLength(1);
+    expect(h.importedLids[0]).toHaveLength(2);
+    expect(h.d.getState().error).toBeNull();
   });
 
   it('0 件は何もしない(⚠ エラーも出さない ── user は何も選んでいない)', () => {
