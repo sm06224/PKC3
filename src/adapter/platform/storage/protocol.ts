@@ -976,6 +976,11 @@ export interface SyncApplyResult {
   pinsChanged: number;
   /** 計画を立ててから反映するまでの間に、こちらで編集されていた物(書かずに残した)。コピーを足した物は `copyLid` がある。 */
   raced: Array<{ lid: string; title: string; copyLid?: string; copyTitle?: string; trash?: boolean }>;
+  /**
+   * 🔴 内容を書いたが本文は前と同じだった(題名・種類だけ変わった)ノート(#2408 / Q-088)── 版は積まれない。省略 = 無い
+   *   (旧い worker も返さない ── 結果の字は今までどおり)。
+   */
+  sameBody?: string[];
   undo: SyncUndoToken;
 }
 
@@ -1648,6 +1653,11 @@ export interface ResultMap {
   renameLinkTexts: {
     wrote: Array<{ lid: string; body: string; stamps: EntryStamps }>;
     links: number;
+    /**
+     * 🔴 書き換えなかった `[[旧い題名]]` を持つノートの数と理由(#2406 / Q-086)。`same-title` = 同じ題名のノートがほかに在る
+     *   (どれを指すか決められない)、`unwritable` = 新しい題名が `[[ ]]` に書けない。⚠ 旧い worker は返さない(知らせが出ないだけ)。
+     */
+    kept?: { notes: number; reason: 'same-title' | 'unwritable' };
   };
   /** ⚠ 行が無ければ `null`(消えたノートの改名 ack を握り潰さない)。 */
   renameEntry: EntryStamps | null;

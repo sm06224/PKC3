@@ -140,7 +140,7 @@ import { readVersions, totalHistoryBytes } from '@features/flavor/attachment-ver
 import { planSaveBack } from '@features/asset/asset-replace-plan';
 import { spliceFrontmatterKeys } from '@features/markdown/frontmatter';
 import { bodyLinkNeedles, bodyLinksTo } from '@features/entry-ref/body-links';
-import { isWritableLinkTitle, renameLinkTexts, renameTitleLinks } from '@features/entry-ref/link-text-rename';
+import { countTitleLinks, isWritableLinkTitle, renameLinkTexts, renameTitleLinks } from '@features/entry-ref/link-text-rename';
 import { findUnlinkedMentions, isMentionableTitle, linkMentions } from '@features/entry-ref/unlinked-mention';
 import { carryOverTasks } from '@features/schedule/carry-over';
 import { scanTitleLinks } from '@features/markdown/title-link';
@@ -2371,6 +2371,22 @@ function pruneChain(database: Database, cid: string, lid: string, keepLatest: nu
 }
 
 /**
+ * 🔴 **リンクの字だけを書き換えた後の本文の hash**(#2407 / Q-087)── 鍵は `cid` + U+0001 + `lid`。続けて書き換えた時に
+ *   版をまとめるかを決める(`renameLinkTexts`)。⚠ worker の中だけに持つ(保存の形は変えない)。古い物から捨てる。
+ */
+const linkRewriteHashes = new Map<string, string>();
+const LINK_REWRITE_MEMO_LIMIT = 2000;
+function rememberLinkRewrite(key: string, hash: string): void {
+  linkRewriteHashes.delete(key);
+  linkRewriteHashes.set(key, hash);
+  while (linkRewriteHashes.size > LINK_REWRITE_MEMO_LIMIT) {
+    const oldest = linkRewriteHashes.keys().next().value;
+    if (oldest === undefined) break;
+    linkRewriteHashes.delete(oldest);
+  }
+}
+
+/**
  * body 変更に伴う鎖の維持(同 tx で呼ぶこと)。
  *
  * 🔴 **版の日時 = その本文を書いた時刻**(台帳 #1852 G1 / 依頼 139 ②)。直す前は「その版が次の保存で置き換わった時刻」で、
@@ -4053,6 +4069,7 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
     });
   };
   const result = { written: 0, trashed: 0, relationsAdded: 0, relationsRemoved: 0, placedAtRoot: 0, labelsChanged: 0, pinsChanged: 0 };
+  const sameBody: string[] = [];
   const attrRows: NonNullable<SyncUndoToken['attrs']> = [];
   const raced: SyncApplyResult['raced'] = [];
   const relAdded: string[] = [];
@@ -4145,6 +4162,9 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
         }
       }
       const order = liveRow(database, cid, u.lid)?.entry_order ?? ++maxOrder;
+      // 🔴 本文が同じだった(題名・種類だけ変わった)物を覚える(#2408 / Q-088)── 版は積まれないので、結果の字で「前の本文は
+      //   履歴に残っています」と言わない
+      if (existing && existing.body === c.body) sameBody.push(u.lid);
       writeEntryRow(database, cid, upsertOf(u.lid, c.title, c.archetype, c.body, order), { checkpoint: true });
       result.written++;
       // 戻ってきたノートの削除の記録は外す(次の同期で消されない)
@@ -4288,7 +4308,7 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
     writeBase(database, cid, input.peer, input.baseline, input.nowIso, rec, input.baselineMarks);
     writeSeq(database, advanceSeq(readSeq(database), input.peerSeq), rec);
     database.exec('COMMIT');
-    return { ...result, raced, undo: { entries: undoEntries, relationsAdded: relAdded, relationsRemoved: relRemoved, rows: [...prevRows.values()], attrs: attrRows } };
+    return { ...result, raced, ...(sameBody.length === 0 ? {} : { sameBody }), undo: { entries: undoEntries, relationsAdded: relAdded, relationsRemoved: relRemoved, rows: [...prevRows.values()], attrs: attrRows } };
   } catch (err) {
     try {
       database.exec('ROLLBACK');
@@ -6064,12 +6084,17 @@ const handlers: Handlers = {
           `SELECT 1 AS x FROM entries WHERE cid = ?1 AND lid <> ?2 AND title = ?3 AND archived = 0 AND ${USER_REALM_SQL} LIMIT 1`,
           [req.cid, req.lid, title],
         ).length > 0;
-      const titleLinks =
-        req.oldTitle.trim() !== '' &&
-        isWritableLinkTitle(req.newTitle) &&
-        !titleTaken(req.oldTitle) &&
-        !titleTaken(req.newTitle);
-      if (titleLinks) needles.push(`[[${req.oldTitle.trim()}`);
+      const writable = isWritableLinkTitle(req.newTitle);
+      const taken = req.oldTitle.trim() !== '' && (titleTaken(req.oldTitle) || titleTaken(req.newTitle));
+      const titleLinks = req.oldTitle.trim() !== '' && writable && !taken;
+      /**
+       * 🔴 **書き換えなかった `[[旧い題名]]` を数える**(#2406 / 外部レビュー Q-086)── どのノートを指すか決められない
+       *   (同じ題名のノートがほかに在る)・新しい題名が `[[ ]]` に書けない時は書き換えない(上の①②)。直す前はそれを
+       *   どこにも言わなかったので、古い題名のまま残ったリンクに気づけなかった。数えるだけで、書き換えはしない。
+       */
+      const keptReason: 'same-title' | 'unwritable' | null =
+        req.oldTitle.trim() === '' || req.oldTitle.trim() === req.newTitle.trim() ? null : taken ? 'same-title' : !writable ? 'unwritable' : null;
+      if (titleLinks || keptReason !== null) needles.push(`[[${req.oldTitle.trim()}`);
       const where = needles.map((_, i) => `body LIKE ?${i + 3} ESCAPE '\\'`).join(' OR ');
       const rows = database.selectObjects(
         `SELECT lid, title, archetype, body, entry_order FROM entries
@@ -6080,15 +6105,27 @@ const handlers: Handlers = {
       const skip = new Set(req.skipLids);
       const wrote: Array<{ lid: string; body: string; stamps: EntryStamps }> = [];
       let links = 0;
+      let keptNotes = 0;
       for (const r of rows) {
         if (skip.has(r.lid)) continue;
         const first = renameLinkTexts(r.body, req.lid, req.cid, req.oldTitle, req.newTitle);
         const second = titleLinks
           ? renameTitleLinks(first.body, req.oldTitle, req.newTitle)
           : { body: first.body, count: 0 };
+        if (keptReason !== null && countTitleLinks(first.body, req.oldTitle) > 0) keptNotes++;
         const res = { body: second.body, count: first.count + second.count };
         if (res.count === 0) continue;
         const ext = extractMeta(r.archetype, res.body);
+        /**
+         * 🔴 **続けてリンクの字だけを書き換えた時は、版を 1 つにまとめる**(#2407 / 外部レビュー Q-087)── 直す前は改名のたびに
+         *   1 版積んだので、題名を 100 回変えると、リンクしているノートのいちばん古い版が押し出された(部品 1 回)。
+         * 🔑 前の書き込みがこの worker のリンクの書き換えで、その後に本文が変わっていない(hash が同じ)時だけ、積まずに頭を
+         *   張り替える(頭は最初の書き換えの前の字を戻すまま)。人の編集・別の書き込みが挟まれば hash が変わるので、今までどおり積む。
+         * ⚠ 頭の版が無い時は積む(張り替える先が無いと、書き換え前の字がどこにも残らない)。⚠ 覚えるのは worker の中だけ
+         *   (保存の形は変えない)── 読み込み直した後の 1 回目は今までどおり積む。
+         */
+        const merge =
+          linkRewriteHashes.get(`${req.cid}\u0001${r.lid}`) === contentHash64Hex(r.body) && headRevision(database, req.cid, r.lid) !== null;
         const w = writeEntryRow(
           database,
           req.cid,
@@ -6102,13 +6139,14 @@ const handlers: Handlers = {
             date: ext.date,
             archived: ext.archived,
           },
-          { checkpoint: true, ...(req.keepLatest === undefined ? {} : { keepLatest: req.keepLatest }) },
+          { checkpoint: !merge, ...(req.keepLatest === undefined ? {} : { keepLatest: req.keepLatest }) },
         );
+        rememberLinkRewrite(`${req.cid}\u0001${r.lid}`, contentHash64Hex(res.body));
         wrote.push({ lid: r.lid, body: res.body, stamps: w.stamps });
         links += res.count;
       }
       database.exec('COMMIT');
-      return { wrote, links };
+      return { wrote, links, ...(keptReason !== null && keptNotes > 0 ? { kept: { notes: keptNotes, reason: keptReason } } : {}) };
     } catch (err) {
       try {
         database.exec('ROLLBACK');

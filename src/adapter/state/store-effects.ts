@@ -6,6 +6,7 @@
  * 直列化する。worker handler が将来 async 化しても、app 側から見た op 順序は
  * ここで保証される(「init 以外は同期」という暗黙 invariant に依存しない)。
  */
+import { keepOfferActions } from '@adapter/ui/render/offer-keep';
 import {
   kindRefusedText,
   moveRefusedText,
@@ -370,6 +371,8 @@ export interface StorePort {
   }): Promise<{
     wrote: Array<{ lid: string; body: string; stamps: EntryStamps }>;
     links: number;
+    /** 🔴 書き換えなかった `[[旧い題名]]` を持つノートの数と理由(#2406)。省略 = 無い(旧い worker も返さない)。 */
+    kept?: { notes: number; reason: 'same-title' | 'unwritable' };
   }>;
   persistEntry(
     entry: EntryUpsert,
@@ -2759,11 +2762,17 @@ export function connectStoreEffects(
                   dispatcher.dispatch({ type: 'ENTRY_BODY_REFRESHED', lid: w.lid, body: w.body });
                 }
               });
-              if (r.wrote.length > 0)
+              const keptLine = renameKeptLinksLine(ev.oldTitle, r.kept);
+              if (r.wrote.length > 0 || keptLine !== '') {
+                // 🔴 改名の「元に戻す」を消さない(#2406)── 次の知らせで畳まれる前に「直前の操作」へ控える
+                keepOfferActions();
                 dispatcher.dispatch({
                   type: 'OP_NOTICE',
-                  message: `${r.wrote.length} 件のノートのリンクの字も更新しました`,
+                  message: [r.wrote.length > 0 ? `${r.wrote.length} 件のノートのリンクの字も更新しました` : '', keptLine]
+                    .filter((x) => x !== '')
+                    .join('。'),
                 });
+              }
             } catch (e) {
               if (!disposed)
                 dispatcher.dispatch({
@@ -5466,4 +5475,19 @@ export function connectStoreEffects(
  */
 function rewriteRefusedLids(lid: string, kind: string): { lids?: readonly string[] } {
   return kind === 'attachment-name' ? {} : { lids: [lid] };
+}
+
+/** 題名を知らせに入れる長さの上限(1 行が溢れない。`rename-undo.ts` と同じ)。 */
+const KEPT_TITLE_MAX = 24;
+
+/**
+ * 🔴 **書き換えなかった `[[旧い題名]]` の 1 行**(#2406 / 外部レビュー Q-086)。無ければ `''`。
+ * ⚠ 題名は「」で囲む(メッセージに残す時に中身を伏せる ── `sanitizeMessageText`)。
+ */
+export function renameKeptLinksLine(oldTitle: string, kept: { notes: number; reason: 'same-title' | 'unwritable' } | undefined): string {
+  if (kept === undefined || kept.notes <= 0) return '';
+  const t = [...oldTitle.trim()];
+  const shown = t.length > KEPT_TITLE_MAX ? `${t.slice(0, KEPT_TITLE_MAX).join('')}…` : t.join('');
+  const why = kept.reason === 'same-title' ? '同じ題名のノートがほかにあるので' : '新しい題名は [[ ]] の中に書けない字を含むので';
+  return `${why}、${kept.notes} 件のノートの「[[${shown}]]」は書き換えていません`;
 }
