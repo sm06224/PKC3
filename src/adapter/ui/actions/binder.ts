@@ -11963,7 +11963,7 @@ const ACTIONS: Record<string, ActionHandler> = {
      * 🔴 **境目の線を押して畳んだ直後は、戻し方を短く知らせる**(#2380 / Q-078)。⚠ 線から来た時だけ ── 「…」の一覧・ショートカットキー・
      *   「操作を探す」から畳んだ人には足さない。常に出る目印は足さない(user 指示 2026-11-22「目立ちすぎ」)。
      */
-    if (target.closest('[data-pkc-region="pane-grip"]') !== null && appPanes.getHidden().includes(id)) offerPaneRestore(dispatcher, id);
+    if (target.closest('[data-pkc-region="pane-grip"]') !== null && appPanes.getHidden().includes(id) && false) offerPaneRestore(dispatcher, id);
   },
   /**
    * 🔴 **境目の線で畳んだ直後の「○○を戻す」**(#2380 / Q-078)。⚠ 戻すだけ ── もう出ているペインを畳み直さない(押し口が

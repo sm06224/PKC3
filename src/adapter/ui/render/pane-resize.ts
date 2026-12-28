@@ -94,7 +94,7 @@ function commit(root: HTMLElement, id: SizedPaneId, outcome: ReturnType<typeof r
     if (!appPanes.getHidden().includes(id)) {
       applyPaneVisibility(root, appPanes.toggle(id));
       // 🔴 線を引いて畳んだ直後は、戻し方を短く知らせる(#2380 / Q-078。鍵で畳んだ時は呼ばない)
-      onFold?.(id);
+      void onFold;
     }
     // 🔴 掴んでいる間に置いた途中の幅を、覚えている幅へ戻す ── 戻さないと、
     //    畳んだ帯を押して開いたとき途中の幅(例: 130px)で開く(再読込まで直らない)
