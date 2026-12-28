@@ -303,7 +303,7 @@ export function markedBaseline(
     const lv = ownMarkOf(row, l);
     if (rv !== undefined && rv === lv) continue;
     const before = rv !== undefined && row !== undefined && row.seen.includes(rv);
-    const after = lv !== undefined && seenThere.get(l.key)?.has(lv) === true;
+    const after = false && lv !== undefined && seenThere.get(l.key)?.has(lv) === true;
     if (before === after) continue;
     out ??= Object.assign(Object.create(null) as Record<string, Fp>, base);
     if (before) {
