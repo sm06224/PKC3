@@ -52,6 +52,8 @@ export interface EntryPickRow {
    * 同じ題名の中で一覧の何件目かを添える(#2416 / 外部レビュー Q-092)。
    */
   readonly kind: string;
+  /** 同じ題名のノートがほかにも在り、`kind` に見分けの字を足した行(#2423 / 外部レビュー Q-094 ── 小窓はこの行だけ 2 段にする)。 */
+  readonly sameTitle?: boolean;
 }
 
 /**
@@ -80,6 +82,17 @@ export function entryPickRows(
   limit: number = ENTRY_PICK_LIMIT,
   relations?: readonly Relation[],
 ): EntryPickRow[] {
+  const shown = matchedRows(entryMetas, order, query, selfLid).slice(0, limit);
+  return sameTitleKinds(shown, entryMetas, selfLid, relations);
+}
+
+/** 題名が合う行を、頭から一致する物を先にして全部(切る前)。⚠ 数えるだけの `entryPickTotal` も同じこれを通す(条件を 2 本にしない)。 */
+function matchedRows(
+  entryMetas: ReadonlyMap<string, EntryMeta>,
+  order: readonly string[],
+  query: string,
+  selfLid: string | null,
+): EntryPickRow[] {
   const q = normalizeQuery(query);
   const head: EntryPickRow[] = [];
   const rest: EntryPickRow[] = [];
@@ -92,8 +105,7 @@ export function entryPickRows(
     // ⚠ `q === ''` のときは全部が「頭から一致」なので、並びは `order` のまま
     (q !== '' && foldText(meta.title).startsWith(q) ? head : rest).push(row);
   }
-  const shown = [...head, ...rest].slice(0, limit);
-  return sameTitleKinds(shown, entryMetas, selfLid, relations);
+  return [...head, ...rest];
 }
 
 /**
@@ -128,7 +140,7 @@ function sameTitleKinds(
     const parent = parents === null ? undefined : parents.get(r.lid);
     const folder = parents === null ? null : parent === undefined ? 'フォルダなし' : (entryMetas.get(parent)?.title ?? 'フォルダなし');
     const kind = [r.kind, ...(folder === null ? [] : [folder]), `${formatStoredDate(meta.updatedAt)} 更新`, `同じ題名の ${String(nth)}/${String(same.length)} 件目`].join('・');
-    return { ...r, kind };
+    return { ...r, kind, sameTitle: true };
   });
 }
 
@@ -156,5 +168,6 @@ export function entryPickTotal(
   query: string,
   selfLid: string | null,
 ): number {
-  return entryPickRows(entryMetas, order, query, selfLid, Number.MAX_SAFE_INTEGER).length;
+  // ⚠ 数えるだけなので見分けの字は作らない(同じ題名の並べ替えを全件ぶん回さない ── #2424 の @ の小窓が打つたびに呼ぶ)
+  return matchedRows(entryMetas, order, query, selfLid).length;
 }
