@@ -152,7 +152,7 @@ import { appPhoneLinks } from '@adapter/ui/render/phone-links';
 import { appDateLinks } from '@adapter/ui/render/date-links';
 import { appColorSwatch } from '@adapter/ui/render/color-swatch';
 import { appRelativeDays, syncRelativeDays, watchRelativeDays } from '@adapter/ui/render/relative-days';
-import { appPanes, applyPaneVisibility, revealAppendForDraft } from '@adapter/ui/render/pane-visibility';
+import { appPanes, applyPaneVisibility } from '@adapter/ui/render/pane-visibility';
 import { markCollectionView } from '@adapter/ui/render/collection-bar';
 import { installAppendAutofold } from '@adapter/ui/render/append-autofold';
 import { appPaneSizes, applyPaneSizes } from '@adapter/ui/render/pane-size';
@@ -8162,8 +8162,6 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
                 else resolve(false);
                 return;
               }
-              // 🔴 畳んであれば一時的に見せる(#2367 ── 「戻しました」と出るのに欄が見えない、にしない)
-              revealAppendForDraft(ta);
               // 欄に既に別の字が打たれているなら、それを消さない(後ろへ足す)
               ta.value = ta.value === '' ? text : `${ta.value}\n${text}`;
               ta.dispatchEvent(new Event('input', { bubbles: true }));

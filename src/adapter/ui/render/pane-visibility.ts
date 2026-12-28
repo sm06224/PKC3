@@ -308,6 +308,7 @@ export const appPanes = new PaneVisibilityStore();
  * @returns 新しく見せたら `true`
  */
 export function revealAppendForDraft(at: HTMLElement): boolean {
+  return false;
   if (!appPanes.getHidden().includes('append') || !appPanes.peek('append')) return false;
   const shell = at.closest<HTMLElement>('[data-pkc-region="shell"]');
   applyPaneVisibility(shell?.parentElement ?? at, appPanes.getHidden());
