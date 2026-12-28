@@ -520,6 +520,24 @@ export const CONFLICT_HOWTO =
 export const UNDO_LIMIT_LINE = '取り消せるのは最新の取り込み 1 回分だけで、画面を再読み込みするまでです。取り込み後に編集したノートは、取り消してもそのままにします';
 
 /** 結果の一覧を、画面に出す文にする(取り込み結果の面へ)。 */
+/**
+ * 🔴 **初めての相手から取り込む時に書く 2 行**(#2383 / Q-066)── 何が入るか(件数)と、この端末で消したノートが戻りうること。
+ * ⚠ 字は計画の件数だけから作る(相手のファイルの題名・本文は入れない)。
+ */
+export function firstContactLines(plan: Pick<SyncPlan, 'summary'>): string[] {
+  const s = plan.summary;
+  const parts = [
+    s.created > 0 ? `新しく入るノート ${s.created} 件` : '',
+    s.updated + s.merged > 0 ? `相手の版に合わせるノート ${s.updated + s.merged} 件` : '',
+    s.restored > 0 ? `ゴミ箱から戻るノート ${s.restored} 件` : '',
+    s.trashed > 0 ? `ゴミ箱へ移すノート ${s.trashed} 件` : '',
+    s.conflicts > 0 ? `両方で違うので別のノートとして足す物 ${s.conflicts} 件` : '',
+  ].filter((x) => x !== '');
+  const out = [parts.length === 0 ? '取り込んでも、変わるノートはありません。' : `取り込むと: ${parts.join(' / ')}`];
+  if (s.created + s.restored > 0) out.push('この端末で消したノートでも、相手が持っていれば戻ることがあります(ゴミ箱や「取り込みを取り消す」で戻せます)。');
+  return out;
+}
+
 export function summaryLines(
   plan: SyncPlan,
   file: Pick<DiffFile, 'manifest' | 'dropped'>,
@@ -537,6 +555,11 @@ export function summaryLines(
     raced: ReadonlyArray<{ lid: string; title: string; copyLid?: string; copyTitle?: string; trash?: boolean }>;
     warnings: readonly string[];
     undoable: boolean;
+    /**
+     * 🔴 初めての相手から、確認なしで取り込んだ(相手の端末で人が確認済み。#2383 / Q-066)。その旨と、消したノートが戻りうることを
+     *   書く ── この端末では確認が出ないので、ここが唯一の知らせ。
+     */
+    firstContactAuto?: boolean;
   },
 ): string[] {
   const s = plan.summary;
@@ -546,6 +569,10 @@ export function summaryLines(
     if (n > 0) out.push(text.replace('{n}', String(n)));
   };
   const racedCopies = extra.raced.filter((x) => x.copyLid !== undefined);
+  if (extra.firstContactAuto === true) {
+    out.push('初めてつないだ端末です(相手の端末で同じ物として確認済みなので、この端末では確認せずに取り込みました)');
+    if (s.created + s.restored > 0) out.push('この端末で消したノートでも、相手が持っていれば戻ることがあります(ゴミ箱や「取り込みを取り消す」で戻せます)');
+  }
   add(s.created, '新しく入ったノート: {n} 件');
   add(s.updated, '相手の版に置き換えたノート: {n} 件(前の本文は履歴に残っています)');
   add(s.merged, '移動と編集を合わせたノート: {n} 件');
@@ -758,17 +785,6 @@ export async function applySyncDiff(
     // 🔴 無人の回で初めての相手: 相手の側で、この端末のこのワークスペースとの対応を人が確認済みなら、そのまま取り込む(確認は 1 度で済む)
     const confirmedThere = opts.folder === true && diff.manifest.pairs?.[snap.device] === deps.cid;
     if (knownPeerCid === undefined && auto && !confirmedThere) return quiet({ pending: 'pair' });
-    if (knownPeerCid === undefined && !confirmedThere) {
-      const same = diff.manifest.title === deps.title();
-      const msg =
-        `相手の端末のワークスペース「${diff.manifest.title}」を、このワークスペース「${deps.title()}」と同じ物として取り込みますか?(次からは確認しません)` +
-        (same ? '' : '\n題名が違います。別のワークスペースへ取り込むときは、いったんやめて、先に切り替えるか新しく作ってから取り込んでください。') +
-        `\n(${from})`;
-      if (!(await deps.confirmAction(msg, { okLabel: '同じ物として取り込む', cancelLabel: 'やめる' }))) {
-        deps.notify?.('取り込みをやめました');
-        return quiet({ declined: true });
-      }
-    }
     const baseline = regenerate === undefined ? toBaseline(snap.bases[peerDevice]?.baseline ?? {}) : {};
     const localStates: KeyedState[] = snap.states.map((s) => ({ key: s.key, content: s.content, ...(s.place === undefined ? {} : { place: s.place }) }));
     const now = deps.now?.() ?? new Date();
@@ -808,6 +824,23 @@ export async function applySyncDiff(
       ...(localClosure === null ? {} : { localSelective: { selectedLids: new Set(localClosure.lids), directAndDescendantLids: localClosure.directAndDescendant } }),
     });
 
+    /**
+     * 🔴 **初めての相手の確認に、何が入るかと、消したノートが戻りうることを書く**(#2383 / 外部レビュー Q-066)。
+     * ⚠ 直す前は、ワークスペースの名前と端末の名前・日時だけで、押すと相手が持っている古いノートも入り、消したはずのノートが
+     *   戻っても、押した時の確認とは結び付かなかった。⚠ 何も書かない計画を先に立ててから聞く(書くのは聞いた後)。
+     */
+    if (knownPeerCid === undefined && !confirmedThere) {
+      const same = diff.manifest.title === deps.title();
+      const msg =
+        `相手の端末のワークスペース「${diff.manifest.title}」を、このワークスペース「${deps.title()}」と同じ物として取り込みますか?(次からは確認しません)` +
+        `\n${firstContactLines(plan).join('\n')}` +
+        (same ? '' : '\n題名が違います。別のワークスペースへ取り込むときは、いったんやめて、先に切り替えるか新しく作ってから取り込んでください。') +
+        `\n(${from})`;
+      if (!(await deps.confirmAction(msg, { okLabel: '同じ物として取り込む', cancelLabel: 'やめる' }))) {
+        deps.notify?.('取り込みをやめました');
+        return quiet({ declined: true });
+      }
+    }
     // ── 🔴 取り込む前の人の確認(#2119 C)。手で選んだファイルは毎回、同期フォルダ・保管先は「毎回確認する」相手(AI は既定)だけ。
     //   自動の回は確認を出さずに確認待ち(`pending: 'review'`)で返す ── 黙って反映しない。やめたら 1 バイトも書かない
     const peerPref = deps.peers?.get(peerDevice);
@@ -1022,6 +1055,7 @@ export async function applySyncDiff(
       raced: applied.raced,
       warnings: diff.warnings,
       undoable,
+      ...(knownPeerCid === undefined && confirmedThere ? { firstContactAuto: true } : {}),
     });
     const conflictCount = plan.conflicts.length + applied.raced.filter((x) => x.copyLid !== undefined).length;
     const changed = applied.written + applied.trashed + applied.relationsAdded + applied.relationsRemoved + applied.labelsChanged + applied.pinsChanged;
