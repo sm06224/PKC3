@@ -74,6 +74,7 @@ import {
   SYNC_SCOPE,
   syncScope,
 } from '@features/sync/sync-state';
+import { markOf } from '@features/sync/sync-marks';
 import { isReservedSyncLid, isSyncRelationKind } from '@features/sync/sync-guard';
 import {
   deleteSetting,
@@ -96,6 +97,8 @@ import {
   readStoredRevivals,
   readTombstones,
   readUndone,
+  readMarks,
+  writeMarks,
   recordDeletion,
   recordDeletions,
   storeRevivals,
@@ -4280,7 +4283,9 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
     putSetting(database, syncScope(cid), SYNC_KEY_PAIR_PREFIX + input.peer, input.peerCid);
     // 🔴 相手が運んできた戻した記録を憶える(#2363 ── 次から自分のファイルでも配る。3 台目にも届くように)
     if (input.revivals !== undefined) storeRevivals(database, cid, input.revivals, input.nowIso, rec);
-    writeBase(database, cid, input.peer, input.baseline, input.nowIso, rec);
+    // 🔴 版の印(#2378): 受け取った版の印を引き継ぐ / 読んだ印を足す(取り消しの控えにも入る)
+    if (input.markUpdates !== undefined) writeMarks(database, cid, input.markUpdates, rec);
+    writeBase(database, cid, input.peer, input.baseline, input.nowIso, rec, input.baselineMarks);
     writeSeq(database, advanceSeq(readSeq(database), input.peerSeq), rec);
     database.exec('COMMIT');
     return { ...result, raced, undo: { entries: undoEntries, relationsAdded: relAdded, relationsRemoved: relRemoved, rows: [...prevRows.values()], attrs: attrRows } };
@@ -6494,6 +6499,14 @@ const handlers: Handlers = {
       revivals: mergeRevivals(revivedOf(tombs, present), readStoredRevivals(database, req.cid)),
       // 🔴 取り消した版(#2374)。いま在るノートの物は使わない(また持っている)
       undone: readUndone(database, req.cid).filter((m) => !present.has(m.key)),
+      // 🔴 版の印(#2378)。いま在るノートの物だけ
+      marks: readMarks(database, req.cid)
+        .filter((m) => present.has(m.key))
+        .map((m) => ({
+          key: m.key,
+          ...(m.row.own === undefined ? {} : { own: { content: m.row.own.fp.content, ...(m.row.own.fp.place === undefined ? {} : { place: m.row.own.fp.place }), v: m.row.own.v } }),
+          seen: [...m.row.seen],
+        })),
       pairs: readPairs(database, req.cid),
       bases: readBases(database, req.cid),
       outs: readOuts(database, req.cid),
@@ -6543,8 +6556,18 @@ const handlers: Handlers = {
       const seq = readSeq(database) + 1;
       writeSeq(database, seq);
       writeOut(database, req.cid, seq, req.digest);
+      // 🔴 版の印(#2378)。⚠ ファイルを書く前に憶える(書けずに終わっても、次の回は同じ版に同じ印 = 余分に増えるのはコピー 1 つまで)
+      let marks: Array<{ key: string; v: string }> | undefined;
+      if (req.marks !== undefined) {
+        marks = req.marks.map((m) => ({ key: m.key, v: m.v ?? markOf(device, seq) }));
+        writeMarks(
+          database,
+          req.cid,
+          req.marks.filter((m) => m.v === undefined).map((m) => ({ key: m.key, own: { fp: m.place === undefined ? { content: m.content } : { content: m.content, place: m.place }, v: markOf(device, seq) } })),
+        );
+      }
       database.exec('COMMIT');
-      return { device, seq };
+      return { device, seq, ...(marks === undefined ? {} : { marks }) };
     } catch (err) {
       try {
         database.exec('ROLLBACK');

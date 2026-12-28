@@ -23,6 +23,7 @@ import { isSyncRelationKind } from './sync-guard';
 import { labelFp, pinFp, placeFp, relationFp } from './sync-fp';
 import { attrLidOf, isAttrKey, isNoteKey, isRelKey, labelKey, pinKey, LABEL_PREFIX } from './sync-attr';
 import { dropCancelled, mergeRevivals, type Revival, type UndoneMark } from './sync-state';
+import { addSeen, ownMarkOf, type MarkRow, type MarkUpdate } from './sync-marks';
 
 export interface PlanUpsert {
   lid: string;
@@ -104,6 +105,10 @@ export interface SyncPlan {
   pinSets: Array<{ lid: string; on: boolean }>;
   /** 取り込み後に記録する、この相手の「前回の合意」。 */
   baseline: Baseline;
+  /** 🔴 その記録に添える相手の版の印(#2378)。印の無いファイルでは空。 */
+  baselineMarks: Record<string, string>;
+  /** 🔴 こちらの版の印の行を変える物(#2378。受け取った版の印を引き継ぐ / 読んだ印を足す)。印を見ない時は空。 */
+  markUpdates: MarkUpdate[];
   conflicts: PlanConflict[];
   /** 本文が入っていなくて取り込めなかったノートの題名(こちらに題名が無ければ lid)。 */
   needFull: string[];
@@ -139,6 +144,12 @@ export interface PlanInput {
   localUndone?: readonly UndoneMark[];
   /** 保存してある、この相手の前回の合意。 */
   baseline: Baseline;
+  /**
+   * 🔴 版の印(#2378)。`localMarks` = こちらの印の行(ノートごと)/ `baselineMarks` = 保存してある記録に添えた相手の版の印。
+   * 省略 = 印を見ない・変えない(今までと同じ)。⚠ 印の無いファイルでは、どちらを渡しても今までと同じ判定。
+   */
+  localMarks?: ReadonlyMap<string, MarkRow>;
+  baselineMarks?: Readonly<Record<string, string>>;
   /** 競合のコピーの題名に付ける日付(`YYYY-MM-DD`)。 */
   date: string;
   genLid(): string;
@@ -235,6 +246,77 @@ export function effectiveBaseline(
   return out;
 }
 
+/**
+ * 🔴 **見る所 1: 相手の前回の版の記録**(#2378 / Q-064)。字(指紋)は前回の記録と同じなのに、印が違う = 相手はその後で変えて、
+ *   前の字へ戻した。記録の版を祖先にすると「相手は変えていない」と読み、こちらの続きで相手の戻しを黙って上書きする。
+ *   ⚠ 代わりに、相手が見たこちらの版(`peerBase`)を記録の版として渡す(相手の今の版と違う時だけ。同じなら今までどおり)。
+ * ⚠ 印が片方でも無い(古い版のファイル・印を書く前の記録)キーは今までどおり。
+ */
+export function markRevertedStored(
+  stored: Baseline,
+  storedMarks: Readonly<Record<string, string>>,
+  peerBase: readonly { key: string; c: string; p?: string }[],
+  remote: ReadonlyMap<string, Fp>,
+  remoteMarks: ReadonlyMap<string, string>,
+): Baseline {
+  let out: Record<string, Fp> | null = null;
+  const pb = new Map(peerBase.map((p) => [p.key, p] as const));
+  for (const [key, rv] of remoteMarks) {
+    const sv = storedMarks[key];
+    const S = stored[key];
+    const R = remote.get(key);
+    if (sv === undefined || sv === rv || S === undefined || R === undefined || !fpEqual(S, R)) continue;
+    const p = pb.get(key);
+    if (p === undefined) continue;
+    const pf: Fp = p.p === undefined ? { content: p.c } : { content: p.c, place: p.p };
+    if (fpEqual(pf, R)) continue;
+    out ??= Object.assign(Object.create(null) as Record<string, Fp>, stored);
+    out[key] = pf;
+  }
+  return out ?? stored;
+}
+
+/**
+ * 🔴 **見る所 2・3**(#2378 / Q-067)。こちらと相手の両方に在り、版が違うノートで:
+ * - **相手の版をこちらは前に読んで合わせている**(相手の今の版の印が、こちらの読んだ印に在る)→ 相手の版はこちらの版の前。
+ *   相手の版を祖先にする(こちらの版が残る)。
+ * - **相手は、こちらの今の版を見た上での版**(こちらの今の版の印が、相手のファイルの記録 = 相手が見た版に在る)→ 相手の版は
+ *   こちらの版の続き。こちらの版を祖先にする(相手の版を受け取る)。
+ * ⚠ 両方が当たる・どちらも当たらない・印が無いキーは今までどおり(`via` に載らない)。
+ */
+export function markedBaseline(
+  base: Baseline,
+  local: readonly KeyedState[],
+  remote: ReadonlyMap<string, Fp>,
+  remoteMarks: ReadonlyMap<string, string>,
+  localMarks: ReadonlyMap<string, MarkRow>,
+  seenThere: ReadonlyMap<string, ReadonlySet<string>>,
+): { baseline: Baseline; via: Map<string, 'remote' | 'local'> } {
+  const via = new Map<string, 'remote' | 'local'>();
+  let out: Record<string, Fp> | null = null;
+  for (const l of local) {
+    if (!isNoteKey(l.key)) continue;
+    const R = remote.get(l.key);
+    if (R === undefined || fpEqual(l, R)) continue;
+    const rv = remoteMarks.get(l.key);
+    const row = localMarks.get(l.key);
+    const lv = ownMarkOf(row, l);
+    if (rv !== undefined && rv === lv) continue;
+    const before = rv !== undefined && row !== undefined && row.seen.includes(rv);
+    const after = lv !== undefined && seenThere.get(l.key)?.has(lv) === true;
+    if (before === after) continue;
+    out ??= Object.assign(Object.create(null) as Record<string, Fp>, base);
+    if (before) {
+      out[l.key] = R.place === undefined ? { content: R.content } : { content: R.content, place: R.place };
+      via.set(l.key, 'remote');
+    } else {
+      out[l.key] = l.place === undefined ? { content: l.content } : { content: l.content, place: l.place };
+      via.set(l.key, 'local');
+    }
+  }
+  return { baseline: out ?? base, via };
+}
+
 export function planSyncImport(input: PlanInput): SyncPlan {
   const { remote } = input;
   const c = remote.container;
@@ -328,7 +410,34 @@ export function planSyncImport(input: PlanInput): SyncPlan {
    * こちらのノートをゴミ箱へ移す。⚠ 相手に在るノートの印は使わない(相手がまた受け取った)。
    */
   const undoneThere = new Set((c.undone ?? []).map((u) => u.key).filter((k) => !remoteFp.has(k)));
-  const fullBaseline0 = effectiveBaseline(input.baseline, peerBase, input.localStates, remoteFp, new Set(localTombstones.map((t) => t.key)));
+  /**
+   * 🔴 版の印(#2378)。相手の今の版の印(ファイルの指紋の欄。測り直した指紋と字が違えば使わない)と、相手のファイルの記録に載った
+   *   印(= 相手が見た版。全部の相手の分)。⚠ こちらの印の行を渡されない時(`localMarks` 省略)は見ない。
+   */
+  const localMarks = input.localMarks;
+  const rMark = new Map<string, string>();
+  const seenThere = new Map<string, Set<string>>();
+  if (localMarks !== undefined) {
+    for (const f of c.fingerprints) {
+      if (f.v === undefined || !isNoteKey(f.key)) continue;
+      const R = remoteFp.get(f.key);
+      if (R === undefined || R.content !== f.c || (!placeFree && R.place !== f.p)) continue;
+      rMark.set(f.key, f.v);
+    }
+    const addThere = (l: readonly { key: string; v?: string }[]): void => {
+      for (const f of l) {
+        if (f.v === undefined || !isNoteKey(f.key)) continue;
+        const set = seenThere.get(f.key) ?? new Set<string>();
+        set.add(f.v);
+        seenThere.set(f.key, set);
+      }
+    };
+    for (const l of Object.values(c.peerBases ?? {})) addThere(l);
+    addThere(c.peerBase);
+  }
+  const stored = localMarks === undefined ? input.baseline : markRevertedStored(input.baseline, input.baselineMarks ?? {}, peerBase, remoteFp, rMark);
+  let fullBaseline0 = effectiveBaseline(stored, peerBase, input.localStates, remoteFp, new Set(localTombstones.map((t) => t.key)));
+  if (localMarks !== undefined) fullBaseline0 = markedBaseline(fullBaseline0, input.localStates, remoteFp, rMark, localMarks, seenThere).baseline;
   let fullBaseline: Baseline = fullBaseline0;
   if (undoneThere.size > 0) {
     // ⚠ キーで引く表なので `__proto__` などで prototype を書き換えない(`nextBaseline` と同じ作法)
@@ -667,6 +776,53 @@ export function planSyncImport(input: PlanInput): SyncPlan {
       }
     }
   }
+  /**
+   * 🔴 版の印(#2378)。① 記録に添える相手の版の印: 記録の版が相手の今の版と同じキーだけ(印の無い版には付けない)。
+   * ② こちらの印の行: 相手の版を受け取った → その版の印を引き継ぐ(印の無い版なら外す = 次の書き出しで新しく振る)/ 欄を合わせた →
+   *   外す(新しい版)。受け取った・合わせた・同じだった・コピーで両方残した → 相手の版の印と、相手が見た版の印を「読んだ印」に足す。
+   *   ⚠ こちらの版だけを残した(相手へ送る)時は足さない(相手の版を取り込んでいない)。
+   */
+  const baselineMarks = Object.create(null) as Record<string, string>;
+  const markUpdates: MarkUpdate[] = [];
+  if (localMarks !== undefined) {
+    for (const [k, fp] of Object.entries(next)) {
+      const rv = rMark.get(k);
+      const R = remoteFp.get(k);
+      if (rv !== undefined && R !== undefined && fpEqual(fp, R)) baselineMarks[k] = rv;
+    }
+    const upserted = new Set(upserts.filter((u) => u.reason !== 'copy').map((u) => u.lid));
+    const copied = new Set(conflicts.filter((x) => x.copyLid !== undefined).map((x) => x.lid));
+    for (const d of decisions) {
+      if (!isNoteKey(d.key) || isProtected(d.key)) continue;
+      const R = remoteFp.get(d.key);
+      if (R === undefined) continue;
+      const rv = rMark.get(d.key);
+      const row = localMarks.get(d.key);
+      let own: MarkUpdate['own'];
+      let took = false;
+      if ((d.action === 'take-remote' || (d.action === 'conflict' && d.resolution === 'restore-remote')) && upserted.has(d.key)) {
+        const nf = next[d.key];
+        own = rv !== undefined && nf !== undefined && fpEqual(nf, R) ? { fp: nf, v: rv } : null;
+        took = true;
+      } else if (d.action === 'merge' && upserted.has(d.key)) {
+        own = null;
+        took = true;
+      } else if (d.action === 'noop') {
+        const l = localFp.get(d.key);
+        took = l !== undefined && fpEqual(l, R);
+      } else if (d.action === 'conflict' && copied.has(d.key)) {
+        took = true;
+      }
+      if (!took) continue;
+      const add: string[] = rv === undefined ? [] : [rv];
+      for (const m of seenThere.get(d.key) ?? []) add.push(m);
+      const seen = addSeen(row?.seen ?? [], add);
+      const ownChanged =
+        own !== undefined && (own === null ? row?.own !== undefined : row?.own === undefined || row.own.v !== own.v || !fpEqual(row.own.fp, own.fp));
+      if (seen === null && !ownChanged) continue;
+      markUpdates.push({ key: d.key, ...(ownChanged ? { own } : {}), ...(seen === null ? {} : { seen }) });
+    }
+  }
   // 印を運ばないファイルでは、記録の印をそのまま持ち越す(判定に入れていないので、消えたことにしない)
   if (!carriesAttrs) {
     for (const [k, fp] of Object.entries(input.baseline)) if (isAttrKey(k)) next[k] = fp;
@@ -694,6 +850,8 @@ export function planSyncImport(input: PlanInput): SyncPlan {
     labelSets,
     pinSets,
     baseline: nextBaseline(Object.entries(next).map(([key, fp]) => ({ key, ...fp }))),
+    baselineMarks,
+    markUpdates,
     conflicts,
     needFull,
     selectiveSelectAdds,

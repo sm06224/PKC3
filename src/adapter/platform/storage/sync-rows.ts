@@ -9,6 +9,7 @@
 import type { Database } from '@sqlite.org/sqlite-wasm';
 import {
   decodeBaseline,
+  decodeBaselineMarks,
   decodeRevivals,
   decodeTombstone,
   decodeUndone,
@@ -35,6 +36,7 @@ import {
   SYNC_KEY_TOMB_PREFIX,
   SYNC_KEY_UNDEL_PREFIX,
   SYNC_KEY_UNDONE_PREFIX,
+  SYNC_KEY_MARK_PREFIX,
   SYNC_SCOPE,
   syncScope,
   TOMBSTONE_KEEP_DAYS,
@@ -45,6 +47,7 @@ import {
   type SyncScopeMode,
 } from '@features/sync/sync-state';
 import { isReservedSyncLid } from '@features/sync/sync-guard';
+import { decodeMarkRow, encodeMarkRow, isMark, type MarkRow, type MarkUpdate } from '@features/sync/sync-marks';
 import { bodyLinkTargets } from '@features/entry-ref/body-links';
 import { placeEntryLids } from '@features/markdown/place-notation';
 import { relationKey, type Baseline, type KeyedState, type Tombstone } from '@features/sync/change-set';
@@ -225,6 +228,43 @@ export function dropUndone(db: Database, cid: string, lid: string, rec?: RowReco
   deleteSetting(db, scope, SYNC_KEY_UNDONE_PREFIX + lid);
 }
 
+/** 版の印の行(#2378)を全部読む(`mark:<key>`)。 */
+export function readMarks(db: Database, cid: string): Array<{ key: string; row: MarkRow }> {
+  const out: Array<{ key: string; row: MarkRow }> = [];
+  for (const r of rowsOf(db, syncScope(cid), SYNC_KEY_MARK_PREFIX)) {
+    const key = r.k.slice(SYNC_KEY_MARK_PREFIX.length);
+    if (key === '') continue;
+    out.push({ key, row: decodeMarkRow(r.v) });
+  }
+  return out;
+}
+
+/**
+ * 版の印の行(#2378)を変える。`own: null` = 今の版の印を外す / `own` 省略 = 触らない / `seen` 省略 = 触らない。
+ * 行が空になったら消す。
+ */
+export function writeMarks(db: Database, cid: string, updates: ReadonlyArray<MarkUpdate>, rec?: RowRecorder): void {
+  const scope = syncScope(cid);
+  for (const u of updates) {
+    if (u.key === '') continue;
+    const k = SYNC_KEY_MARK_PREFIX + u.key;
+    const cur = decodeMarkRow(getSetting(db, scope, k));
+    const own = u.own === undefined ? cur.own : u.own === null || !isMark(u.own.v) ? undefined : u.own;
+    const seen = u.seen === undefined ? cur.seen : u.seen.filter(isMark);
+    rec?.(scope, k);
+    if (own === undefined && seen.length === 0) deleteSetting(db, scope, k);
+    else putSetting(db, scope, k, encodeMarkRow(own === undefined ? { seen } : { own, seen }));
+  }
+}
+
+/** 版の印の行を外す(ノートを消した時。#2378)。 */
+export function dropMark(db: Database, cid: string, lid: string, rec?: RowRecorder): void {
+  const scope = syncScope(cid);
+  if (getSetting(db, scope, SYNC_KEY_MARK_PREFIX + lid) === null) return;
+  rec?.(scope, SYNC_KEY_MARK_PREFIX + lid);
+  deleteSetting(db, scope, SYNC_KEY_MARK_PREFIX + lid);
+}
+
 /** 削除の記録を 1 本書く。期限・件数の整理もここ(書くときだけ。ゴミ箱を空にしても呼ばない)。 */
 export function writeTombstone(db: Database, cid: string, t: Tombstone, rec?: RowRecorder): void {
   const scope = syncScope(cid);
@@ -255,21 +295,23 @@ export function readPairs(db: Database, cid: string): Record<string, string> {
   return out;
 }
 
-export function readBases(db: Database, cid: string): Record<string, { baseline: Baseline; at: string | null }> {
+export function readBases(db: Database, cid: string): Record<string, { baseline: Baseline; at: string | null; marks?: Record<string, string> }> {
   const scope = syncScope(cid);
-  const out = Object.create(null) as Record<string, { baseline: Baseline; at: string | null }>;
+  const out = Object.create(null) as Record<string, { baseline: Baseline; at: string | null; marks?: Record<string, string> }>;
   for (const r of rowsOf(db, scope, SYNC_KEY_BASE_PREFIX)) {
     const peer = r.k.slice(SYNC_KEY_BASE_PREFIX.length);
-    out[peer] = { baseline: decodeBaseline(r.v), at: getSetting(db, scope, SYNC_KEY_BASEAT_PREFIX + peer) };
+    const marks = decodeBaselineMarks(r.v);
+    // 🔴 版の印(#2378)は在る時だけ載せる(無ければ今までと同じ形)
+    out[peer] = { baseline: decodeBaseline(r.v), at: getSetting(db, scope, SYNC_KEY_BASEAT_PREFIX + peer), ...(Object.keys(marks).length === 0 ? {} : { marks }) };
   }
   return out;
 }
 
-export function writeBase(db: Database, cid: string, peer: string, base: Baseline, nowIso: string, rec?: RowRecorder): void {
+export function writeBase(db: Database, cid: string, peer: string, base: Baseline, nowIso: string, rec?: RowRecorder, marks?: Readonly<Record<string, string>>): void {
   const scope = syncScope(cid);
   rec?.(scope, SYNC_KEY_BASE_PREFIX + peer);
   rec?.(scope, SYNC_KEY_BASEAT_PREFIX + peer);
-  putSetting(db, scope, SYNC_KEY_BASE_PREFIX + peer, encodeBaseline(base));
+  putSetting(db, scope, SYNC_KEY_BASE_PREFIX + peer, encodeBaseline(base, marks));
   putSetting(db, scope, SYNC_KEY_BASEAT_PREFIX + peer, nowIso);
 }
 
@@ -550,6 +592,8 @@ export function recordDeletions(
     putSetting(db, scope, SYNC_KEY_TOMB_PREFIX + x.lid, encodeTombstone(t));
     // 消したので、取り消した版の印は要らない(削除の記録が相手へ伝える。#2374)
     dropUndone(db, cid, x.lid, rec);
+    // 版の印も要らない(#2378。戻した時は新しい版として印を振り直す)
+    dropMark(db, cid, x.lid, rec);
   }
   if (own > 0) writeSeq(db, base + own, rec);
   pruneTombstoneRows(db, cid, rec);

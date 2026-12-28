@@ -876,7 +876,11 @@ export type StorageRequest =
    */
   | { op: 'syncConfigure'; enabled: boolean }
   | { op: 'syncSnapshot'; cid: string; ensureDevice?: boolean }
-  | { op: 'syncCommitExport'; cid: string; digest: string }
+  /**
+   * `marks`(#2378): 書き出すノートの版の印。`v` の無い物は、進めた連番で新しい印を振る(`<端末 id>.<連番>`)。同じ tx で憶え、
+   * 振った後の一覧を返す。⚠ 省略 = 印を憶えない(今までと同じ)。
+   */
+  | { op: 'syncCommitExport'; cid: string; digest: string; marks?: Array<{ key: string; content: string; place?: string; v?: string }> }
   /** バックアップの種の指紋を、相手(書き出した端末)の「前回の合意」として書く。⚠ 既にその相手の記録が在れば書かない。 */
   | { op: 'syncSeed'; cid: string; peer: string; baseline: Record<string, { content: string; place?: string }>; nowIso: string }
   | { op: 'syncApply'; cid: string; input: SyncApplyInput }
@@ -952,6 +956,10 @@ export interface SyncApplyInput {
    */
   selectiveSelectAdds?: string[];
   baseline: Record<string, { content: string; place?: string }>;
+  /** 🔴 記録に添える相手の版の印(#2378)。省略 = 添えない。 */
+  baselineMarks?: Record<string, string>;
+  /** 🔴 こちらの版の印の行を変える物(#2378)。`own: null` = 外す。省略 = 触らない。 */
+  markUpdates?: Array<{ key: string; own?: { fp: { content: string; place?: string }; v: string } | null; seen?: string[] }>;
   nowIso: string;
 }
 
@@ -1027,8 +1035,13 @@ export interface SyncSnapshotResult {
   /** 生きているノートの色ラベル・ピン留め(段 3)。 */
   labels: Array<{ lid: string; color: number }>;
   pins: string[];
-  /** 相手の端末 id → 前回の合意と、その時刻。 */
-  bases: Record<string, { baseline: Record<string, { content: string; place?: string }>; at: string | null }>;
+  /** 相手の端末 id → 前回の合意と、その時刻。`marks` = 記録に添えた相手の版の印(#2378。在る時だけ)。 */
+  bases: Record<string, { baseline: Record<string, { content: string; place?: string }>; at: string | null; marks?: Record<string, string> }>;
+  /**
+   * 🔴 版の印の行(#2378。いま在るノートの物)。`own` = こちらの今の版の印(指紋が今と同じ時だけ有効)/ `seen` = 読んだ印。
+   * ⚠ 省略 = 印を知らない(書き出しで印を振らない・取り込みで印を見ない)。
+   */
+  marks?: Array<{ key: string; own?: { content: string; place?: string; v: string }; seen: string[] }>;
   /** 連番 → 書き出した指紋の要約。 */
   outs: Record<number, string>;
   /** 選択同期の設定(#2066 段 5-A)。行が無ければ `'all'` / `'1hop'` / 指定なし。 */
@@ -1678,7 +1691,7 @@ export interface ResultMap {
   rescueRevisions: RescueRevisionsPage;
   syncConfigure: null;
   syncSnapshot: SyncSnapshotResult;
-  syncCommitExport: { device: string; seq: number };
+  syncCommitExport: { device: string; seq: number; marks?: Array<{ key: string; v: string }> };
   syncSeed: { written: boolean };
   syncApply: SyncApplyResult;
   syncUndo: { restored: number; skipped: number };

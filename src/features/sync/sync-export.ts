@@ -79,8 +79,10 @@ export interface ExportInput {
   seq: number;
   states: readonly KeyedState[];
   tombstones: readonly Tombstone[];
-  /** 選んだ相手の前回の合意と時刻(初回は `null`)。 */
-  peer: { baseline: Baseline; at: string | null } | null;
+  /** 選んだ相手の前回の合意と時刻(初回は `null`)。`marks` = 相手の版の印(#2378)。 */
+  peer: { baseline: Baseline; at: string | null; marks?: Readonly<Record<string, string>> } | null;
+  /** 🔴 こちらの今の版の印(#2378。キー → 印)。省略 = 印を書かない(今までと同じ)。 */
+  marks?: ReadonlyMap<string, string>;
   /** 「全件」を選んだ。 */
   all: boolean;
   nowMs: number;
@@ -100,8 +102,24 @@ export interface ExportPlan {
   peerBase: DiffFingerprint[];
 }
 
-const toFpList = (s: ReadonlyArray<{ key: string; content: string; place?: string }>): DiffFingerprint[] =>
-  s.map((x) => (x.place === undefined ? { key: x.key, c: x.content } : { key: x.key, c: x.content, p: x.place })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+/** 🔴 `marks` = キー → 版の印(#2378。ノートだけ)。在る物だけ `v` を添える(無ければ今までと同じ形)。 */
+const toFpList = (s: ReadonlyArray<{ key: string; content: string; place?: string }>, marks?: ReadonlyMap<string, string> | Readonly<Record<string, string>>): DiffFingerprint[] =>
+  s
+    .map((x) => {
+      const f: DiffFingerprint = x.place === undefined ? { key: x.key, c: x.content } : { key: x.key, c: x.content, p: x.place };
+      const m = marks === undefined ? undefined : marks instanceof Map ? marks.get(x.key) : (marks as Readonly<Record<string, string>>)[x.key];
+      if (m !== undefined && isNoteKey(x.key)) f.v = m;
+      return f;
+    })
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+/** 書き直すかの要約に入れる版の印(#2378)。印が 1 つも無ければ `null`(要約を変えない ── 印を知らない書き手は今までと同じ)。 */
+function marksDigest(fingerprints: readonly DiffFingerprint[], peerBases: Readonly<Record<string, readonly DiffFingerprint[]>>): string | null {
+  const rows: string[] = [];
+  for (const f of fingerprints) if (f.v !== undefined) rows.push(JSON.stringify(['', f.key, f.v]));
+  for (const [d, l] of Object.entries(peerBases)) for (const f of l) if (f.v !== undefined) rows.push(JSON.stringify([d, f.key, f.v]));
+  return rows.length === 0 ? null : sha256Hex(rows.sort().join(','));
+}
 
 /** 古い記録か(削除の記録の整理期間より前 / 時刻が無い・読めない)。 */
 export function isStaleBase(at: string | null, nowMs: number): boolean {
@@ -139,8 +157,8 @@ export function planExport(input: ExportInput): ExportPlan {
     complete,
     noteLids,
     tombstones,
-    fingerprints: toFpList(states),
-    peerBase: input.peer === null ? [] : toFpList(Object.entries(input.peer.baseline).map(([key, fp]) => ({ key, ...fp }))),
+    fingerprints: toFpList(states, input.marks),
+    peerBase: input.peer === null ? [] : toFpList(Object.entries(input.peer.baseline).map(([key, fp]) => ({ key, ...fp })), input.peer.marks),
   };
 }
 
@@ -172,8 +190,10 @@ export interface FolderExportInput {
   seq: number;
   states: readonly KeyedState[];
   tombstones: readonly Tombstone[];
-  /** 相手ごとの前回の合意と時刻。 */
-  bases: Readonly<Record<string, { baseline: Baseline; at: string | null }>>;
+  /** 相手ごとの前回の合意と時刻。`marks` = 相手の版の印(#2378)。 */
+  bases: Readonly<Record<string, { baseline: Baseline; at: string | null; marks?: Readonly<Record<string, string>> }>>;
+  /** 🔴 こちらの今の版の印(#2378。キー → 印)。省略 = 印を書かない(今までと同じ)。 */
+  marks?: ReadonlyMap<string, string>;
   /** 同期フォルダに自分以外のファイルがある端末。 */
   others: readonly string[];
   /** 「全件をください」と言っている端末(相手のファイルの `want` に自分の id がある)。 */
@@ -200,7 +220,7 @@ export function planFolderExport(input: FolderExportInput): FolderExportPlan {
   const peerBases: Record<string, DiffFingerprint[]> = {};
   for (const d of others) {
     const b = input.bases[d];
-    if (b !== undefined) peerBases[d] = toFpList(Object.entries(b.baseline).map(([key, fp]) => ({ key, ...fp })));
+    if (b !== undefined) peerBases[d] = toFpList(Object.entries(b.baseline).map(([key, fp]) => ({ key, ...fp })), b.marks);
   }
   const peerKeys = new Set<string>();
   for (const b of Object.values(input.bases)) for (const k of Object.keys(b.baseline)) peerKeys.add(k);
@@ -223,7 +243,7 @@ export function planFolderExport(input: FolderExportInput): FolderExportPlan {
     }
     noteLids = [...lids].sort();
   }
-  const fingerprints = toFpList(states);
+  const fingerprints = toFpList(states, input.marks);
   const tombstones = [...tombByKey.values()];
   const parts: unknown[] = [
     fingerprintDigest(fingerprints),
@@ -234,6 +254,9 @@ export function planFolderExport(input: FolderExportInput): FolderExportPlan {
   ];
   // 🔴 選択同期: 範囲と選択の集合の要約も入れる(対象を変えたら必ず書き直す)。全部のときは今までと同じ要約のまま
   if (sel !== undefined) parts.push(['selective', selectionDigest(sel.selectedLids)]);
+  // 🔴 版の印(#2378): 印が変わったら書き直す(印の無い時は要約を変えない)。印を書き始めた最初の 1 回は、中身が同じでも書き直す
+  const mk = marksDigest(fingerprints, peerBases);
+  if (mk !== null) parts.push(['marks', mk]);
   const writeKey = sha256Hex(JSON.stringify(parts));
   return { scope: sel === undefined ? 'all' : 'selective', complete, noteLids, tombstones, fingerprints, peerBases, writeKey };
 }

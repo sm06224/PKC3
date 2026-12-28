@@ -17,6 +17,8 @@ import { fingerprintDigest, planExport, planFolderExport, type SelectiveExport }
 import { resolveSelectiveClosure, type SelectiveClosure } from '@features/sync/selective-sync';
 import { planSyncImport, type SyncPlan } from '@features/sync/sync-plan';
 import { sha256Hex } from '@features/sync/sha256';
+import { markOf, type MarkRow } from '@features/sync/sync-marks';
+import { isNoteKey } from '@features/sync/sync-attr';
 import { deviceIdFromBytes, isSameDevice } from '@features/sync/sync-state';
 import { deviceOfFileName, folderWriteKey } from '@features/sync/sync-folder';
 import { HASH_MAX_BYTES, sha256Hex as blobSha256Hex } from '@adapter/platform/storage/asset-key';
@@ -243,6 +245,23 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
     closure === null || selected === null
       ? undefined
       : { selectedLids: selected, allLiveKeys: new Set(snap.states.map((x) => x.key)), sharedKeys: shared, scopeParents: closure.directAndDescendant };
+  /**
+   * 🔴 版の印(#2378)。今の版の印が在るノートはそのまま、無い(前に書き出した版から変わった)ノートは、この回の連番で新しく振る
+   * (連番は書き出しの時に決まるので、ここでは見込み。違ったら書いた後で直す)。⚠ 印の行を知らない(`marks` が無い)時は振らない。
+   */
+  const ownMarks = snap.marks === undefined ? undefined : new Map<string, string>();
+  const keptMarks = new Set<string>();
+  if (ownMarks !== undefined) {
+    const rows = new Map((snap.marks ?? []).map((m) => [m.key, m] as const));
+    for (const st of snap.states) {
+      if (!isNoteKey(st.key)) continue;
+      const own = rows.get(st.key)?.own;
+      if (own !== undefined && own.content === st.content && own.place === st.place) {
+        ownMarks.set(st.key, own.v);
+        keptMarks.add(st.key);
+      } else ownMarks.set(st.key, markOf(snap.device, snap.seq + 1));
+    }
+  }
   let plan: { scope: 'all' | 'selective'; complete: boolean; noteLids: string[]; tombstones: Tombstone[]; fingerprints: DiffFingerprint[]; peerBase: DiffFingerprint[]; peerBases?: Record<string, DiffFingerprint[]> };
   let key: string;
   if (target.kind === 'folder') {
@@ -259,7 +278,8 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
       seq: snap.seq + 1,
       states: snap.states,
       tombstones: snap.tombstones,
-      bases: Object.fromEntries(Object.entries(snap.bases).map(([d, b]) => [d, { baseline: toBaseline(b.baseline), at: b.at }])),
+      bases: Object.fromEntries(Object.entries(snap.bases).map(([d, b]) => [d, { baseline: toBaseline(b.baseline), at: b.at, ...(b.marks === undefined ? {} : { marks: b.marks }) }])),
+      ...(ownMarks === undefined ? {} : { marks: ownMarks }),
       others: target.others,
       wantedBy: target.wantedBy,
       // ⚠ AI ピア連携で置き場に自分しか居ない間は、毎回全件(いまの範囲のすべて)で書く ── 差分の基準になる相手が居ないので、
@@ -282,20 +302,27 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   } else {
     // 相手の選び方: 記録のある相手が 1 台ならその相手との差分。2 台以上・「すべて」なら全件(どの相手にも渡せる)
     const peers = Object.entries(snap.bases);
-    const peer = !target.all && peers.length === 1 ? (peers[0] as [string, { baseline: Baseline; at: string | null }])[1] : null;
+    const peer = !target.all && peers.length === 1 ? (peers[0] as [string, { baseline: Baseline; at: string | null; marks?: Record<string, string> }])[1] : null;
     plan = planExport({
       device: snap.device,
       seq: snap.seq + 1,
       states: snap.states,
       tombstones: snap.tombstones,
-      peer: peer === null ? null : { baseline: toBaseline(peer.baseline), at: peer.at },
+      peer: peer === null ? null : { baseline: toBaseline(peer.baseline), at: peer.at, ...(peer.marks === undefined ? {} : { marks: peer.marks }) },
+      ...(ownMarks === undefined ? {} : { marks: ownMarks }),
       all: target.all,
       nowMs,
       ...(selective === undefined ? {} : { selective }),
     });
     key = '';
   }
-  const committed = await deps.request({ op: 'syncCommitExport', cid: deps.cid, digest: fingerprintDigest(plan.fingerprints) });
+  // 🔴 版の印(#2378)は書く前に憶える(新しく振る物は `v` を空けて渡し、進めた連番で振ってもらう)
+  const markReq = ownMarks === undefined ? undefined : plan.fingerprints.filter((f) => f.v !== undefined).map((f) => ({ key: f.key, content: f.c, ...(f.p === undefined ? {} : { place: f.p }), ...(keptMarks.has(f.key) ? { v: f.v as string } : {}) }));
+  const committed = await deps.request({ op: 'syncCommitExport', cid: deps.cid, digest: fingerprintDigest(plan.fingerprints), ...(markReq === undefined ? {} : { marks: markReq }) });
+  if (committed.marks !== undefined) {
+    const got = new Map(committed.marks.map((m) => [m.key, m.v] as const));
+    for (const f of plan.fingerprints) if (f.v !== undefined) f.v = got.get(f.key) ?? f.v;
+  }
   const metaByLid = new Map(snap.notes.map((n) => [n.lid, n] as const));
   const assetMetas = await deps.request({ op: 'listAssetMetas', cid: deps.cid });
   const assetKeys = assetMetas.map((a) => a.key);
@@ -764,6 +791,18 @@ export async function applySyncDiff(
       localRevivals: snap.revivals,
       localUndone: snap.undone,
       baseline,
+      // 🔴 版の印(#2378)。印の行を知らない時は渡さない(今までと同じ判定)
+      ...(snap.marks === undefined
+        ? {}
+        : {
+            localMarks: new Map<string, MarkRow>(
+              snap.marks.map((m) => [
+                m.key,
+                m.own === undefined ? { seen: m.seen } : { own: { fp: m.own.place === undefined ? { content: m.own.content } : { content: m.own.content, place: m.own.place }, v: m.own.v }, seen: m.seen },
+              ]),
+            ),
+            baselineMarks: regenerate === undefined ? (snap.bases[peerDevice]?.marks ?? {}) : {},
+          }),
       date: dateOf(now),
       genLid: deps.genLid,
       ...(localClosure === null ? {} : { localSelective: { selectedLids: new Set(localClosure.lids), directAndDescendantLids: localClosure.directAndDescendant } }),
@@ -828,6 +867,8 @@ export async function applySyncDiff(
         trashExpect: plan.trashExpect,
         ...(Object.keys(plan.trashNames).length === 0 ? {} : { trashNames: plan.trashNames }),
         ...(plan.revivals.length === 0 ? {} : { revivals: plan.revivals }),
+        ...(Object.keys(plan.baselineMarks).length === 0 ? {} : { baselineMarks: plan.baselineMarks }),
+        ...(plan.markUpdates.length === 0 ? {} : { markUpdates: plan.markUpdates }),
         relationAdds: plan.relationAdds,
         relationRemoves: plan.relationRemoves,
         labelSets: plan.labelSets,
