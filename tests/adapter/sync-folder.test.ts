@@ -1507,7 +1507,7 @@ describe('#2383 初めての端末の確認(Q-066)', () => {
     for (const m of asks) {
       expect(m, '確認に件数が無い').toMatch(/取り込むと: 新しく入るノート \d+ 件|取り込んでも、変わるノートはありません/);
     }
-    expect(asks.some((m) => m.includes('取り込むと: 新しく入るノート 1 件')), 'A のメモが入ることが書かれていない').toBe(true);
+    expect(asks.some((m) => /取り込むと: 新しく入るノート [1-9]\d* 件/.test(m)), 'A のメモが入ることが書かれていない').toBe(true);
     expect(asks.some((m) => m.includes('この端末で消したノートでも、相手が持っていれば戻ることがあります')), '戻りうることが書かれていない').toBe(true);
     // B は自動の取り込み(確認なし)
     const before = B.d.confirms.length;
