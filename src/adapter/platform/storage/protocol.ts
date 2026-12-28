@@ -936,6 +936,10 @@ export interface SyncApplyInput {
   trash: string[];
   /** ゴミ箱へ移す物の計画時の指紋。違えば移さない(こちらの編集を消さない)。 */
   trashExpect?: Record<string, { content: string; place?: string }>;
+  /** 🔴 相手の削除で移す物の、元の削除の名前(#2363)。省略 = 自分の名前で記録(今までと同じ)。 */
+  trashNames?: Record<string, { device: string; seq: number; deletedAt?: string }>;
+  /** 🔴 相手が運んできた戻した記録(#2363)。同じ tx で憶える(次から自分のファイルでも配る)。省略 = 触らない。 */
+  revivals?: Array<{ key: string; device: string; seq: number }>;
   relationAdds: Array<{ from: string; to: string; kind: string }>;
   relationRemoves: Array<{ from: string; to: string; kind: string }>;
   /** 色ラベルを付ける・変える / 外す(`null`)(段 3)。⚠ 省略 = 触らない(印を運ばない差分)。 */
@@ -1011,6 +1015,11 @@ export interface SyncSnapshotResult {
   notes: Array<{ lid: string; title: string; archetype: string; parentLid: string | null }>;
   relations: Array<{ from: string; to: string; kind: string }>;
   tombstones: Array<{ key: string; lastFp: { content: string; place?: string }; device: string; seq: number; deletedAt?: string }>;
+  /**
+   * 🔴 戻した記録(#2363): ゴミ箱から戻したノートに残る削除の記録の名前 + 相手から受け取って憶えている物。
+   * 取り込みの判定と、書き出すファイルの両方で使う。
+   */
+  revivals: Array<{ key: string; device: string; seq: number }>;
   /** 相手の端末 id → 相手のワークスペースの cid。 */
   pairs: Record<string, string>;
   /** 生きているノートの色ラベル・ピン留め(段 3)。 */

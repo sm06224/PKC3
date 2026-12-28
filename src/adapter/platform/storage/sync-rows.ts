@@ -9,9 +9,11 @@
 import type { Database } from '@sqlite.org/sqlite-wasm';
 import {
   decodeBaseline,
+  decodeRevivals,
   decodeTombstone,
   deviceIdFromBytes,
   encodeBaseline,
+  encodeRevivals,
   encodeTombstone,
   isDeviceId,
   parseSeq,
@@ -29,9 +31,12 @@ import {
   SYNC_KEY_PAIR_PREFIX,
   SYNC_KEY_SEQ,
   SYNC_KEY_TOMB_PREFIX,
+  SYNC_KEY_UNDEL_PREFIX,
   SYNC_SCOPE,
   syncScope,
+  TOMBSTONE_KEEP_DAYS,
   TOMBSTONE_MAX,
+  type Revival,
   type SyncRelatedMode,
   type SyncScopeMode,
 } from '@features/sync/sync-state';
@@ -113,6 +118,67 @@ export function readTombstones(db: Database, cid: string): Tombstone[] {
     if (t) out.push(t);
   }
   return out;
+}
+
+/** 憶えている戻した記録(#2363)を全部読む(`undel:<key>` の行)。 */
+export function readStoredRevivals(db: Database, cid: string): Revival[] {
+  const out: Revival[] = [];
+  for (const r of rowsOf(db, syncScope(cid), SYNC_KEY_UNDEL_PREFIX)) {
+    const key = r.k.slice(SYNC_KEY_UNDEL_PREFIX.length);
+    if (key === '') continue;
+    for (const x of decodeRevivals(r.v)) out.push({ key, device: x.device, seq: x.seq });
+  }
+  return out;
+}
+
+/**
+ * 戻した記録(#2363)を憶える。同じ名前は足さない。1 つの key につき新しい方から `REVIVALS_PER_KEY` 件、
+ * 期限(`TOMBSTONE_KEEP_DAYS`)を過ぎた物は捨てる。行の数が上限(`TOMBSTONE_MAX`)を超えたら古い行から消す。
+ * 戻り = 新しく憶えた数。
+ */
+export function storeRevivals(db: Database, cid: string, list: readonly Revival[], at: string, rec?: RowRecorder): number {
+  if (list.length === 0) return 0;
+  const scope = syncScope(cid);
+  const byKey = new Map<string, Revival[]>();
+  for (const r of list) {
+    if (r.key === '' || !isDeviceId(r.device) || !Number.isInteger(r.seq) || r.seq < 0) continue;
+    const l = byKey.get(r.key) ?? [];
+    l.push(r);
+    byKey.set(r.key, l);
+  }
+  const limit = Date.parse(at) - TOMBSTONE_KEEP_DAYS * 86_400_000;
+  let added = 0;
+  for (const [key, rs] of byKey) {
+    const k = SYNC_KEY_UNDEL_PREFIX + key;
+    const prev = decodeRevivals(getSetting(db, scope, k)).filter((x) => !(Date.parse(x.at) < limit));
+    const have = new Set(prev.map((x) => `${x.device}|${String(x.seq)}`));
+    const next = [...prev];
+    for (const r of rs) {
+      const id = `${r.device}|${String(r.seq)}`;
+      if (have.has(id)) continue;
+      have.add(id);
+      next.push({ device: r.device, seq: r.seq, at });
+      added++;
+    }
+    if (added === 0 && next.length === prev.length) continue;
+    rec?.(scope, k);
+    putSetting(db, scope, k, encodeRevivals(next));
+  }
+  // 行の数の上限(⚠ 主キーの範囲で数える。'undel:' の次の文字は ';')
+  const n = Number(db.selectValue('SELECT count(*) FROM settings WHERE scope = ? AND k >= ? AND k < ?', [scope, SYNC_KEY_UNDEL_PREFIX, 'undel;']) ?? 0);
+  if (n > TOMBSTONE_MAX) {
+    const rows = rowsOf(db, scope, SYNC_KEY_UNDEL_PREFIX).map((r) => {
+      const xs = decodeRevivals(r.v);
+      const last = xs.length === 0 ? Number.NEGATIVE_INFINITY : Math.max(...xs.map((x) => Date.parse(x.at) || 0));
+      return { k: r.k, last };
+    });
+    rows.sort((a, b) => a.last - b.last || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+    for (const r of rows.slice(0, n - TOMBSTONE_MAX)) {
+      rec?.(scope, r.k);
+      deleteSetting(db, scope, r.k);
+    }
+  }
+  return added;
 }
 
 /** 削除の記録を 1 本書く。期限・件数の整理もここ(書くときだけ。ゴミ箱を空にしても呼ばない)。 */
@@ -407,7 +473,14 @@ export function measureNoteFps(notes: ReadonlyArray<{ lid: string; title: string
  * ⚠ 端末 id・連番・削除の記録の整理は **1 回の呼び出しにつき 1 度**(1 件ごとに全件を読まない)。
  * ⚠ 何も書かれていない作りたてのノート(`untouched`)は、相手に伝える事実が無いので呼ぶ側が渡さない。
  */
-export function recordDeletions(db: Database, cid: string, lids: readonly string[], rec?: RowRecorder): number {
+export function recordDeletions(
+  db: Database,
+  cid: string,
+  lids: readonly string[],
+  rec?: RowRecorder,
+  /** 🔴 相手の削除で移す物の、元の削除の名前(#2363)。在る物はその名前で記録し、自分の連番を使わない。 */
+  names?: Readonly<Record<string, { device: string; seq: number; deletedAt?: string }>>,
+): number {
   const rows: Array<{ lid: string; fp: { content: string; place: string } }> = [];
   for (const lid of lids) {
     const row = db.selectObjects(`SELECT title, archetype, body FROM entries WHERE cid = ? AND lid = ? AND ${USER_REALM_SQL}`, [cid, lid])[0] as
@@ -422,11 +495,17 @@ export function recordDeletions(db: Database, cid: string, lids: readonly string
   const base = readSeq(db);
   const scope = syncScope(cid);
   const at = new Date().toISOString();
-  rows.forEach((x, i) => {
+  let own = 0;
+  for (const x of rows) {
     rec?.(scope, SYNC_KEY_TOMB_PREFIX + x.lid);
-    putSetting(db, scope, SYNC_KEY_TOMB_PREFIX + x.lid, encodeTombstone({ key: x.lid, lastFp: x.fp, device, seq: base + i + 1, deletedAt: at }));
-  });
-  writeSeq(db, base + rows.length, rec);
+    const inherited = names === undefined || !Object.hasOwn(names, x.lid) ? undefined : names[x.lid];
+    const t =
+      inherited !== undefined && isDeviceId(inherited.device) && Number.isInteger(inherited.seq) && inherited.seq >= 0
+        ? { key: x.lid, lastFp: x.fp, device: inherited.device, seq: inherited.seq, deletedAt: inherited.deletedAt ?? at }
+        : { key: x.lid, lastFp: x.fp, device, seq: base + ++own, deletedAt: at };
+    putSetting(db, scope, SYNC_KEY_TOMB_PREFIX + x.lid, encodeTombstone(t));
+  }
+  if (own > 0) writeSeq(db, base + own, rec);
   pruneTombstoneRows(db, cid, rec);
   return rows.length;
 }

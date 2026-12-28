@@ -163,6 +163,11 @@ export interface DiffContainer {
   labels?: Array<{ lid: string; color: number }>;
   /** ピン留め(全件の lid)。`undefined` の意味は `labels` と同じ。 */
   pins?: string[];
+  /**
+   * 🔴 戻した記録(#2363): 取り消した削除の名前(消した端末と連番)。受け手はこの名前の削除の記録を判定に入れない。
+   * ⚠ 省略可。版は上げない(知らない古い PKC3 は読み飛ばす)。空のときは書かない(今までと同じバイト列)。
+   */
+  revivals?: Array<{ key: string; device: string; seq: number }>;
 }
 
 export interface DiffWriteInput {
@@ -178,6 +183,8 @@ export interface DiffWriteInput {
   /** 色ラベル・ピン留め(全件)。 */
   labels: ReadonlyArray<{ lid: string; color: number }>;
   pins: readonly string[];
+  /** 戻した記録(#2363)。省略・空なら書かない。 */
+  revivals?: ReadonlyArray<{ key: string; device: string; seq: number }>;
   /** 運ぶ添付の目録。⚠ ノートを書き終えた後に呼ぶ(ノートの本文が参照する物を数えながら溜めるため)。 */
   assets: () => readonly DiffAssetMeta[];
   /** 実体を引く(Blob をそのまま積む。無ければ null = 足りない添付)。 */
@@ -231,7 +238,9 @@ export async function writeDiffZip(
     blobs.push({ key: a.key, blob });
   }
   parts.push(
-    `],"relations":${j(input.relations)},"tombstones":${j(input.tombstones)},"fingerprints":${j(input.fingerprints)},"peerBase":${j(input.peerBase)},"assets":${j(assets)},"labels":${j(input.labels)},"pins":${j(input.pins)}${input.peerBases === undefined ? '' : `,"peerBases":${j(input.peerBases)}`}}`,
+    `],"relations":${j(input.relations)},"tombstones":${j(input.tombstones)},"fingerprints":${j(input.fingerprints)},"peerBase":${j(input.peerBase)},"assets":${j(assets)},"labels":${j(input.labels)},"pins":${j(input.pins)}${input.peerBases === undefined ? '' : `,"peerBases":${j(input.peerBases)}`}${
+      input.revivals === undefined || input.revivals.length === 0 ? '' : `,"revivals":${j(input.revivals.map((r) => ({ key: r.key, device: r.device, seq: r.seq })))}`
+    }}`,
   );
   const counts = {
     notes,
@@ -401,6 +410,20 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
       });
     }
   }
+  // ── 戻した記録(#2363)。⚠ 欄が無い(古い版のファイル)なら `undefined` のまま
+  let revivals: Array<{ key: string; device: string; seq: number }> | undefined;
+  if (Array.isArray(c.revivals)) {
+    revivals = [];
+    for (const r of c.revivals) {
+      if (isObj(r) && isStr(r.key) && keyIsReserved(r.key)) {
+        dropped.reserved++;
+        continue;
+      }
+      if (isObj(r) && isStr(r.key) && r.key !== '' && isDeviceId(r.device) && typeof r.seq === 'number' && Number.isInteger(r.seq) && r.seq >= 0) {
+        revivals.push({ key: r.key, device: r.device, seq: r.seq });
+      }
+    }
+  }
   const assets: DiffAssetMeta[] = [];
   for (const a of Array.isArray(c.assets) ? c.assets : []) {
     if (isObj(a) && isStr(a.key) && a.key !== '') {
@@ -469,6 +492,7 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
       ...(isObj(c.peerBases) ? { peerBases: peerBasesOf(c.peerBases) } : {}),
       ...(labels === undefined ? {} : { labels }),
       ...(pins === undefined ? {} : { pins }),
+      ...(revivals === undefined ? {} : { revivals }),
     },
     assetSources,
     warnings,
