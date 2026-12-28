@@ -1492,37 +1492,46 @@ describe('#2378 版の印(前の字へ戻す・3 台で書き継ぐ)', () => {
  * 「初めてつないだ端末です」と「戻ることがあります」が出る / 対照: 2 回目からは確認も知らせも出ない。
  */
 describe('#2383 初めての端末の確認(Q-066)', () => {
-  it('🔴 新しい端末 C の確認に件数と「消したノートが戻ることがあります」が出て、B の自動の取り込みの結果にも出る', async () => {
+  it('🔴 後から来た端末 C の確認に件数と「消したノートが戻ることがあります」が出て、A の自動の取り込みの結果にも出る', async () => {
     const folder = new FakeFolder();
     const A = await rig('A', folder);
-    const B = await rig('B', folder);
     await A.d.put('n1', 'A のメモ', '本文');
-    for (const r of [A, B]) await r.sf.pick();
-    for (let i = 0; i < 2; i++) for (const r of [A, B]) await r.sf.syncNow(false);
+    await A.sf.pick();
     const C = await rig('C', folder);
     await C.d.put('old', 'C の古いメモ', '古い本文');
     await C.sf.pick();
     const asks = C.d.confirms.filter((m) => m.includes('同じ物として取り込みますか'));
-    expect(asks.length, '前提: C で初めての相手の確認が出ない').toBeGreaterThan(0);
-    for (const m of asks) {
-      expect(m, '確認に件数が無い').toMatch(/取り込むと: 新しく入るノート \d+ 件|取り込んでも、変わるノートはありません/);
-    }
-    expect(asks.some((m) => /取り込むと: 新しく入るノート [1-9]\d* 件/.test(m)), 'A のメモが入ることが書かれていない').toBe(true);
-    expect(asks.some((m) => m.includes('この端末で消したノートでも、相手が持っていれば戻ることがあります')), '戻りうることが書かれていない').toBe(true);
-    // B は自動の取り込み(確認なし)
-    const before = B.d.confirms.length;
-    const reports0 = B.d.reports.length;
-    await B.sf.syncNow(false);
-    expect(await titles(B.d), '前提: B に C のノートが入っていない').toContain('C の古いメモ');
-    expect(B.d.confirms.length, 'B で確認が出た(確認は片方で 1 度の決まり)').toBe(before);
-    const said = B.d.reports.slice(reports0).flat().join('\n');
-    expect(said, 'B の結果に初めての端末だと書かれていない').toContain('初めてつないだ端末です');
+    expect(asks.length, '前提: C で初めての相手の確認が出ない').toBe(1);
+    expect(asks[0], '確認に件数が無い').toContain('取り込むと: 新しく入るノート 1 件');
+    expect(asks[0], '戻りうることが書かれていない').toContain('この端末で消したノートでも、相手が持っていれば戻ることがあります');
+    expect(await titles(C.d), '前提: C に A のメモが入っていない').toContain('A のメモ');
+    // A は自動の取り込み(確認なし。C で確認済み)
+    const before = A.d.confirms.length;
+    const reports0 = A.d.reports.length;
+    await A.sf.syncNow(false);
+    expect(await titles(A.d), '前提: A に C のノートが入っていない').toContain('C の古いメモ');
+    expect(A.d.confirms.length, 'A で確認が出た(確認は片方で 1 度の決まり)').toBe(before);
+    const said = A.d.reports.slice(reports0).flat().join('\n');
+    expect(said, 'A の結果に初めての端末だと書かれていない').toContain('初めてつないだ端末です');
     expect(said).toContain('この端末で消したノートでも、相手が持っていれば戻ることがあります');
     // 対照: 2 回目からは出ない
     await C.d.put('old2', 'C の次のメモ', '本文');
     await C.sf.syncNow(true);
-    const reports1 = B.d.reports.length;
-    await B.sf.syncNow(false);
-    expect(B.d.reports.slice(reports1).flat().join('\n'), '2 回目にも初めてと書いた').not.toContain('初めてつないだ端末です');
+    const reports1 = A.d.reports.length;
+    await A.sf.syncNow(false);
+    expect(await titles(A.d), '前提: 2 回目が届いていない').toContain('C の次のメモ');
+    expect(A.d.reports.slice(reports1).flat().join('\n'), '2 回目にも初めてと書いた').not.toContain('初めてつないだ端末です');
+  });
+
+  it('対照: 何も入らない相手には「変わるノートはありません」と書き、戻りうる一文は出さない', async () => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    await A.sf.pick();
+    const C = await rig('C', folder);
+    await C.sf.pick();
+    const asks = C.d.confirms.filter((m) => m.includes('同じ物として取り込みますか'));
+    expect(asks.length, '前提: 確認が出ない').toBe(1);
+    expect(asks[0]).toContain('取り込んでも、変わるノートはありません。');
+    expect(asks[0]).not.toContain('戻ることがあります');
   });
 });
