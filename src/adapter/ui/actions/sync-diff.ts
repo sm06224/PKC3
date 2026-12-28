@@ -555,6 +555,8 @@ export function summaryLines(
     sharedMissing?: readonly string[];
     /** 計画の後・反映の前にこちらで編集されていた物。 */
     raced: ReadonlyArray<{ lid: string; title: string; copyLid?: string; copyTitle?: string; trash?: boolean }>;
+    /** 🔴 置き換えたが本文は前と同じだったノート(#2408)。省略 = 分からない(今までどおり全部を「置き換えた」と言う)。 */
+    sameBody?: readonly string[];
     warnings: readonly string[];
     undoable: boolean;
     /**
@@ -576,7 +578,14 @@ export function summaryLines(
     if (s.created + s.restored > 0) out.push('この端末で消したノートでも、相手が持っていれば戻ることがあります(ゴミ箱や「取り込みを取り消す」で戻せます)');
   }
   add(s.created, '新しく入ったノート: {n} 件');
-  add(s.updated, '相手の版に置き換えたノート: {n} 件(前の本文は履歴に残っています)');
+  /**
+   * 🔴 **本文が同じだった物は分けて書く**(#2408 / 外部レビュー Q-088)── 直す前は、相手が題名だけ変えたノートも「前の本文は
+   *   履歴に残っています」と言ったが、本文が変わらないので版は積まれない(履歴を開いても無い)。数えるのは「置き換えた」物だけ。
+   */
+  const same = new Set(extra.sameBody ?? []);
+  const titleOnly = plan.upserts.filter((u) => u.reason === 'take' && u.existed && u.content !== undefined && same.has(u.lid)).length;
+  add(s.updated - titleOnly, '相手の版に置き換えたノート: {n} 件(前の本文は履歴に残っています)');
+  add(titleOnly, '題名や種類だけ相手に合わせたノート: {n} 件(本文はそのままです)');
   add(s.merged, '移動と編集を合わせたノート: {n} 件');
   add(s.restored, 'ゴミ箱から戻したノート: {n} 件(相手で編集されていたため)');
   add(s.trashed, '相手で消えたのでゴミ箱へ移したノート: {n} 件(ゴミ箱から戻せます)');
@@ -1089,6 +1098,7 @@ export async function applySyncDiff(
       ...(omitted.size === 0 ? {} : { omittedAssets: { count: omitted.size, bytes: [...omitted.values()].reduce((a, n) => a + n, 0) } }),
       ...(sharedMissing.length === 0 ? {} : { sharedMissing }),
       raced: applied.raced,
+      ...(applied.sameBody === undefined ? {} : { sameBody: applied.sameBody }),
       warnings: diff.warnings,
       undoable,
       ...(knownPeerCid === undefined && confirmedThere ? { firstContactAuto: true } : {}),

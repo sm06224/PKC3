@@ -1,0 +1,128 @@
+/**
+ * 🔴 **改名のリンクの書き換えの 2 つの穴**(保存側は実物。外部レビュー Q-086・Q-087)。
+ *
+ * - #2406(Q-086): 前の題名(新しい題名)のノートがほかにも在ると、ほかのノートの `[[題名]]` は書き換えない(どれを指すか決められない)。
+ *   直す前はそれを返さなかったので、知らせが出ず、古い題名のまま残ったリンクに気づけなかった(部品 1 回)。
+ *   見る物: 書き換えないこと(今までどおり)と、書き換えなかったノートの数・理由を返すこと / 対照: 同じ題名が無ければ書き換え、何も返さない。
+ * - #2407(Q-087): 改名のたびにリンクしているノートへ 1 版積んだので、100 回変えるとそのノートのいちばん古い版が押し出された。
+ *   見る物: 続けてリンクの字だけを書き換えた時は版が増えず、最初の字の版が残る / 対照: 間に人の編集があれば今までどおり積む。
+ */
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { ResultMap, StorageRequest, StorageResponse } from '../../src/adapter/platform/storage/protocol';
+import type { EntryUpsert } from '../../src/adapter/platform/storage/schema';
+
+type Op = StorageRequest['op'];
+const pending = new Map<number, (resp: StorageResponse) => void>();
+let seq = 0;
+const workerSelf: { onmessage: ((ev: { data: { id: number; req: StorageRequest } }) => void) | null } = { onmessage: null };
+
+function request<O extends Op>(req: Extract<StorageRequest, { op: O }>): Promise<ResultMap[O]> {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, (resp) => (resp.ok ? resolve(resp.result as ResultMap[O]) : reject(new Error(resp.error))));
+    workerSelf.onmessage!({ data: { id, req } });
+  });
+}
+
+const CID = 'c-rename-2406';
+
+const put = (lid: string, title: string, body: string, order: number, checkpoint = false, over: Partial<EntryUpsert> = {}) =>
+  request({
+    op: 'upsertEntry',
+    cid: CID,
+    entry: { lid, title, archetype: 'text', body, entryOrder: order, status: null, date: null, archived: false, ...over },
+    checkpoint,
+  });
+
+const bodyOf = (lid: string): Promise<string | null> => request({ op: 'getBody', cid: CID, lid });
+
+/** 画面の改名と同じ 2 手(題名を書き、ほかのノートのリンクの字を書き換える)。 */
+async function rename(lid: string, from: string, to: string): Promise<ResultMap['renameLinkTexts']> {
+  await request({ op: 'renameEntry', cid: CID, lid, title: to });
+  return request({ op: 'renameLinkTexts', cid: CID, lid, oldTitle: from, newTitle: to, skipLids: [], onlyIfTitle: to });
+}
+
+const revisions = (lid: string) => request({ op: 'listRevisionMetas', cid: CID, entryLid: lid });
+
+beforeAll(async () => {
+  (globalThis as unknown as Record<string, unknown>).self = workerSelf;
+  (globalThis as unknown as Record<string, unknown>).postMessage = (msg: StorageResponse) => {
+    const cb = pending.get(msg.id);
+    pending.delete(msg.id);
+    cb?.(msg);
+  };
+  await import('../../src/adapter/platform/storage/storage-worker');
+  await request({ op: 'init', dbName: 'unit-test-rename-2406' });
+  await request({ op: 'openContainer', cid: CID, title: 'rename-2406' });
+}, 30_000);
+
+describe('#2406 書き換えなかった [[題名]] を返す', () => {
+  it('🔴 前の題名を別のノートが使っていると、題名を戻しても書き換えず、その数と理由を返す', async () => {
+    await put('a', '旧題', 'A の本文\n', 1);
+    await put('k', 'リンク元', '[[旧題]] と [旧題](entry:a)\n', 2);
+    const first = await rename('a', '旧題', '新題');
+    expect(first.kept, '前提: 同じ題名が無い時は何も残さない').toBeUndefined();
+    expect(await bodyOf('k')).toBe('[[新題]] と [新題](entry:a)\n');
+    await put('b', '旧題', 'B の本文\n', 3);
+    const back = await rename('a', '新題', '旧題');
+    // 書き換えない(書き換えると B を指す)── 番号のリンクは今までどおり書き換える
+    expect(await bodyOf('k')).toBe('[[新題]] と [旧題](entry:a)\n');
+    expect(back.kept, '書き換えなかった [[ ]] を返さない(知らせが出ない)').toEqual({ notes: 1, reason: 'same-title' });
+  });
+
+  it('対照: 同じ題名のノートが無ければ [[ ]] も戻し、何も返さない', async () => {
+    await put('a2', '旧題2', 'A2\n', 4);
+    await put('k2', 'リンク元2', '[[旧題2]]\n', 5);
+    await rename('a2', '旧題2', '新題2');
+    const back = await rename('a2', '新題2', '旧題2');
+    expect(await bodyOf('k2')).toBe('[[旧題2]]\n');
+    expect(back.kept).toBeUndefined();
+  });
+
+  it('🔴 新しい題名が [[ ]] に書けない時も、書き換えなかった数を返す', async () => {
+    await put('a3', '書ける題', 'A3\n', 6);
+    await put('k3', 'リンク元3', '[[書ける題]]\n', 7);
+    const r = await rename('a3', '書ける題', '書けない]]題');
+    expect(await bodyOf('k3')).toBe('[[書ける題]]\n');
+    expect(r.kept).toEqual({ notes: 1, reason: 'unwritable' });
+  });
+
+});
+
+describe('#2407 続けてリンクの字だけを書き換えた時は版をまとめる', () => {
+  it('🔴 題名を 100 回変えても、リンクしているノートの最初の字の版が残る', async () => {
+    await put('t', 'T0', 'T\n', 10);
+    await put('l', 'L', '最初の字 [[T0]]\n', 11);
+    await put('l', 'L', '直した字 [[T0]]\n', 11, true); // 人の編集を 1 回(最初の字が版になる)
+    const before = await revisions('l');
+    expect(before.length, '前提: 人の編集で 1 版').toBe(1);
+    let title = 'T0';
+    for (let i = 1; i <= 100; i++) {
+      const next = i % 2 === 0 ? 'T0' : 'T1';
+      await rename('t', title, next);
+      title = next;
+    }
+    const after = await revisions('l');
+    expect(after.length, '改名のたびに版が増えた').toBeLessThanOrEqual(2);
+    const bodies = await Promise.all(after.map((r) => request({ op: 'getRevision', cid: CID, id: r.id })));
+    expect(bodies.map((b) => b?.body), '最初の字の版が押し出された').toContain('最初の字 [[T0]]\n');
+    expect(bodies.map((b) => b?.body), '人の編集の後・書き換えの前の字が残っていない').toContain('直した字 [[T0]]\n');
+    expect(await bodyOf('l')).toBe(`直した字 [[${title}]]\n`);
+  });
+
+  it('対照: 間に人の編集があれば、今までどおり 1 版積む', async () => {
+    await put('t2', 'U0', 'U\n', 20);
+    await put('l2', 'L2', '一 [[U0]]\n', 21);
+    await rename('t2', 'U0', 'U1');
+    const one = (await revisions('l2')).length;
+    await put('l2', 'L2', '二 [[U1]]\n', 21, true);
+    const two = (await revisions('l2')).length;
+    await rename('t2', 'U1', 'U2');
+    const three = (await revisions('l2')).length;
+    expect(one).toBe(1);
+    expect(two).toBe(2);
+    expect(three, '人の編集の後の書き換えで版が積まれない(人の字が戻せない)').toBe(3);
+    const bodies = await Promise.all((await revisions('l2')).map((r) => request({ op: 'getRevision', cid: CID, id: r.id })));
+    expect(bodies.map((b) => b?.body)).toEqual(expect.arrayContaining(['一 [[U0]]\n', '二 [[U1]]\n']));
+  });
+});

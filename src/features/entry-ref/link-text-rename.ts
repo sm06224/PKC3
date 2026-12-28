@@ -71,6 +71,18 @@ export function renameLinkTexts(
 export { isWritableLinkTitle } from '../markdown/title-link';
 
 /**
+ * 🔴 **本文の中の `[[題名]]` のうち、字が `title` の物の数**(#2406 / 外部レビュー Q-086)── 改名で書き換えなかった
+ *   `[[ ]]` を数えて知らせる(どれがリンクかは描画と同じ `scanTitleLinks`)。
+ */
+export function countTitleLinks(body: string, title: string): number {
+  const t = title.trim();
+  if (t === '' || !body.includes(t)) return 0;
+  let n = 0;
+  for (const site of scanTitleLinks(body)) if (site.title === t) n++;
+  return n;
+}
+
+/**
  * 🔴 **改名のとき、`[[旧い題名]]` / `[[旧い題名|表示]]` も新しい題名へ**(#1174 段②)。
  *
  * `[[題名]]` は番号ではなく**題名で**指すので、改名すると指す先が無くなる。番号リンク(`entry:`)の字と同じく、

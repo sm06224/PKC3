@@ -41,7 +41,13 @@ interface Call {
   skipLids: readonly string[];
 }
 
-function wire(result: (c: Call) => Promise<{ wrote: Array<{ lid: string; body: string; stamps: ReturnType<typeof stubStamps> }>; links: number }>) {
+function wire(
+  result: (c: Call) => Promise<{
+    wrote: Array<{ lid: string; body: string; stamps: ReturnType<typeof stubStamps> }>;
+    links: number;
+    kept?: { notes: number; reason: 'same-title' | 'unwritable' };
+  }>,
+) {
   const calls: Call[] = [];
   const d = new Dispatcher();
   connectStoreEffects(d, {
@@ -119,5 +125,37 @@ describe('改名 → ほかのノートのリンクの字', () => {
     d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '旧い題名' });
     await flush();
     expect(calls).toHaveLength(0);
+  });
+});
+
+/**
+ * 🔴 **#2406(Q-086)**: 書き換えなかった `[[題名]]` があれば、そう知らせる(直す前は何も言わなかった)。
+ */
+describe('#2406 書き換えなかった [[題名]] を知らせる', () => {
+  it('🔴 書き換えた物が無くても、書き換えなかった数を 1 行で知らせる', async () => {
+    const { d } = wire(async () => ({ wrote: [], links: 0, kept: { notes: 2, reason: 'same-title' } }));
+    d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
+    await flush();
+    expect(d.getState().notice).toBe('同じ題名のノートがほかにあるので、2 件のノートの「[[旧い題名]]」は書き換えていません');
+  });
+
+  it('🔴 書き換えた物と並べて 1 行に書く', async () => {
+    const { d } = wire(async () => ({
+      wrote: [{ lid: 'n2', body: '[新しい題名](entry:n1)\n', stamps: stubStamps() }],
+      links: 1,
+      kept: { notes: 1, reason: 'same-title' },
+    }));
+    d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
+    await flush();
+    expect(d.getState().notice).toBe('1 件のノートのリンクの字も更新しました。同じ題名のノートがほかにあるので、1 件のノートの「[[旧い題名]]」は書き換えていません');
+  });
+
+  it('対照: 書き換えなかった物が無く、書き換えた物も無ければ、知らせない(改名の知らせを消さない)', async () => {
+    const { d } = wire(async () => ({ wrote: [], links: 0 }));
+    d.dispatch({ type: 'OP_NOTICE', message: '前の知らせ' });
+    d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
+    await flush();
+    expect(d.getState().notice).not.toContain('書き換えていません');
+    expect(d.getState().notice).not.toContain('リンクの字も更新しました');
   });
 });
