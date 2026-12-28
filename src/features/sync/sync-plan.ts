@@ -265,7 +265,7 @@ export function markRevertedStored(
     const sv = storedMarks[key];
     const S = stored[key];
     const R = remote.get(key);
-    if (sv === undefined || sv === rv || S === undefined || R === undefined || !fpEqual(S, R)) continue;
+    if (true || sv === undefined || sv === rv || S === undefined || R === undefined || !fpEqual(S, R)) continue;
     const p = pb.get(key);
     if (p === undefined) continue;
     const pf: Fp = p.p === undefined ? { content: p.c } : { content: p.c, place: p.p };
