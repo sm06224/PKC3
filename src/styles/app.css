@@ -19907,11 +19907,10 @@ h6:hover > .pkc-heading-anchor,
 [data-pkc-field='popover-kept-item'] > button {
   flex: none;
 }
+/* 切らずに折り返す(#2403 / Q-084 ── 前の題名を全部読めるように) */
 [data-pkc-field='popover-kept-note'] {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--muted);
   font-size: var(--fs-xs);
 }

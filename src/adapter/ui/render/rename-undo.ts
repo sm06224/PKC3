@@ -21,6 +21,7 @@
  * ⚠ 「変わったか」は撃つ前後の題名で見る ── 空白だけ・同じ題名・取り込み中の断りは reducer が持つので、ここに判定を書かない。
  */
 import { keepOfferActions } from './offer-keep';
+import { rememberFullNoticeText } from './notice-full-text';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
 import { noticeUnlessRefused, watchRefusedWrite } from './refusal-watch';
@@ -98,6 +99,8 @@ export function renameOfferingUndo(
   if (from === undefined || to === undefined || from === to) return;
   clearRenameOffer();
   const message = `題名を「${shorten(from)}」から「${shorten(to)}」に変えました`;
+  // 🔴 「直前の操作」には題名を切らずに写す(#2403 / Q-084)── 画面の下の知らせは 24 字のまま
+  rememberFullNoticeText(message, `題名を「${from}」から「${to}」に変えました`);
   const p: Pending = { lid, from, to, withFile, message, dispatcher, timer: null };
   pending = p;
   expired = null;

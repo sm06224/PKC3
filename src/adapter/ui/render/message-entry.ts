@@ -22,6 +22,7 @@ import { getTipTitle, setTipTitle } from './tooltip';
 import { iconSpan } from './icons';
 import { stateSummary, type StateItem } from './status-line';
 import { announcePopoverOpen, POPOVER_OPEN_EVENT } from './sync-indicator';
+import { fullNoticeText } from './notice-full-text';
 
 export const MESSAGE_ENTRY_FIELD = 'message-entry';
 export const MESSAGE_POPOVER_REGION = 'message-popover';
@@ -104,7 +105,8 @@ const KEPT_FIELDS: ReadonlySet<string> = new Set([
 export function snapshotKeptActions(status: ParentNode): KeptAction[] {
   const out: KeptAction[] = [];
   // 🔴 知らせの字を添える(#2399)── 「元に戻す」だけでは何を戻すか分からない
-  const note = (status.querySelector<HTMLElement>('[data-pkc-field="status-text"]')?.textContent ?? '').trim();
+  // 🔴 切らない字へ引き直す(#2403 / Q-084)── 画面の下で 24 字に切った題名を、ここでは全部読めるようにする
+  const note = fullNoticeText((status.querySelector<HTMLElement>('[data-pkc-field="status-text"]')?.textContent ?? '').trim());
   for (const b of Array.from(status.querySelectorAll<HTMLElement>('button[data-pkc-action]'))) {
     const field = b.getAttribute('data-pkc-field') ?? '';
     if (b.hidden || !KEPT_FIELDS.has(field)) continue;

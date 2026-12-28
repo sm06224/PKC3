@@ -41,6 +41,12 @@ export interface SyncReview {
   trashTitles: string[];
   /** 上限を超えて載せなかった、ゴミ箱へ移すノートの数。 */
   trashMore: number;
+  /**
+   * 🔴 「他 N 件」に入った物のうち、ピン留め・色ラベルの付いた数(#2404 / Q-082 の足し)。両方付いた物は両方に数える。
+   * ⚠ 直す前は「他 N 件」とだけ書いたので、印の付いた物が沈んでも字に出なかった。
+   */
+  trashMorePinned: number;
+  trashMoreLabeled: number;
   /** 反映する物が 1 つでもあるか(無ければ確認を出さない)。 */
   hasChanges: boolean;
   /** 🔴 初めて接続する相手か(これまでにこの相手から取り込んだことが無い)。確認に 1 行添える。 */
@@ -88,18 +94,23 @@ export function buildSyncReview(input: ReviewInput): SyncReview {
   for (const c of plan.conflicts) push(c.lid, c.title);
   for (const u of plan.upserts) push(u.lid, u.content?.title);
   const titles = all.slice(0, REVIEW_TITLE_LIMIT);
-  // 🔴 ゴミ箱へ移す物は別に並べる(#2370)。印の付いた物を先に(印の数が多い順、同じなら計画の順)
+  // 🔴 ゴミ箱へ移す物は別に並べる(#2370)。印の付いた物を先に、同じなら計画の順
+  // 🔴 **ピン留め → 色ラベル → 無し**(#2404 / Q-082 の足し)── 直す前は印の数だけで並べたので、ピン留めと色ラベルが同じ重さになり、
+  //   色ラベルの 20 件が先に来ると、後ろのピン留めの 5 件が全部「他 5 件」に沈んだ(部品 1 回)。両方付いた物はいちばん先
   const pinned = input.pinnedLids ?? new Set<string>();
   const labeled = input.labeledLids ?? new Set<string>();
   const trashRows = plan.trash
     .filter((lid) => !seen.has(lid))
     .map((lid, i) => {
-      const marks = [pinned.has(lid) ? 'ピン留め' : null, labeled.has(lid) ? '色ラベル' : null].filter((x): x is string => x !== null);
+      const pin = pinned.has(lid);
+      const label = labeled.has(lid);
+      const marks = [pin ? 'ピン留め' : null, label ? '色ラベル' : null].filter((x): x is string => x !== null);
       const t = cleanTitle(localTitles.get(lid) ?? lid);
-      return { text: marks.length === 0 ? t : `${t}(${marks.join('・')})`, weight: marks.length, i };
+      return { text: marks.length === 0 ? t : `${t}(${marks.join('・')})`, weight: (pin ? 2 : 0) + (label ? 1 : 0), pin, label, i };
     })
     .sort((a, b) => b.weight - a.weight || a.i - b.i);
   const trashTitles = trashRows.slice(0, REVIEW_TRASH_LIMIT).map((x) => x.text);
+  const sunk = trashRows.slice(REVIEW_TRASH_LIMIT);
   const kindIsAi = peer.pref?.kind === 'ai' || peer.kind === 'ai';
   return {
     peer: peerDisplayName(peer.device, peer.pref, { ...(peer.kind === undefined ? {} : { kind: peer.kind }), ...(peer.label === undefined ? {} : { label: peer.label }) }),
@@ -114,6 +125,8 @@ export function buildSyncReview(input: ReviewInput): SyncReview {
     more: all.length - titles.length,
     trashTitles,
     trashMore: trashRows.length - trashTitles.length,
+    trashMorePinned: sunk.filter((x) => x.pin).length,
+    trashMoreLabeled: sunk.filter((x) => x.label).length,
     hasChanges: added + updated + deleted + conflicts + others > 0 || plan.upserts.length > 0 || plan.trash.length > 0,
     firstContact: input.firstContact === true,
   };
@@ -133,7 +146,19 @@ export function reviewCountsLine(r: SyncReview): string {
 export function reviewTrashLine(r: SyncReview, withCount = false): string | null {
   if (r.trashTitles.length === 0) return null;
   const head = withCount ? `ゴミ箱へ移すノート ${String(r.trashTitles.length + r.trashMore)} 件` : 'ゴミ箱へ移すノート';
-  return `${head}: ${r.trashTitles.map((t) => `「${t}」`).join('')}${r.trashMore > 0 ? ` 他 ${r.trashMore} 件` : ''}(ゴミ箱から戻せます)`;
+  return `${head}: ${r.trashTitles.map((t) => `「${t}」`).join('')}${r.trashMore > 0 ? ` 他 ${r.trashMore} 件${trashMoreMarks(r)}` : ''}(ゴミ箱から戻せます)`;
+}
+
+/**
+ * 🔴 「他 N 件」の内訳(#2404 / Q-082 の足し)── 沈んだ物に印の付いた物がある時だけ「(うちピン留め 5 件)」と書く。
+ *   両方ある時はピン留めを先に書く。印の無い物だけなら何も足さない(今までの字のまま)。
+ */
+function trashMoreMarks(r: SyncReview): string {
+  const parts = [
+    r.trashMorePinned > 0 ? `ピン留め ${String(r.trashMorePinned)} 件` : null,
+    r.trashMoreLabeled > 0 ? `色ラベル ${String(r.trashMoreLabeled)} 件` : null,
+  ].filter((x): x is string => x !== null);
+  return parts.length === 0 ? '' : `(うち${parts.join('・')})`;
 }
 
 /** 対象ノートの 1 行(無ければ `null`)。 */

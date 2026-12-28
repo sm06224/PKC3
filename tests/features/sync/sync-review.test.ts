@@ -127,6 +127,58 @@ describe('#2370 ゴミ箱へ移すノートを隠さない', () => {
     expect(reviewTrashLine(r)).toContain(' 他 3 件(ゴミ箱から戻せます)');
   });
 
+  /**
+   * 🔴 **#2404(Q-082 の足し)**: ピン留めを色ラベルより先に並べ、「他 N 件」に沈んだ物の印を書く。
+   * ⚠ 直す前は印の数だけで並べたので、色ラベルの 20 件が先に来ると、後ろのピン留めの 5 件が全部「他 5 件」に沈み、字にも出なかった。
+   */
+  it('🔴 色ラベル 20 件の後のピン留め 5 件は、ピン留めが先に出る(#2404)', () => {
+    const labels = Array.from({ length: 20 }, (_, i) => `c${i}`);
+    const pins = Array.from({ length: 5 }, (_, i) => `p${i}`);
+    const trash = [...labels, ...pins];
+    const titles = new Map(trash.map((l) => [l, `メモ ${l}`] as const));
+    const plan: P = { upserts: [], trash, conflicts: [], summary: summary({ trashed: trash.length }) };
+    const r = buildSyncReview({ plan, localTitles: titles, peer: { device: D }, pinnedLids: new Set(pins), labeledLids: new Set(labels) });
+    expect(r.trashTitles.slice(0, 5), 'ピン留めが「他 N 件」に沈んだ').toEqual(pins.map((l) => `メモ ${l}(ピン留め)`));
+    expect(r.trashMore).toBe(5);
+    expect(r.trashMorePinned).toBe(0);
+    expect(r.trashMoreLabeled).toBe(5);
+    expect(reviewTrashLine(r)).toContain(' 他 5 件(うち色ラベル 5 件)(ゴミ箱から戻せます)');
+  });
+
+  it('🔴 沈んだ物にピン留めと色ラベルがあれば、ピン留めを先に内訳を書く(#2404)', () => {
+    const trash = Array.from({ length: 25 }, (_, i) => `t${i}`);
+    const titles = new Map(trash.map((l) => [l, `メモ ${l}`] as const));
+    const plan: P = { upserts: [], trash, conflicts: [], summary: summary({ trashed: trash.length }) };
+    const r = buildSyncReview({ plan, localTitles: titles, peer: { device: D }, pinnedLids: new Set(trash), labeledLids: new Set(['t3', 't24']) });
+    // 両方付いた 2 件が先、残りはピン留めだけ
+    expect(r.trashTitles[0]).toBe('メモ t3(ピン留め・色ラベル)');
+    expect(r.trashTitles[1]).toBe('メモ t24(ピン留め・色ラベル)');
+    expect(r.trashMorePinned).toBe(5);
+    expect(r.trashMoreLabeled).toBe(0);
+    expect(reviewTrashLine(r, true)).toBe(
+      `ゴミ箱へ移すノート 25 件: ${r.trashTitles.map((t) => `「${t}」`).join('')} 他 5 件(うちピン留め 5 件)(ゴミ箱から戻せます)`,
+    );
+    const both = buildSyncReview({ plan, localTitles: titles, peer: { device: D }, pinnedLids: new Set(['t21', 't22']), labeledLids: new Set(['t23']) });
+    // 印の付いた 3 件は前に出るので沈まない ── 沈む印付きを作るには上限を超える印付きが要る
+    expect(both.trashMorePinned + both.trashMoreLabeled).toBe(0);
+    const many = buildSyncReview({
+      plan,
+      localTitles: titles,
+      peer: { device: D },
+      pinnedLids: new Set(trash.slice(0, 22)),
+      labeledLids: new Set(trash.slice(20)),
+    });
+    expect(reviewTrashLine(many)).toContain(' 他 5 件(うちピン留め 2 件・色ラベル 3 件)(ゴミ箱から戻せます)');
+  });
+
+  it('対照: 沈んだ物に印が無ければ「他 N 件」だけ(#2404)', () => {
+    const trash = Array.from({ length: 23 }, (_, i) => `t${i}`);
+    const plan: P = { upserts: [], trash, conflicts: [], summary: summary({ trashed: trash.length }) };
+    const r = buildSyncReview({ plan, localTitles: new Map(), peer: { device: D }, pinnedLids: new Set(['t22']) });
+    expect(r.trashTitles[0]).toBe('t22(ピン留め)');
+    expect(reviewTrashLine(r)).toContain(' 他 3 件(ゴミ箱から戻せます)');
+  });
+
   it('🔴 確認待ちの知らせにも削除の件数が出る(削除だけが届いた回)', () => {
     const plan: P = { upserts: [], trash: ['a', 'b'], conflicts: [], summary: summary({ trashed: 2 }) };
     const r = buildSyncReview({ plan, localTitles: new Map(), peer: { device: D } });
