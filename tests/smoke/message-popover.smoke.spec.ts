@@ -151,6 +151,38 @@ test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず�
   await openMessagePopover(page);
   await page.keyboard.press('Escape');
 
+  /**
+   * ⑤ 🔴 **7 秒で消えた「元に戻す」も「直前の操作」に残り、押すと戻る**(#2393 / 外部レビュー Q-079)。開発版の画面(1 回)で、
+   *   時間で消えた後に「メッセージ」を開いても「直前の操作」が出なかった(部品の test は通っていた)。⚠ × で閉じる道(上)ではなく、
+   *   **時間で消える道**をそのまま通す。⚠ 札にマウスを載せない(載せている間は消えない作り)。
+   */
+  await rows.nth(0).click();
+  await rows.nth(1).click({ modifiers: ['ControlOrMeta'] });
+  await clickReal(page, '[data-pkc-action="delete-selected"]');
+  await expect(rows, '⑤ 前提: 消えていない').toHaveCount(0);
+  await expect(undo, '⑤ 前提: 「元に戻す」が出ていない').toBeVisible();
+  await page.mouse.move(5, 5);
+  await expect(undo, '7 秒で消えない').toBeHidden({ timeout: 15_000 });
+  const pop5 = await openMessagePopover(page);
+  const kept5 = pop5.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
+  await expect(kept5, '7 秒で消えた「元に戻す」が「直前の操作」に残っていない').toHaveText('元に戻す');
+  await clickReal(page, kept5);
+  await expect(rows, '「直前の操作」の「元に戻す」で戻らない').toHaveCount(2);
+  await page.keyboard.press('Escape');
+
+  // ⑥ 🔴 線で畳んだ直後の「情報ペインを戻す」も同じ(#2393)
+  const shell = page.locator('[data-pkc-region="shell"]');
+  await clickReal(page, '[data-pkc-region="pane-grip"][data-pkc-pane="inspector"]');
+  await expect(shell, '⑥ 前提: 線で畳めていない').toHaveAttribute('data-pkc-hidden-panes', /inspector/);
+  await expect(undo).toHaveText('情報ペインを戻す');
+  await page.mouse.move(5, 5);
+  await expect(undo, '7 秒で消えない(情報ペイン)').toBeHidden({ timeout: 15_000 });
+  const pop6 = await openMessagePopover(page);
+  const kept6 = pop6.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
+  await expect(kept6, '「情報ペインを戻す」が「直前の操作」に残っていない').toHaveText('情報ペインを戻す');
+  await clickReal(page, kept6);
+  await expect(shell, '「直前の操作」から押しても情報ペインが戻らない').not.toHaveAttribute('data-pkc-hidden-panes', /inspector/);
+
   expect(errors, 'pageerror').toEqual([]);
 });
 
@@ -351,52 +383,3 @@ test('🔴 警告・状態は帯が無くても読める ── 編集中は入�
   expect(errors).toEqual([]);
 });
 
-/**
- * 🔴 **7 秒で消えた「元に戻す」が「直前の操作」に残り、押すと戻る**(#2393 / 外部レビュー Q-079)。開発版の画面(1 回)で、
- * 消えた後に「メッセージ」を開いても「直前の操作」が出なかった ── 部品の test(#2388)は通っていた。⚠ × で閉じる道
- * (上の test)ではなく、**時間で消える道**をそのまま通す。
- */
-test('🔴 7 秒で消えたゴミ箱の「元に戻す」が「直前の操作」に残り、押すと戻る(#2393)', async ({ page }) => {
-  const errors = collectPageErrors(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await gotoApp(page);
-  await dismissAnnounce(page);
-  await notes(page, 2);
-  const rows = page.locator('[data-pkc-region="filer-table"] tbody tr');
-  await expect(rows).toHaveCount(2);
-  await rows.nth(0).click();
-  await clickReal(page, '[data-pkc-action="delete-selected"]');
-  await expect(rows, '消えていない').toHaveCount(1);
-  const undo = page.locator('[data-pkc-field="status-undo"]');
-  await expect(undo, '「元に戻す」が出ていない').toBeVisible();
-  // 時間で消える(7 秒)。⚠ 札にマウスを載せない(載せている間は消えない作り)
-  await page.mouse.move(5, 5);
-  await expect(undo, '7 秒で消えない').toBeHidden({ timeout: 15_000 });
-  const pop = await openMessagePopover(page);
-  const kept = pop.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
-  await expect(kept, '7 秒で消えた「元に戻す」が「直前の操作」に残っていない').toHaveText('元に戻す');
-  await clickReal(page, kept);
-  await expect(rows, '「直前の操作」の「元に戻す」で戻らない').toHaveCount(2);
-  expect(errors, 'pageerror').toEqual([]);
-});
-
-test('🔴 線で畳んだ直後の「情報ペインを戻す」も、7 秒で消えた後に「直前の操作」から押せる(#2393)', async ({ page }) => {
-  const errors = collectPageErrors(page);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await gotoApp(page);
-  await dismissAnnounce(page);
-  await notes(page, 1);
-  const shell = page.locator('[data-pkc-region="shell"]');
-  await clickReal(page, '[data-pkc-region="pane-grip"][data-pkc-pane="inspector"]');
-  await expect(shell, '前提: 線で畳めていない').toHaveAttribute('data-pkc-hidden-panes', /inspector/);
-  const restore = page.locator('[data-pkc-field="status-undo"]');
-  await expect(restore).toHaveText('情報ペインを戻す');
-  await page.mouse.move(5, 5);
-  await expect(restore, '7 秒で消えない').toBeHidden({ timeout: 15_000 });
-  const pop = await openMessagePopover(page);
-  const kept = pop.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
-  await expect(kept, '「直前の操作」に残っていない').toHaveText('情報ペインを戻す');
-  await clickReal(page, kept);
-  await expect(shell, '「直前の操作」から押しても戻らない').not.toHaveAttribute('data-pkc-hidden-panes', /inspector/);
-  expect(errors, 'pageerror').toEqual([]);
-});
