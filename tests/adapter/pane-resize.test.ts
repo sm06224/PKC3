@@ -484,3 +484,70 @@ describe('境目のダブルクリックで元の幅へ戻る(依頼 311)', () =
     expect(appPaneSizes.get().sidebar).toBe(kept);
   });
 });
+
+/**
+ * 🔴 **#2365(Q-076): 指で本文と追記欄の境の線を 1 回押しただけで追記欄を畳まない**。
+ * ⚠ 直す前は、線に触れただけで追記欄が消え、端末に憶えるので開き直しても戻らなかった(知らせも出ない)。
+ * 🔑 わざと畳む道(「…」の「追記欄を折りたたむ」= 帯でない `toggle-pane`、帯を下へ引き下ろす)と、畳んだ帯を押して戻す道は残す。
+ */
+describe('#2365 スマホで追記欄の境の線を押しただけでは畳まない(Q-076)', () => {
+  /** 押して離す(動かさない)。⚠ 実ブラウザと同じく、離した後に `click` も撃つ。 */
+  function tap(g: HTMLElement, pointerType: string): void {
+    const opts = { bubbles: true, pointerId: 7, button: 0, clientX: 0, clientY: 0, pointerType };
+    g.dispatchEvent(new PointerEvent('pointerdown', opts));
+    document.dispatchEvent(new PointerEvent('pointerup', opts));
+    g.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  }
+  const hidden = (root: HTMLElement): string => shellOf(root).getAttribute('data-pkc-hidden-panes') ?? '';
+
+  it('🔴 スマホの幅で、指で線を押しただけでは、出ている追記欄は消えない(開き直しても出ている)', async () => {
+    const { appPhone } = await import('../../src/adapter/ui/render/phone-layout');
+    vi.spyOn(appPhone, 'isPhone').mockReturnValue(true);
+    const root = mounted();
+    tap(grip(root, 'append'), 'touch');
+    expect(hidden(root), '押しただけで追記欄が消えた').not.toContain('append');
+    expect(appPanes.getHidden(), '畳んだことを憶えた(開き直しても戻らない)').not.toContain('append');
+  });
+
+  it('対照: スマホの版面でもマウスで押せば畳む(パソコンの小さな窓・付箋)', async () => {
+    const { appPhone } = await import('../../src/adapter/ui/render/phone-layout');
+    vi.spyOn(appPhone, 'isPhone').mockReturnValue(true);
+    const root = mounted();
+    tap(grip(root, 'append'), 'mouse');
+    expect(hidden(root), 'マウスで押して畳めない').toContain('append');
+  });
+
+  it('🔴 わざと畳む道は残る: 指で帯を下へ引き下ろすと畳む / 「…」の「追記欄を折りたたむ」(帯でない口)でも畳む', () => {
+    const root = mounted();
+    measure(root.querySelector<HTMLElement>('[data-pkc-field="append-input"]')!, { height: 60 });
+    const g = grip(root, 'append');
+    const opts = { bubbles: true, pointerId: 8, button: 0, pointerType: 'touch' };
+    g.dispatchEvent(new PointerEvent('pointerdown', { ...opts, clientX: 0, clientY: 0 }));
+    document.dispatchEvent(new PointerEvent('pointermove', { ...opts, clientX: 0, clientY: 200 }));
+    document.dispatchEvent(new PointerEvent('pointerup', { ...opts, clientX: 0, clientY: 200 }));
+    g.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(hidden(root), '引き下ろしても畳めない').toContain('append');
+    applyPaneVisibility(root, appPanes.toggle('append'));
+    expect(hidden(root), '前提: 戻した').not.toContain('append');
+    const menu = document.createElement('button');
+    menu.setAttribute('data-pkc-action', 'toggle-pane');
+    menu.setAttribute('data-pkc-pane', 'append');
+    root.append(menu);
+    menu.click();
+    expect(hidden(root), '「…」の口で畳めない').toContain('append');
+  });
+
+  it('🔴 畳んだ帯を指で押すと戻る(戻す口は残る)', () => {
+    const root = mounted();
+    applyPaneVisibility(root, appPanes.toggle('append'));
+    expect(hidden(root), '前提: 畳んだ').toContain('append');
+    tap(grip(root, 'append'), 'touch');
+    expect(hidden(root), '押しても戻らない').not.toContain('append');
+  });
+
+  it('対照: パソコンの幅・マウスで押すと、今までどおり畳む', () => {
+    const root = mounted();
+    tap(grip(root, 'append'), 'mouse');
+    expect(hidden(root), 'パソコンで押して畳めない').toContain('append');
+  });
+});
