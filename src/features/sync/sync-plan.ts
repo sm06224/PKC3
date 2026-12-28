@@ -22,7 +22,7 @@ import type { DiffFile, DiffRelation } from './diff-file';
 import { isSyncRelationKind } from './sync-guard';
 import { labelFp, pinFp, placeFp, relationFp } from './sync-fp';
 import { attrLidOf, isAttrKey, isNoteKey, isRelKey, labelKey, pinKey, LABEL_PREFIX } from './sync-attr';
-import { dropCancelled, mergeRevivals, type Revival } from './sync-state';
+import { dropCancelled, mergeRevivals, type Revival, type UndoneMark } from './sync-state';
 
 export interface PlanUpsert {
   lid: string;
@@ -133,6 +133,10 @@ export interface PlanInput {
    * 省略 = 無し(今までと同じ)。
    */
   localRevivals?: readonly Revival[];
+  /**
+   * 🔴 こちらが「取り込みを取り消す」で戻した版(#2374)。同じ字の版を相手から受け取らない(戻ってこないように)。省略 = 無し。
+   */
+  localUndone?: readonly UndoneMark[];
   /** 保存してある、この相手の前回の合意。 */
   baseline: Baseline;
   /** 競合のコピーの題名に付ける日付(`YYYY-MM-DD`)。 */
@@ -266,6 +270,26 @@ export function planSyncImport(input: PlanInput): SyncPlan {
     }
     for (const lid of c.pins ?? []) remoteFp.set(pinKey(lid), pinFp());
   }
+  /**
+   * 🔴 **こちらが取り消した版は受け取らない**(#2374 / Q-062 の形)。こちらに無く、相手の字が取り消した版と同じなら、相手に無い物と
+   * 同じに扱う(そのノートに触れるつながり・印も)。⚠ 字を直した新しい版は受け取る(置き場所だけの違いは同じ版と見る)。
+   */
+  const localLive = new Set(input.localStates.filter((x) => isNoteKey(x.key)).map((x) => x.key));
+  const refused = new Set<string>();
+  for (const u of input.localUndone ?? []) {
+    if (localLive.has(u.key)) continue;
+    if (remoteFp.get(u.key)?.content === u.content) refused.add(u.key);
+  }
+  const touches = (k: string, lids: ReadonlySet<string>): boolean => {
+    if (lids.size === 0) return false;
+    if (isRelKey(k)) {
+      const [a, b] = relEndsOf(k);
+      return lids.has(a) || lids.has(b);
+    }
+    if (isAttrKey(k)) return lids.has(attrLidOf(k) ?? '');
+    return lids.has(k);
+  };
+  if (refused.size > 0) for (const k of [...remoteFp.keys()]) if (touches(k, refused)) remoteFp.delete(k);
   const localRel = new Map(input.localRelations.map((r) => [relationKey({ from: r.from, to: r.to, kind: r.kind }), r] as const));
   const judgedLocal = carriesAttrs ? input.localStates : input.localStates.filter((x) => !isAttrKey(x.key));
   const localFp = new Map(judgedLocal.map((s) => [s.key, s] as const));
@@ -276,7 +300,20 @@ export function planSyncImport(input: PlanInput): SyncPlan {
         return lp === undefined || p.p === undefined ? p : { ...p, p: lp };
       })
     : c.peerBase;
-  const fullBaseline = effectiveBaseline(input.baseline, peerBase, input.localStates, remoteFp);
+  /**
+   * 🔴 **相手が取り消した版**(#2374 / Q-061)。相手に無いノートを相手が「取り消した」と言うなら、相手は持っていなかったと読み直し、
+   * 前回の記録からそのノート(とつながり・印)の行を外す ── 外さないと、相手の全件のファイルに無いことを「相手が消した」と読んで、
+   * こちらのノートをゴミ箱へ移す。⚠ 相手に在るノートの印は使わない(相手がまた受け取った)。
+   */
+  const undoneThere = new Set((c.undone ?? []).map((u) => u.key).filter((k) => !remoteFp.has(k)));
+  const fullBaseline0 = effectiveBaseline(input.baseline, peerBase, input.localStates, remoteFp);
+  let fullBaseline: Baseline = fullBaseline0;
+  if (undoneThere.size > 0) {
+    // ⚠ キーで引く表なので `__proto__` などで prototype を書き換えない(`nextBaseline` と同じ作法)
+    const kept = Object.create(null) as Record<string, Fp>;
+    for (const [k, fp] of Object.entries(fullBaseline0)) if (!touches(k, undoneThere)) kept[k] = fp as Fp;
+    fullBaseline = kept;
+  }
   const baseline: Baseline = carriesAttrs
     ? fullBaseline
     : Object.fromEntries(Object.entries(fullBaseline).filter(([k]) => !isAttrKey(k)));

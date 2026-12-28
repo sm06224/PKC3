@@ -277,6 +277,38 @@ export function decodeRevivals(v: string | null | undefined): Array<{ device: st
   return out;
 }
 
+/**
+ * 🔴 **取り消した版(#2374 / Q-061)**: 「取り込みを取り消す」でゴミ箱へ戻した、相手から受け取ったばかりのノートの版。
+ *
+ * - 取り消した端末は、これを同期のファイルで配る。読んだ端末は「その端末はこのノートを持っていない」と読み直し、
+ *   前回の記録からそのノート(とつながり・印)の行を外す ── 外さないと、取り消した端末の全件のファイルに無いことを
+ *   「相手が消した」と読んで、元の端末のノートまでゴミ箱へ移していた。
+ * - 取り消した端末は、同じ字の版を相手から受け取らない(戻ってこないように)。字を直した新しい版は受け取る。
+ * - ⚠ 省略可の欄。知らない古い版は読み飛ばす(今と同じ動き)。
+ */
+export interface UndoneMark {
+  readonly key: string;
+  /** 取り消した版の本文の指紋(字の比べにだけ使う)。 */
+  readonly content: string;
+}
+/** 取り消した版の行: `undone:<lid>`。値は `{"c": 本文の指紋, "t": 記録した日時}`。 */
+export const SYNC_KEY_UNDONE_PREFIX = 'undone:';
+
+export function encodeUndone(content: string, at: string): string {
+  return JSON.stringify({ c: content, t: at });
+}
+
+export function decodeUndone(key: string, v: string | null | undefined): (UndoneMark & { at: string }) | null {
+  if (typeof v !== 'string' || key === '') return null;
+  try {
+    const r = JSON.parse(v) as { c?: unknown; t?: unknown };
+    if (typeof r.c !== 'string' || r.c === '') return null;
+    return { key, content: r.c, at: typeof r.t === 'string' ? r.t : '' };
+  } catch {
+    return null;
+  }
+}
+
 /** 戻ったキー(いま在る)の墓標を外す。ゴミ箱から戻したノートが次の同期で消されないように。 */
 export function dropRevived(tombs: readonly Tombstone[], presentKeys: ReadonlySet<string>): Tombstone[] {
   return tombs.filter((t) => !presentKeys.has(t.key));

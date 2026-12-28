@@ -11,10 +11,12 @@ import {
   decodeBaseline,
   decodeRevivals,
   decodeTombstone,
+  decodeUndone,
   deviceIdFromBytes,
   encodeBaseline,
   encodeRevivals,
   encodeTombstone,
+  encodeUndone,
   isDeviceId,
   parseSeq,
   parseRelatedMode,
@@ -32,12 +34,14 @@ import {
   SYNC_KEY_SEQ,
   SYNC_KEY_TOMB_PREFIX,
   SYNC_KEY_UNDEL_PREFIX,
+  SYNC_KEY_UNDONE_PREFIX,
   SYNC_SCOPE,
   syncScope,
   TOMBSTONE_KEEP_DAYS,
   TOMBSTONE_MAX,
   type Revival,
   type SyncRelatedMode,
+  type UndoneMark,
   type SyncScopeMode,
 } from '@features/sync/sync-state';
 import { isReservedSyncLid } from '@features/sync/sync-guard';
@@ -179,6 +183,46 @@ export function storeRevivals(db: Database, cid: string, list: readonly Revival[
     }
   }
   return added;
+}
+
+/** 取り消した版(#2374)を全部読む(`undone:<key>` の行)。 */
+export function readUndone(db: Database, cid: string): UndoneMark[] {
+  const out: UndoneMark[] = [];
+  for (const r of rowsOf(db, syncScope(cid), SYNC_KEY_UNDONE_PREFIX)) {
+    const m = decodeUndone(r.k.slice(SYNC_KEY_UNDONE_PREFIX.length), r.v);
+    if (m !== null) out.push({ key: m.key, content: m.content });
+  }
+  return out;
+}
+
+/**
+ * 取り消した版(#2374)を書く。⚠ 行の数が上限(`TOMBSTONE_MAX`)を超えたら古い物から消す。
+ */
+export function writeUndone(db: Database, cid: string, marks: ReadonlyArray<UndoneMark>, at: string, rec?: RowRecorder): void {
+  if (marks.length === 0) return;
+  const scope = syncScope(cid);
+  for (const m of marks) {
+    if (m.key === '' || m.content === '') continue;
+    rec?.(scope, SYNC_KEY_UNDONE_PREFIX + m.key);
+    putSetting(db, scope, SYNC_KEY_UNDONE_PREFIX + m.key, encodeUndone(m.content, at));
+  }
+  const n = Number(db.selectValue('SELECT count(*) FROM settings WHERE scope = ? AND k >= ? AND k < ?', [scope, SYNC_KEY_UNDONE_PREFIX, 'undone;']) ?? 0);
+  if (n > TOMBSTONE_MAX) {
+    const rows = rowsOf(db, scope, SYNC_KEY_UNDONE_PREFIX).map((r) => ({ k: r.k, at: decodeUndone(r.k.slice(SYNC_KEY_UNDONE_PREFIX.length), r.v)?.at ?? '' }));
+    rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+    for (const r of rows.slice(0, n - TOMBSTONE_MAX)) {
+      rec?.(scope, r.k);
+      deleteSetting(db, scope, r.k);
+    }
+  }
+}
+
+/** 取り消した版の行を外す(そのノートをまた持った / 消した時。#2374)。 */
+export function dropUndone(db: Database, cid: string, lid: string, rec?: RowRecorder): void {
+  const scope = syncScope(cid);
+  if (getSetting(db, scope, SYNC_KEY_UNDONE_PREFIX + lid) === null) return;
+  rec?.(scope, SYNC_KEY_UNDONE_PREFIX + lid);
+  deleteSetting(db, scope, SYNC_KEY_UNDONE_PREFIX + lid);
 }
 
 /** 削除の記録を 1 本書く。期限・件数の整理もここ(書くときだけ。ゴミ箱を空にしても呼ばない)。 */
@@ -504,6 +548,8 @@ export function recordDeletions(
         ? { key: x.lid, lastFp: x.fp, device: inherited.device, seq: inherited.seq, deletedAt: inherited.deletedAt ?? at }
         : { key: x.lid, lastFp: x.fp, device, seq: base + ++own, deletedAt: at };
     putSetting(db, scope, SYNC_KEY_TOMB_PREFIX + x.lid, encodeTombstone(t));
+    // 消したので、取り消した版の印は要らない(削除の記録が相手へ伝える。#2374)
+    dropUndone(db, cid, x.lid, rec);
   }
   if (own > 0) writeSeq(db, base + own, rec);
   pruneTombstoneRows(db, cid, rec);

@@ -168,6 +168,11 @@ export interface DiffContainer {
    * ⚠ 省略可。版は上げない(知らない古い PKC3 は読み飛ばす)。空のときは書かない(今までと同じバイト列)。
    */
   revivals?: Array<{ key: string; device: string; seq: number }>;
+  /**
+   * 🔴 取り消した版(#2374): この端末が「取り込みを取り消す」で戻した、受け取ったばかりのノートの版(本文の指紋)。
+   * 読み手はこの端末がそのノートを持っていないと読み直す。⚠ 省略可。版は上げない。空のときは書かない。
+   */
+  undone?: Array<{ key: string; c: string }>;
 }
 
 export interface DiffWriteInput {
@@ -185,6 +190,8 @@ export interface DiffWriteInput {
   pins: readonly string[];
   /** 戻した記録(#2363)。省略・空なら書かない。 */
   revivals?: ReadonlyArray<{ key: string; device: string; seq: number }>;
+  /** 取り消した版(#2374)。省略・空なら書かない。 */
+  undone?: ReadonlyArray<{ key: string; content: string }>;
   /** 運ぶ添付の目録。⚠ ノートを書き終えた後に呼ぶ(ノートの本文が参照する物を数えながら溜めるため)。 */
   assets: () => readonly DiffAssetMeta[];
   /** 実体を引く(Blob をそのまま積む。無ければ null = 足りない添付)。 */
@@ -240,7 +247,7 @@ export async function writeDiffZip(
   parts.push(
     `],"relations":${j(input.relations)},"tombstones":${j(input.tombstones)},"fingerprints":${j(input.fingerprints)},"peerBase":${j(input.peerBase)},"assets":${j(assets)},"labels":${j(input.labels)},"pins":${j(input.pins)}${input.peerBases === undefined ? '' : `,"peerBases":${j(input.peerBases)}`}${
       input.revivals === undefined || input.revivals.length === 0 ? '' : `,"revivals":${j(input.revivals.map((r) => ({ key: r.key, device: r.device, seq: r.seq })))}`
-    }}`,
+    }${input.undone === undefined || input.undone.length === 0 ? '' : `,"undone":${j(input.undone.map((u) => ({ key: u.key, c: u.content })))}`}}`,
   );
   const counts = {
     notes,
@@ -410,6 +417,18 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
       });
     }
   }
+  // ── 取り消した版(#2374)。⚠ 欄が無い(古い版のファイル)なら `undefined` のまま
+  let undone: Array<{ key: string; c: string }> | undefined;
+  if (Array.isArray(c.undone)) {
+    undone = [];
+    for (const u of c.undone) {
+      if (isObj(u) && isStr(u.key) && keyIsReserved(u.key)) {
+        dropped.reserved++;
+        continue;
+      }
+      if (isObj(u) && isStr(u.key) && u.key !== '' && isStr(u.c) && u.c !== '') undone.push({ key: u.key, c: u.c });
+    }
+  }
   // ── 戻した記録(#2363)。⚠ 欄が無い(古い版のファイル)なら `undefined` のまま
   let revivals: Array<{ key: string; device: string; seq: number }> | undefined;
   if (Array.isArray(c.revivals)) {
@@ -493,6 +512,7 @@ export async function readDiffZip(zip: Blob): Promise<DiffFile> {
       ...(labels === undefined ? {} : { labels }),
       ...(pins === undefined ? {} : { pins }),
       ...(revivals === undefined ? {} : { revivals }),
+      ...(undone === undefined ? {} : { undone }),
     },
     assetSources,
     warnings,
