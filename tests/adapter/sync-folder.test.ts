@@ -105,9 +105,26 @@ afterEach(async () => {
   for (const d of devices.splice(0)) await d.close().catch(() => undefined);
 });
 
-async function rig(name: string, folder: FakeFolder, opts: { enabled?: boolean; store?: MemStore; cid?: string } = {}): Promise<Rig> {
+/**
+ * 🔴 **古い版(#2363 より前)の端末をまねる**: 戻した記録を書かない・読まない・憶えない、削除を受け取ったら自分の名前で記録する。
+ * ⚠ 保存側の実物は新しい版のまま。入口と出口で、古い版に無い欄(`revivals` / `trashNames`)を落とすだけでまねる。
+ */
+function oldVersionDeps(d: SyncDevice): ReturnType<SyncDevice['deps']> {
+  const request = (async (req: { op: string; input?: Record<string, unknown> }) => {
+    if (req.op === 'syncSnapshot') return { ...(await d.request(req as never)), revivals: [] };
+    if (req.op === 'syncApply' && req.input !== undefined) {
+      const { trashNames: _n, revivals: _r, ...rest } = req.input;
+      return d.request({ ...req, input: rest } as never);
+    }
+    return d.request(req as never);
+  }) as ReturnType<SyncDevice['deps']>['request'];
+  return d.deps({ request });
+}
+
+async function rig(name: string, folder: FakeFolder, opts: { enabled?: boolean; store?: MemStore; cid?: string; old?: boolean } = {}): Promise<Rig> {
   const d = await spawnDevice(name, opts.cid);
   devices.push(d);
+  const depsOf = (): ReturnType<SyncDevice['deps']> => (opts.old === true ? oldVersionDeps(d) : d.deps());
   await d.setEnabled(opts.enabled ?? true);
   const store = opts.store ?? new MemStore();
   const says: string[] = [];
@@ -119,10 +136,12 @@ async function rig(name: string, folder: FakeFolder, opts: { enabled?: boolean; 
     store,
     lock: null,
     device: async () => (await d.request({ op: 'syncSnapshot', cid: d.cid, ensureDevice: true })).device as string,
-    build: (t) => buildSyncDiff(d.deps(), t),
+    build: (t) => buildSyncDiff(depsOf(), t),
     apply: async (file, nm, auto) => {
       const diff = await readDiffZip(file);
-      return { outcome: await applySyncDiff(d.deps(), diff, nm, { auto, folder: true }), manifest: diff.manifest };
+      // 古い版は `revivals` の欄を知らない(読み飛ばす)
+      if (opts.old === true) delete diff.container.revivals;
+      return { outcome: await applySyncDiff(depsOf(), diff, nm, { auto, folder: true }), manifest: diff.manifest };
     },
     say: (t) => void says.push(t),
     fail: (t) => void fails.push(t),
@@ -870,5 +889,85 @@ describe('#2363 ゴミ箱から戻したノートが、次の同期でまた消�
     await B.sf.syncNow(false);
     const after = await readDiffZip(folder.files.get(nameB)!.blob);
     expect(after.container.revivals?.map((r) => r.key), '戻した記録が配られていない').toEqual(['n1']);
+  });
+});
+
+/**
+ * 🔴 **#2363 の後: 新しい版と古い版の端末が同じ同期フォルダを使ったとき**(Mi Su さんへ「直す時に確かめる」と伝えた分)。
+ * 古い版は `oldVersionDeps` でまねる(戻した記録を書かない・読まない・憶えない、受け取った削除は自分の名前で記録)。
+ * 見る物: ① 古い版が新しい版のファイルを読めるか(断り・失敗が出ないか)② 戻したノートが残るか ③ 字が戻せず失われないか
+ *   (生きているか、ゴミ箱の最新の版に居る)④ 戻した後に字を直すと残るか。
+ */
+describe('#2363 古い版の端末と混ざったとき(まねた古い端末)', () => {
+  const roundAll = async (rs: Rig[], times = 3): Promise<void> => {
+    for (let i = 0; i < times; i++) for (const r of rs) await r.sf.syncNow(false);
+  };
+  const trashed = async (r: Rig): Promise<string[]> => (await r.d.request({ op: 'listTrash', cid: r.d.cid })).map((x) => x.title ?? '').sort();
+  async function setup(oldIs: 'A' | 'B'): Promise<{ A: Rig; B: Rig; rs: Rig[] }> {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder, { old: oldIs === 'A' });
+    const B = await rig('B', folder, { old: oldIs === 'B' });
+    await A.d.put('n1', '戻すメモ', '本文');
+    await A.d.put('n2', '残るメモ', '本文 2');
+    for (const r of [A, B]) await r.sf.pick();
+    await roundAll([A, B]);
+    await A.d.del('n1');
+    await roundAll([A, B]);
+    for (const r of [A, B]) expect(await titles(r.d), `前提: ${r.d.name} でゴミ箱へ移った`).toEqual(['残るメモ']);
+    return { A, B, rs: [A, B] };
+  }
+  const restore = (r: Rig): Promise<void> => r.d.put('n1', '戻すメモ', '本文');
+  const noFailures = (rs: Rig[]): void => {
+    for (const r of rs) expect([...r.fails, ...r.d.failures], `${r.d.name} で失敗が出た`).toEqual([]);
+  };
+  /** 字が戻せず失われていない: どの端末でも、生きているかゴミ箱に居る。 */
+  const notLost = async (rs: Rig[]): Promise<void> => {
+    for (const r of rs) {
+      const here = [...(await titles(r.d)), ...(await trashed(r))];
+      expect(here, `${r.d.name} でノートが生きてもゴミ箱にも居ない`).toContain('戻すメモ');
+    }
+  };
+
+  it('① 古い版(B)は、戻した記録の入った新しい版(A)のファイルを読める(断り・失敗なし)', async () => {
+    const { A, B, rs } = await setup('B');
+    await restore(A);
+    await roundAll(rs);
+    noFailures(rs);
+    expect(B.fails).toEqual([]);
+    await notLost(rs);
+  });
+
+  it('② 新しい版(A)で戻しても、古い版(B)が居ると、また両方のゴミ箱へ移る(直す前と同じ。字はゴミ箱に残る)', async () => {
+    const { A, rs } = await setup('B');
+    await restore(A);
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name}`).toEqual(['残るメモ']);
+    await notLost(rs);
+  });
+
+  it('③ 古い版(B)で戻すと、また両方のゴミ箱へ移る(直す前と同じ。字はゴミ箱に残る)', async () => {
+    const { B, rs } = await setup('B');
+    await restore(B);
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name}`).toEqual(['残るメモ']);
+    await notLost(rs);
+  });
+
+  it('④ 古い版(A)が消し、新しい版(B)で戻すと、B には残るが A には戻らない(食い違ったまま止まる。字は A のゴミ箱に残る)', async () => {
+    const { A, B, rs } = await setup('A');
+    await restore(B);
+    await roundAll(rs, 4);
+    expect(await titles(B.d), 'B').toEqual(['戻すメモ', '残るメモ']);
+    expect(await titles(A.d), 'A').toEqual(['残るメモ']);
+    noFailures(rs);
+    await notLost(rs);
+  });
+
+  it('⑤ 当面の回り道: 戻した後に字を 1 か所直すと、古い版が居ても両方に残る', async () => {
+    const { A, rs } = await setup('B');
+    await A.d.put('n1', '戻すメモ', '本文(直した)');
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name}`).toEqual(['戻すメモ', '残るメモ']);
+    noFailures(rs);
   });
 });
