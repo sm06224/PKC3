@@ -114,7 +114,7 @@ function oldVersionDeps(d: SyncDevice): ReturnType<SyncDevice['deps']> {
     if (req.op === 'syncSnapshot') {
       // 古い版は版の印(#2378)を知らない: 印の行も、記録に添えた印も無い
       const got = (await d.request(req as never)) as unknown as Record<string, unknown>;
-      const snap = { ...got, revivals: [], undone: [] } as Record<string, unknown> & { bases: Record<string, Record<string, unknown>> };
+      const snap = { ...got, revivals: [], undone: [] } as unknown as Record<string, unknown> & { bases: Record<string, Record<string, unknown>> };
       delete snap.marks;
       snap.bases = Object.fromEntries(Object.entries(snap.bases).map(([k, b]) => [k, { baseline: b.baseline, at: b.at }]));
       return snap;
@@ -1338,6 +1338,33 @@ describe('#2378 版の印(前の字へ戻す・3 台で書き継ぐ)', () => {
       }
     });
   }
+
+  it('Q-067(3 台、C は B の字を先に受け取り、A には C の古いファイルしか見えていない)→ C は A の続きを受け取り、コピーができない', async () => {
+    const { views, rs } = await setup(['A', 'B', 'C']);
+    const [A, B, C] = rs as [Rig, Rig, Rig];
+    const aView = views[0] as FolderView;
+    const cView = views[2] as FolderView;
+    // A には、C が 2 回目を受け取る前の C のファイルを見せる(A の記録では C はまだ 1 回目)
+    aView.hold(await nameOf(C));
+    await B.d.put('n1', 'メモ', '2 回目');
+    await B.sf.syncNow(false);
+    cView.hold(await nameOf(A));
+    await C.sf.syncNow(false);
+    expect(await bodyOf(C.d, 'n1'), '前提: C が B の 2 回目を受け取った').toBe('2 回目');
+    cView.stale.clear();
+    await A.sf.syncNow(false);
+    await A.d.put('n1', 'メモ', '3 回目');
+    await A.sf.syncNow(false);
+    await C.sf.syncNow(false);
+    expect(await copies(C.d), 'C にコピーができた').toEqual([]);
+    expect(await bodyOf(C.d, 'n1'), 'C が A の続きを受け取っていない').toBe('3 回目');
+    aView.stale.clear();
+    await round(rs, 3);
+    for (const r of rs) {
+      expect(await bodyOf(r.d, 'n1'), r.d.name).toBe('3 回目');
+      expect(await copies(r.d), `${r.d.name}: コピーができた`).toEqual([]);
+    }
+  });
 
   const orders: Array<[number, number, number]> = [
     [0, 1, 2],
