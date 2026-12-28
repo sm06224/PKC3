@@ -697,6 +697,16 @@ export type FetchExternalBlob = (hash: string) => Promise<Blob | null>;
  * `auto`(同期フォルダの定期の回)では**確認を出さない** ── 確認が要る物(初めての相手・端末 id の重複)は取り込まずに `pending` を返し、
  * 結果の面も「何か変わった・注意がある」ときだけ出す(何も変わらない回に面を出さない)。
  */
+/**
+ * 🔴 **取り込みをやめた時の知らせは、どの確認で止まったかを頭に書く**(#2390 / 外部レビュー Q-081)。
+ * ⚠ 直す前は 3 つとも「取り込みをやめました」で始まり、違いは末尾の括弧だけだった(確認が 2 つ続くと、1 つ目で止まったのか
+ *   2 つ目で止まったのか分からない)。「何も書き換えていません」は言い過ぎ ── やめても、相手の端末の名前は「同期の相手」に憶える
+ *   ので、言うのは「ノートは変わっていません」。
+ */
+export const SYNC_DECLINED_PAIR = '同じ物かどうかの確認で、取り込みをやめました(ノートは変わっていません)';
+export const SYNC_DECLINED_REVIEW = '内容の確認で、取り込みをやめました(ノートは変わっていません)';
+export const SYNC_DECLINED_REGEN = '端末の ID を作り直す確認で、取り込みをやめました(ノートは変わっていません)';
+
 export async function applySyncDiff(
   deps: SyncDeps,
   diff: DiffFile,
@@ -768,7 +778,7 @@ export async function applySyncDiff(
         { okLabel: '作り直して取り込む', cancelLabel: 'やめる' },
       );
       if (!ok) {
-        deps.notify?.('取り込みをやめました');
+        deps.notify?.(SYNC_DECLINED_REGEN);
         return quiet({ declined: true });
       }
       regenerate = deviceIdFromBytes((deps.randomBytes ?? ((n) => crypto.getRandomValues(new Uint8Array(n))))(8));
@@ -837,7 +847,7 @@ export async function applySyncDiff(
         (same ? '' : '\n題名が違います。別のワークスペースへ取り込むときは、いったんやめて、先に切り替えるか新しく作ってから取り込んでください。') +
         `\n(${from})`;
       if (!(await deps.confirmAction(msg, { okLabel: '同じ物として取り込む', cancelLabel: 'やめる' }))) {
-        deps.notify?.('取り込みをやめました');
+        deps.notify?.(SYNC_DECLINED_PAIR);
         return quiet({ declined: true });
       }
     }
@@ -874,7 +884,7 @@ export async function applySyncDiff(
       if (review.hasChanges) {
         if (auto) return quiet({ pending: 'review', review });
         if (!(await deps.confirmAction(reviewConfirmText(review, from), { okLabel: '取り込む', cancelLabel: 'やめる' }))) {
-          deps.notify?.('取り込みをやめました(何も書き換えていません)');
+          deps.notify?.(SYNC_DECLINED_REVIEW);
           return quiet({ declined: true });
         }
       }

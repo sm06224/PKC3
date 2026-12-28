@@ -21,6 +21,7 @@ import {
   formatSyncHistoryLine,
   formatSyncStatusLine,
   syncIndicatorState,
+  SYNC_INDICATOR_SUBJECT,
   type SyncIndicatorView,
   type SyncStatusInput,
 } from '@features/sync/sync-visibility';
@@ -42,7 +43,14 @@ export const SYNC_POPOVER_HISTORY_LIMIT = 3;
 export const POPOVER_OPEN_EVENT = 'pkc-popover-open';
 
 export const SYNC_OFF_NOTE = '端末間の同期はオフです(設定でオンにすると、同期の相手・AI ピア・保管先の内訳が使えます)';
-export const SYNC_NONE_NOTE = '端末間の同期の接続先がまだありません(設定で同期フォルダ・S3 互換・WebDAV のどれかを選ぶと始まります)';
+export const SYNC_NONE_NOTE = '差分ファイルを手で渡す使い方です。自動で同期するには、接続先(同期フォルダ・S3 互換・WebDAV)を選びます';
+/**
+ * 🔴 **同期がオンで接続先が無い時の LED の字**(#2389 / 外部レビュー Q-080)。⚠ 直す前は「オフ」と言っていた ── 設定は「オン」、
+ *   知らせも「オンにしました」なのに逆を言い、入っていないと思わせた(差分ファイルの取り込みはできる)。輪の形と色は変えない。
+ *   AI ピア連携は手で渡す使い方ではないので、別の字。
+ */
+export const SYNC_HAND_ONLY_LABEL = '手渡しのみ(差分ファイル)';
+export const SYNC_AI_NO_PLACE_LABEL = '置き場なし';
 export const SYNC_AI_OFF_NOTE = 'AI ピア連携はオフです(設定の「AI ピア連携」でオンにすると、AI と差分をやり取りできます)';
 export const SYNC_AI_NONE_NOTE = 'AI ピア連携の置き場がまだありません(設定の「AI ピア連携」で同期フォルダ・WebDAV・S3 互換のどれかを選ぶと始まります)';
 
@@ -103,8 +111,16 @@ export function buildSyncIndicatorModel(
   const channel = opts.channel ?? 'normal';
   const ai = channel === 'ai';
   const inp = input ?? OFF_INPUT;
-  const indicator = ai ? syncIndicatorState(inp, SYNC_AI_SUBJECT) : syncIndicatorState(inp);
-  const off = indicator.tone === 'off';
+  const base = ai ? syncIndicatorState(inp, SYNC_AI_SUBJECT) : syncIndicatorState(inp);
+  const off = base.tone === 'off';
+  // 🔴 オンで接続先が無い(#2389)── 「オフ」と言わない(下の `offNote` の「接続先がまだ無い」と同じ条件)
+  const noTarget = off && view !== null && view.phase !== 'off' && view.phase !== 'unsupported';
+  const indicator: SyncIndicatorView = noTarget
+    ? (() => {
+        const label = ai ? SYNC_AI_NO_PLACE_LABEL : SYNC_HAND_ONLY_LABEL;
+        return { ...base, label, srText: `${ai ? SYNC_AI_SUBJECT : SYNC_INDICATOR_SUBJECT}: ${label}` };
+      })()
+    : base;
   // オフ(設定が切 / 未接続 / 非対応)のときだけ、何をすれば使えるかの案内を出す
   const offNote = !off
     ? null
