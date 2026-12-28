@@ -6076,8 +6076,10 @@ dd[data-pkc-field='inspector-toc'] {
   color: var(--muted);
   text-decoration: underline dotted;
 }
-/* 🔴 同じ題名のノートがほかにも在る `[[題名]]` は、小さく「(+N)」を添える(#2417)── 指の端末には重ねる操作が無いので字で見せる */
-[data-pkc-prose] .pkc-title-link[data-pkc-link-others]::after {
+/* 🔴 同じ題名のノートがほかにも在る `[[題名]]` は、小さく「(+N)」を添える(#2417)── 指の端末には重ねる操作が無いので字で見せる
+ * ⚠ 編集のあいだ持ち越して隠した読む面(`data-pkc-held`)は除く(#2419)── 隠していても、この字だけが読み上げに残った。
+ *   付け外しで引き直すのは `.pkc-title-link` の要素だけ(本文の全部は動かない。`detail.ts` の `HELD_ATTR` の注記) */
+[data-pkc-prose]:not([data-pkc-held]) .pkc-title-link[data-pkc-link-others]::after {
   content: '(+' attr(data-pkc-link-others) ')';
   color: var(--muted);
   font-size: 0.8em;

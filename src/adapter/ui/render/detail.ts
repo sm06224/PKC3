@@ -407,6 +407,8 @@ export const PAINTED_ATTR = 'data-pkc-painted';
  *   (`[data-pkc-field='detail-body'] img` など)に使われているので、替えて戻すと、戻した瞬間に**本文の全要素のスタイルが
  *   引き直される** ── 20,001 塊のノートで戻す 75 ms が 355 ms になった。この印は選択子に使われていないので、付け外しで
  *   スタイルが動かない。
+ * ⚠ 例外は 1 つ: `app.css` の「(+N)」(`.pkc-title-link[data-pkc-link-others]::after`、#2419)── 隠した本文の字が読み上げに
+ *   残るので除く。引き直すのはその要素だけ(本文の全部ではない)。選択子に足すときは、右端を狭い要素に絞ること。
  */
 export const HELD_ATTR = 'data-pkc-held';
 /** 🔴 「全文を編集」が予約に回っている間のボタンの名前(#2159 §2)。⚠ アイコンだけのボタンなので、見た目は CSS(`aria-busy`)が言う。 */
