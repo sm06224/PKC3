@@ -789,3 +789,86 @@ describe('#2359 平文の同期ファイルの差し戻し(Q-068)', () => {
     expect(await titles(B.d)).toEqual(['メモ']);
   });
 });
+
+/**
+ * 🔴 **#2363(Q-071): 同期で消えたノートをゴミ箱から戻しても、次の同期でまた消えない**。
+ *
+ * ⚠ 直す前は、消した端末の削除の記録がほかの端末のファイルに残り、戻したノートが「相手が消した・こちらは変えていない」と
+ *   読まれて、次の同期でまた両方のゴミ箱へ移った(戻した側が消した側でも受け取った側でも、3 台でも)。
+ * 直し: 削除を受け取った端末は元の削除の名前を引き継ぎ、戻した端末は「取り消した削除の名前」を配る。受け手はその削除を判定に入れない。
+ * ゴミ箱から戻す操作は、同じ lid・同じ題名と本文でノートを書き直して作る(戻した後の姿は消した時と同じ指紋 = 字を直していない)。
+ */
+describe('#2363 ゴミ箱から戻したノートが、次の同期でまた消えない(Q-071)', () => {
+  const roundAll = async (rs: Rig[], times = 3): Promise<void> => {
+    for (let i = 0; i < times; i++) for (const r of rs) await r.sf.syncNow(false);
+  };
+  async function setup(n: 2 | 3): Promise<{ folder: FakeFolder; rs: Rig[] }> {
+    const folder = new FakeFolder();
+    const rs: Rig[] = [];
+    for (const name of ['A', 'B', 'C'].slice(0, n)) rs.push(await rig(name, folder));
+    const A = rs[0] as Rig;
+    await A.d.put('n1', '戻すメモ', '本文');
+    await A.d.put('n2', '残るメモ', '本文 2');
+    for (const r of rs) await r.sf.pick();
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `前提: ${r.d.name} に 2 件届いている`).toEqual(['戻すメモ', '残るメモ']);
+    // A で消す → 全部の端末のゴミ箱へ
+    await A.d.del('n1');
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `前提: ${r.d.name} でゴミ箱へ移った(消しただけなら今までどおり消える)`).toEqual(['残るメモ']);
+    return { folder, rs };
+  }
+  const restore = (r: Rig): Promise<void> => r.d.put('n1', '戻すメモ', '本文');
+
+  it('🔴 受け取った側(B)で戻すと、次の同期の後も両方に残る', async () => {
+    const { rs } = await setup(2);
+    await restore(rs[1] as Rig);
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name} でまた消えた`).toEqual(['戻すメモ', '残るメモ']);
+  });
+
+  it('🔴 消した側(A)で戻しても、次の同期の後も両方に残る', async () => {
+    const { rs } = await setup(2);
+    await restore(rs[0] as Rig);
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name} でまた消えた`).toEqual(['戻すメモ', '残るメモ']);
+  });
+
+  it('🔴 3 台: C で戻すと、A・B にも戻り、何回同期しても残る', async () => {
+    const { rs } = await setup(3);
+    await restore(rs[2] as Rig);
+    await roundAll(rs, 4);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name} でまた消えた / 戻っていない`).toEqual(['戻すメモ', '残るメモ']);
+  });
+
+  it('🔴 削除を受け取った端末は、自分の名前でなく元の削除の名前(消した端末)で記録する', async () => {
+    const { rs } = await setup(2);
+    const [A, B] = rs as [Rig, Rig];
+    const snapB = await B.d.request({ op: 'syncSnapshot', cid: B.d.cid, ensureDevice: true });
+    const t = snapB.tombstones.find((x) => x.key === 'n1');
+    expect(t?.device, 'B の削除の記録が A の名前でない').toBe(await deviceId(A.d));
+  });
+
+  it('🔴 戻した後にまた消すと、消える(取り消しは前の削除にだけ効く)', async () => {
+    const { rs } = await setup(2);
+    const [A, B] = rs as [Rig, Rig];
+    await restore(B);
+    await roundAll(rs);
+    expect(await titles(A.d), '前提: 戻った').toEqual(['戻すメモ', '残るメモ']);
+    await A.d.del('n1');
+    await roundAll(rs);
+    for (const r of rs) expect(await titles(r.d), `${r.d.name} で消えない`).toEqual(['残るメモ']);
+  });
+
+  it('🔴 戻した記録は同期のファイルで配られ、戻していない回のファイルには欄が無い(古い版と同じ形)', async () => {
+    const { folder, rs } = await setup(2);
+    const [, B] = rs as [Rig, Rig];
+    const nameB = folderFileName(await deviceId(B.d));
+    const before = await readDiffZip(folder.files.get(nameB)!.blob);
+    expect(before.container.revivals, '戻していないのに欄がある').toBeUndefined();
+    await restore(B);
+    await B.sf.syncNow(false);
+    const after = await readDiffZip(folder.files.get(nameB)!.blob);
+    expect(after.container.revivals?.map((r) => r.key), '戻した記録が配られていない').toEqual(['n1']);
+  });
+});

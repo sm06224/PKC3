@@ -59,8 +59,11 @@ import { INTEGRITY_STAMP_KEY, INTEGRITY_STAMP_SCOPE } from '@features/storage/in
 import { MAX_TAG_COLORS, normalizeTagColor } from '@features/tag-color';
 import {
   advanceSeq,
+  decodeTombstone,
   dropRevived,
   isDeviceId,
+  mergeRevivals,
+  revivedOf,
   isSyncRelatedMode,
   isSyncScopeMode,
   SYNC_KEY_BASE_PREFIX,
@@ -90,9 +93,11 @@ import {
   readSelective,
   readSelectiveView,
   readSeq,
+  readStoredRevivals,
   readTombstones,
   recordDeletion,
   recordDeletions,
+  storeRevivals,
   writeBase,
   writeOut,
   writeSelective,
@@ -4137,6 +4142,12 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
       writeEntryRow(database, cid, upsertOf(u.lid, c.title, c.archetype, c.body, order), { checkpoint: true });
       result.written++;
       // 戻ってきたノートの削除の記録は外す(次の同期で消されない)
+      // 🔴 ゴミ箱から戻して生きていたノートの記録なら、取り消した削除の名前として憶えてから外す(#2363 ── 外すと名前が消え、
+      //   ほかの端末に残る同じ削除でまた消される)
+      if (existing) {
+        const t = decodeTombstone(u.lid, getSetting(database, syncScope(cid), SYNC_KEY_TOMB_PREFIX + u.lid));
+        if (t !== null) storeRevivals(database, cid, [{ key: t.key, device: t.device, seq: t.seq }], input.nowIso, rec);
+      }
       rec(syncScope(cid), SYNC_KEY_TOMB_PREFIX + u.lid);
       deleteSetting(database, syncScope(cid), SYNC_KEY_TOMB_PREFIX + u.lid);
     }
@@ -4158,7 +4169,7 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
     // ── ゴミ箱へ(削除の記録も 1 回のまとめ書きで残す)
     const toTrash = trashLids.filter((lid) => liveRow(database, cid, lid) !== undefined);
     for (const lid of toTrash) note(lid);
-    recordDeletions(database, cid, toTrash, rec);
+    recordDeletions(database, cid, toTrash, rec, input.trashNames);
     for (const lid of toTrash) {
       deleteEntryInTx(database, { cid, lid });
       result.trashed++;
@@ -4236,6 +4247,8 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
     // ── 同期の記録(相手との対応・前回の合意・連番)
     rec(syncScope(cid), SYNC_KEY_PAIR_PREFIX + input.peer);
     putSetting(database, syncScope(cid), SYNC_KEY_PAIR_PREFIX + input.peer, input.peerCid);
+    // 🔴 相手が運んできた戻した記録を憶える(#2363 ── 次から自分のファイルでも配る。3 台目にも届くように)
+    if (input.revivals !== undefined) storeRevivals(database, cid, input.revivals, input.nowIso, rec);
     writeBase(database, cid, input.peer, input.baseline, input.nowIso, rec);
     writeSeq(database, advanceSeq(readSeq(database), input.peerSeq), rec);
     database.exec('COMMIT');
@@ -6431,6 +6444,7 @@ const handlers: Handlers = {
     const selective = readSelective(database, req.cid);
     const snap = measureStates(database, req.cid, { withBodyRefs: selective.mode === 'selective' && selective.related !== 'off' });
     const present = new Set(snap.notes.map((n) => n.lid));
+    const tombs = readTombstones(database, req.cid);
     return {
       device: isDeviceId(device) ? device : null,
       seq: readSeq(database),
@@ -6439,7 +6453,9 @@ const handlers: Handlers = {
       relations: snap.relations,
       labels: snap.labels,
       pins: snap.pins,
-      tombstones: dropRevived(readTombstones(database, req.cid), present),
+      tombstones: dropRevived(tombs, present),
+      // 🔴 戻した記録(#2363): ゴミ箱から戻したノートに残る削除の記録の名前 + 受け取って憶えている物
+      revivals: mergeRevivals(revivedOf(tombs, present), readStoredRevivals(database, req.cid)),
       pairs: readPairs(database, req.cid),
       bases: readBases(database, req.cid),
       outs: readOuts(database, req.cid),

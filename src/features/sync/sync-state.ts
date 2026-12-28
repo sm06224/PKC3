@@ -204,6 +204,79 @@ export function addTombstone(existing: readonly Tombstone[], t: Tombstone): Tomb
   return rest;
 }
 
+/**
+ * 🔴 **戻した記録(#2363 / Q-071)**: 「この削除(消した端末と連番の名前)は取り消した」という記録。
+ *
+ * 削除の記録はほかの端末にも残っていて、ゴミ箱から戻したノートを次の同期でまた消してしまう(戻した端末にはもう記録が無い)。
+ * そこで、戻した端末は**取り消した削除の名前**を同期のファイルで配り、受け取った端末はその名前の削除の記録を判定に入れない。
+ * - 削除を受け取った端末は、自分の名前でなく**元の削除の名前**を引き継いで記録する(1 つの削除に名前は 1 つ)。
+ * - 戻した後にまた消すと新しい名前になるので、取り消しは効かない(消すことは消せる)。
+ * - ⚠ 名前だけで突き合わせる(時計・指紋は使わない)。古い版の端末は自分の名前で記録するので、その端末の分は取り消せない。
+ */
+export interface Revival {
+  readonly key: string;
+  readonly device: string;
+  readonly seq: number;
+}
+/** 戻した記録の行: `undel:<key>`。値は `encodeRevivals`(その key の取り消した削除の名前の一覧)。 */
+export const SYNC_KEY_UNDEL_PREFIX = 'undel:';
+/** 1 つのノートについて憶える取り消しの数(古い物から捨てる)。 */
+export const REVIVALS_PER_KEY = 8;
+
+const revivalId = (key: string, device: string, seq: number): string => JSON.stringify([key, device, seq]);
+
+/** 取り消された削除の記録を外す(判定に入れない)。 */
+export function dropCancelled(tombs: readonly Tombstone[], revivals: Iterable<Revival>): Tombstone[] {
+  const ids = new Set<string>();
+  for (const r of revivals) ids.add(revivalId(r.key, r.device, r.seq));
+  if (ids.size === 0) return [...tombs];
+  return tombs.filter((t) => !ids.has(revivalId(t.key, t.device, t.seq)));
+}
+
+/** いま在るノートに残っている削除の記録 = ゴミ箱から戻した(その削除を取り消した)。 */
+export function revivedOf(tombs: readonly Tombstone[], presentKeys: ReadonlySet<string>): Revival[] {
+  return tombs.filter((t) => presentKeys.has(t.key)).map((t) => ({ key: t.key, device: t.device, seq: t.seq }));
+}
+
+/** 重なりを除いて足す(順は保つ。同じ名前は先の物を残す)。 */
+export function mergeRevivals(...lists: ReadonlyArray<Iterable<Revival>>): Revival[] {
+  const seen = new Set<string>();
+  const out: Revival[] = [];
+  for (const l of lists) {
+    for (const r of l) {
+      const id = revivalId(r.key, r.device, r.seq);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({ key: r.key, device: r.device, seq: r.seq });
+    }
+  }
+  return out;
+}
+
+/** 1 つの key の取り消しの一覧を行の値へ。`[[端末, 連番, 記録した日時], …]`(新しい物が後)。 */
+export function encodeRevivals(list: ReadonlyArray<{ device: string; seq: number; at: string }>): string {
+  return JSON.stringify(list.slice(-REVIVALS_PER_KEY).map((x) => [x.device, x.seq, x.at]));
+}
+
+export function decodeRevivals(v: string | null | undefined): Array<{ device: string; seq: number; at: string }> {
+  if (typeof v !== 'string') return [];
+  let raw: unknown;
+  try {
+    raw = JSON.parse(v);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(raw)) return [];
+  const out: Array<{ device: string; seq: number; at: string }> = [];
+  for (const x of raw) {
+    if (!Array.isArray(x)) continue;
+    const [d, s, at] = x as unknown[];
+    if (!isDeviceId(d) || typeof s !== 'number' || !Number.isInteger(s) || s < 0) continue;
+    out.push({ device: d, seq: s, at: typeof at === 'string' ? at : '' });
+  }
+  return out;
+}
+
 /** 戻ったキー(いま在る)の墓標を外す。ゴミ箱から戻したノートが次の同期で消されないように。 */
 export function dropRevived(tombs: readonly Tombstone[], presentKeys: ReadonlySet<string>): Tombstone[] {
   return tombs.filter((t) => !presentKeys.has(t.key));
