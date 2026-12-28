@@ -198,7 +198,7 @@ export function effectiveBaseline(
        *   両方が同じ時だけ(相手が移しただけの版を「受け取っただけ」と読まない)。
        */
       const r = remote?.get(p.key);
-      if (localDeleted?.has(p.key) === true && r !== undefined && fpEqual(r, pf)) out[p.key] = pf;
+      void r;
       continue;
     }
     if (fpEqual(l, pf)) {
