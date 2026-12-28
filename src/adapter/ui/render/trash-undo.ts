@@ -105,7 +105,23 @@ export function leftAtRootText(toRoot: LeftAtRoot): string {
   return parts.length === 0 ? '' : `中の${parts.join(parts.length > 2 ? '・' : 'と')}は消えずにルートに出ています`;
 }
 
-export function trashMessage(titles: readonly string[], toRoot: LeftAtRoot = 0, linkedFrom = '', fellBack = ''): string {
+/**
+ * 🔴 **参照元の言い方**(#2413 / 外部レビュー Q-091)── 字だけなら今までどおり「N 件のノートからのリンクは、戻すまで開けません」。
+ *   同じ題名のノートが残り、題名だけで指しているリンクがそちらを開く時は、その分を別の 1 文で言う(直す前は全部を
+ *   「開けません」と言い、押すと残った方のノートが開いた。画面 1 回)。
+ */
+export type LinkedFrom = string | { readonly count: string; readonly titleMoved: string };
+
+/** 題名だけで指していたリンクが、同じ題名のほかのノートを開く 1 文(題名は「」で囲み、24 字で切る)。 */
+export function titleMovedLinkText(notes: number, title: string): string {
+  const t = [...title.trim()];
+  const shown = t.length > 24 ? `${t.slice(0, 24).join('')}…` : t.join('');
+  return `${String(notes)} 件のノートの「[[${shown}]]」は、同じ題名のほかのノートを開きます`;
+}
+
+export function trashMessage(titles: readonly string[], toRoot: LeftAtRoot = 0, linkedFromIn: LinkedFrom = '', fellBack = ''): string {
+  const linkedFrom = typeof linkedFromIn === 'string' ? linkedFromIn : linkedFromIn.count;
+  const titleMoved = typeof linkedFromIn === 'string' ? '' : linkedFromIn.titleMoved;
   const head = titles.length === 1 ? `「${titles[0]}」をゴミ箱へ移しました` : `${String(titles.length)} 件をゴミ箱へ移しました`;
   /**
    * 🔴 **ほかのノートから張られたリンクが開けなくなることも言う**(#1087 の見直し 2026-10-13)── 確認を出さないので、
@@ -118,6 +134,7 @@ export function trashMessage(titles: readonly string[], toRoot: LeftAtRoot = 0, 
       : linkedFrom !== ''
         ? [`${linkedFrom}のノートからのリンクは、戻すまで開けません`]
         : []),
+    ...(titleMoved !== '' ? [titleMoved] : []),
     // 🔴 2 ペインのもう片方が見ていたフォルダを移したとき、行き先を言う(台帳 #1852 G1 / 依頼 228)── 知らせを上書きするので同じ一文をここへ載せる
     ...(fellBack !== '' ? [fellBack] : []),
     // 🔴 戻す場所(#1646 の 1 = A。Gemini 裁定 = #1163 の依頼 40 の推薦どおり)── 7 秒の「元に戻す」を過ぎたあと探せるように、毎回言う
@@ -162,7 +179,7 @@ export function offerTrashUndo(
   dispatcher: Dispatcher,
   moved: readonly { readonly lid: string; readonly title: string; readonly order?: number }[],
   toRoot: LeftAtRoot = 0,
-  linkedFrom = '',
+  linkedFrom: LinkedFrom = '',
   fellBack = '',
   ms: number = TRASH_OFFER_MS,
 ): void {

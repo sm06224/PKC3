@@ -502,7 +502,7 @@ import { inRail } from '@adapter/ui/render/rail';
 import { BULK_TAG_MODE_ATTR } from '@adapter/ui/render/filer';
 import { requestAppendFocus, requestBodyFocus, takeAppendFocus } from '@adapter/ui/render/focus-request';
 import { isTouchOnly } from '@adapter/ui/render/touch-device';
-import { currentTrashOffer, LINKED_FROM_MAYBE, LINKED_FROM_SOME, offerTrashUndo, takeTrashUndo } from '@adapter/ui/render/trash-undo';
+import { currentTrashOffer, LINKED_FROM_MAYBE, LINKED_FROM_SOME, offerTrashUndo, takeTrashUndo, titleMovedLinkText, type LinkedFrom } from '@adapter/ui/render/trash-undo';
 import { remapEntryLids } from '@features/import/body-remap';
 import {
   currentDualMoveOffer,
@@ -2126,13 +2126,21 @@ const dualFellBackText = (before: AppState, after: AppState): string => {
  * ゴミ箱へ移したノートへリンクを張っていた、ほかのノートの数(字)。⚠ 参照元は選んでいるノートの分しか引いていない
  * (`state.backlinks`)── 引けていなければ空(言わない)。打ち切られていたら「N 件以上」。
  */
-const linkedFromText = (before: AppState, after: AppState, lid: string): string => {
+const linkedFromText = (before: AppState, after: AppState, lid: string): LinkedFrom => {
   const back = before.backlinks;
   // 🔴 まだ調べ終えていない(選んだ直後)なら、待たせずに「かもしれません」と言う(台帳 #1852 G1 / 依頼 231 A)
   if (!back || back.lid !== lid) return LINKED_FROM_MAYBE;
-  const n = back.lids.filter((l) => l !== lid && after.entryMetas.has(l)).length;
-  if (n === 0) return '';
-  return back.truncated ? `${String(n)} 件以上` : `${String(n)} 件`;
+  const live = back.lids.filter((l) => l !== lid && after.entryMetas.has(l));
+  /**
+   * 🔴 **題名だけで指していて、同じ題名のノートが残る参照元は「開けません」に数えない**(#2413 / Q-091)── そのリンクは
+   *   残った方のノートを開く。番号で指すリンク(`entry:`)は今までどおり開けなくなる。
+   */
+  const moves = new Set(back.titleOnly ?? []);
+  const moved = live.filter((l) => moves.has(l)).length;
+  const n = live.length - moved;
+  const count = n === 0 ? '' : back.truncated ? `${String(n)} 件以上` : `${String(n)} 件`;
+  if (moved === 0) return count;
+  return { count, titleMoved: titleMovedLinkText(moved, before.entryMetas.get(lid)?.title ?? '') };
 };
 
 /**

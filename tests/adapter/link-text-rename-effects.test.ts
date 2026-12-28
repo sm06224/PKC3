@@ -46,6 +46,7 @@ function wire(
     wrote: Array<{ lid: string; body: string; stamps: ReturnType<typeof stubStamps> }>;
     links: number;
     kept?: { notes: number; reason: 'same-title' | 'old-title-shared' | 'unwritable' };
+    takeover?: { notes: number };
   }>,
 ) {
   const calls: Call[] = [];
@@ -148,6 +149,13 @@ describe('#2406 書き換えなかった [[題名]] を知らせる', () => {
     d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
     await flush();
     expect(d.getState().notice).toBe('1 件のノートのリンクの字も更新しました。1 件のノートの「[[旧い題名]]」は、リンク先が無くなりました(同じ題名のノートがほかにあるので、書き換えていません)');
+  });
+
+  it('🔴 #2414 書き換えた物が無くても、[[新題]] の行き先がこのノートに変わったなら 1 行で知らせる', async () => {
+    const { d } = wire(async () => ({ wrote: [], links: 0, takeover: { notes: 1 } }));
+    d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'n1', title: '新しい題名' });
+    await flush();
+    expect(d.getState().notice).toBe('1 件のノートの「[[新しい題名]]」は、これからこのノートを開きます(前は同じ題名のほかのノートを開いていました)');
   });
 
   it('対照: 書き換えなかった物が無く、書き換えた物も無ければ、知らせない(改名の知らせを消さない)', async () => {

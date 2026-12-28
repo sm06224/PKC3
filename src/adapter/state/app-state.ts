@@ -2255,7 +2255,7 @@ export interface AppState {
    * ⚠ `lid` を一緒に持つ ── 選択を切り替えた直後に前のノートの結果が届いても、
    *   **別のノートの一覧を出さない**(遅れて届く答えは捨てる)。
    */
-  backlinks: { lid: string; lids: string[]; truncated: boolean; failed?: true } | null;
+  backlinks: { lid: string; lids: string[]; truncated: boolean; failed?: true; titleOnly?: string[] } | null;
   /**
    * 🔴 **リンクのない言及**(#1966 4-1)── このノートの題名がただの字として出ているノートと、その箇所の数。
    * ⚠ `null` = まだ引いていない(行を出さない)。`backlinks` と同じく、選択が動いたらその場で捨てる。
@@ -4148,6 +4148,8 @@ export type SystemCommand =
       truncated: boolean;
       /** 🔴 調べられなかった(#1087)。⚠ 「0 件」と区別する ── 混ぜると「無し」と嘘をつく */
       failed?: true;
+      /** 🔴 題名だけで指していて、同じ題名のノートが残る参照元(#2413)。ゴミ箱へ移してもリンクはそちらを開く */
+      titleOnly?: string[];
     }
   | {
       /**

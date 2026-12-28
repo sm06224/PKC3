@@ -5594,6 +5594,7 @@ const handlers: Handlers = {
       [req.cid, req.lid],
     ) as Array<{ title: string; entry_order: number; archived: number }>;
     let titleOfTarget: string | null = null;
+    let survivor = false;
     const m0 = me[0];
     if (m0 !== undefined && m0.archived === 0 && isWritableLinkTitle(m0.title)) {
       const rival = need().selectObjects(
@@ -5603,6 +5604,15 @@ const handlers: Handlers = {
       if (rival.length === 0) {
         titleOfTarget = m0.title.trim();
         needles.push(`[[${titleOfTarget}`);
+        /**
+         * 🔴 **このノートがゴミ箱へ移っても、`[[題名]]` が同じ題名のほかのノートを開くか**(#2413 / 外部レビュー Q-091)。
+         *   下に同じ題名のノートが居れば、題名だけで指しているリンクはそちらを開く(番号で指すリンクは開けなくなる)。
+         */
+        survivor =
+          need().selectObjects(
+            `SELECT 1 AS x FROM entries WHERE cid = ?1 AND lid <> ?2 AND title = ?3 AND archived = 0 AND ${USER_REALM_SQL} LIMIT 1`,
+            [req.cid, req.lid, m0.title],
+          ).length > 0;
       }
     }
     const where = needles.map((_, i) => `body LIKE ?${i + 3} ESCAPE '\\'`).join(' OR ');
@@ -5620,12 +5630,11 @@ const handlers: Handlers = {
      *   実質は参照元の数である(前置が重なる lid はまず無い)。
      */
     const hit: string[] = [];
+    const titleOnly: string[] = [];
     let truncated = false;
     for (const r of rows) {
-      if (
-        !bodyLinksTo(r.body, req.lid, req.cid) &&
-        !(titleOfTarget !== null && scanTitleLinks(r.body).some((x) => x.title === titleOfTarget))
-      )
+      const byLid = bodyLinksTo(r.body, req.lid, req.cid);
+      if (!byLid && !(titleOfTarget !== null && scanTitleLinks(r.body).some((x) => x.title === titleOfTarget)))
         continue;
       // 🔑 **1 件多く取って切れたか判る**(`searchEntries` と同じ作法)
       if (hit.length >= limit) {
@@ -5633,8 +5642,10 @@ const handlers: Handlers = {
         break;
       }
       hit.push(r.lid);
+      // 題名だけで指していて、同じ題名のノートが残る物(ゴミ箱へ移してもリンクは開く)
+      if (!byLid && survivor) titleOnly.push(r.lid);
     }
-    return { lids: hit, truncated };
+    return { lids: hit, truncated, ...(titleOnly.length === 0 ? {} : { titleOnly }) };
   },
   /**
    * 🔴 **リンクのない言及**(#1966 4-1)。候補は LIKE で削り、合否は `findUnlinkedMentions`
@@ -6159,8 +6170,40 @@ const handlers: Handlers = {
         wrote.push({ lid: r.lid, body: res.body, stamps: w.stamps });
         links += res.count;
       }
+      /**
+       * 🔴 **新しい題名の `[[題名]]` が、これから名前を変えたノートを開くようになった数**(#2414 / 外部レビュー Q-090)。
+       *   `[[題名]]` は同じ題名のうち並びの値がいちばん小さい 1 件を開く(`findBacklinks` と同じ規則)ので、新しい題名の
+       *   ノートが既に在り、名前を変えた方が上に来ると、ほかのノートのリンクの行き先が知らせなしで入れ替わっていた(画面 1 回)。
+       * ⚠ 数えるだけで書き換えない(字は同じまま、開く先が変わる)。⚠ 同じ並びの値は比べない(どちらを開くか決まらない)。
+       */
+      let takeover = 0;
+      const newTrim = req.newTitle.trim();
+      if (newTrim !== '' && newTrim !== req.oldTitle.trim() && writable) {
+        const meRow = database.selectObjects(
+          `SELECT entry_order, archived FROM entries WHERE cid = ?1 AND lid = ?2`,
+          [req.cid, req.lid],
+        ) as Array<{ entry_order: number; archived: number }>;
+        const others = database.selectObjects(
+          `SELECT MIN(entry_order) AS o FROM entries WHERE cid = ?1 AND lid <> ?2 AND title = ?3 AND archived = 0 AND ${USER_REALM_SQL}`,
+          [req.cid, req.lid, req.newTitle],
+        ) as Array<{ o: number | null }>;
+        const mine = meRow[0];
+        const theirs = others[0]?.o ?? null;
+        if (mine !== undefined && mine.archived === 0 && theirs !== null && mine.entry_order < theirs) {
+          const cands = database.selectObjects(
+            `SELECT body FROM entries WHERE cid = ?1 AND lid <> ?2 AND ${USER_REALM_SQL} AND body LIKE ?3 ESCAPE '\\'`,
+            [req.cid, req.lid, toLikePattern(`[[${newTrim}`)],
+          ) as Array<{ body: string }>;
+          for (const c of cands) if (countTitleLinks(c.body, newTrim) > 0) takeover++;
+        }
+      }
       database.exec('COMMIT');
-      return { wrote, links, ...(keptReason !== null && keptNotes > 0 ? { kept: { notes: keptNotes, reason: keptReason } } : {}) };
+      return {
+        wrote,
+        links,
+        ...(keptReason !== null && keptNotes > 0 ? { kept: { notes: keptNotes, reason: keptReason } } : {}),
+        ...(takeover > 0 ? { takeover: { notes: takeover } } : {}),
+      };
     } catch (err) {
       try {
         database.exec('ROLLBACK');
