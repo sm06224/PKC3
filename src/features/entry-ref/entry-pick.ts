@@ -30,7 +30,9 @@
  *
  * ⚠ **pure module**。browser API を持たない。
  */
-import type { EntryMeta } from '@core/model/entry-meta';
+import type { EntryMeta, Relation } from '@core/model/entry-meta';
+import { formatStoredDate } from '@features/datetime/stored-date';
+import { resolveCanonicalParents } from '@features/relation/tree';
 import { foldText } from '@features/filter/fold-text';
 import { matchesTitle, normalizeQuery } from '@features/filter/title-filter';
 import { archetypeLabel } from '@features/flavor/archetype-label';
@@ -45,7 +47,10 @@ export const ENTRY_PICK_LIMIT = 50;
 export interface EntryPickRow {
   readonly lid: string;
   readonly title: string;
-  /** 種類の名前(同じ題名が並んだときの見分け)。 */
+  /**
+   * 種類の名前(同じ題名が並んだときの見分け)。🔴 同じ題名のノートがほかにも在る時は、入っているフォルダ・更新日・
+   * 同じ題名の中で一覧の何件目かを添える(#2416 / 外部レビュー Q-092)。
+   */
   readonly kind: string;
 }
 
@@ -73,6 +78,7 @@ export function entryPickRows(
   query: string,
   selfLid: string | null,
   limit: number = ENTRY_PICK_LIMIT,
+  relations?: readonly Relation[],
 ): EntryPickRow[] {
   const q = normalizeQuery(query);
   const head: EntryPickRow[] = [];
@@ -86,7 +92,43 @@ export function entryPickRows(
     // ⚠ `q === ''` のときは全部が「頭から一致」なので、並びは `order` のまま
     (q !== '' && foldText(meta.title).startsWith(q) ? head : rest).push(row);
   }
-  return [...head, ...rest].slice(0, limit);
+  const shown = [...head, ...rest].slice(0, limit);
+  return sameTitleKinds(shown, entryMetas, selfLid, relations);
+}
+
+/**
+ * 🔴 **同じ題名のノートを見分ける字**(#2416 / 外部レビュー Q-092)── 直す前は種類しか添えず、題名も種類も同じ 2 件が
+ *   同じ行に見え、選び間違えると違う方を指すリンクが入った(候補から入るリンクは番号で決まる)。
+ * 🔑 同じ題名が 2 件以上の時だけ、入っているフォルダ(`relations` を渡した時)・更新日・「同じ題名の i/n 件目」
+ *   (並びの値の順 ── `[[題名]]` が開くのは 1 件目)を添える。題名が 1 件のノートは今までどおり種類だけ。
+ * ⚠ 数えるのは候補になりうる物(自分を除く)。⚠ 数える題名は出す行の題名だけ(全ノートを 1 回だけ舐め、配列は作らない)。
+ */
+function sameTitleKinds(
+  rows: EntryPickRow[],
+  entryMetas: ReadonlyMap<string, EntryMeta>,
+  selfLid: string | null,
+  relations: readonly Relation[] | undefined,
+): EntryPickRow[] {
+  if (rows.length === 0) return rows;
+  const wanted = new Map<string, EntryMeta[]>();
+  for (const r of rows) wanted.set(r.title, []);
+  for (const m of entryMetas.values()) {
+    if (m.lid === selfLid) continue;
+    wanted.get(m.title)?.push(m);
+  }
+  let parents: Map<string, string> | null = null;
+  return rows.map((r) => {
+    const same = wanted.get(r.title)!;
+    if (same.length < 2) return r;
+    if (relations !== undefined && parents === null) parents = resolveCanonicalParents(entryMetas, relations);
+    const ranked = [...same].sort((a, b) => a.entryOrder - b.entryOrder || (a.lid < b.lid ? -1 : 1));
+    const nth = ranked.findIndex((m) => m.lid === r.lid) + 1;
+    const meta = entryMetas.get(r.lid)!;
+    const parent = parents === null ? undefined : parents.get(r.lid);
+    const folder = parents === null ? null : parent === undefined ? 'フォルダなし' : (entryMetas.get(parent)?.title ?? 'フォルダなし');
+    const kind = [r.kind, ...(folder === null ? [] : [folder]), `${formatStoredDate(meta.updatedAt)} 更新`, `同じ題名の ${String(nth)}/${String(same.length)} 件目`].join('・');
+    return { ...r, kind };
+  });
 }
 
 /**

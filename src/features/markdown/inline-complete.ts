@@ -16,7 +16,7 @@
  *
  * ⚠ **pure module**。DOM も state も知らない(候補の元は呼び手が渡す)。
  */
-import type { EntryMeta } from '@core/model/entry-meta';
+import type { EntryMeta, Relation } from '@core/model/entry-meta';
 import { entryPickRows, type EntryPickRow } from '@features/entry-ref/entry-pick';
 import { foldText } from '@features/filter/fold-text';
 import { DATE_SHORTCUTS, shortcutDate, type DateShortcut } from '@features/schedule/date-shortcuts';
@@ -151,6 +151,7 @@ export function atChoices(
   entryMetas: ReadonlyMap<string, EntryMeta>,
   order: readonly string[],
   selfLid: string | null,
+  relations?: readonly Relation[],
 ): AtChoice[] {
   const q = fold(query);
   const dates: AtChoice[] = [];
@@ -159,7 +160,7 @@ export function atChoices(
     dates.push({ kind: 'date', id: d.id, title: d.label, date: shortcutDate(d.id, now) });
   }
   const rest = Math.max(0, COMPLETE_LIMIT - dates.length);
-  const notes: AtChoice[] = entryPickRows(entryMetas, order, query, selfLid, rest).map(
+  const notes: AtChoice[] = entryPickRows(entryMetas, order, query, selfLid, rest, relations).map(
     (r: EntryPickRow) => ({ kind: 'note', lid: r.lid, title: r.title, sub: r.kind }),
   );
   return [...dates, ...notes];

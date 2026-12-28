@@ -72,6 +72,25 @@ export function titleNoteIndex(metas: Iterable<EntryMeta>): Map<string, EntryMet
   return out;
 }
 
+/**
+ * 🔴 **題名 → 指すノートと、その題名で指せるノートの数**(#2417 / 外部レビュー Q-090 の残り)。
+ *   `titleNoteIndex` と同じ規則・同じ 1 回の走査で、片付けていない同じ題名のノートの数も数える(`[[題名]]` の印で
+ *   「ほかに N 件ある」を言うため)。⚠ 全ノートを 1 回だけ舐める(リンクごとに舐めない)。
+ */
+export function titleNoteStats(metas: Iterable<EntryMeta>): Map<string, { readonly note: EntryMeta; readonly count: number }> {
+  const out = new Map<string, { note: EntryMeta; count: number }>();
+  for (const m of metas) {
+    if (m.archived) continue;
+    const cur = out.get(m.title);
+    if (cur === undefined) out.set(m.title, { note: m, count: 1 });
+    else {
+      cur.count++;
+      if (m.entryOrder < cur.note.entryOrder) cur.note = m;
+    }
+  }
+  return out;
+}
+
 /** 題名が `YYYY-MM-DD` の実在する日付か(`2026-13-45` は日付ではない)。 */
 export function isDateTitle(title: string): boolean {
   // 🔑 形と月日の範囲は `isRealCalendarDate` 1 本(日付を切る規則を 2 本目にしない ── CLAUDE.md §7)
