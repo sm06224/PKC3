@@ -127,6 +127,8 @@ export interface DiffFingerprint {
   key: string;
   c: string;
   p?: string;
+  /** 🔴 版の印(#2378。ノートだけ)。読み飛ばせる欄 ── 古い版は読まない。 */
+  v?: string;
 }
 
 export interface DiffAssetMeta {
@@ -290,7 +292,10 @@ function fpList(v: unknown, what: string): DiffFingerprint[] {
     if (keyIsReserved(x.key)) continue;
     // 運べない種類のつながり(structural・知らない種類)の指紋は持たない(判定に入れると、つながりを追加・外す判定が出る)
     if (x.key.startsWith('rel:') && !isSyncRelationKind(x.key.slice(4).split('|')[2] ?? '')) continue;
-    out.push(x.p === undefined ? { key: x.key, c: x.c } : { key: x.key, c: x.c, p: x.p });
+    const f: DiffFingerprint = x.p === undefined ? { key: x.key, c: x.c } : { key: x.key, c: x.c, p: x.p };
+    // 🔴 版の印(#2378)。形の違う印は無かった物として扱う(行は捨てない)
+    if (isStr(x.v) && x.v !== '' && x.v.length <= 64) f.v = x.v;
+    out.push(f);
   }
   return out;
 }

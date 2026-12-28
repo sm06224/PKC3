@@ -169,10 +169,34 @@ export function decodeTombstone(key: string, v: string | null | undefined): Tomb
   }
 }
 
-export function encodeBaseline(b: Baseline): string {
-  const o = Object.create(null) as Record<string, { c: string; p?: string }>;
-  for (const [k, fp] of Object.entries(b)) o[k] = encodeFp(fp);
+/**
+ * 🔴 `marks` = 相手の版の印(#2378)。各キーの行に `v` として足す(古い版は読み飛ばし、書き直すと落ちる = 指紋と印が食い違わない)。
+ */
+export function encodeBaseline(b: Baseline, marks?: Readonly<Record<string, string>>): string {
+  const o = Object.create(null) as Record<string, { c: string; p?: string; v?: string }>;
+  for (const [k, fp] of Object.entries(b)) {
+    const m = marks?.[k];
+    o[k] = m === undefined ? encodeFp(fp) : { ...encodeFp(fp), v: m };
+  }
   return JSON.stringify(o);
+}
+
+/** 前回の合意の行に添えた、相手の版の印(#2378)。無い・読めない物は載らない。 */
+export function decodeBaselineMarks(v: string | null | undefined): Record<string, string> {
+  const out = Object.create(null) as Record<string, string>;
+  if (!v) return out;
+  try {
+    const o = JSON.parse(v) as unknown;
+    if (typeof o !== 'object' || o === null || Array.isArray(o)) return out;
+    for (const [k, raw] of Object.entries(o as Record<string, unknown>)) {
+      if (decodeFp(raw) === null) continue;
+      const m = (raw as { v?: unknown }).v;
+      if (typeof m === 'string' && m !== '' && m.length <= 64) out[k] = m;
+    }
+  } catch {
+    // 読めない → 印は無い
+  }
+  return out;
 }
 
 /** 前回の合意の読み込み。壊れていれば空(= 一度も同期していない扱い。⚠ 消した事実は墓標が補う)。 */
@@ -293,6 +317,8 @@ export interface UndoneMark {
 }
 /** 取り消した版の行: `undone:<lid>`。値は `{"c": 本文の指紋, "t": 記録した日時}`。 */
 export const SYNC_KEY_UNDONE_PREFIX = 'undone:';
+/** 🔴 版の印(#2378)。`mark:<lid>` = こちらの今の版の印と、読んだ印(`sync-marks.ts`)。 */
+export const SYNC_KEY_MARK_PREFIX = 'mark:';
 
 export function encodeUndone(content: string, at: string): string {
   return JSON.stringify({ c: content, t: at });

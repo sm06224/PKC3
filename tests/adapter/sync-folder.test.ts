@@ -111,19 +111,32 @@ afterEach(async () => {
  */
 function oldVersionDeps(d: SyncDevice): ReturnType<SyncDevice['deps']> {
   const request = (async (req: { op: string; input?: Record<string, unknown> }) => {
-    if (req.op === 'syncSnapshot') return { ...(await d.request(req as never)), revivals: [], undone: [] };
+    if (req.op === 'syncSnapshot') {
+      // 古い版は版の印(#2378)を知らない: 印の行も、記録に添えた印も無い
+      const snap = { ...(await d.request(req as never)), revivals: [], undone: [] } as Record<string, unknown> & { bases: Record<string, Record<string, unknown>> };
+      delete snap.marks;
+      snap.bases = Object.fromEntries(Object.entries(snap.bases).map(([k, b]) => [k, { baseline: b.baseline, at: b.at }]));
+      return snap;
+    }
     if (req.op === 'syncApply' && req.input !== undefined) {
       const rest = { ...req.input };
       delete rest.trashNames;
       delete rest.revivals;
+      delete rest.baselineMarks;
+      delete rest.markUpdates;
       return d.request({ ...req, input: rest } as never);
+    }
+    if (req.op === 'syncCommitExport') {
+      const rest = { ...(req as Record<string, unknown>) };
+      delete rest.marks;
+      return d.request(rest as never);
     }
     return d.request(req as never);
   }) as ReturnType<SyncDevice['deps']>['request'];
   return d.deps({ request });
 }
 
-async function rig(name: string, folder: FakeFolder, opts: { enabled?: boolean; store?: MemStore; cid?: string; old?: boolean } = {}): Promise<Rig> {
+async function rig(name: string, folder: SyncFolderDirLike, opts: { enabled?: boolean; store?: MemStore; cid?: string; old?: boolean } = {}): Promise<Rig> {
   const d = await spawnDevice(name, opts.cid);
   devices.push(d);
   const depsOf = (): ReturnType<SyncDevice['deps']> => (opts.old === true ? oldVersionDeps(d) : d.deps());
@@ -145,6 +158,11 @@ async function rig(name: string, folder: FakeFolder, opts: { enabled?: boolean; 
       if (opts.old === true) {
         delete diff.container.revivals;
         delete diff.container.undone;
+        // 古い版は版の印(#2378)の欄を読まない
+        const strip = (l: Array<{ v?: string }>): void => l.forEach((f) => delete f.v);
+        strip(diff.container.fingerprints);
+        strip(diff.container.peerBase);
+        for (const l of Object.values(diff.container.peerBases ?? {})) strip(l);
       }
       return { outcome: await applySyncDiff(depsOf(), diff, nm, { auto, folder: true }), manifest: diff.manifest };
     },
@@ -1164,5 +1182,278 @@ describe('#2376 直してから消したノートが戻らない(Q-070)', () => 
     await B.d.del('n1');
     for (let i = 0; i < 3; i++) for (const r of [A, B]) await r.sf.syncNow(false);
     expect(await titles(B.d), 'A の編集が残らない').toContain('消すメモ');
+  });
+});
+
+
+/** 共有のフォルダを 1 台から見た姿。`stale` に入れたファイルは、入れた時の中身を見せる(クラウドの遅れ・読む順をまねる)。 */
+class FolderView implements SyncFolderDirLike {
+  stale = new Map<string, Blob>();
+  constructor(readonly base: FakeFolder) {}
+  get name(): string {
+    return this.base.name;
+  }
+  values(): AsyncIterable<{ kind: string; name: string }> {
+    return this.base.values();
+  }
+  async getFileHandle(name: string, options?: { create?: boolean }) {
+    const h = await this.base.getFileHandle(name, options);
+    const st = this.stale.get(name);
+    return st === undefined ? h : { ...h, getFile: async (): Promise<File> => new File([st], name, { lastModified: 1 }) };
+  }
+  hold(name: string): void {
+    const f = this.base.files.get(name);
+    if (f !== undefined) this.stale.set(name, f.blob);
+  }
+  async getDirectoryHandle(): Promise<never> {
+    throw new Error('使わない');
+  }
+  async removeEntry(name: string): Promise<void> {
+    await this.base.removeEntry(name);
+  }
+  async queryPermission(): Promise<string> {
+    return this.base.queryPermission();
+  }
+  async requestPermission(): Promise<string> {
+    return this.base.requestPermission();
+  }
+}
+
+/**
+ * 🔴 **版の印(#2378 / 外部レビュー Q-064・Q-067)**。見る物: 相手が前の字へ戻した版が黙って消えない(どの端末にも、元か
+ * 競合のコピーとして残る)/ 3 台で書き継いだだけならコピーができない(読む順を変えても)/ ふだんの書き足し・往復でコピーが
+ * 増えない / 本当に両方が書いた時はコピーが残る(対照)/ 古い版の端末と混ざっても、字が失われず、断り・失敗が出ない。
+ */
+describe('#2378 版の印(前の字へ戻す・3 台で書き継ぐ)', () => {
+  const copies = async (d: SyncDevice): Promise<string[]> => (await titles(d)).filter((t) => t.includes('同期の競合'));
+  const bodies = async (d: SyncDevice): Promise<string[]> => {
+    const metas = await d.request({ op: 'listEntryMetas', cid: d.cid });
+    const got = await d.request({ op: 'getBodies', cid: d.cid, lids: metas.map((m) => m.lid) });
+    return got.map((x) => x.body).sort();
+  };
+  const round = async (rs: Rig[], times = 2): Promise<void> => {
+    for (let i = 0; i < times; i++) for (const r of rs) await r.sf.syncNow(false);
+  };
+  async function setup(names: string[], old: string[] = []): Promise<{ folder: FakeFolder; views: FolderView[]; rs: Rig[] }> {
+    const folder = new FakeFolder();
+    const views: FolderView[] = [];
+    const rs: Rig[] = [];
+    for (const n of names) {
+      const v = new FolderView(folder);
+      views.push(v);
+      rs.push(await rig(n, v, { old: old.includes(n) }));
+    }
+    await (rs[0] as Rig).d.put('n1', 'メモ', '1 回目');
+    for (const r of rs) await r.sf.pick();
+    await round(rs);
+    return { folder, views, rs };
+  }
+  const nameOf = async (r: Rig): Promise<string> => folderFileName(await deviceId(r.d));
+
+  for (const first of ['B', 'A'] as const) {
+    it(`Q-064(2 台): B が前の字へ戻し、A が続きを書く(${first} が先に同期)→ 戻した字も続きも、両方の端末に残る`, async () => {
+      const { rs } = await setup(['A', 'B']);
+      const [A, B] = rs as [Rig, Rig];
+      await A.d.put('n1', 'メモ', '2 回目');
+      await round([A, B], 1);
+      expect(await bodyOf(B.d, 'n1'), '前提: B が 2 回目を受け取った').toBe('2 回目');
+      await B.d.put('n1', 'メモ', '1 回目');
+      await A.d.put('n1', 'メモ', '3 回目');
+      await round(first === 'B' ? [B, A] : [A, B], 3);
+      for (const r of [A, B]) {
+        const b = await bodies(r.d);
+        expect(b, `${r.d.name}: B が戻した字が消えた`).toContain('1 回目');
+        expect(b, `${r.d.name}: A の続きが消えた`).toContain('3 回目');
+        expect(await copies(r.d), `${r.d.name}: コピーは 1 つ`).toHaveLength(1);
+        expect(r.fails, `${r.d.name}: 失敗が出た`).toEqual([]);
+      }
+    });
+  }
+
+  it('Q-064 の対照: B が受け取った字へ戻しただけ(差し引き何も変えていない)なら、A の続きだけが残る', async () => {
+    const { rs } = await setup(['A', 'B']);
+    const [A, B] = rs as [Rig, Rig];
+    await A.d.put('n1', 'メモ', '2 回目');
+    await round([A, B], 1);
+    await B.d.put('n1', 'メモ', 'B が書きかけ');
+    await B.d.put('n1', 'メモ', '2 回目');
+    await A.d.put('n1', 'メモ', '3 回目');
+    await round([B, A], 3);
+    for (const r of [A, B]) {
+      expect(await bodyOf(r.d, 'n1'), r.d.name).toBe('3 回目');
+      expect(await copies(r.d), `${r.d.name}: コピーができた`).toEqual([]);
+    }
+  });
+
+  it('Q-067(3 台): B が書き、A が受け取って続きを書く → C にコピーができず、3 台とも続きの字', async () => {
+    const { rs } = await setup(['A', 'B', 'C']);
+    const [A, B, C] = rs as [Rig, Rig, Rig];
+    await B.d.put('n1', 'メモ', '2 回目');
+    await B.sf.syncNow(false);
+    await A.sf.syncNow(false);
+    await A.d.put('n1', 'メモ', '3 回目');
+    await A.sf.syncNow(false);
+    await C.sf.syncNow(false);
+    expect(await copies(C.d), 'C にコピーができた').toEqual([]);
+    expect(await bodyOf(C.d, 'n1'), 'C の元のノートが 3 回目でない').toBe('3 回目');
+    await round(rs, 3);
+    for (const r of rs) {
+      expect(await bodyOf(r.d, 'n1'), r.d.name).toBe('3 回目');
+      expect(await copies(r.d), `${r.d.name}: コピーができた`).toEqual([]);
+    }
+  });
+
+  for (const order of ['B のファイルが先', 'A のファイルが先'] as const) {
+    it(`Q-067(3 台、C が読む順を決める: ${order})→ C にコピーができない`, async () => {
+      const { views, rs } = await setup(['A', 'B', 'C']);
+      const [A, B, C] = rs as [Rig, Rig, Rig];
+      const cView = views[2] as FolderView;
+      const bName = await nameOf(B);
+      const aName = await nameOf(A);
+      if (order === 'A のファイルが先') cView.hold(bName);
+      await B.d.put('n1', 'メモ', '2 回目');
+      await B.sf.syncNow(false);
+      if (order === 'B のファイルが先') {
+        cView.hold(aName);
+        await C.sf.syncNow(false);
+        expect(await bodyOf(C.d, 'n1'), '前提: C が B の 2 回目を先に受け取った').toBe('2 回目');
+        cView.stale.clear();
+      }
+      await A.sf.syncNow(false);
+      await A.d.put('n1', 'メモ', '3 回目');
+      await A.sf.syncNow(false);
+      await C.sf.syncNow(false);
+      if (order === 'A のファイルが先') {
+        expect(await bodyOf(C.d, 'n1'), '前提: C が A の 3 回目を先に受け取った').toBe('3 回目');
+        cView.stale.clear();
+        await C.sf.syncNow(false);
+      }
+      expect(await copies(C.d), 'C にコピーができた').toEqual([]);
+      expect(await bodyOf(C.d, 'n1')).toBe('3 回目');
+      await round(rs, 3);
+      for (const r of rs) {
+        expect(await bodyOf(r.d, 'n1'), r.d.name).toBe('3 回目');
+        expect(await copies(r.d), `${r.d.name}: コピーができた`).toEqual([]);
+      }
+    });
+  }
+
+  const orders: Array<[number, number, number]> = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+  ];
+  for (const o of orders) {
+    const label = o.map((i) => 'ABC'[i]).join('→');
+    it(`形3(3 台): B が前の字へ戻し、A が続きを書く(同期の順 ${label})→ 戻した字も続きも、3 台とも残る`, async () => {
+      const { rs } = await setup(['A', 'B', 'C']);
+      const [A, B] = rs as [Rig, Rig, Rig];
+      await A.d.put('n1', 'メモ', '2 回目');
+      await round(rs, 2);
+      for (const r of rs) expect(await bodyOf(r.d, 'n1'), `前提: ${r.d.name} が 2 回目`).toBe('2 回目');
+      await B.d.put('n1', 'メモ', '1 回目');
+      await A.d.put('n1', 'メモ', '3 回目');
+      for (const i of o) await (rs[i] as Rig).sf.syncNow(false);
+      await round(rs, 3);
+      for (const r of rs) {
+        const b = await bodies(r.d);
+        expect(b, `${r.d.name}: B が戻した字が消えた`).toContain('1 回目');
+        expect(b, `${r.d.name}: A の続きが消えた`).toContain('3 回目');
+        expect(r.fails, `${r.d.name}: 失敗が出た`).toEqual([]);
+      }
+    });
+    it(`形4(3 台、A には B の古いファイルが見えている。同期の順 ${label})→ 戻した字も続きも、3 台とも残る`, async () => {
+      const { views, rs } = await setup(['A', 'B', 'C']);
+      const [A, B] = rs as [Rig, Rig, Rig];
+      await A.d.put('n1', 'メモ', '2 回目');
+      await round(rs, 2);
+      const bName = await nameOf(B);
+      (views[0] as FolderView).hold(bName);
+      await B.d.put('n1', 'メモ', '1 回目');
+      await B.sf.syncNow(false);
+      await A.d.put('n1', 'メモ', '3 回目');
+      for (const i of o) await (rs[i] as Rig).sf.syncNow(false);
+      (views[0] as FolderView).stale.clear();
+      await round(rs, 3);
+      for (const r of rs) {
+        const b = await bodies(r.d);
+        expect(b, `${r.d.name}: B が戻した字が消えた`).toContain('1 回目');
+        expect(b, `${r.d.name}: A の続きが消えた`).toContain('3 回目');
+      }
+    });
+  }
+
+  it('ふだんの書き足し(2 台・3 台で順に書いて同期を 6 回)では、コピーが増えない', async () => {
+    const { rs } = await setup(['A', 'B', 'C']);
+    for (let i = 0; i < 6; i++) {
+      const r = rs[i % 3] as Rig;
+      await r.d.put('n1', 'メモ', `書き足し ${i}`);
+      await r.sf.syncNow(false);
+      await round(rs, 1);
+    }
+    await round(rs, 2);
+    for (const r of rs) {
+      expect(await bodyOf(r.d, 'n1'), r.d.name).toBe('書き足し 5');
+      expect(await copies(r.d), `${r.d.name}: コピーができた`).toEqual([]);
+    }
+  });
+
+  it('対照: 本当に両方が書いた(同期の前に A と B が別々に書いた)時は、コピーが残り、両方の字がある', async () => {
+    const { rs } = await setup(['A', 'B', 'C']);
+    const [A, B] = rs as [Rig, Rig, Rig];
+    await A.d.put('n1', 'メモ', 'A の字');
+    await B.d.put('n1', 'メモ', 'B の字');
+    await round(rs, 3);
+    for (const r of rs) {
+      const b = await bodies(r.d);
+      expect(b, r.d.name).toContain('A の字');
+      expect(b, r.d.name).toContain('B の字');
+      expect((await copies(r.d)).length, `${r.d.name}: コピーが無い`).toBeGreaterThan(0);
+    }
+  });
+
+  it('ファイルに印が載る(読み飛ばせる欄 `v`)/ 古い版の端末のファイルには載らない', async () => {
+    const { folder, rs } = await setup(['A', 'B'], ['B']);
+    const [A, B] = rs as [Rig, Rig];
+    const a = await readDiffZip((folder.files.get(await nameOf(A)) as { blob: Blob }).blob);
+    expect(a.container.fingerprints.find((f) => f.key === 'n1')?.v, 'A の指紋に印が無い').toMatch(/\.\d+$/);
+    const b = await readDiffZip((folder.files.get(await nameOf(B)) as { blob: Blob }).blob);
+    expect(b.container.fingerprints.find((f) => f.key === 'n1')?.v, '古い版の B に印がある').toBeUndefined();
+    expect(await bodyOf(B.d, 'n1'), '古い版の B が新しい版のファイルを読めた').toBe('1 回目');
+  });
+
+  for (const oldIs of ['A', 'B', 'C'] as const) {
+    it(`古い版の端末(${oldIs})と混ざっても、書き継ぎ・戻し・両方の書き込みで字が失われず、失敗が出ない`, async () => {
+      const { rs } = await setup(['A', 'B', 'C'], [oldIs]);
+      const [A, B] = rs as [Rig, Rig, Rig];
+      // 書き継ぎ
+      await B.d.put('n1', 'メモ', '2 回目');
+      await round(rs, 2);
+      await A.d.put('n1', 'メモ', '3 回目');
+      await round(rs, 3);
+      for (const r of rs) expect(await bodies(r.d), `${r.d.name}: 書き継いだ字`).toContain('3 回目');
+      // 両方の書き込み
+      await A.d.put('n1', 'メモ', 'A の字');
+      await B.d.put('n1', 'メモ', 'B の字');
+      await round(rs, 3);
+      for (const r of rs) {
+        const b = await bodies(r.d);
+        expect(b, r.d.name).toContain('A の字');
+        expect(b, r.d.name).toContain('B の字');
+        expect(r.fails, `${r.d.name}: 失敗が出た`).toEqual([]);
+        expect((await titles(r.d)).filter((t) => t === 'メモ'), `${r.d.name}: 元のノートが無い`).toHaveLength(1);
+      }
+    });
+  }
+
+  it('印の要約: 何も変えない回は書き直さない(印を書き始めた最初の 1 回の後)', async () => {
+    const { folder, rs } = await setup(['A', 'B']);
+    await round(rs, 2);
+    const before = folder.writes.length;
+    await round(rs, 3);
+    expect(folder.writes.length - before, '何も変えないのに書き直した').toBe(0);
   });
 });
