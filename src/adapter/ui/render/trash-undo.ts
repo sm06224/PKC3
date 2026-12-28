@@ -27,6 +27,7 @@
  * (`UNDO_TRASH` → 効果層がゴミ箱の一覧から該当の履歴を引く)。⚠ 戻せるのは「ゴミ箱に在る」ものだけ
  * ── 空にされた / もう戻した分は黙って落とす(居ない物を復元しない)。
  */
+import { keepOfferActions } from './offer-keep';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
 import { noticeUnlessRefused, watchRefusedWrite } from './refusal-watch';
@@ -51,6 +52,11 @@ interface Pending {
 }
 
 let pending: Pending | null = null;
+/**
+ * 🔴 **時間で消えた後の控え**(#2388 / Q-079)── 時計で降ろす時に、押し口を「直前の操作」へ写し(`keepOfferActions`)、中身をここへ移す。
+ *   「直前の操作」から押された時(`take…(true)`)だけ使う。次に出したら捨てる。
+ */
+let expired: Pending | null = null;
 
 /**
  * 画面に出す 1 行。1 件は題名つき、複数は件数。
@@ -139,14 +145,13 @@ export function trashUndoShown(shownLine: string): boolean {
 }
 
 /** 持っている物(test の観測点)。 */
-export function currentTrashOffer(): {
+export function currentTrashOffer(kept = false): {
   readonly lids: readonly string[];
   readonly orders: Readonly<Record<string, number>>;
   readonly message: string;
 } | null {
-  return pending === null
-    ? null
-    : { lids: pending.lids, orders: pending.orders, message: pending.message };
+  const p = pending ?? (kept ? expired : null);
+  return p === null ? null : { lids: p.lids, orders: p.orders, message: p.message };
 }
 
 /**
@@ -174,12 +179,15 @@ export function offerTrashUndo(
     until: Date.now() + ms,
   };
   pending = p;
+  expired = null;
   p.timer = setTimeout(() => {
     if (pending !== p) return;
     // 🔴 7 秒で「元に戻す」は降ろすが、断りの見張りは札が消えるまで続ける(#2326、Q-024 の残り)── 断りが遅れて
     //    (2 枚目のタブで返事が 10 秒遅れた時など)届くと、直す前は「…しました」だけの札が残った
     noticeUnlessRefused(dispatcher, p.lids, p.message, () => {});
+    keepOfferActions();
     clearTrashOffer();
+    expired = p;
   }, ms);
   p.unwatch = watchRefusedWrite(dispatcher, p.lids, (refused) => {
     if (pending !== p) return;
@@ -202,10 +210,15 @@ export function offerTrashUndo(
 }
 
 /** 「元に戻す」の本体。戻す対象を返し、持っている物を忘れる(撃つのは呼び側)。無ければ `null`。 */
-export function takeTrashUndo(): {
+export function takeTrashUndo(kept = false): {
   readonly lids: readonly string[];
   readonly orders: Readonly<Record<string, number>>;
 } | null {
+  if (pending === null && kept && expired !== null) {
+    const e = expired;
+    expired = null;
+    pending = e;
+  }
   const p = pending;
   if (p === null) return null;
   pending = null;
