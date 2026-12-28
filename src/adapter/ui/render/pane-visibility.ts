@@ -301,6 +301,20 @@ export class PaneVisibilityStore {
 export const appPanes = new PaneVisibilityStore();
 
 /**
+ * 🔴 **書きかけを追記欄へ戻すとき、畳んであれば一時的に見せる**(#2367 / Q-076 の残り)。
+ * ⚠ 直す前は、畳んだまま書きかけを戻すと「追記欄に戻しました」と出るのに欄は見えないままだった
+ *   (畳みは CSS だけなので、欄の `hidden` を見る判定では「出ている」と読めていた)。
+ * 🔑 記録(`pkc3.panes`)には書かない(`peek` = 「ここに追記する」と同じ一時表示)。送り終えたら元どおり畳む。
+ * @returns 新しく見せたら `true`
+ */
+export function revealAppendForDraft(at: HTMLElement): boolean {
+  if (!appPanes.getHidden().includes('append') || !appPanes.peek('append')) return false;
+  const shell = at.closest<HTMLElement>('[data-pkc-region="shell"]');
+  applyPaneVisibility(shell?.parentElement ?? at, appPanes.getHidden());
+  return true;
+}
+
+/**
  * 🔴 **こちらが一時的に見せていたペインを、元どおり畳んで画面へ写す**(#655 ①)。
  *
  * ⚠ 呼び手は 2 つ ── 追記が**通った**とき(`append-box.ts`)と、欄の外で

@@ -43,12 +43,18 @@ export interface PaneSizeSpec {
   readonly max: number;
   /** 鍵 1 回ぶん(矢印キー)。⚠ 掴めない人が同じことをできる口。 */
   readonly step: number;
+  /**
+   * 🔴 **掴んで動かすときだけの遊び**(#2367 / Q-076 の残り)。下限を割っても、割った量がこれ以下なら畳まず下限で止める。
+   * ⚠ 追記欄は 1 行ぶんの高さで下限のすぐ上に居るので、指や手が少しずれた(16px)だけで畳まれていた。
+   * ⚠ 鍵(`nudgeOutcome`)には効かせない ── 鍵は 1 回ずつ確かめて押すので、今までどおり下限を割ったら畳む。
+   */
+  readonly dragSlack?: number;
 }
 
 export const PANE_SIZE_SPECS: Readonly<Record<SizedPaneId, PaneSizeSpec>> = {
   sidebar: { axis: 'x', grow: 1, min: 120, max: 640, step: 16 },
   inspector: { axis: 'x', grow: -1, min: 140, max: 640, step: 16 },
-  append: { axis: 'y', grow: -1, min: 40, max: 480, step: 16 },
+  append: { axis: 'y', grow: -1, min: 40, max: 480, step: 16, dragSlack: 32 },
 };
 
 export function isSizedPaneId(v: string): v is SizedPaneId {
@@ -88,6 +94,19 @@ export function resizeOutcome(
   const raw = startPx + spec.grow * deltaPx;
   if (raw < spec.min) return { kind: 'collapse' };
   return { kind: 'size', px: roundPaneSize(id, raw) };
+}
+
+/**
+ * 🔴 **掴んで動かした結果**(#2367)。`resizeOutcome` と同じだが、`dragSlack` の分だけ下限を割っても畳まず、下限で止める。
+ * ⚠ 遊びの無い面は `resizeOutcome` と同じ答え。
+ */
+export function dragOutcome(id: SizedPaneId, startPx: number, deltaPx: number): ResizeOutcome {
+  const spec = PANE_SIZE_SPECS[id];
+  const out = resizeOutcome(id, startPx, deltaPx);
+  const slack = spec.dragSlack ?? 0;
+  if (out.kind !== 'collapse' || slack <= 0) return out;
+  const raw = startPx + spec.grow * deltaPx;
+  return raw >= spec.min - slack ? { kind: 'size', px: roundPaneSize(id, spec.min) } : out;
 }
 
 /**

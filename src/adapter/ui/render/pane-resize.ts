@@ -13,7 +13,7 @@
  * | **掴んで動かす** | 大きさが変わる |
  * | **矢印キー** | 同じだけ大きさが変わる(掴めない人の口) |
  * | **ダブルクリック** | 覚えた幅を忘れて、自動の幅に戻る(依頼 311) |
- * | 下限より小さくした | **畳む**(0 の面を残さない ── 帯は残るので戻せる) |
+ * | 下限より小さくした | **畳む**(0 の面を残さない ── 帯は残るので戻せる)。⚠ 追記欄は下限を 32px 割るまで畳まない(#2367) |
  *
  * ## ⚠ 押すと掴むを取り違えない
  *
@@ -30,6 +30,7 @@
  * その場に書いてある)。ここで 2 本目の間引きを作らない(§7)。
  */
 import {
+  dragOutcome,
   isSizedPaneId,
   nudgeOutcome,
   PANE_SIZE_SPECS,
@@ -196,7 +197,7 @@ export function installPaneResize(root: HTMLElement): () => void {
     if (!drag.moved && Math.abs(delta) < DRAG_SLOP) return;
     drag.moved = true;
     if (drag.startPx === null) return; // 測れない ── 大きさは触らない(畳みもしない)
-    const outcome = resizeOutcome(drag.id, drag.startPx, delta);
+    const outcome = dragOutcome(drag.id, drag.startPx, delta);
     // ⚠ **動かしている間は保存しない**(離すまで書かない ── 1 掴みで 1 回)。
     //    畳むかどうかも離すまで決めない ── 通り過ぎただけで消えると驚く。
     if (outcome.kind === 'size') setPaneSizeVar(root, drag.id, outcome.px);
@@ -235,7 +236,8 @@ export function installPaneResize(root: HTMLElement): () => void {
     if (d.startPx === null) return;
     const spec = PANE_SIZE_SPECS[d.id];
     const delta = spec.axis === 'x' ? e.clientX - d.startX : e.clientY - d.startY;
-    commit(root, d.id, resizeOutcome(d.id, d.startPx, delta));
+    // 🔴 掴みは遊びつき(#2367 ── 少しずれただけで追記欄を畳まない)
+    commit(root, d.id, dragOutcome(d.id, d.startPx, delta));
   };
 
   const onCancel = (e: PointerEvent): void => {
