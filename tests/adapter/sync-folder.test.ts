@@ -1166,3 +1166,44 @@ describe('#2376 直してから消したノートが戻らない(Q-070)', () => 
     expect(await titles(B.d), 'A の編集が残らない').toContain('消すメモ');
   });
 });
+
+/** 再現(期待の形で書く。今の main で落ちれば再現): Q-064・Q-067。 */
+describe('再現: 前の字へ戻す(Q-064)・3 台で書き継ぐ(Q-067)', () => {
+  const copies = async (d: SyncDevice): Promise<string[]> => (await titles(d)).filter((t) => t.includes('同期の競合'));
+  async function devices(names: string[]): Promise<Rig[]> {
+    const folder = new FakeFolder();
+    const rs: Rig[] = [];
+    for (const n of names) rs.push(await rig(n, folder));
+    await (rs[0] as Rig).d.put('n1', 'メモ', '1 回目');
+    for (const r of rs) await r.sf.pick();
+    for (let i = 0; i < 2; i++) for (const r of rs) await r.sf.syncNow(false);
+    return rs;
+  }
+  it('Q-064: B が前の字へ戻した後に A が続きを書き、B が先に同期 → 競合の写しが残る(戻した字が黙って消えない)', async () => {
+    const [A, B] = (await devices(['A', 'B'])) as [Rig, Rig];
+    await A.d.put('n1', 'メモ', '2 回目');
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(false);
+    expect(await bodyOf(B.d, 'n1'), '前提: B が 2 回目を受け取った').toBe('2 回目');
+    await B.d.put('n1', 'メモ', '1 回目');
+    await A.d.put('n1', 'メモ', '3 回目');
+    for (let i = 0; i < 2; i++) for (const r of [B, A]) await r.sf.syncNow(false);
+    const bodies = async (d: SyncDevice): Promise<string[]> => {
+      const metas = await d.request({ op: 'listEntryMetas', cid: d.cid });
+      const got = await d.request({ op: 'getBodies', cid: d.cid, lids: metas.map((m) => m.lid) });
+      return got.map((x) => x.body).sort();
+    };
+    for (const r of [A, B]) expect(await bodies(r.d), `${r.d.name}: B が戻した字が消えた`).toContain('1 回目');
+  });
+  it('Q-067: B が書き、A が続きを書いて A だけ同期 → C は 3 回目の字だけ(写しができない)', async () => {
+    const [A, B, C] = (await devices(['A', 'B', 'C'])) as [Rig, Rig, Rig];
+    await B.d.put('n1', 'メモ', '2 回目');
+    await B.sf.syncNow(false);
+    await A.sf.syncNow(false);
+    await A.d.put('n1', 'メモ', '3 回目');
+    await A.sf.syncNow(false);
+    await C.sf.syncNow(false);
+    expect(await copies(C.d), 'C に写しができた').toEqual([]);
+    expect(await bodyOf(C.d, 'n1'), 'C の元のノートが 3 回目でない').toBe('3 回目');
+  });
+});
