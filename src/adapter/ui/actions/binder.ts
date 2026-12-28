@@ -12,6 +12,7 @@
  * string を作る ── GC churn が数字に出たら debounce / collect-at-commit へ
  * 切り替える(その時に計測してから)。
  */
+import { isKeptPress } from '@adapter/ui/render/offer-keep';
 import { errorText } from '@features/error-text';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { partitionDrop, setupFileDragHint } from './file-drag-hint';
@@ -14097,13 +14098,14 @@ const ACTIONS: Record<string, ActionHandler> = {
    * ⚠ 新しい書込経路は作らない ── 変える前の題名へ向けた `RENAME_ENTRY_TITLE` を 1 手撃つ(添付はファイル名も揃える)。
    *   変えた後にさらに題名を変えていたら戻さず、理由を言う。編集中などで戻せないときは**黙らない**(`undo-trash` と同じ断り)。
    */
-  'undo-rename': (dispatcher) => {
+  'undo-rename': (dispatcher, target) => {
     const phase = dispatcher.getState().phase;
     if (phase !== 'ready') {
       dispatcher.dispatch({ type: 'OP_FAILED', error: `${phaseBlockReason(phase)}戻してください` });
       return;
     }
-    const r = takeRenameUndo();
+    // 🔴 「直前の操作」から押された時は控えた中身で(#2388)。下の「題名がまだ変えた字のままか」で、その間に直した字は守る
+    const r = takeRenameUndo(isKeptPress(target));
     if (r === null) return;
     if (dispatcher.getState().entryMetas.get(r.lid)?.title !== r.to) {
       dispatcher.dispatch({
@@ -14126,8 +14128,8 @@ const ACTIONS: Record<string, ActionHandler> = {
    * 🔴 **目次で飛んだ直後の「元の位置へ戻る」**(台帳 #1852 束 R1、依頼 86-1 B)。口は `status-undo`(出し入れは `status-open.ts`)。
    * ⚠ 書込は無い ── 飛ぶ前に控えたスクロール位置を書き戻すだけ。戻した事実を知らせの 1 行に出す(隣の押し口は畳まれる)。
    */
-  'undo-jump': (dispatcher) => {
-    const taken = takeJumpBack();
+  'undo-jump': (dispatcher, target) => {
+    const taken = takeJumpBack(isKeptPress(target));
     if (taken === null) return;
     // ⚠ 別のノートへ移った後は戻さない(別のノートの位置を書き換えない)
     if (taken.lid !== dispatcher.getState().selectedLid) {
@@ -14137,8 +14139,8 @@ const ACTIONS: Record<string, ActionHandler> = {
     restoreScroll(taken.snapshot);
     dispatcher.dispatch({ type: 'OP_NOTICE', message: '元の位置へ戻りました' });
   },
-  'undo-stack-clear': (dispatcher) => {
-    const lids = takeStackUndo();
+  'undo-stack-clear': (dispatcher, target) => {
+    const lids = takeStackUndo(isKeptPress(target));
     if (lids === null) return;
     const before = dispatcher.getState().splitLids.length;
     for (let i = lids.length - 1; i >= 0; i -= 1)
@@ -14884,7 +14886,9 @@ const ACTIONS: Record<string, ActionHandler> = {
    * 🔴 **ゴミ箱へ移した直後の「元に戻す」**(#1087 流れ 29)。口は `status-undo`(出し入れは `status-open.ts`)。
    * ⚠ 編集中などで戻せないときは**黙らない**(`restore-trash` と同じ断り)。
    */
-  'undo-trash': (dispatcher) => {
+  'undo-trash': (dispatcher, target) => {
+    // 🔴 「直前の操作」から押された(7 秒の後)なら、控えた中身で戻す(#2388)。ゴミ箱に無い物は今までどおり黙って落とす
+    const kept = isKeptPress(target);
     const phase = dispatcher.getState().phase;
     if (phase !== 'ready') {
       dispatcher.dispatch({ type: 'OP_FAILED', error: `${phaseBlockReason(phase)}戻してください` });
@@ -14897,12 +14901,12 @@ const ACTIONS: Record<string, ActionHandler> = {
      *   しかも「元に戻す」は消えている)。断りの字は reducer が出すので、ここは手放さずに撃つだけ。
      */
     if (dispatcher.getState().sectionDraft !== null) {
-      const offer = currentTrashOffer();
+      const offer = currentTrashOffer(kept);
       if (offer !== null)
         dispatcher.dispatch({ type: 'UNDO_TRASH', lids: offer.lids, orders: offer.orders });
       return;
     }
-    const taken = takeTrashUndo();
+    const taken = takeTrashUndo(kept);
     if (taken === null) return;
     // ⚠ 「戻しました」はここでは言わない ── 実際に戻ったとき(`ENTRY_RESTORED`)に reducer が言う
     //   (戻った先のフォルダの題名つき。ゴミ箱の一覧から戻したときと同じ字)
