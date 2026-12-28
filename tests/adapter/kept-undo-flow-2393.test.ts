@@ -15,7 +15,7 @@ import { bindActions } from '../../src/adapter/ui/actions/binder';
 import { setOfferKeeper } from '../../src/adapter/ui/render/offer-keep';
 import { createStatusNotices, STATUS_ACTION_VISIBLE_MS, type StatusNotices } from '../../src/adapter/ui/render/status-lifetime';
 import { paintStatusUndo } from '../../src/adapter/ui/render/status-open';
-import { snapshotKeptActions, type KeptAction } from '../../src/adapter/ui/render/message-entry';
+import { mergeKept, retireKept, snapshotKeptActions, type KeptAction } from '../../src/adapter/ui/render/message-entry';
 import { clearTrashOffer, offerTrashUndo, TRASH_OFFER_MS } from '../../src/adapter/ui/render/trash-undo';
 import { clearPaneFoldOffer, offerPaneRestore, PANE_FOLD_OFFER_MS } from '../../src/adapter/ui/render/pane-fold-offer';
 
@@ -56,9 +56,9 @@ function app(): { d: Dispatcher; root: HTMLElement; kept: () => readonly KeptAct
   document.body.append(root);
   stop = bindActions(root, d);
   let kept: readonly KeptAction[] = [];
+  // main.ts と同じ: 足す(#2399。同じ物は新しい方だけ、中身を戻す押し口は 1 つ)
   const keep = (): void => {
-    const k = snapshotKeptActions(status);
-    if (k.length > 0) kept = k;
+    kept = mergeKept(kept, snapshotKeptActions(status));
   };
   // main.ts の `paint`(画面下の描画)。⚠ 直す前は、ここで「字が出ている間は毎回」直前の操作を空にしていた
   const paint = (): void => {};
@@ -74,9 +74,9 @@ function app(): { d: Dispatcher; root: HTMLElement; kept: () => readonly KeptAct
       keep();
       d.dispatch({ type: 'NOTICE_EXPIRED', message: text });
     },
-    // main.ts と同じ: 新しい知らせが押し口を持つ時だけ空にする(#2397)
+    // main.ts と同じ: 新しい知らせの押し口と同じ物だけ外す(#2399)
     onNewNotice: () => {
-      if (snapshotKeptActions(status).length > 0) kept = [];
+      kept = retireKept(kept, snapshotKeptActions(status));
     },
   });
   setOfferKeeper(keep);
@@ -129,14 +129,31 @@ describe('#2393 時計で消えた押し口は、画面と同じ流れで「直�
     expect(a.kept().map((k) => k.label)).toEqual(['情報ペインを戻す']);
   });
 
-  it('対照: 押し口を持つ新しい知らせが出たら「直前の操作」は入れ替わる(空→新しい控え)', () => {
+  it('🔴 #2399: 情報ペインを畳んだ知らせ(ボタン付き)の後も、ゴミ箱の「元に戻す」は残り、両方が並ぶ', () => {
     vi.useFakeTimers();
     const a = app();
     offerTrashUndo(a.d, [{ lid: 'a', title: '買い物', order: 1 }]);
     vi.advanceTimersByTime(TRASH_OFFER_MS + 50);
     expect(a.kept().length, '前提: 控えていない').toBe(1);
     offerPaneRestore(a.d, 'inspector');
-    expect(a.kept(), '押し口を持つ新しい知らせの後も前の押し口が残った').toEqual([]);
+    expect(a.kept().map((k) => k.label), '情報ペインの知らせでゴミ箱の「元に戻す」が消えた').toEqual(['元に戻す']);
+    vi.advanceTimersByTime(PANE_FOLD_OFFER_MS + 50);
+    expect(a.kept().map((k) => k.label)).toEqual(['情報ペインを戻す', '元に戻す']);
+    pressKept(a.root, a.kept()[1]!);
+    expect(a.sent, '並んだ「元に戻す」で戻らない').toContain('UNDO_TRASH');
+  });
+
+  it('対照: 中身を戻す新しい知らせ(もう 1 回ゴミ箱)が出たら、前の「元に戻す」は新しい 1 つと入れ替わる', () => {
+    vi.useFakeTimers();
+    const a = app();
+    a.d.dispatch({ type: 'SYS_BOOTED', cid: 'c1', metas: [meta('a', '買い物', 1), meta('b', '献立', 2)], relations: [] });
+    offerTrashUndo(a.d, [{ lid: 'a', title: '買い物', order: 1 }]);
+    vi.advanceTimersByTime(TRASH_OFFER_MS + 50);
+    expect(a.kept().length, '前提: 控えていない').toBe(1);
+    offerTrashUndo(a.d, [{ lid: 'b', title: '献立', order: 2 }]);
+    expect(a.kept(), '新しい「元に戻す」が出ている間に、古い「元に戻す」が残った(押すと新しい方が戻る)').toEqual([]);
+    vi.advanceTimersByTime(TRASH_OFFER_MS + 50);
+    expect(a.kept().map((k) => k.label)).toEqual(['元に戻す']);
   });
 
   it('🔴 #2397: 戻す物の無い知らせ(リンクをコピーしました)では「直前の操作」は消えない', () => {
