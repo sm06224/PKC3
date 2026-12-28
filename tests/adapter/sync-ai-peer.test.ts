@@ -219,7 +219,7 @@ describe('AI ピアの同期参加(#2119 C)', () => {
     expect(H.d.confirms, '自動の回は確認を出さない').toEqual([]);
     const note = H.says.find((t) => t.includes('AI ピア「Claude CLI」'));
     expect(note, '確認待ちの知らせ').toBeDefined();
-    expect(note).toContain('追加 1・更新 1・競合 1');
+    expect(note).toContain('追加 1・更新 1・削除 0・競合 1');
     expect(note).toContain('今すぐ同期');
     expect(H.sf.view().message ?? '').toContain('AI ピア「Claude CLI」');
     expect(H.peers.get(AI_DEVICE)?.kind, '相手を AI として憶える').toBe('ai');
