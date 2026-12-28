@@ -792,7 +792,7 @@ export async function applySyncDiff(
       localUndone: snap.undone,
       baseline,
       // 🔴 版の印(#2378)。印の行を知らない時は渡さない(今までと同じ判定)
-      ...(snap.marks === undefined
+      ...(true
         ? {}
         : {
             localMarks: new Map<string, MarkRow>(
