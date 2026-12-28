@@ -14,7 +14,9 @@ import {
   EMPTY_TITLE_NOTE,
   type ReduceResult,
   hasSameRelation,
+  insertByOrder,
   labelFilterOf,
+  mergeRelations,
   phaseBlockReason,
   removeEntryFromState,
   successorInShownRows,
@@ -29,7 +31,14 @@ import { reorderSibling, structuralParentsLookup, wouldMakeCycle } from '@featur
 import { SMART_ARCHETYPE } from '@features/smart/smart-spec';
 import { raised } from '../error-raise';
 
-export type EntriesAction = Extract<Dispatchable, { type: 'CREATE_ENTRY' | 'DELETE_ENTRY' | 'DELETE_ENTRIES' | 'RENAME_ENTRY_TITLE' | 'SET_ENTRY_ARCHETYPE' | 'SET_ENTRY_PARENT' | 'SET_ENTRY_ORDER' | 'MOVE_ENTRY_ORDER' | 'ADD_RELATION' | 'SET_ENTRY_ARCHETYPE_ROLLBACK' | 'ROLLBACK_ENTRY_PARENT' | 'ROLLBACK_RELATION' | 'REMOVE_RELATION' | 'BULK_TAG' | 'RENAME_SMART_TAG' | 'LINK_MENTIONS' | 'CARRY_OVER_TASKS' }>;
+/** 🔴 ゴミ箱へ移す前の姿(#2382)── 断られたら一覧へ戻す。行とそのノートに触るつながり。 */
+function restoreOf(state: AppState, lid: string): { meta: EntryMeta; relations: AppState['relations'] } | undefined {
+  const meta = state.entryMetas.get(lid);
+  if (meta === undefined) return undefined;
+  return { meta, relations: state.relations.filter((r) => r.fromLid === lid || r.toLid === lid) };
+}
+
+export type EntriesAction = Extract<Dispatchable, { type: 'CREATE_ENTRY' | 'DELETE_ENTRY' | 'DELETE_ENTRIES' | 'RENAME_ENTRY_TITLE' | 'SET_ENTRY_ARCHETYPE' | 'SET_ENTRY_PARENT' | 'SET_ENTRY_ORDER' | 'MOVE_ENTRY_ORDER' | 'ADD_RELATION' | 'SET_ENTRY_ARCHETYPE_ROLLBACK' | 'ROLLBACK_ENTRY_PARENT' | 'ROLLBACK_DELETE' | 'ROLLBACK_ENTRY_TITLE' | 'ROLLBACK_CREATE' | 'ROLLBACK_ENTRY_ORDER' | 'ROLLBACK_RELATION' | 'REMOVE_RELATION' | 'BULK_TAG' | 'RENAME_SMART_TAG' | 'LINK_MENTIONS' | 'CARRY_OVER_TASKS' }>;
 
 export function reduceEntries(state: AppState, action: EntriesAction): ReduceResult {
   switch (action.type) {
@@ -169,6 +178,8 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
             ...(parentLid === null
               ? {}
               : { parent: { parentLid, relationId: action.relationId as string } }),
+            // 🔴 作ったばかりの書込(#2382)── 断られたら一覧から外す
+            created: true,
           },
           /**
            * 🔴 **作って即編集の経路でも雛形を集める**(#196 / B-2)。
@@ -189,7 +200,13 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       // UI からは即時に消す(楽観)── worker 側 op は relations / revisions 込みの
       // 同 tx 掃除(P3-6b)。失敗は OP_FAILED 通知(reload で再出現 = 非破壊)
       return removeEntryFromState(state, action.lid, [
-        { type: 'REQUEST_DELETE', lid: action.lid, title: state.entryMetas.get(action.lid)?.title ?? '' },
+        {
+          type: 'REQUEST_DELETE',
+          lid: action.lid,
+          title: state.entryMetas.get(action.lid)?.title ?? '',
+          // 🔴 断られたら一覧へ戻す姿(#2382)
+          restore: restoreOf(state, action.lid),
+        },
       ]);
     }
     case 'DELETE_ENTRIES': {
@@ -234,7 +251,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
       // 🔴 断られた時の字が 2 件で同じにならない題名(#2353、Q-057 の残り)── 消す前の題名が全部そろうここで作る
       const titles = distinctRefusalTitles(targets.map((lid) => state.entryMetas.get(lid)?.title ?? ''));
       for (const [i, lid] of targets.entries()) {
-        const r = removeEntryFromState(next, lid, [{ type: 'REQUEST_DELETE', lid, title: titles[i] ?? '' }], {
+        const r = removeEntryFromState(next, lid, [{ type: 'REQUEST_DELETE', lid, title: titles[i] ?? '', restore: restoreOf(state, lid) }], {
           pickSuccessor: false,
         });
         next = r.state;
@@ -442,6 +459,7 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
           {
             type: 'REQUEST_REORDER',
             entries: [{ lid: set.lid, title: set.title, archetype: set.archetype, entryOrder: set.entryOrder }],
+            previous: [{ lid: meta.lid, entryOrder: meta.entryOrder }],
           },
         ],
       };
@@ -482,7 +500,15 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
         .map((m) => m.lid);
       return {
         state: { ...state, entryMetas, order },
-        events: [{ type: 'REQUEST_REORDER', entries: rows, moved: action.lid }],
+        events: [
+          {
+            type: 'REQUEST_REORDER',
+            entries: rows,
+            moved: action.lid,
+            // 🔴 断られたら画面の並びを戻す(#2382 / Q-056)
+            previous: rows.map((r) => ({ lid: r.lid, entryOrder: state.entryMetas.get(r.lid)?.entryOrder ?? r.entryOrder })),
+          },
+        ],
       };
     }
     /**
@@ -542,6 +568,45 @@ export function reduceEntries(state: AppState, action: EntriesAction): ReduceRes
         .sort((a, b) => a.entryOrder - b.entryOrder || a.lid.localeCompare(b.lid))
         .map((m) => m.lid);
       return { state: { ...back, entryMetas, order }, events: [] };
+    }
+    case 'ROLLBACK_DELETE': {
+      // ⚠ もう居れば何もしない(別の道で戻っている)。本文は触らない(開いたときに保存から読む)
+      if (state.entryMetas.has(action.meta.lid)) return { state, events: [] };
+      const entryMetas = new Map(state.entryMetas).set(action.meta.lid, action.meta);
+      return {
+        state: {
+          ...state,
+          entryMetas,
+          order: state.order.includes(action.meta.lid) ? state.order : insertByOrder(state.order, action.meta.lid, entryMetas),
+          relations: mergeRelations(state.relations, action.relations),
+        },
+        events: [],
+      };
+    }
+    case 'ROLLBACK_ENTRY_TITLE': {
+      const meta = state.entryMetas.get(action.lid);
+      // ⚠ 画面の題名がもう別の字(後の改名)なら触らない
+      if (meta === undefined || meta.title !== action.from) return { state, events: [] };
+      return { state: { ...state, entryMetas: new Map(state.entryMetas).set(action.lid, { ...meta, title: action.to }) }, events: [] };
+    }
+    case 'ROLLBACK_CREATE': {
+      if (!state.entryMetas.has(action.lid)) return { state, events: [] };
+      // 🔴 編集中のノートは外さない(打った字を守る ── 保存の時にもう一度書く)
+      if (state.phase === 'editing' && state.openBody?.lid === action.lid) return { state, events: [] };
+      return removeEntryFromState(state, action.lid, []);
+    }
+    case 'ROLLBACK_ENTRY_ORDER': {
+      let entryMetas: Map<string, EntryMeta> | null = null;
+      for (const row of action.rows) {
+        const m = (entryMetas ?? state.entryMetas).get(row.lid);
+        // ⚠ 画面の値がもう別(後の並べ替え)なら触らない
+        if (m === undefined || m.entryOrder !== row.from || row.from === row.to) continue;
+        entryMetas ??= new Map(state.entryMetas);
+        entryMetas.set(row.lid, { ...m, entryOrder: row.to });
+      }
+      if (entryMetas === null) return { state, events: [] };
+      const order = [...entryMetas.values()].sort((a, b) => a.entryOrder - b.entryOrder || a.lid.localeCompare(b.lid)).map((m) => m.lid);
+      return { state: { ...state, entryMetas, order }, events: [] };
     }
     case 'ROLLBACK_RELATION': {
       if (action.change === 'added') {

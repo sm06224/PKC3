@@ -232,18 +232,20 @@ export function distinctRefusalTitles(titles: readonly string[]): string[] {
  * 🔴 **ゴミ箱へ移すのを断られた時の字**(#2351、外部レビュー Q-057)── 移動(#2323、Q-048)と同じく、断られた物の題名を頭に置く。
  * ⚠ 直す前は「ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): …」だけで、まとめて移して 2 件断られると同じ字が 2 回並んだ。
  */
-export function trashRefusedText(title: string, reason: string): string {
+export function trashRefusedText(title: string, reason: string, rolledBack = false): string {
   const q = quotedTitle(title);
-  return `${q === '' ? '' : `${q}を`}ゴミ箱へ移せませんでした(再読み込みすると元に戻ります): ${reason}`;
+  // 🔴 断られたら一覧へ戻す(#2382)。戻せる姿を持たない時だけ、今までどおり再読み込みを案内する
+  return `${q === '' ? '' : `${q}を`}ゴミ箱へ移せませんでした(${rolledBack ? '一覧に戻しました' : '再読み込みすると元に戻ります'}): ${reason}`;
 }
 
 /**
  * 🔴 **名前の変更を断られた時の字**(#2351)── 画面の題名は新しいまま(再読み込みで戻る)なので、置くのは**新しい名前の 1 つ**。
  * ⚠ 前置きは「フォルダへ移す」の断りと同じくらいの長さに収める(記録では後ろの理由まで含めて 80 字で切る)。
  */
-export function renameRefusedText(newTitle: string, reason: string): string {
+export function renameRefusedText(newTitle: string, reason: string, rolledBack = false): string {
   const q = quotedTitle(newTitle);
-  return `${q === '' ? '名前' : `${q}に名前`}を変えられませんでした(再読み込みで元の名前に戻ります): ${reason}`;
+  // 🔴 断られたら画面の名前を戻す(#2382)。あとの改名が返事待ちの時は戻さない(あとの改名の結果で決まる)
+  return `${q === '' ? '名前' : `${q}に名前`}を変えられませんでした(${rolledBack ? '画面の名前も元に戻しました' : '再読み込みで元の名前に戻ります'}): ${reason}`;
 }
 
 /** 🔴 **種類の変更を断られた時の字**(#2351)。 */
@@ -261,10 +263,11 @@ export function relationRefusedText(fromTitle: string, toTitle: string, removing
 }
 
 /** 🔴 **並べ替えを断られた時の字**(#2351)── 動かした物の題名(2 件以上なら「ほか N 件」)。 */
-export function reorderRefusedText(titles: readonly string[], reason: string): string {
+export function reorderRefusedText(titles: readonly string[], reason: string, rolledBack = false): string {
   const q = quotedTitle(titles[0] ?? '');
   const rest = titles.length > 1 ? `ほか ${titles.length - 1} 件` : '';
-  return `${q === '' ? '' : `${q}${rest}の`}並べ替えを保存できませんでした: ${reason}`;
+  // 🔴 断られたら画面の並びを戻す(#2382 / Q-056)
+  return `${q === '' ? '' : `${q}${rest}の`}並べ替えを保存できませんでした${rolledBack ? '(画面の並びも元に戻しました)' : ''}: ${reason}`;
 }
 
 /** 🔴 **並べ替えで物が見つからなかった時の字**(#2351)── 内部の ID ではなく題名で言う。 */

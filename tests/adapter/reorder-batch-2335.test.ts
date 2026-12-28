@@ -118,7 +118,7 @@ describe('並べ替えを 1 つの依頼で書く(#2335)', () => {
     await tick(20);
     once.settle({ ok: false, error: '断った' });
     await tick(20);
-    expect(d.getState().error).toBe('「い」ほか 1 件の並べ替えを保存できませんでした: 断った');
+    expect(d.getState().error).toBe('「い」ほか 1 件の並べ替えを保存できませんでした(画面の並びも元に戻しました): 断った');
   });
   it('⚠ 旧い worker(「未知の op」と断る)なら、1 行ずつ書く(今までどおり)', async () => {
     const singles: string[] = [];

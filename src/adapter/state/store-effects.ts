@@ -2444,8 +2444,14 @@ export function connectStoreEffects(
           if (stamps.recreated === true && !disposed)
             dispatcher.dispatch({ type: 'OP_NOTICE', message: RECREATED_BY_SAVE_TEXT });
         };
-        const failed = (e: unknown): void => {
+        /** @param wrote 行は書けて、その後の手当て(居場所の追い撃ちなど)で落ちた。⚠ この時は一覧から外さない。 */
+        const failed = (e: unknown, wrote = false): void => {
           if (disposed) return;
+          /**
+           * 🔴 **作れなかったノート(複製・コピー)は一覧から外す**(#2382)。⚠ そのノートへあとの保存が並んでいたら外さない(打った字を
+           *   書きに行く)。編集中なら reducer が外さない(打った字を守る)。
+           */
+          if (!wrote && ev.created === true && stillLatest(`persist:${ev.entry.lid}`, persistGen)) dispatcher.dispatch({ type: 'ROLLBACK_CREATE', lid: ev.entry.lid });
           // 🔴 空きが足りない断りは、編集の画面へ戻せるなら戻す(台帳 #1852 束 S1、依頼 104-1 B)
           const editingError = bodySaveEditingText(e);
           dispatcher.dispatch({
@@ -2489,7 +2495,7 @@ export function connectStoreEffects(
               const now = stillLatest(`persist:${ev.entry.lid}`, persistGen) ? persisted(st) : Promise.resolve();
               void now.then(
                 () => lateSaved(what),
-                (e2: unknown) => failed(e2),
+                (e2: unknown) => failed(e2, true),
               );
             });
             if (!settled) failed(e);
@@ -2498,7 +2504,7 @@ export function connectStoreEffects(
           try {
             await persisted(stamps);
           } catch (e) {
-            failed(e);
+            failed(e, true);
           }
         });
         break;
@@ -2513,9 +2519,11 @@ export function connectStoreEffects(
             // (非破壊側に倒れる)
             // 🔴 何が起きたかを前置きする(#1087)── 理由だけ(`disk I/O error`)では何の失敗か分からない
             const refused = (why: string): void => {
+              // 🔴 一覧へ戻す(#2382)── フォルダの移動を断られた時と同じく、画面だけ消えたままにしない(再読み込みで戻る、を作らない)
+              if (ev.restore !== undefined) dispatcher.dispatch({ type: 'ROLLBACK_DELETE', meta: ev.restore.meta, relations: ev.restore.relations });
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: trashRefusedText(ev.title ?? '', why),
+                error: trashRefusedText(ev.title ?? '', why, ev.restore !== undefined),
                 // 🔴 先に出した「ゴミ箱へ移しました」と「元に戻す」を取り下げる手がかり(#2319)
                 lids: [ev.lid],
               });
@@ -2793,9 +2801,12 @@ export function connectStoreEffects(
           } catch (e) {
             // 🔴 何が書けなかったかを言う(#1087)── 画面の題名は新しいままなので、元の字だけでは改名できたと読まれる
             const refused = (why: string): void => {
+              // 🔴 画面の名前を戻す(#2382)。⚠ あとの改名が返事待ちなら戻さない(あとの改名の結果で決まる)
+              const back = stillLatest(`rename:${ev.lid}`, renameGen);
+              if (back) dispatcher.dispatch({ type: 'ROLLBACK_ENTRY_TITLE', lid: ev.lid, from: ev.title, to: ev.oldTitle });
               dispatcher.dispatch({
                 type: 'OP_FAILED',
-                error: renameRefusedText(ev.title, why),
+                error: renameRefusedText(ev.title, why, back && dispatcher.getState().entryMetas.get(ev.lid)?.title === ev.oldTitle),
                 // 🔴 先に出した「題名を…に変えました」と「元に戻す」を取り下げる手がかり(#2319)
                 lids: [ev.lid],
               });
@@ -2897,15 +2908,35 @@ export function connectStoreEffects(
           const lids = ev.entries.map((r) => r.lid);
           const gens = ev.entries.map((r) => nextGen(`order:${r.lid}`));
           const notFound = (lid: string): void => {
+            // 🔴 見つからなかった時も、画面の並びを戻す(#2382 / Q-056)── 1 つでも無ければ保存は 1 行も書いていない
+            rollback();
             dispatcher.dispatch({ type: 'OP_FAILED', error: reorderMissingText(ev.entries.find((r) => r.lid === lid)?.title ?? titleOf(lid)), lids });
           };
+          /**
+           * 🔴 **画面の並びを戻す**(#2382 / Q-056。フォルダの移動を断られた時と同じ形)。⚠ あとから同じノートを並べ替えていたら、その行は
+           *   戻さない(あとの並べ替えの結果で決まる)。画面の値がもう別の値の行も戻さない(reducer が見る)。
+           */
+          const rollback = (): boolean => {
+            const prev = ev.previous;
+            if (prev === undefined) return false;
+            const rows = ev.entries
+              .map((r, i) => ({ r, i, to: prev.find((p) => p.lid === r.lid)?.entryOrder }))
+              .filter((x) => x.to !== undefined && stillLatest(`order:${x.r.lid}`, gens[x.i]!))
+              .map((x) => ({ lid: x.r.lid, from: x.r.entryOrder, to: x.to as number }));
+            if (rows.length === 0) return false;
+            const before = dispatcher.getState().entryMetas;
+            dispatcher.dispatch({ type: 'ROLLBACK_ENTRY_ORDER', rows });
+            return dispatcher.getState().entryMetas !== before;
+          };
           const refused = (why: string): void => {
+            const back = rollback();
             // ⚠ 画面は既に動かしている(楽観)── 失敗は必ず言う
             dispatcher.dispatch({
               type: 'OP_FAILED',
               error: reorderRefusedText(
                 [...ev.entries].sort((x, y) => Number(y.lid === ev.moved) - Number(x.lid === ev.moved)).map((r) => r.title),
                 why,
+                back,
               ),
               // 🔴 先に出した「並べ替えました」を取り下げる手がかり(#2319)
               lids,
