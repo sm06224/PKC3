@@ -551,3 +551,45 @@ describe('#2365 スマホで追記欄の境の線を押しただけでは畳ま�
     expect(hidden(root), 'パソコンで押して畳めない').toContain('append');
   });
 });
+
+/**
+ * 🔴 **#2367(Q-076 の残り)**: ① 追記欄の線が少しずれただけ(16px)では畳まない ② 畳んだまま書きかけを戻すと欄が見える。
+ */
+describe('#2367 追記欄: 少しずれても畳まない・書きかけを戻すと見える', () => {
+  const hidden = (root: HTMLElement): string => shellOf(root).getAttribute('data-pkc-hidden-panes') ?? '';
+
+  it('🔴 1 行の高さから線を 16px 下へ引いても、追記欄は消えない', () => {
+    const root = mounted();
+    measure(root.querySelector<HTMLElement>('[data-pkc-field="append-input"]')!, { height: 54 });
+    drag(grip(root, 'append'), 0, 16);
+    expect(hidden(root), '16px のずれで畳まれた').not.toContain('append');
+    expect(appPanes.getHidden()).not.toContain('append');
+  });
+
+  it('🔴 大きく引き下ろせば今までどおり畳む(わざと畳む道)', () => {
+    const root = mounted();
+    measure(root.querySelector<HTMLElement>('[data-pkc-field="append-input"]')!, { height: 54 });
+    drag(grip(root, 'append'), 0, 80);
+    expect(hidden(root)).toContain('append');
+  });
+
+  it('🔴 畳んだまま書きかけを戻すと、欄が一時的に見える(記録は畳んだまま。送ったら元どおり)', async () => {
+    const { revealAppendForDraft, refoldPeeked } = await import('../../src/adapter/ui/render/pane-visibility');
+    const root = mounted();
+    applyPaneVisibility(root, appPanes.toggle('append'));
+    expect(hidden(root), '前提: 畳んだ').toContain('append');
+    const ta = root.querySelector<HTMLElement>('[data-pkc-field="append-input"]')!;
+    expect(revealAppendForDraft(ta), '見せていない').toBe(true);
+    expect(hidden(root), '書きかけを戻したのに欄が見えない').not.toContain('append');
+    // 記録は書き換えない(閲覧メインで畳んだ人の設定を黙って上書きしない)── 一時表示を終えると畳みへ戻る
+    expect(refoldPeeked(ta)).toBe(true);
+    expect(hidden(root), '記録を書き換えた').toContain('append');
+  });
+
+  it('対照: 出ているときは何もしない', async () => {
+    const { revealAppendForDraft } = await import('../../src/adapter/ui/render/pane-visibility');
+    const root = mounted();
+    expect(revealAppendForDraft(root.querySelector<HTMLElement>('[data-pkc-field="append-input"]')!)).toBe(false);
+    expect(hidden(root)).not.toContain('append');
+  });
+});

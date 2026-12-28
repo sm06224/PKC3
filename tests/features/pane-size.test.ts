@@ -18,6 +18,7 @@ import {
   paneSizeCss,
   paneSizeVar,
   resizeOutcome,
+  dragOutcome,
   roundPaneSize,
   SIZED_PANES,
   type SizedPaneId,
@@ -206,5 +207,24 @@ describe('CSS へ渡す形(#497)', () => {
         `var(${paneSizeVar(id)},`,
       );
     }
+  });
+});
+
+describe('#2367 掴んで動かすときの遊び(Q-076 の残り)', () => {
+  it('🔴 追記欄: 1 行の高さ(54px)から 16px 下へずれても畳まず、下限で止まる', () => {
+    expect(dragOutcome('append', 54, +16)).toEqual({ kind: 'size', px: 40 });
+    expect(resizeOutcome('append', 54, +16), '対照: 遊びの無い判定では畳む(直す前の動き)').toEqual({ kind: 'collapse' });
+  });
+  it('🔴 追記欄: 下限を 32px より多く割るまで引き下ろせば畳む(わざと畳む道は残る)', () => {
+    expect(dragOutcome('append', 54, +46)).toEqual({ kind: 'size', px: 40 });
+    expect(dragOutcome('append', 54, +47)).toEqual({ kind: 'collapse' });
+  });
+  it('遊びの無い面(左右のペイン)と、下限より上の動きは resizeOutcome と同じ', () => {
+    for (const [id, start, d] of [['sidebar', 130, -20], ['inspector', 150, 20], ['append', 100, 40], ['append', 100, -40]] as const) {
+      expect(dragOutcome(id, start, d), `${id} ${String(d)}`).toEqual(resizeOutcome(id, start, d));
+    }
+  });
+  it('鍵(nudgeOutcome)には遊びが無い ── 下限を割れば今までどおり畳む', () => {
+    expect(nudgeOutcome('append', 40, +1)).toEqual({ kind: 'collapse' });
   });
 });
