@@ -1020,6 +1020,8 @@ export interface SyncSnapshotResult {
    * 取り込みの判定と、書き出すファイルの両方で使う。
    */
   revivals: Array<{ key: string; device: string; seq: number }>;
+  /** 🔴 取り消した版(#2374)。「取り込みを取り消す」で戻した、受け取ったばかりのノートの本文の指紋。いま在るノートの物は除く。 */
+  undone: Array<{ key: string; content: string }>;
   /** 相手の端末 id → 相手のワークスペースの cid。 */
   pairs: Record<string, string>;
   /** 生きているノートの色ラベル・ピン留め(段 3)。 */

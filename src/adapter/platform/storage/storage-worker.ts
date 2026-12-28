@@ -95,9 +95,12 @@ import {
   readSeq,
   readStoredRevivals,
   readTombstones,
+  readUndone,
   recordDeletion,
   recordDeletions,
   storeRevivals,
+  dropUndone,
+  writeUndone,
   writeBase,
   writeOut,
   writeSelective,
@@ -4150,6 +4153,8 @@ function applySync(database: Database, cid: string, input: SyncApplyInput): Sync
       }
       rec(syncScope(cid), SYNC_KEY_TOMB_PREFIX + u.lid);
       deleteSetting(database, syncScope(cid), SYNC_KEY_TOMB_PREFIX + u.lid);
+      // 🔴 また受け取った(字を直した新しい版)ので、取り消した版の印は外す(#2374)
+      dropUndone(database, cid, u.lid, rec);
     }
     // ── 2 周目: 親フォルダ(宛先が無い・輪になるときはルートへ置く)
     /**
@@ -4314,6 +4319,7 @@ function undoSync(database: Database, cid: string, token: SyncUndoToken): { rest
     }
     return contentHash64Hex(body) === spec.hash ? body : null;
   };
+  const undoneMarks: Array<{ key: string; content: string }> = [];
   database.exec('BEGIN IMMEDIATE');
   try {
     for (const e of [...token.entries].reverse()) {
@@ -4324,6 +4330,8 @@ function undoSync(database: Database, cid: string, token: SyncUndoToken): { rest
         // 取り込みで新しく入った / ゴミ箱から戻した → ゴミ箱へ(削除の記録は残さない = 相手へ「消した」と伝えない)。その後に変えていたら触らない
         if (cur && e.appliedFp !== null && sameFp(e.appliedFp, curFp)) {
           deleteEntryInTx(database, { cid, lid: e.lid });
+          // 🔴 取り消した版を憶える(#2374 / Q-061)── 相手へ「持っていない」と伝え、同じ版を受け取り直さない。⚠ 書くのは記録の巻き戻しの後
+          undoneMarks.push({ key: e.lid, content: e.appliedFp.content });
           restored++;
         } else skipped++;
         continue;
@@ -4370,6 +4378,8 @@ function undoSync(database: Database, cid: string, token: SyncUndoToken): { rest
       if (r.prev === null) deleteSetting(database, r.scope, r.k);
       else putSetting(database, r.scope, r.k, r.prev);
     }
+    // ⚠ 記録の巻き戻し(上)の後に書く ── 先に書くと、取り込みで外した行を戻す巻き戻しが、いま書いた印を消してしまう
+    if (syncEnabled) writeUndone(database, cid, undoneMarks, new Date().toISOString());
     database.exec('COMMIT');
   } catch (err) {
     try {
@@ -6482,6 +6492,8 @@ const handlers: Handlers = {
       tombstones: dropRevived(tombs, present),
       // 🔴 戻した記録(#2363): ゴミ箱から戻したノートに残る削除の記録の名前 + 受け取って憶えている物
       revivals: mergeRevivals(revivedOf(tombs, present), readStoredRevivals(database, req.cid)),
+      // 🔴 取り消した版(#2374)。いま在るノートの物は使わない(また持っている)
+      undone: readUndone(database, req.cid).filter((m) => !present.has(m.key)),
       pairs: readPairs(database, req.cid),
       bases: readBases(database, req.cid),
       outs: readOuts(database, req.cid),

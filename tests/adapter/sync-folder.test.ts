@@ -111,7 +111,7 @@ afterEach(async () => {
  */
 function oldVersionDeps(d: SyncDevice): ReturnType<SyncDevice['deps']> {
   const request = (async (req: { op: string; input?: Record<string, unknown> }) => {
-    if (req.op === 'syncSnapshot') return { ...(await d.request(req as never)), revivals: [] };
+    if (req.op === 'syncSnapshot') return { ...(await d.request(req as never)), revivals: [], undone: [] };
     if (req.op === 'syncApply' && req.input !== undefined) {
       const rest = { ...req.input };
       delete rest.trashNames;
@@ -142,7 +142,10 @@ async function rig(name: string, folder: FakeFolder, opts: { enabled?: boolean; 
     apply: async (file, nm, auto) => {
       const diff = await readDiffZip(file);
       // 古い版は `revivals` の欄を知らない(読み飛ばす)
-      if (opts.old === true) delete diff.container.revivals;
+      if (opts.old === true) {
+        delete diff.container.revivals;
+        delete diff.container.undone;
+      }
       return { outcome: await applySyncDiff(depsOf(), diff, nm, { auto, folder: true }), manifest: diff.manifest };
     },
     say: (t) => void says.push(t),
@@ -1013,5 +1016,111 @@ describe('#2371 フォルダの入れ子を逆にして同期する(Q-072)', () 
       expect(await parentOf(r.d, 'n1'), `${r.d.name}: 中のメモが動いた`).toBe(G);
     }
     expect([...A.says, ...B.says].join('\n'), 'いちばん上へ置いたと知らせた').not.toContain('いちばん上へ置いた');
+  });
+});
+
+/**
+ * 🔴 **#2374(Q-061): 受け取ったノートを「取り込みを取り消す」と、元の端末のノートまでゴミ箱へ移る**。
+ * ⚠ 直す前は、間に元の端末の同期がはさまると、取り消した端末の全件のファイルに無いことを「消した」と読んで、元の端末からも消えた。
+ * 直し: 取り消した端末は「取り消した版」を配り、読んだ端末は前回の記録からその行を外す。取り消した端末は同じ版を受け取らない。
+ * 見る物: 元の端末に残る / 取り消した端末に戻らない(Q-062 の形)/ 字を直した版は届く / 3 台 / 古い版と混ざっても字は失われない。
+ */
+describe('#2374 取り込みを取り消しても、元の端末のノートは消えない(Q-061)', () => {
+  const trashed = async (r: Rig): Promise<string[]> => (await r.d.request({ op: 'listTrash', cid: r.d.cid })).map((x) => x.title ?? '').sort();
+  let lastFolder: FakeFolder | null = null;
+  async function paired(names: string[], old: Record<string, boolean> = {}): Promise<Rig[]> {
+    const folder = new FakeFolder();
+    lastFolder = folder;
+    const rs: Rig[] = [];
+    for (const n of names) rs.push(await rig(n, folder, { old: old[n] === true }));
+    await (rs[0] as Rig).d.put('n0', '前からのメモ', '本文 0');
+    for (const r of rs) await r.sf.pick();
+    for (let i = 0; i < 2; i++) for (const r of rs) await r.sf.syncNow(false);
+    return rs;
+  }
+  /** A が書いた n1 を、B(と C)が手で受け取り、A の同期を 1 回はさんでから B で取り消す。 */
+  async function undoAfterPeerSync(rs: Rig[]): Promise<void> {
+    const [A, B] = rs as [Rig, Rig];
+    await A.d.put('n1', '送ったメモ', '本文 1');
+    await A.sf.syncNow(false);
+    for (const r of rs.slice(1)) await r.sf.syncNow(true);
+    expect(await titles(B.d), '前提: B が受け取った').toContain('送ったメモ');
+    await A.sf.syncNow(false);
+    expect(B.d.undo, '前提: 取り消しが登録された').not.toBeNull();
+    await B.d.undo!.run();
+    expect(await titles(B.d), '前提: B から消えた').not.toContain('送ったメモ');
+  }
+  const rounds = async (rs: Rig[], n = 3): Promise<void> => {
+    for (let i = 0; i < n; i++) for (const r of [...rs].reverse()) await r.sf.syncNow(false);
+  };
+  const notLost = async (rs: Rig[]): Promise<void> => {
+    for (const r of rs) {
+      const here = [...(await titles(r.d)), ...(await trashed(r))];
+      expect(here, `${r.d.name} で送ったメモが生きてもゴミ箱にも居ない`).toContain('送ったメモ');
+    }
+  };
+
+  it('🔴 2 台: A のノートは残り、B には戻らない(A が別のノートを書いた後も)', async () => {
+    const rs = await paired(['A', 'B']);
+    const [A, B] = rs as [Rig, Rig];
+    await undoAfterPeerSync(rs);
+    await rounds(rs);
+    expect(await titles(A.d), 'A のノートまで消えた').toContain('送ったメモ');
+    expect(await titles(B.d), '取り消したノートが B に戻った').not.toContain('送ったメモ');
+    await A.d.put('n2', '別のメモ', '本文 2');
+    await rounds(rs);
+    expect(await titles(B.d), '前提: 別のメモは届いた').toContain('別のメモ');
+    expect(await titles(B.d), 'A が別のノートを書いた後に戻った(Q-062 の形)').not.toContain('送ったメモ');
+    expect(await titles(A.d)).toContain('送ったメモ');
+    await notLost(rs);
+  });
+
+  it('🔴 A が字を直した新しい版は、B に届く', async () => {
+    const rs = await paired(['A', 'B']);
+    const [A, B] = rs as [Rig, Rig];
+    await undoAfterPeerSync(rs);
+    await rounds(rs);
+    await A.d.put('n1', '送ったメモ', '本文 1(直した)');
+    await rounds(rs);
+    expect(await titles(B.d), '直した版が届かない').toContain('送ったメモ');
+    expect(await bodyOf(B.d, 'n1')).toBe('本文 1(直した)');
+  });
+
+  it('🔴 3 台: B で取り消しても、A・C には残り、B には戻らない', async () => {
+    const rs = await paired(['A', 'B', 'C']);
+    const [A, B, C] = rs as [Rig, Rig, Rig];
+    await undoAfterPeerSync(rs);
+    await rounds(rs, 4);
+    expect(await titles(A.d), 'A').toContain('送ったメモ');
+    expect(await titles(C.d), 'C').toContain('送ったメモ');
+    expect(await titles(B.d), 'B に戻った').not.toContain('送ったメモ');
+    await notLost(rs);
+  });
+
+  it('🔴 取り消した版は同期のファイルで配られ、取り消していない回のファイルには欄が無い', async () => {
+    const rs = await paired(['A', 'B']);
+    const [, B] = rs as [Rig, Rig];
+    const nameB = folderFileName(await deviceId(B.d));
+    const f = lastFolder as FakeFolder;
+    expect((await readDiffZip(f.files.get(nameB)!.blob)).container.undone, '取り消していないのに欄がある').toBeUndefined();
+    await undoAfterPeerSync(rs);
+    await B.sf.syncNow(false);
+    expect((await readDiffZip(f.files.get(nameB)!.blob)).container.undone?.map((u) => u.key)).toEqual(['n1']);
+  });
+
+  it('古い版(A)が送り元: 今までどおり A のノートもゴミ箱へ移るが、字はゴミ箱に残る', async () => {
+    const rs = await paired(['A', 'B'], { A: true });
+    await undoAfterPeerSync(rs);
+    await rounds(rs);
+    expect(await titles((rs[0] as Rig).d), 'A(古い版)の動きが変わった').not.toContain('送ったメモ');
+    await notLost(rs);
+  });
+
+  it('古い版(B)が取り消す: 今までどおり A のノートもゴミ箱へ移るが、字はゴミ箱に残る', async () => {
+    const rs = await paired(['A', 'B'], { B: true });
+    await undoAfterPeerSync(rs);
+    await rounds(rs);
+    expect(await titles((rs[0] as Rig).d), '古い版の B なのに A に残った(動きが変わった)').not.toContain('送ったメモ');
+    await notLost(rs);
   });
 });

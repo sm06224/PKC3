@@ -272,6 +272,9 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
     // 🔴 戻した記録が変わったら書き直す(#2363)。⚠ 無いときは要約を変えない(既存の端末が書き直しに走らない)
     const revKey = (selected === null ? snap.revivals : snap.revivals.filter((r) => selected.has(r.key))).map((r) => JSON.stringify([r.key, r.device, r.seq])).sort();
     if (revKey.length > 0) key = `${key}|rev:${sha256Hex(revKey.join(','))}`;
+    // 🔴 取り消した版が変わったら書き直す(#2374)。⚠ 無いときは要約を変えない
+    const undKey = (selected === null ? snap.undone : snap.undone.filter((u) => selected.has(u.key))).map((u) => JSON.stringify([u.key, u.content])).sort();
+    if (undKey.length > 0) key = `${key}|und:${sha256Hex(undKey.join(','))}`;
     // 🔴 上限を変えたら次の回で書き直す(既定の「制限なし」では要約を変えない ── 既存の端末が書き直しに走らない)
     if (limit !== null) key = `${key}|alim:${serializeSyncAssetLimit(limit)}`;
     if (target.ownFilePresent && target.lastKey === key) return { skipped: true, key };
@@ -366,6 +369,8 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   const scope = plan.scope === 'selective' ? { scope: 'selective' as const } : {};
   // 🔴 戻した記録(#2363)。選択同期では S の中だけ(S の外のノートの存在を出さない)
   const revivals = selected === null ? snap.revivals : snap.revivals.filter((r) => selected.has(r.key));
+  // 🔴 取り消した版(#2374)。選択同期では S の中だけ
+  const undone = selected === null ? snap.undone : snap.undone.filter((u) => selected.has(u.key));
   const out = await writeDiffZip({
     manifest: { exported_at: (deps.now?.() ?? new Date()).toISOString(), device: committed.device, seq: committed.seq, cid: deps.cid, title: deps.title(), complete: plan.complete, ...want, ...pairs, ...scope },
     notes: notes(),
@@ -377,6 +382,7 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
     labels,
     pins,
     ...(revivals.length === 0 ? {} : { revivals }),
+    ...(undone.length === 0 ? {} : { undone }),
     assets: () => [...carried.values()],
     getAssetBlob: (k) => deps.getAssetBlob(k),
   });
@@ -756,6 +762,7 @@ export async function applySyncDiff(
       localTitles: new Map(snap.notes.map((n) => [n.lid, n.title] as const)),
       localTombstones: snap.tombstones,
       localRevivals: snap.revivals,
+      localUndone: snap.undone,
       baseline,
       date: dateOf(now),
       genLid: deps.genLid,
