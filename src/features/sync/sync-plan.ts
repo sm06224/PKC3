@@ -22,6 +22,7 @@ import type { DiffFile, DiffRelation } from './diff-file';
 import { isSyncRelationKind } from './sync-guard';
 import { labelFp, pinFp, placeFp, relationFp } from './sync-fp';
 import { attrLidOf, isAttrKey, isNoteKey, isRelKey, labelKey, pinKey, LABEL_PREFIX } from './sync-attr';
+import { dropCancelled, mergeRevivals, type Revival } from './sync-state';
 
 export interface PlanUpsert {
   lid: string;
@@ -88,6 +89,13 @@ export interface SyncPlan {
   trash: string[];
   /** ゴミ箱へ移す物の、計画時のこちらの指紋(tx で測り直し、違えば移さない = こちらの編集を消さない)。 */
   trashExpect: Record<string, Fp>;
+  /**
+   * 🔴 相手の削除の記録でゴミ箱へ移す物の、元の削除の名前(#2363)。受け手は自分の名前でなくこの名前で記録する
+   * (1 つの削除に名前は 1 つ ── 戻した記録で取り消せるように)。無い物は今までどおり自分の名前。
+   */
+  trashNames: Record<string, { device: string; seq: number; deletedAt?: string }>;
+  /** 相手のファイルが運んできた戻した記録(#2363)。受け手は憶えて、次から自分のファイルでも配る。 */
+  revivals: Revival[];
   relationAdds: DiffRelation[];
   relationRemoves: DiffRelation[];
   /** 色ラベルを付ける・変える(`color`)/ 外す(`null`)。 */
@@ -120,6 +128,11 @@ export interface PlanInput {
   /** こちらで生きているノートの題名。 */
   localTitles: ReadonlyMap<string, string>;
   localTombstones: readonly Tombstone[];
+  /**
+   * 🔴 こちらが憶えている戻した記録(#2363)。相手のファイルの物と合わせて、取り消された削除の記録を判定に入れない。
+   * 省略 = 無し(今までと同じ)。
+   */
+  localRevivals?: readonly Revival[];
   /** 保存してある、この相手の前回の合意。 */
   baseline: Baseline;
   /** 競合のコピーの題名に付ける日付(`YYYY-MM-DD`)。 */
@@ -275,7 +288,12 @@ export function planSyncImport(input: PlanInput): SyncPlan {
    */
   const remoteSelective = remote.manifest.scope === 'selective';
   // ⚠ 削除の記録の版も、置き場所はこちらの値に読み替える(相手で別のフォルダに居たことを「こちらで直した」と読まない)
-  const remoteTombs: Tombstone[] = placeFree ? c.tombstones.map((t) => ({ ...t, lastFp: ownPlace(t.key, t.lastFp) })) : [...c.tombstones];
+  // 🔴 戻した記録(#2363): こちらが憶えている物と相手が運んできた物の、どちらかで取り消された削除の記録は判定に入れない
+  const remoteRevivals: Revival[] = (c.revivals ?? []).map((r) => ({ key: r.key, device: r.device, seq: r.seq }));
+  const revivals = mergeRevivals(input.localRevivals ?? [], remoteRevivals);
+  const liveTombs = dropCancelled(c.tombstones, revivals);
+  const localTombstones = dropCancelled(input.localTombstones, revivals);
+  const remoteTombs: Tombstone[] = placeFree ? liveTombs.map((t) => ({ ...t, lastFp: ownPlace(t.key, t.lastFp) })) : [...liveTombs];
   if (remoteSelective) {
     const tombKeys = new Set(remoteTombs.map((t) => t.key));
     for (const [k, fp] of Object.entries(baseline)) {
@@ -295,7 +313,7 @@ export function planSyncImport(input: PlanInput): SyncPlan {
     local: judgedLocal,
     remote: remoteStates,
     remoteTombstones: remoteTombs,
-    localTombstones: input.localTombstones,
+    localTombstones,
     remoteIsComplete: !remoteSelective,
   });
 
@@ -327,6 +345,8 @@ export function planSyncImport(input: PlanInput): SyncPlan {
   const upserts: PlanUpsert[] = [];
   const trash: string[] = [];
   const trashExpect: Record<string, Fp> = Object.create(null) as Record<string, Fp>;
+  const trashNames = Object.create(null) as SyncPlan['trashNames'];
+  const tombOf = new Map(liveTombs.map((t) => [t.key, t] as const));
   const relationAdds: DiffRelation[] = [];
   const relationRemoves: DiffRelation[] = [];
   const labelSets: SyncPlan['labelSets'] = [];
@@ -518,6 +538,9 @@ export function planSyncImport(input: PlanInput): SyncPlan {
         trash.push(d.key);
         const l = localFp.get(d.key);
         if (l !== undefined) trashExpect[d.key] = { content: l.content, ...(l.place === undefined ? {} : { place: l.place }) };
+        // 🔴 相手の削除の記録で移すなら、元の削除の名前を引き継ぐ(#2363)
+        const t = tombOf.get(d.key);
+        if (t !== undefined) trashNames[d.key] = { device: t.device, seq: t.seq, ...(t.deletedAt === undefined ? {} : { deletedAt: t.deletedAt }) };
         s.trashed++;
         break;
       }
@@ -610,6 +633,8 @@ export function planSyncImport(input: PlanInput): SyncPlan {
     upserts,
     trash,
     trashExpect,
+    trashNames,
+    revivals: remoteRevivals,
     relationAdds,
     relationRemoves,
     labelSets,

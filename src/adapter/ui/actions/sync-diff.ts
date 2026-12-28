@@ -16,6 +16,7 @@ import { readDiffZip, writeDiffZip, DIFF_SUFFIX, type DiffAssetMeta, type DiffFi
 import { fingerprintDigest, planExport, planFolderExport, type SelectiveExport } from '@features/sync/sync-export';
 import { resolveSelectiveClosure, type SelectiveClosure } from '@features/sync/selective-sync';
 import { planSyncImport, type SyncPlan } from '@features/sync/sync-plan';
+import { sha256Hex } from '@features/sync/sha256';
 import { deviceIdFromBytes, isSameDevice } from '@features/sync/sync-state';
 import { deviceOfFileName, folderWriteKey } from '@features/sync/sync-folder';
 import { HASH_MAX_BYTES, sha256Hex as blobSha256Hex } from '@adapter/platform/storage/asset-key';
@@ -268,6 +269,9 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
       ...(selective === undefined ? {} : { selective }),
     });
     key = folderWriteKey(fp.writeKey, target.want, snap.pairs);
+    // 🔴 戻した記録が変わったら書き直す(#2363)。⚠ 無いときは要約を変えない(既存の端末が書き直しに走らない)
+    const revKey = (selected === null ? snap.revivals : snap.revivals.filter((r) => selected.has(r.key))).map((r) => JSON.stringify([r.key, r.device, r.seq])).sort();
+    if (revKey.length > 0) key = `${key}|rev:${sha256Hex(revKey.join(','))}`;
     // 🔴 上限を変えたら次の回で書き直す(既定の「制限なし」では要約を変えない ── 既存の端末が書き直しに走らない)
     if (limit !== null) key = `${key}|alim:${serializeSyncAssetLimit(limit)}`;
     if (target.ownFilePresent && target.lastKey === key) return { skipped: true, key };
@@ -360,6 +364,8 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
   const labels = selected === null ? snap.labels : snap.labels.filter((l) => selected.has(l.lid));
   const pins = selected === null ? snap.pins : snap.pins.filter((lid) => selected.has(lid));
   const scope = plan.scope === 'selective' ? { scope: 'selective' as const } : {};
+  // 🔴 戻した記録(#2363)。選択同期では S の中だけ(S の外のノートの存在を出さない)
+  const revivals = selected === null ? snap.revivals : snap.revivals.filter((r) => selected.has(r.key));
   const out = await writeDiffZip({
     manifest: { exported_at: (deps.now?.() ?? new Date()).toISOString(), device: committed.device, seq: committed.seq, cid: deps.cid, title: deps.title(), complete: plan.complete, ...want, ...pairs, ...scope },
     notes: notes(),
@@ -370,6 +376,7 @@ export async function buildSyncDiff(deps: SyncDeps, target: DiffTarget): Promise
     ...(plan.peerBases === undefined ? {} : { peerBases: plan.peerBases }),
     labels,
     pins,
+    ...(revivals.length === 0 ? {} : { revivals }),
     assets: () => [...carried.values()],
     getAssetBlob: (k) => deps.getAssetBlob(k),
   });
@@ -748,6 +755,7 @@ export async function applySyncDiff(
       localRelations: snap.relations,
       localTitles: new Map(snap.notes.map((n) => [n.lid, n.title] as const)),
       localTombstones: snap.tombstones,
+      localRevivals: snap.revivals,
       baseline,
       date: dateOf(now),
       genLid: deps.genLid,
@@ -808,6 +816,8 @@ export async function applySyncDiff(
         })),
         trash: plan.trash,
         trashExpect: plan.trashExpect,
+        ...(Object.keys(plan.trashNames).length === 0 ? {} : { trashNames: plan.trashNames }),
+        ...(plan.revivals.length === 0 ? {} : { revivals: plan.revivals }),
         relationAdds: plan.relationAdds,
         relationRemoves: plan.relationRemoves,
         labelSets: plan.labelSets,
