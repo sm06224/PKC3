@@ -132,6 +132,8 @@ test('boot → ノート作成 → 編集 → 保存が画面に反映される'
   await renameBox.fill('改名した二稿');
   await renameBox.press('Enter');
   await expect(titleRow, '改名できていない').toContainText('改名した二稿');
+  // 🔴 #2401: 一覧で改名したら、開いているノートの見出しも新しい題名になる(直す前は古い題名のまま)
+  await expect(page.locator('[data-pkc-field="detail-title"]'), '一覧で改名しても見出しが古い題名のまま').toHaveText('改名した二稿');
 
   await clickInspectorMoreItem(page, 'show-history');
   const panel = page.locator('[data-pkc-field="history-panel"]');
