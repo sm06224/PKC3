@@ -83,11 +83,6 @@ export function offerPaneRestore(dispatcher: Dispatcher, pane: PaneId): void {
   p.timer = setTimeout(() => {
     if (pending !== p) return;
     // 🔴 降ろす**前**に控える(降ろした後は押し口が畳まれて写せない)。控えに失敗しても降ろすのは止めない
-    try {
-      keeper?.();
-    } catch {
-      /* 控えられなくても、知らせは時間で降ろす */
-    }
     clearPaneFoldOffer();
   }, PANE_FOLD_OFFER_MS);
   dispatcher.dispatch({ type: 'OP_NOTICE', message });
