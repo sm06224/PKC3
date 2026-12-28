@@ -113,7 +113,8 @@ function oldVersionDeps(d: SyncDevice): ReturnType<SyncDevice['deps']> {
   const request = (async (req: { op: string; input?: Record<string, unknown> }) => {
     if (req.op === 'syncSnapshot') {
       // 古い版は版の印(#2378)を知らない: 印の行も、記録に添えた印も無い
-      const snap = { ...(await d.request(req as never)), revivals: [], undone: [] } as Record<string, unknown> & { bases: Record<string, Record<string, unknown>> };
+      const got = (await d.request(req as never)) as unknown as Record<string, unknown>;
+      const snap = { ...got, revivals: [], undone: [] } as Record<string, unknown> & { bases: Record<string, Record<string, unknown>> };
       delete snap.marks;
       snap.bases = Object.fromEntries(Object.entries(snap.bases).map(([k, b]) => [k, { baseline: b.baseline, at: b.at }]));
       return snap;
