@@ -225,6 +225,16 @@ export function completeCutNote(shown: number, total: number): string {
   return shown < total ? `${String(total)} 件のうち ${String(shown)} 件を出しています。続けて打つと絞れます` : '';
 }
 
+/**
+ * 🔴 `@` の候補の「N 件のうち M 件」(#2431 / 外部レビュー Q-097)── 数は**出ている候補の行**に合わせる。
+ * 切るのはノートだけで日付は切らないので、出ている日付の数を「全部」にも足す(ノートだけを数えると、画面の行と合わなかった)。
+ * `notesTotal` は切る前のノートの数(`entryPickTotal`)。
+ */
+export function atCutNote(choices: readonly AtChoice[], notesTotal: number): string {
+  const dates = choices.filter((c) => c.kind === 'date').length;
+  return completeCutNote(choices.length, dates + notesTotal);
+}
+
 export interface AssetEdit {
   /** 置き換える範囲(欄の位置)と、入れる字。 */
   readonly start: number;

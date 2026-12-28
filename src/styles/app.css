@@ -1145,14 +1145,22 @@ img[data-pkc-action='view-big']:focus-visible {
   min-width: 12rem;
   max-width: min(28rem, calc(100vw - 8px));
   max-height: 16rem;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   padding: 2px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
   animation: pkc-pop-in var(--dur-fast) var(--ease);
+}
+/* 🔴 候補の行だけが送りで動く(#2429 / 外部レビュー Q-096)── 件数の行はこの箱の外。背の低い画面ではこの箱だけが縮む(#2430) */
+[data-pkc-field='inline-complete-list'] {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 [data-pkc-field='inline-complete-item'] {
   display: flex;
@@ -1184,10 +1192,9 @@ img[data-pkc-action='view-big']:focus-visible {
 [data-pkc-field='inline-complete-item'][data-pkc-stacked] > span:first-child {
   overflow-wrap: anywhere;
 }
-/* 🔴 候補を切った時の 1 行(#2424 / 外部レビュー Q-095)── 選べない。小窓の中で送っても下に残す */
+/* 🔴 候補を切った時の 1 行(#2424 / 外部レビュー Q-095)── 選べない。送りの箱の外に置くので、候補の行に重ならない(#2429) */
 [data-pkc-field='inline-complete-note'] {
-  position: sticky;
-  bottom: 0;
+  flex: none;
   padding: 3px 8px;
   border-top: 1px solid var(--hairline);
   background: var(--surface);
