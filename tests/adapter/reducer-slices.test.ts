@@ -45,7 +45,8 @@ describe('reducer slices (#1383)', () => {
     // 2026-11-26(v4.0 Phase 1 / PR-03): 264 → 265。ノートのページ設定(SET_NOTE_LAYOUT)を block-ops の slice に足した
     // 2026-11-26(v4.0 Phase 2 / PR-08): 265 → 266。ウィジェットの状態ブロック(SET_WIDGET_STATE)を body-edit の slice に足した
     // 2026-11-26(v4.0 Phase 2 / PR-09): 266 → 267。ボードを「いつもキャンバスで開く」(SET_CANVAS_LAYOUT)を places の slice に足した
-    expect(all.length).toBe(267);
+    // 2026-12-28(#2382): 267 → 271。断られた書込の画面を戻す 4 つ(ROLLBACK_DELETE / ROLLBACK_ENTRY_TITLE / ROLLBACK_CREATE / ROLLBACK_ENTRY_ORDER)を entries の slice に足した
+    expect(all.length).toBe(271);
     expect(new Set(all).size).toBe(all.length);
   });
 

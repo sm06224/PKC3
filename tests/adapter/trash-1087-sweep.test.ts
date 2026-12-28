@@ -233,7 +233,7 @@ describe('3. 新規 → 何も打たず Esc の空のノートは、ゴミ箱へ
 
   it('対照群: 通常のゴミ箱へ移す操作は untouched を付けない', () => {
     const r = reduce(boot(), { type: 'DELETE_ENTRY', lid: 'a' });
-    expect(r.events).toEqual([{ type: 'REQUEST_DELETE', lid: 'a', title: 't-a' }]);
+    expect(r.events).toEqual([{ type: 'REQUEST_DELETE', lid: 'a', title: 't-a', restore: expect.any(Object) }]);
   });
 
   it('🔴 effect は untouched を store へ運び、立てない削除には運ばない', async () => {
