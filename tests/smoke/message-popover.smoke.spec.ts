@@ -170,7 +170,16 @@ test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず�
   await expect(rows, '「直前の操作」の「元に戻す」で戻らない').toHaveCount(2);
   await page.keyboard.press('Escape');
 
-  // ⑥ 🔴 線で畳んだ直後の「情報ペインを戻す」も同じ(#2393)
+  /**
+   * ⑥ 🔴 線で畳んだ直後の「情報ペインを戻す」も同じ(#2393)。
+   * 🔴 #2399(Q-083): 先にゴミ箱へ移して 7 秒待ち、その後に畳んでも、ゴミ箱の「元に戻す」は「直前の操作」に**並んで**残る
+   *   (開発版の画面 1 回: 畳んだ知らせで消えていた)。⚠ 1 件だけ選んで Delete で移す(一覧の「ゴミ箱へ」は 2 件から出る)。
+   */
+  await rows.nth(1).click();
+  await page.keyboard.press('Delete');
+  await expect(rows, '⑥ 前提: Delete でゴミ箱へ移せない').toHaveCount(1);
+  await page.mouse.move(5, 5);
+  await expect(undo, '7 秒で消えない(ゴミ箱、⑥)').toBeHidden({ timeout: 15_000 });
   const shell = page.locator('[data-pkc-region="shell"]');
   await clickReal(page, '[data-pkc-region="pane-grip"][data-pkc-pane="inspector"]');
   await expect(shell, '⑥ 前提: 線で畳めていない').toHaveAttribute('data-pkc-hidden-panes', /inspector/);
@@ -188,9 +197,19 @@ test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず�
   await page.mouse.move(5, 5);
   const pop6 = await openMessagePopover(page);
   const kept6 = pop6.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
-  await expect(kept6, '「情報ペインを戻す」が「直前の操作」に残っていない(⑦ コピーの知らせで消えた)').toHaveText('情報ペインを戻す');
-  await clickReal(page, kept6);
+  await expect(kept6, '「直前の操作」が、情報ペイン→ゴミ箱の順に並んでいない(⑦ コピーの知らせ・情報ペインの知らせで消えた)').toHaveText([
+    '情報ペインを戻す',
+    '元に戻す',
+  ]);
+  // 🔴 何を戻すかの字が添えてある(#2399)
+  await expect(pop6.locator('[data-pkc-field="popover-kept-note"]').nth(1)).toContainText('ゴミ箱');
+  await clickReal(page, kept6.nth(0));
   await expect(shell, '「直前の操作」から押しても情報ペインが戻らない').not.toHaveAttribute('data-pkc-hidden-panes', /inspector/);
+  const pop7 = await openMessagePopover(page);
+  const kept7 = pop7.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
+  await expect(kept7, '押した 1 件だけでなく、ゴミ箱の「元に戻す」も消えた').toHaveText('元に戻す');
+  await clickReal(page, kept7);
+  await expect(rows, '並んでいたゴミ箱の「元に戻す」で戻らない').toHaveCount(2);
 
   expect(errors, 'pageerror').toEqual([]);
 });

@@ -18,6 +18,11 @@ import {
   installMessagePopover,
   messagePopoverController,
   snapshotKeptActions,
+  isContentUndo,
+  mergeKept,
+  retireKept,
+  KEPT_ACTIONS_LIMIT,
+  type KeptAction,
   paintMessagePopover,
   shortTime,
   type MessageStatusModel,
@@ -429,10 +434,11 @@ describe('main.ts の配線(原文 pin ── 弱い。`main.ts` はどの test 
     expect(code).toContain('toastDismissal.dismissSevere();');
     expect(code).toContain('const toastHeld = (): boolean => isToastHeld(regions.status, document.activeElement);');
     expect(code).toContain('isHeld: toastHeld,');
-    expect(code).toContain('messageEntry.setKeptActions(keptNow)');
-    // 🔴 新しい知らせで空にするのは、その知らせが押し口を持つ時だけ(#2397。コピーの知らせで控えを消さない)
-    expect(code).toContain('if (snapshotKeptActions(regions.status).length > 0) messageEntry.setKeptActions([]);');
-    expect(code).not.toContain('onNewNotice: () => messageEntry.setKeptActions([])');
+    // 🔴 控えは足す(#2399。並んでいるほかの控えを消さない)── 札の寿命の口と時計で消える口の両方
+    expect(code.match(/messageEntry\.keepActions\(snapshotKeptActions\(regions\.status\)\)/g)?.length).toBe(2);
+    // 🔴 新しい知らせで外すのは、その押し口と同じ物だけ(#2397・#2399。コピーや情報ペインの知らせで控えを消さない)
+    expect(code).toContain('onNewNotice: () => messageEntry.retireKeptFor(snapshotKeptActions(regions.status))');
+    expect(code).not.toContain('messageEntry.setKeptActions([])');
     expect(code).toContain('statusNotices?.dismiss();');
     expect(code).toContain('toastDismissal.dismiss({ errorLine, progressLine: progressLine() }, toastShown)');
     expect(code).toContain('toastDismissal.apply(rawParts)');
@@ -590,6 +596,50 @@ describe('直前の操作(消えた浮き札の押し口を簡易履歴に残す
     expect(pop.querySelector<HTMLElement>('[data-pkc-field="popover-kept"]')!.hidden).toBe(false);
     ctrl.setKeptActions([]);
     expect(pop.querySelector<HTMLElement>('[data-pkc-field="popover-kept"]')!.hidden).toBe(true);
+  });
+});
+
+describe('🔴 #2399 直前の操作に並べる(Q-083)', () => {
+  const k = (label: string, field: string, action: string, extra: Record<string, string> = {}): KeptAction => ({
+    label,
+    field,
+    attrs: { 'data-pkc-action': action, ...extra },
+  });
+  const trash = k('元に戻す', 'status-undo', 'undo-trash');
+  it('🔴 中身を戻す押し口は 1 つだけ(新しい 1 つと入れ替わる)。画面を戻すだけの押し口・「開く」は横に並ぶ', () => {
+    const pane = k('情報ペインを戻す', 'status-undo', 'restore-pane', { 'data-pkc-pane': 'inspector' });
+    const open = k('開く', 'status-open', 'open-notice-entry', { 'data-pkc-entry': 'e1' });
+    expect(isContentUndo(trash)).toBe(true);
+    expect(isContentUndo(pane)).toBe(false);
+    expect(isContentUndo(k('元の位置へ戻る', 'status-undo', 'undo-jump'))).toBe(false);
+    expect(retireKept([trash], [pane]), '情報ペインの知らせでゴミ箱の「元に戻す」が外れた').toEqual([trash]);
+    expect(retireKept([trash], [open]), '「開く」だけの知らせでゴミ箱の「元に戻す」が外れた').toEqual([trash]);
+    expect(mergeKept([trash], [pane]).map((x) => x.label)).toEqual(['情報ペインを戻す', '元に戻す']);
+    const rename = k('元に戻す', 'status-undo', 'undo-rename');
+    expect(retireKept([trash, pane], [rename]), '中身を戻す新しい押し口で、前の「元に戻す」が残った').toEqual([pane]);
+    // 同じ受け手の押し口は新しい方だけ(古い方を押すと新しい方の中身が戻るため)
+    expect(retireKept([pane], [k('一覧ペインを戻す', 'status-undo', 'restore-pane', { 'data-pkc-pane': 'sidebar' })])).toEqual([]);
+    expect(mergeKept([], [trash, pane, open, k('参照をコピー', 'status-copy-ref', 'copy-notice-ref'), k('ゴミ箱を開く', 'status-trash', 'open-trash')])).toHaveLength(
+      KEPT_ACTIONS_LIMIT,
+    );
+  });
+  it('🔴 控えた時の知らせの字を隣に添える / 押した 1 件だけ外れ、ほかは残る', () => {
+    const { pop, ctrl, entry, regions, sent } = setup();
+    regions.statusText.textContent = '「買い物」をゴミ箱へ移しました';
+    regions.statusUndo.hidden = false;
+    regions.statusUndo.textContent = '元に戻す';
+    const snap = snapshotKeptActions(regions.status);
+    expect(snap[0]!.note).toBe('「買い物」をゴミ箱へ移しました');
+    ctrl.keepActions(snap);
+    ctrl.keepActions([k('開く', 'status-open', 'open-notice-entry', { 'data-pkc-entry': 'e1' })]);
+    entry.click();
+    const notes = Array.from(pop.querySelectorAll('[data-pkc-field="popover-kept-note"]')).map((n) => n.textContent);
+    expect(notes, '何を戻すかの字が無い').toEqual(['「買い物」をゴミ箱へ移しました']);
+    const undo = pop.querySelector<HTMLElement>('[data-pkc-field="popover-kept-actions"] [data-pkc-action="undo-move"]')!;
+    expect(undo.title).toBe('「買い物」をゴミ箱へ移しました');
+    undo.click();
+    expect(sent.some((a) => a.type === 'UNDO_MOVE'), '押しても受け手へ届かない').toBe(true);
+    expect(ctrl.keptActions().map((x) => x.label), '押した 1 件だけでなく、ほかの控えも外れた').toEqual(['開く']);
   });
 });
 

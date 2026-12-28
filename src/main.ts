@@ -2750,26 +2750,22 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
     // 🔴 state にも載っている知らせは降ろす ── 降ろさないと、同じ字の知らせが次に来ても出ない
     expire: (text) => {
       // 🔴 押し口(元に戻す等)は消す**前**に控えて、簡易履歴の「直前の操作」に残す(消えても操作は片道にならない)
-      const keptNow = snapshotKeptActions(regions.status);
-      if (keptNow.length > 0) messageEntry.setKeptActions(keptNow);
+      // 🔴 足す(#2399)── 並んでいるほかの控え(ゴミ箱の「元に戻す」など)を消さない
+      messageEntry.keepActions(snapshotKeptActions(regions.status));
       dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: text });
     },
     isHeld: toastHeld,
     /**
-     * 🔴 新しい知らせが**自分の押し口を持つ**時だけ、前の「直前の操作」を空にする(#2393・#2397)。
-     * ⚠ #2393 は新しい知らせなら何でも空にしたので、「リンクをコピーしました」のような戻す物の無い知らせで、
-     *   7 秒の後に残した「元に戻す」が消えた(Q-079 の続き、ミュゼの画面 1 回)。押し口を持つ知らせなら、その押し口が
-     *   次の控えになる(同じ種類の「元に戻す」が古い控えのまま新しい操作を戻すことは無い)。
+     * 🔴 新しい知らせが出たら、その押し口と**同じ物だけ**「直前の操作」から外す(#2393・#2397・#2399)。中身を戻す押し口
+     *   (ゴミ箱・移動・名前 …の「元に戻す」)は 1 つの物と数え、新しい 1 つと入れ替わる。
+     * ⚠ #2393 は新しい知らせなら何でも空にしたので、「リンクをコピーしました」で 7 秒の後に残した「元に戻す」が消えた。
+     *   #2397 は押し口を持つ知らせなら何でも空にしたので、情報ペインを畳む・「開く」だけの知らせでゴミ箱の「元に戻す」が
+     *   消えた(Q-083、開発版の画面 1 回)。同じ物を外すのは、古い控えを押しても新しい操作の中身が戻らないように。
      */
-    onNewNotice: () => {
-      if (snapshotKeptActions(regions.status).length > 0) messageEntry.setKeptActions([]);
-    },
+    onNewNotice: () => messageEntry.retireKeptFor(snapshotKeptActions(regions.status)),
   });
   // 🔴 時計で消える「元に戻す」「○○を戻す」も、消える前に「直前の操作」へ控える(#2384・#2388。寿命の口と同じ控え方)
-  setOfferKeeper(() => {
-    const keptNow = snapshotKeptActions(regions.status);
-    if (keptNow.length > 0) messageEntry.setKeptActions(keptNow);
-  });
+  setOfferKeeper(() => messageEntry.keepActions(snapshotKeptActions(regions.status)));
   const showStatus = (text: string, opts?: StatusOptions): void => statusNotices!.show(text, opts);
   // 🔴 断られて取り消した操作の「…しました」を札から取り下げる口(#2317、Q-024 の直し残し)
   setNoticeWithdrawer((text) => statusNotices?.withdraw(text));

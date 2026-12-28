@@ -19893,3 +19893,25 @@ h6:hover > .pkc-heading-anchor,
   outline-offset: 4px;
   border-radius: var(--radius-sm, 3px);
 }
+/* 🔴 「直前の操作」の 1 件 = 押し口 + 控えた時の知らせの字(#2399)。字は 1 行で切る(全文は押し口の説明に入る) */
+[data-pkc-field='popover-kept-actions'] {
+  display: grid;
+  gap: var(--s1);
+}
+[data-pkc-field='popover-kept-item'] {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+}
+[data-pkc-field='popover-kept-item'] > button {
+  flex: none;
+}
+[data-pkc-field='popover-kept-note'] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
