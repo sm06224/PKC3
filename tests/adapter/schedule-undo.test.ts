@@ -33,6 +33,7 @@ import {
   undoScheduleMove,
 } from '../../src/adapter/ui/render/schedule-undo';
 import { paintStatusUndo } from '../../src/adapter/ui/render/status-open';
+import { setOfferKeeper } from '../../src/adapter/ui/render/offer-keep';
 import { bindActions } from '../../src/adapter/ui/actions/binder';
 import { Dispatcher as RealDispatcher } from '../../src/adapter/state/dispatcher';
 import { initialState, reduce, type AppState, type UserAction } from '../../src/adapter/state/app-state';
@@ -688,5 +689,93 @@ describe('札の ×(予定から外す)にも「元に戻す」が出る(#1632�
     undoBtn(w).click();
     await vi.advanceTimersByTimeAsync(0);
     expect(w.body()).toBe(original);
+  });
+});
+
+describe('🔴 #2397: 消えた後も「直前の操作」から押せる(Q-079 の続き)', () => {
+  // 部品の口: 「直前の操作」に控えたか(`main.ts` では押し口を写す)
+  let kept = 0;
+  beforeEach(() => {
+    kept = 0;
+    setOfferKeeper(() => {
+      kept += 1;
+    });
+  });
+  afterEach(() => setOfferKeeper(null));
+  const late = (r: Rig): ReturnType<typeof undoScheduleMove> => undoScheduleMove(r.state(), true);
+
+  it('🔴 動かした後、7 秒で消えても控え、「直前の操作」から押すと動かす前の字に戻る', () => {
+    const original = '- [ ] 会議 @2026-08-25 14:00';
+    const r = rig(original);
+    drop(r, '0', '2026-08-25', '2026-08-27');
+    vi.advanceTimersByTime(MOVE_OFFER_MS + 50);
+    expect(kept, '7 秒で消える時に「直前の操作」へ控えていない').toBe(1);
+    expect(press(r), '対照: 画面の下の口(控えではない)からは、消えた後は押せない').toBeNull();
+    const res = late(r);
+    expect(res !== null && 'action' in res, '「直前の操作」から押しても戻す手が無い').toBe(true);
+    r.dispatcher.dispatch((res as { action: UserAction }).action);
+    expect(r.body()).toBe(original);
+    expect(late(r), '1 回押したら控えは使い切る').toBeNull();
+  });
+
+  it('🔴 クリックで降ろした回も控える(「メッセージ」を開くクリックで消えるので)', () => {
+    const r = rig('- [ ] 会議 @2026-08-25');
+    drop(r, '0', '2026-08-25', '2026-08-27');
+    vi.advanceTimersByTime(1);
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 5, clientY: 5 }));
+    document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }));
+    expect(currentMoveOffer()).toBeNull();
+    expect(kept).toBe(1);
+    r.dispatcher.dispatch((late(r) as { action: UserAction }).action);
+    expect(r.body()).toBe('- [ ] 会議 @2026-08-25');
+  });
+
+  it('🔴 消えた後に同じ行の日付を直していたら、後から押しても上書きしない', () => {
+    const r = rig('- [ ] 会議 @2026-08-25 14:00');
+    drop(r, '0', '2026-08-25', '2026-08-27');
+    vi.advanceTimersByTime(MOVE_OFFER_MS + 50);
+    r.edit('- [ ] 会議 @2026-09-03 14:00');
+    const res = late(r);
+    expect(res !== null && 'refusal' in res, '直した後なのに戻す手を返した').toBe(true);
+    expect(r.body()).toBe('- [ ] 会議 @2026-09-03 14:00');
+  });
+
+  it('🔴 消えた後に別の予定を動かしたら、古い控えは使わない(戻すのは新しいほうだけ)', () => {
+    const r = rig('- [ ] 一 @2026-08-25\n- [ ] 二 @2026-08-26');
+    drop(r, '0', '2026-08-25', '2026-08-27');
+    vi.advanceTimersByTime(MOVE_OFFER_MS + 50);
+    drop(r, '1', '2026-08-26', '2026-08-28');
+    r.dispatcher.dispatch((late(r) as { action: UserAction }).action);
+    expect(r.body(), '古い控えで 1 行目を戻した').toBe('- [ ] 一 @2026-08-27\n- [ ] 二 @2026-08-26');
+    expect(late(r)).toBeNull();
+  });
+
+  it('🔴 済みにした後、7 秒で消えても控え、押すと印が戻る / 消えた後に行を直していたら書き換えない', () => {
+    const OPEN = '- [ ] 歯医者 @2026-08-27 10:00';
+    const r = rig(OPEN);
+    offerDoneUndo(r.root, r.dispatcher, { lid: 'a', line: 0, openLine: OPEN, title: '歯医者' });
+    r.dispatcher.dispatch({ type: 'TOGGLE_TASK', lid: 'a', line: 0, openLine: OPEN });
+    vi.advanceTimersByTime(MOVE_OFFER_MS + 50);
+    expect(kept).toBe(1);
+    expect(currentDoneOffer()).toBeNull();
+    r.dispatcher.dispatch((late(r) as { action: UserAction }).action);
+    expect(r.body()).toBe(OPEN);
+
+    const r2 = rig(OPEN);
+    offerDoneUndo(r2.root, r2.dispatcher, { lid: 'a', line: 0, openLine: OPEN, title: '歯医者' });
+    r2.dispatcher.dispatch({ type: 'TOGGLE_TASK', lid: 'a', line: 0, openLine: OPEN });
+    vi.advanceTimersByTime(MOVE_OFFER_MS + 50);
+    r2.edit('- [x] 歯医者 @2026-08-28 10:00 変更');
+    const res = late(r2);
+    if (res !== null && 'action' in res) r2.dispatcher.dispatch(res.action);
+    expect(r2.body(), '直した行を古い字で上書きした').toBe('- [x] 歯医者 @2026-08-28 10:00 変更');
+  });
+
+  it('⚠ 書込が届く前に諦めた回(出していない)は控えない', () => {
+    const r = rig('- [ ] 会議 @2026-08-25 14:00', null, true);
+    drop(r, '0', '2026-08-25', '2026-08-27');
+    vi.advanceTimersByTime(MOVE_ACK_WAIT_MS + MOVE_OFFER_MS + 50);
+    expect(kept).toBe(0);
+    expect(late(r)).toBeNull();
   });
 });

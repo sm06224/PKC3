@@ -74,8 +74,9 @@ function app(): { d: Dispatcher; root: HTMLElement; kept: () => readonly KeptAct
       keep();
       d.dispatch({ type: 'NOTICE_EXPIRED', message: text });
     },
+    // main.ts と同じ: 新しい知らせが押し口を持つ時だけ空にする(#2397)
     onNewNotice: () => {
-      kept = [];
+      if (snapshotKeptActions(status).length > 0) kept = [];
     },
   });
   setOfferKeeper(keep);
@@ -128,13 +129,26 @@ describe('#2393 時計で消えた押し口は、画面と同じ流れで「直�
     expect(a.kept().map((k) => k.label)).toEqual(['情報ペインを戻す']);
   });
 
-  it('対照: 新しい知らせが出たら「直前の操作」は空になる', () => {
+  it('対照: 押し口を持つ新しい知らせが出たら「直前の操作」は入れ替わる(空→新しい控え)', () => {
     vi.useFakeTimers();
     const a = app();
     offerTrashUndo(a.d, [{ lid: 'a', title: '買い物', order: 1 }]);
     vi.advanceTimersByTime(TRASH_OFFER_MS + 50);
     expect(a.kept().length, '前提: 控えていない').toBe(1);
-    a.d.dispatch({ type: 'OP_NOTICE', message: '別の知らせ' });
-    expect(a.kept(), '新しい知らせの後も前の押し口が残った').toEqual([]);
+    offerPaneRestore(a.d, 'inspector');
+    expect(a.kept(), '押し口を持つ新しい知らせの後も前の押し口が残った').toEqual([]);
+  });
+
+  it('🔴 #2397: 戻す物の無い知らせ(リンクをコピーしました)では「直前の操作」は消えない', () => {
+    vi.useFakeTimers();
+    const a = app();
+    offerTrashUndo(a.d, [{ lid: 'a', title: '買い物', order: 1 }]);
+    vi.advanceTimersByTime(TRASH_OFFER_MS + 50);
+    expect(a.kept().length, '前提: 控えていない').toBe(1);
+    a.d.dispatch({ type: 'OP_NOTICE', message: 'リンクをコピーしました' });
+    vi.advanceTimersByTime(STATUS_ACTION_VISIBLE_MS + 1000);
+    expect(a.kept().map((k) => k.label), 'コピーの知らせで控えが消えた').toEqual(['元に戻す']);
+    pressKept(a.root, a.kept()[0]!);
+    expect(a.sent).toContain('UNDO_TRASH');
   });
 });
