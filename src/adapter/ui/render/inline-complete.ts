@@ -97,19 +97,6 @@ export function caretPoint(ta: HTMLTextAreaElement, index: number): { x: number;
   return { x, y, h };
 }
 
-/**
- * 🔴 選んだ行を、下に残る件数の行(`position: sticky`)の上まで送る(#2426 / 外部レビュー Q-096)。
- * `scrollIntoView({ block: 'nearest' })` は小窓の下端に行を合わせるので、件数の行の下に入って読めなかった。
- * 隠れた分だけ小窓を送る。上へ送る時は上に何も残らないので、`scrollIntoView` だけで足りる。
- */
-export function revealAboveNote(list: HTMLElement, sel: Element | null): void {
-  if (sel === null) return;
-  const note = list.querySelector('[data-pkc-field="inline-complete-note"]');
-  if (note === null) return;
-  const hidden = sel.getBoundingClientRect().bottom - note.getBoundingClientRect().top;
-  if (hidden > 0) list.scrollTop += Math.ceil(hidden);
-}
-
 export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps): () => void {
   interface Open {
     ta: HTMLTextAreaElement;
@@ -164,6 +151,15 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
 
   const paint = (o: Open): void => {
     o.el.replaceChildren();
+    /**
+     * 🔴 候補の行は**送りで動く箱**に入れ、件数の行はその外(小窓の下)に置く(#2429 / 外部レビュー Q-096)。
+     * 件数の行を送りの箱の中に `sticky` で重ねていた(#2424)ので、選んでいない下の行がその下に隠れていた。
+     * 外に出せば重ならないので、#2426 の「重なった分だけ送る」も要らない(`scrollIntoView` だけでよい)。
+     */
+    const list = root.ownerDocument.createElement('div');
+    list.setAttribute('data-pkc-field', 'inline-complete-list');
+    list.setAttribute('role', 'presentation');
+    o.el.append(list);
     o.items.forEach((it, i) => {
       const row = root.ownerDocument.createElement('div');
       row.setAttribute('role', 'option');
@@ -180,7 +176,7 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
         s.textContent = it.sub;
         row.append(s);
       }
-      o.el.append(row);
+      list.append(row);
     });
     // 🔴 切った時の 1 行(#2424)── 選べない。読み上げには小窓の説明としてつなぐ(`aria-describedby`)
     const note = (o.items as CompleteList).note ?? '';
@@ -192,22 +188,39 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
       o.el.append(n);
       o.el.setAttribute('aria-describedby', n.id);
     } else o.el.removeAttribute('aria-describedby');
-    const sel = o.el.querySelector('[aria-selected="true"]');
+    const sel = list.querySelector('[aria-selected="true"]');
     (sel as { scrollIntoView?: (a?: unknown) => void } | null)?.scrollIntoView?.({ block: 'nearest' });
-    revealAboveNote(o.el, sel);
   };
 
   const place = (o: Open): void => {
     const view = root.ownerDocument.defaultView;
     const at = caretPoint(o.ta, o.trigger.start);
     const vw = view?.innerWidth ?? 1024;
-    const vh = view?.innerHeight ?? 768;
+    /**
+     * 🔴 見えている高さは `visualViewport` で測る(#2430 / 外部レビュー Q-098)── スマホでキーボードが出ても
+     * `innerHeight` は縮まないことがあり、小窓がキーボードの下に入る。
+     */
+    const vv = view?.visualViewport ?? null;
+    const viewTop = vv !== null ? vv.offsetTop : 0;
+    const viewBottom = vv !== null ? vv.offsetTop + vv.height : (view?.innerHeight ?? 768);
+    o.el.style.maxHeight = ''; // CSS の上限に戻してから測る
     const w = o.el.offsetWidth || 220;
     const h = o.el.offsetHeight || 0;
     const left = Math.max(4, Math.min(at.x, vw - w - 4));
-    // 下に収まらなければ caret の上へ
+    // 下に収まらなければ caret の上へ。どちらにも収まらない背の低い画面では、広い方に入る高さまで縮める
+    // (候補の行の箱だけが縮み、件数の行は残る ── 続きがあることを先に残す)
     const below = at.y + at.h + 2;
-    const top = below + h > vh - 4 && at.y - h - 2 > 4 ? at.y - h - 2 : below;
+    const roomBelow = viewBottom - 4 - below;
+    const roomAbove = at.y - 2 - (viewTop + 4);
+    let top = below;
+    if (h <= roomBelow) top = below;
+    else if (h <= roomAbove) top = at.y - 2 - h;
+    else if (roomBelow >= roomAbove) o.el.style.maxHeight = `${String(Math.max(0, Math.floor(roomBelow)))}px`;
+    else {
+      const fit = Math.max(0, Math.floor(roomAbove));
+      o.el.style.maxHeight = `${String(fit)}px`;
+      top = at.y - 2 - fit;
+    }
     o.el.style.left = `${String(Math.round(left))}px`;
     o.el.style.top = `${String(Math.round(top))}px`;
   };

@@ -432,6 +432,7 @@ import {
   assetTotal,
   atChoices,
   completeCutNote,
+  atCutNote,
   slashChoices,
   slashToolChoices,
   slashTotal,
@@ -27848,9 +27849,8 @@ export function bindActions(
           );
         }
         const at = atChoices(trigger.query, new Date(), st.entryMetas, st.order, st.selectedLid, st.relations);
-        // 🔴 ノートを切った時は「N 件のうち M 件」を小窓の下に(#2424 / 外部レビュー Q-095)。⚠ 数えるのはノートだけ(日付は切らない)
-        const shownNotes = at.filter((c) => c.kind === 'note').length;
-        const atNote = completeCutNote(shownNotes, entryPickTotal(st.entryMetas, st.order, trigger.query, st.selectedLid));
+        // 🔴 ノートを切った時は「N 件のうち M 件」を小窓の下に(#2424 / 外部レビュー Q-095)。数は出ている候補の行に合わせる(#2431)
+        const atNote = atCutNote(at, entryPickTotal(st.entryMetas, st.order, trigger.query, st.selectedLid));
         return withCompleteNote(at.map(
           (c): CompleteItem =>
             c.kind === 'date'

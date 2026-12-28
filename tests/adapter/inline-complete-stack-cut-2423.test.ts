@@ -6,7 +6,7 @@
  * どこにも出さなかった。見る物:
  * - 候補の材料: 同じ題名の行にだけ `sameTitle` が立つ / 切った時だけ「N 件のうち M 件」の字(ノートだけを数える)
  * - 小窓: `stacked` の行にだけ 2 段の印 / 下の 1 行は選べない(`↓` で止まらない、押しても入らない)/ 切っていなければ出ない
- * - CSS: 2 段の行は折り返す(`white-space: normal`)、下の 1 行は小窓の下に残る(`sticky`)
+ * - CSS: 2 段の行は折り返す(`white-space: normal`)、下の 1 行は小窓の下に残る(送りの箱の外。#2429)
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -120,8 +120,9 @@ describe('#2423 / #2424 小窓', () => {
     expect(stacked).toContain('flex-direction: column');
     expect(stacked).toContain('white-space: normal');
     expect(rule("[data-pkc-field='inline-complete-item'][data-pkc-stacked] > span:first-child")).toContain('overflow-wrap: anywhere');
+    // 下の 1 行は送りの箱の外に置く(#2429)── sticky で候補の行に重ねない
     const note = rule("[data-pkc-field='inline-complete-note']");
-    expect(note).toContain('position: sticky');
-    expect(note).toContain('bottom: 0');
+    expect(note).toContain('flex: none');
+    expect(note).not.toContain('sticky');
   });
 });
