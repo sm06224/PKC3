@@ -210,6 +210,31 @@ test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず�
   await expect(kept7, '押した 1 件だけでなく、ゴミ箱の「元に戻す」も消えた').toHaveText('元に戻す');
   await clickReal(page, kept7);
   await expect(rows, '並んでいたゴミ箱の「元に戻す」で戻らない').toHaveCount(2);
+  await page.keyboard.press('Escape');
+
+  /**
+   * ⑧ 🔴 **長い題名を変えた知らせは、「直前の操作」では題名を切らない**(#2403 / 外部レビュー Q-084 の小さい方)。
+   *   画面の下は 24 字で切る(1 行が溢れない)。直す前は「直前の操作」も同じ切った字で、前の題名が読めなかった(部品 1 回)。
+   */
+  const longTitle = '二〇二六年の春に向けた、家の片付けと引っ越しの段取りをまとめた長いメモ';
+  await rows.nth(0).click();
+  await page.keyboard.press('F2');
+  const renameBox = page.locator('[data-pkc-field="row-rename"]');
+  await renameBox.fill(longTitle);
+  await renameBox.press('Enter');
+  await expect(rows.nth(0), '⑧ 前提: 長い題名に変えられない').toContainText(longTitle);
+  await rows.nth(0).click();
+  await page.keyboard.press('F2');
+  await renameBox.fill('短い題名');
+  await renameBox.press('Enter');
+  await expect(page.locator(TOAST), '⑧ 画面の下の知らせが題名を切っていない').toContainText('…');
+  await clickReal(page, '[data-pkc-region="status"] [data-pkc-field="status-close"]');
+  const pop8 = await openMessagePopover(page);
+  await expect(pop8.locator('[data-pkc-field="popover-kept-note"]').first(), '「直前の操作」で前の題名が切れている').toContainText(
+    `題名を「${longTitle}」から「短い題名」に変えました`,
+  );
+  await clickReal(page, pop8.locator('[data-pkc-field="popover-kept"] [data-pkc-action="undo-rename"]'));
+  await expect(rows.filter({ hasText: longTitle }), '⑧「直前の操作」から前の題名へ戻らない').toHaveCount(1);
 
   expect(errors, 'pageerror').toEqual([]);
 });
