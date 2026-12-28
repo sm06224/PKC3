@@ -976,3 +976,42 @@ describe('#2363 古い版の端末と混ざったとき(まねた古い端末)',
     noFailures(rs);
   });
 });
+
+/** Q-061・Q-062 の再現(期待の形で書く。今の main で落ちれば再現)。 */
+describe('再現: 取り込みを取り消す(Q-061・Q-062)', () => {
+  async function paired(): Promise<{ A: Rig; B: Rig }> {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put('n0', '前からのメモ', '本文 0');
+    for (const r of [A, B]) await r.sf.pick();
+    for (let i = 0; i < 2; i++) for (const r of [A, B]) await r.sf.syncNow(false);
+    return { A, B };
+  }
+  it('Q-061: B で取り消した後も、A のノートは残る(間に A の同期がはさまる)', async () => {
+    const { A, B } = await paired();
+    await A.d.put('n1', '送ったメモ', '本文 1');
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(true);
+    expect(await titles(B.d), '前提: B が受け取った').toContain('送ったメモ');
+    await A.sf.syncNow(false);
+    expect(B.d.undo, '前提: 取り消しが登録された').not.toBeNull();
+    await B.d.undo!.run();
+    expect(await titles(B.d), '前提: B から消えた').not.toContain('送ったメモ');
+    for (let i = 0; i < 2; i++) for (const r of [B, A]) await r.sf.syncNow(false);
+    expect(await titles(A.d), 'A のノートまで消えた').toContain('送ったメモ');
+  });
+  it('Q-062: B で取り消したノートは、A が別のノートを書いた後の自動の同期で戻らない', async () => {
+    const { A, B } = await paired();
+    await A.d.put('n1', '送ったメモ', '本文 1');
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(true);
+    await B.d.undo!.run();
+    expect(await titles(B.d), '前提: B から消えた').not.toContain('送ったメモ');
+    await A.d.put('n2', '別のメモ', '本文 2');
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(false);
+    expect(await titles(B.d), '前提: 別のメモは届いた').toContain('別のメモ');
+    expect(await titles(B.d), '取り消したノートが戻った').not.toContain('送ったメモ');
+  });
+});
