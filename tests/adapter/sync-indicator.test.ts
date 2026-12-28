@@ -265,6 +265,21 @@ describe('詳細のポップオーバー', () => {
     expect(buildSyncIndicatorModel(null, null, false).offNote, '起動の途中はオフの案内').toBe(SYNC_OFF_NOTE);
   });
 
+  /**
+   * 🔴 **オンで接続先が無い時は「オフ」と言わない**(#2389 / 外部レビュー Q-080)。直す前は、設定が「オン」でも LED は
+   * 「端末間の同期: オフ」と言った(開発版の画面、2 人・各 1 回)。⚠ 輪の形と色(`off`)は変えない。
+   */
+  it('🔴 オンで接続先が無い時は「手渡しのみ(差分ファイル)」/ 対照: オフはオフのまま', () => {
+    const none = buildSyncIndicatorModel(view({ phase: 'none', kind: null, folderName: null }), input({ phase: 'none', connected: false }), false);
+    expect(none.indicator.label, '「オフ」と言っている').toBe('手渡しのみ(差分ファイル)');
+    expect(none.indicator.srText).toBe('端末間の同期: 手渡しのみ(差分ファイル)');
+    expect(none.indicator.tone, '輪の形・色を変えた').toBe('off');
+    expect(none.offNote).toBe('差分ファイルを手で渡す使い方です。自動で同期するには、接続先(同期フォルダ・S3 互換・WebDAV)を選びます');
+    const off = buildSyncIndicatorModel(view({ phase: 'off' }), input({ phase: 'off' }), false);
+    expect(off.indicator.label).toBe('オフ');
+    expect(buildSyncIndicatorModel(null, null, false).indicator.label, '起動の途中').toBe('オフ');
+  });
+
   it('Esc で閉じて焦点を LED へ戻し、Esc を背後へ伝えない', () => {
     const s = setup();
     s.railLed.click();
@@ -345,7 +360,8 @@ describe('AI ピア連携の LED(#2160 段 2)', () => {
       expect(led.hidden).toBe(false);
       expect(led.getAttribute('data-pkc-sync-channel')).toBe('ai');
       expect(led.getAttribute('data-pkc-sync-tone')).toBe('off');
-      expect(led.getAttribute('aria-label')).toBe('AI 連携: オフ');
+      // 🔴 オンで置き場が無い時は「オフ」と言わない(#2389 / Q-080)
+      expect(led.getAttribute('aria-label')).toBe('AI 連携: 置き場なし');
     }
     // 通常の LED の説明は変わらない(系統を取り違えない)
     expect(s.railLed.getAttribute('aria-label')).toBe('端末間の同期: オフ');
@@ -434,5 +450,46 @@ describe('AI ピア連携の LED(#2160 段 2)', () => {
     // 繋いだままオフにした(「やめる」を押していない)間は出したまま ── 置き場が残っていることを見せる
     expect(buildSyncIndicatorModel(view({ phase: 'off' }), input({ phase: 'off' }), false, { channel: 'ai', enabled: false }).visible).toBe(true);
     expect(buildSyncIndicatorModel(null, null, false, { channel: 'ai', enabled: false }).visible).toBe(false);
+  });
+});
+
+/**
+ * 🔴 **「同期の設定を開く」は、オンで接続先が無い時は接続先を選ぶ欄へ**(#2389 / Q-080)。直す前はオンの欄へ移り、接続先を選ぶ欄は
+ * 画面の下に切れて見えなかった(開発版の画面、幅 1440・高さ 813、1 回)。対照: オフの時はオンの欄へ。
+ */
+describe('#2389 同期の設定を開く(Q-080)', () => {
+  function mountSettings(on: boolean): { root: HTMLElement; toggle: HTMLInputElement; pick: HTMLButtonElement; open: HTMLButtonElement; stop: () => void } {
+    const root = document.createElement('div');
+    root.setAttribute('data-pkc-slot', 'root');
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox';
+    toggle.checked = on;
+    toggle.setAttribute('data-pkc-field', 'sync-enabled');
+    const dd = document.createElement('dd');
+    dd.setAttribute('data-pkc-region', 'settings-sync-folder');
+    const pick = document.createElement('button');
+    pick.setAttribute('data-pkc-action', 'pick-sync-folder');
+    dd.append(pick);
+    const open = document.createElement('button');
+    open.setAttribute('data-pkc-action', 'open-sync-settings');
+    root.append(toggle, dd, open);
+    document.body.append(root);
+    const d = new Dispatcher();
+    const stop = bindActions(root, d);
+    return { root, toggle, pick, open, stop };
+  }
+  it('🔴 オンで接続先が無い → 「同期フォルダを選ぶ…」へ焦点', () => {
+    const m = mountSettings(true);
+    m.open.click();
+    expect(document.activeElement, '接続先を選ぶ欄へ移っていない').toBe(m.pick);
+    m.stop();
+    m.root.remove();
+  });
+  it('対照: オフ → オンの欄へ焦点', () => {
+    const m = mountSettings(false);
+    m.open.click();
+    expect(document.activeElement).toBe(m.toggle);
+    m.stop();
+    m.root.remove();
   });
 });
