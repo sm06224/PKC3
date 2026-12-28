@@ -732,6 +732,11 @@ describe('並べ替え(reducer)', () => {
           { lid: 'b', title: 't-b', archetype: 'text', entryOrder: 1 },
         ],
         moved: 'a',
+        // 🔴 断られたら画面を戻す値(#2382)
+        previous: [
+          { lid: 'a', entryOrder: 1 },
+          { lid: 'b', entryOrder: 2 },
+        ],
       },
     ]);
   });
@@ -815,6 +820,7 @@ describe('並べ替え(reducer)', () => {
         type: 'REQUEST_REORDER',
         entries: [{ lid: 'b', title: 't-b', archetype: 'text', entryOrder: 4 }],
         moved: 'b',
+        previous: [{ lid: 'b', entryOrder: 5 }],
       },
     ]);
   });

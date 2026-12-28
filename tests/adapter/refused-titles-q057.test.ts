@@ -83,10 +83,11 @@ describe('#2351 断りの字の題名(Q-057)', () => {
     });
     t.d.dispatch({ type: 'DELETE_ENTRIES', lids: ['a', 'b'] });
     await tick();
-    expect(t.d.getState().entryMetas.has('a'), '前提: 画面からはもう消えている').toBe(false);
+    // 🔴 断られたので一覧へ戻っている(#2382)
+    expect(t.d.getState().entryMetas.has('a'), '断られたのに一覧へ戻っていない').toBe(true);
     expect(t.errors).toEqual([
-      '「買い物」をゴミ箱へ移せませんでした(再読み込みすると元に戻ります): 断った',
-      '「旅行の計画」をゴミ箱へ移せませんでした(再読み込みすると元に戻ります): 断った',
+      '「買い物」をゴミ箱へ移せませんでした(一覧に戻しました): 断った',
+      '「旅行の計画」をゴミ箱へ移せませんでした(一覧に戻しました): 断った',
     ]);
   });
 
@@ -98,7 +99,7 @@ describe('#2351 断りの字の題名(Q-057)', () => {
     });
     t.d.dispatch({ type: 'RENAME_ENTRY_TITLE', lid: 'a', title: '買い物リスト' });
     await tick();
-    expect(t.d.getState().error).toBe('「買い物リスト」に名前を変えられませんでした(再読み込みで元の名前に戻ります): 断った');
+    expect(t.d.getState().error).toBe('「買い物リスト」に名前を変えられませんでした(画面の名前も元に戻しました): 断った');
   });
 
   it('🔴 並べ替えの断りには、動かした物の題名が頭に入る(押し出された隣は「ほか N 件」)', async () => {
@@ -109,7 +110,7 @@ describe('#2351 断りの字の題名(Q-057)', () => {
     });
     t.d.dispatch({ type: 'MOVE_ENTRY_ORDER', lid: 'a', direction: 'down' });
     await tick();
-    expect(t.d.getState().error).toBe('「買い物」ほか 1 件の並べ替えを保存できませんでした: 断った');
+    expect(t.d.getState().error).toBe('「買い物」ほか 1 件の並べ替えを保存できませんでした(画面の並びも元に戻しました): 断った');
   });
 
   it('字の形: 題名が空なら題名を置かない / 長い題名は切る', () => {

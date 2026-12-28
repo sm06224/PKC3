@@ -4042,6 +4042,18 @@ export type SystemCommand =
    */
   | { type: 'ROLLBACK_ENTRY_PARENT'; lid: string; previous: readonly Relation[]; previousOrder?: number }
   /**
+   * 🔴 **断られた書込の画面を元に戻す**(#2382 / 外部レビュー Q-056 ほか。フォルダの移動の `ROLLBACK_ENTRY_PARENT` と同じ形)。
+   * ⚠ どれも画面の物だけを戻す(本文・打ちかけの字には触らない)。画面がもう別の値なら触らない(後の操作が決める)。
+   * - `ROLLBACK_DELETE`: ゴミ箱へ移せなかったノートを一覧へ戻す(居場所のつながりも)。もう居れば何もしない。
+   * - `ROLLBACK_ENTRY_TITLE`: 名前を変えられなかった時、画面の題名がまだ `from`(変えた後)なら `to`(変える前)へ戻す。
+   * - `ROLLBACK_CREATE`: 作れなかったノート(複製・コピー)を一覧から外す。⚠ そのノートを編集中なら外さない(打った字を守る)。
+   * - `ROLLBACK_ENTRY_ORDER`: 並べ替えを保存できなかった時、画面の並びの値がまだ `from` の行だけ `to` へ戻す。
+   */
+  | { type: 'ROLLBACK_DELETE'; meta: EntryMeta; relations: readonly Relation[] }
+  | { type: 'ROLLBACK_ENTRY_TITLE'; lid: string; from: string; to: string }
+  | { type: 'ROLLBACK_CREATE'; lid: string }
+  | { type: 'ROLLBACK_ENTRY_ORDER'; rows: ReadonlyArray<{ lid: string; from: number; to: number }> }
+  /**
    * 種類の保存に失敗したとき、画面の種類を元へ戻す(台帳 #1852 I2 / 依頼 157)。
    * ⚠ `to`(変える前)へ戻すのは、画面がまだ `from`(変えた後)のときだけ ── 間に別の変更が入っていたら触らない。
    */
@@ -4704,6 +4716,8 @@ export type DomainEvent =
        * 辺の書込の間にタブを閉じたとき**親だけ飛ぶ**(ノートはルートに現れる)。
        */
       parent?: { parentLid: string | null; relationId: string };
+      /** 🔴 作ったばかりのノートの初めての書込(#2382)── 断られたら一覧から外す(編集中でなければ)。 */
+      created?: true;
     }
   | {
       /**
@@ -4868,6 +4882,8 @@ export type DomainEvent =
       untouched?: boolean;
       /** 🔴 断られた時の字に置く題名(#2351、Q-057)── 画面からはもう消えているので、発火時に運ぶ */
       title?: string;
+      /** 🔴 断られた時に画面へ戻す姿(#2382)── 消す前の行とつながり。省略 = 戻さない(作りたての掃除など)。 */
+      restore?: { meta: EntryMeta; relations: readonly Relation[] };
     }
   | {
       /**
@@ -4905,6 +4921,8 @@ export type DomainEvent =
       entries: Array<{ lid: string; title: string; archetype: string; entryOrder: number }>;
       /** 🔴 user が動かした物(#2351)── 断りの字の頭に置く題名。押し出された隣は「ほか N 件」 */
       moved?: string;
+      /** 🔴 動かす前の並びの値(#2382 / Q-056)── 断られたら画面をここへ戻す。省略 = 戻さない。 */
+      previous?: ReadonlyArray<{ lid: string; entryOrder: number }>;
     }
   /** 関係の永続化(#185)。⚠ 1 件ずつ ── 作る操作も消す操作も 1 度に 1 つである。 */
   /** 🔴 言及をリンクに変える(`LINK_MENTIONS`。#1966 4-1)。 */
@@ -5125,6 +5143,10 @@ const SYSTEM_COMMAND_TYPES: Record<SystemCommand['type'], true> = {
   CODE_SAVE_FAILED: true,
   ROLLBACK_RELATION: true,
   ROLLBACK_ENTRY_PARENT: true,
+  ROLLBACK_DELETE: true,
+  ROLLBACK_ENTRY_TITLE: true,
+  ROLLBACK_CREATE: true,
+  ROLLBACK_ENTRY_ORDER: true,
   SET_ENTRY_ARCHETYPE_ROLLBACK: true,
 };
 
@@ -5834,6 +5856,10 @@ export function reduceCore(
     case 'ADD_RELATION':
     case 'SET_ENTRY_ARCHETYPE_ROLLBACK':
     case 'ROLLBACK_ENTRY_PARENT':
+    case 'ROLLBACK_DELETE':
+    case 'ROLLBACK_ENTRY_TITLE':
+    case 'ROLLBACK_CREATE':
+    case 'ROLLBACK_ENTRY_ORDER':
     case 'ROLLBACK_RELATION':
     case 'REMOVE_RELATION':
     case 'BULK_TAG':
