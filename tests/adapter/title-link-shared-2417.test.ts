@@ -31,7 +31,8 @@ describe('#2417 同じ題名がほかにも在る [[題名]] の印', () => {
     applyTitleLinks(root, [meta('a', '双子', 1), meta('b', '双子', 2)]);
     expect(link.getAttribute('data-pkc-link-others')).toBe('1');
     expect(link.getAttribute('title')).toBe(titleLinkSharedHint(1));
-    expect(titleLinkSharedHint(1)).toBe('同じ題名のノートがほかに 1 件あります(押すと一覧でいちばん上のノートを開きます)');
+    // ⚠ 開く方の居場所を言う字は #2421(title-link-hint-where-2421.test.ts)。居場所を渡さない時は、どちらとも言わない
+    expect(titleLinkSharedHint(1)).toBe('同じ題名のノートがほかに 1 件あります(押すとそのうちの 1 件を開きます)');
   });
 
   it('🔴 1 件に戻れば印も案内も外れる(描き直さずに当て直す)', () => {
