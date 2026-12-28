@@ -177,13 +177,30 @@ export function effectiveBaseline(
   peerBase: readonly { key: string; c: string; p?: string }[],
   local: readonly KeyedState[],
   remote?: ReadonlyMap<string, Fp>,
+  /**
+   * 🔴 こちらで消したノート(削除の記録が在る物。#2376 / Q-070)。こちらに無いノートでも、ここに在り、相手の今の版が
+   * 「相手が見たこちらの版」と同じなら、その版を共通の祖先にする。省略 = 無し(今までと同じ)。
+   */
+  localDeleted?: ReadonlySet<string>,
 ): Baseline {
   const out = Object.assign(Object.create(null) as Record<string, Fp>, stored);
   const lmap = new Map(local.map((s) => [s.key, s] as const));
   for (const p of peerBase) {
     const l = lmap.get(p.key);
-    if (l === undefined) continue;
     const pf: Fp = p.p === undefined ? { content: p.c } : { content: p.c, place: p.p };
+    if (l === undefined) {
+      /**
+       * 🔴 **こちらで直してから消したノート**(#2376 / Q-070)。相手の今の版が、相手が見たこちらの版(直した版)のままなら、相手は
+       *   受け取っただけ ── その版を共通の祖先にする(相手は変えていない = こちらの削除が通る)。
+       * ⚠ 直す前は、こちらに無いノートを飛ばしていたので、記録は直す前の版のまま。3 台以上で、相手のファイルに直した版の本文が
+       *   入っている間に消すと、「こちらで消したが相手で編集」と読んで、消したノートを全部の端末に戻していた。
+       * ⚠ 削除の記録が無いノートには使わない(前の状態へ戻した端末が、忘れただけの新しいノートを消さないように)。字と置き場所の
+       *   両方が同じ時だけ(相手が移しただけの版を「受け取っただけ」と読まない)。
+       */
+      const r = remote?.get(p.key);
+      if (localDeleted?.has(p.key) === true && r !== undefined && fpEqual(r, pf)) out[p.key] = pf;
+      continue;
+    }
     if (fpEqual(l, pf)) {
       out[p.key] = pf;
       continue;
@@ -300,13 +317,18 @@ export function planSyncImport(input: PlanInput): SyncPlan {
         return lp === undefined || p.p === undefined ? p : { ...p, p: lp };
       })
     : c.peerBase;
+  // 🔴 戻した記録(#2363): こちらが憶えている物と相手が運んできた物の、どちらかで取り消された削除の記録は判定に入れない
+  const remoteRevivals: Revival[] = (c.revivals ?? []).map((r) => ({ key: r.key, device: r.device, seq: r.seq }));
+  const revivals = mergeRevivals(input.localRevivals ?? [], remoteRevivals);
+  const liveTombs = dropCancelled(c.tombstones, revivals);
+  const localTombstones = dropCancelled(input.localTombstones, revivals);
   /**
    * 🔴 **相手が取り消した版**(#2374 / Q-061)。相手に無いノートを相手が「取り消した」と言うなら、相手は持っていなかったと読み直し、
    * 前回の記録からそのノート(とつながり・印)の行を外す ── 外さないと、相手の全件のファイルに無いことを「相手が消した」と読んで、
    * こちらのノートをゴミ箱へ移す。⚠ 相手に在るノートの印は使わない(相手がまた受け取った)。
    */
   const undoneThere = new Set((c.undone ?? []).map((u) => u.key).filter((k) => !remoteFp.has(k)));
-  const fullBaseline0 = effectiveBaseline(input.baseline, peerBase, input.localStates, remoteFp);
+  const fullBaseline0 = effectiveBaseline(input.baseline, peerBase, input.localStates, remoteFp, new Set(localTombstones.map((t) => t.key)));
   let fullBaseline: Baseline = fullBaseline0;
   if (undoneThere.size > 0) {
     // ⚠ キーで引く表なので `__proto__` などで prototype を書き換えない(`nextBaseline` と同じ作法)
@@ -325,11 +347,6 @@ export function planSyncImport(input: PlanInput): SyncPlan {
    */
   const remoteSelective = remote.manifest.scope === 'selective';
   // ⚠ 削除の記録の版も、置き場所はこちらの値に読み替える(相手で別のフォルダに居たことを「こちらで直した」と読まない)
-  // 🔴 戻した記録(#2363): こちらが憶えている物と相手が運んできた物の、どちらかで取り消された削除の記録は判定に入れない
-  const remoteRevivals: Revival[] = (c.revivals ?? []).map((r) => ({ key: r.key, device: r.device, seq: r.seq }));
-  const revivals = mergeRevivals(input.localRevivals ?? [], remoteRevivals);
-  const liveTombs = dropCancelled(c.tombstones, revivals);
-  const localTombstones = dropCancelled(input.localTombstones, revivals);
   const remoteTombs: Tombstone[] = placeFree ? liveTombs.map((t) => ({ ...t, lastFp: ownPlace(t.key, t.lastFp) })) : [...liveTombs];
   if (remoteSelective) {
     const tombKeys = new Set(remoteTombs.map((t) => t.key));

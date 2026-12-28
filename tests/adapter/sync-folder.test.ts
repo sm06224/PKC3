@@ -1124,3 +1124,45 @@ describe('#2374 取り込みを取り消しても、元の端末のノートは�
     await notLost(rs);
   });
 });
+
+/**
+ * 🔴 **#2376(Q-070): 3 台以上で、1 台だけが直してから消したノートが、次の同期で戻ってこない**。
+ * ⚠ 直す前は、消した端末(B)の記録が直す前の版のままだったので、A のファイルに直した版の本文が入っている間に消すと、
+ *   「こちらで消したが相手で編集」と読んで、消したノートを全部の端末に戻していた(2 台では起きない)。
+ */
+describe('#2376 直してから消したノートが戻らない(Q-070)', () => {
+  async function three(): Promise<Rig[]> {
+    const folder = new FakeFolder();
+    const rs: Rig[] = [];
+    for (const n of ['A', 'B', 'C']) rs.push(await rig(n, folder));
+    await (rs[0] as Rig).d.put('n1', '消すメモ', '本文');
+    await (rs[0] as Rig).d.put('n2', '残るメモ', '本文 2');
+    for (const r of rs) await r.sf.pick();
+    for (let i = 0; i < 2; i++) for (const r of rs) await r.sf.syncNow(false);
+    for (const r of rs) expect(await titles(r.d), `前提: ${r.d.name}`).toEqual(['残るメモ', '消すメモ']);
+    return rs;
+  }
+  it.each([
+    ['字を直してから消す', (B: Rig) => B.d.put('n1', '消すメモ', '本文(直した)')],
+    ['題名を変えてから消す', (B: Rig) => B.d.put('n1', '消すメモ(改)', '本文')],
+  ])('🔴 %s → 消えたまま、ほかの端末でもゴミ箱へ移る(C は閉じたまま)', async (_l, edit) => {
+    const [A, B] = (await three()) as [Rig, Rig, Rig];
+    await edit(B);
+    await B.sf.syncNow(false);
+    await A.sf.syncNow(false);
+    await B.d.del('n1');
+    for (let i = 0; i < 3; i++) for (const r of [B, A]) await r.sf.syncNow(false);
+    expect(await titles(B.d), 'B に戻った').toEqual(['残るメモ']);
+    expect(await titles(A.d), 'A に残った').toEqual(['残るメモ']);
+  });
+  it('対照: A も後で直していれば、今までどおり戻る(こちらで消したが相手で編集)', async () => {
+    const [A, B] = (await three()) as [Rig, Rig, Rig];
+    await B.d.put('n1', '消すメモ', '本文(直した)');
+    await B.sf.syncNow(false);
+    await A.sf.syncNow(false);
+    await A.d.put('n1', '消すメモ', '本文(A も直した)');
+    await B.d.del('n1');
+    for (let i = 0; i < 3; i++) for (const r of [A, B]) await r.sf.syncNow(false);
+    expect(await titles(B.d), 'A の編集が残らない').toContain('消すメモ');
+  });
+});
