@@ -70,6 +70,15 @@ describe('#2406 書き換えなかった [[題名]] を返す', () => {
     expect(back.kept, '書き換えなかった [[ ]] を返さない(知らせが出ない)').toEqual({ notes: 1, reason: 'same-title' });
   });
 
+  it('🔴 #2410 同じ題名の 2 件の片方を変えた時は、リンクがもう 1 件を指すことを理由で分けて返す', async () => {
+    await put('t1', '双子', 'T1\n', 6);
+    await put('t2', '双子', 'T2\n', 7);
+    await put('k3', 'リンク元3', '[[双子]]\n', 8);
+    const r = await rename('t1', '双子', '別名');
+    expect(await bodyOf('k3'), '書き換えない(今までどおり)').toBe('[[双子]]\n');
+    expect(r.kept, '直す前は「新しい題名が重なった時」と同じ理由で、残った姿が分からなかった').toEqual({ notes: 1, reason: 'old-title-shared' });
+  });
+
   it('対照: 同じ題名のノートが無ければ [[ ]] も戻し、何も返さない', async () => {
     await put('a2', '旧題2', 'A2\n', 4);
     await put('k2', 'リンク元2', '[[旧題2]]\n', 5);

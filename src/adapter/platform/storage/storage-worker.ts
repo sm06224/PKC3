@@ -6085,15 +6085,29 @@ const handlers: Handlers = {
           [req.cid, req.lid, title],
         ).length > 0;
       const writable = isWritableLinkTitle(req.newTitle);
-      const taken = req.oldTitle.trim() !== '' && (titleTaken(req.oldTitle) || titleTaken(req.newTitle));
+      const oldShared = req.oldTitle.trim() !== '' && titleTaken(req.oldTitle);
+      const taken = req.oldTitle.trim() !== '' && (oldShared || titleTaken(req.newTitle));
       const titleLinks = req.oldTitle.trim() !== '' && writable && !taken;
       /**
        * 🔴 **書き換えなかった `[[旧い題名]]` を数える**(#2406 / 外部レビュー Q-086)── どのノートを指すか決められない
        *   (同じ題名のノートがほかに在る)・新しい題名が `[[ ]]` に書けない時は書き換えない(上の①②)。直す前はそれを
        *   どこにも言わなかったので、古い題名のまま残ったリンクに気づけなかった。数えるだけで、書き換えはしない。
        */
-      const keptReason: 'same-title' | 'unwritable' | null =
-        req.oldTitle.trim() === '' || req.oldTitle.trim() === req.newTitle.trim() ? null : taken ? 'same-title' : !writable ? 'unwritable' : null;
+      /**
+       * 🔴 **残った姿で理由を分ける**(#2410 / Q-086 の足し)── `old-title-shared` = 前の題名のノートがほかにも在る(リンクは
+       *   そちらを指す)、`same-title` = 新しい題名のノートが既に在る(前の題名のノートはもう無く、リンク先が無い)、
+       *   `unwritable` = 新しい題名が `[[ ]]` に書けない(リンク先が無い)。
+       */
+      const keptReason: 'same-title' | 'old-title-shared' | 'unwritable' | null =
+        req.oldTitle.trim() === '' || req.oldTitle.trim() === req.newTitle.trim()
+          ? null
+          : oldShared
+            ? 'old-title-shared'
+            : taken
+              ? 'same-title'
+              : !writable
+                ? 'unwritable'
+                : null;
       if (titleLinks || keptReason !== null) needles.push(`[[${req.oldTitle.trim()}`);
       const where = needles.map((_, i) => `body LIKE ?${i + 3} ESCAPE '\\'`).join(' OR ');
       const rows = database.selectObjects(

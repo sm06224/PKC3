@@ -1657,7 +1657,7 @@ export interface ResultMap {
      * 🔴 書き換えなかった `[[旧い題名]]` を持つノートの数と理由(#2406 / Q-086)。`same-title` = 同じ題名のノートがほかに在る
      *   (どれを指すか決められない)、`unwritable` = 新しい題名が `[[ ]]` に書けない。⚠ 旧い worker は返さない(知らせが出ないだけ)。
      */
-    kept?: { notes: number; reason: 'same-title' | 'unwritable' };
+    kept?: { notes: number; reason: 'same-title' | 'old-title-shared' | 'unwritable' };
   };
   /** ⚠ 行が無ければ `null`(消えたノートの改名 ack を握り潰さない)。 */
   renameEntry: EntryStamps | null;
