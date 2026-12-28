@@ -46,7 +46,7 @@ async function causeProblem(page: Page): Promise<void> {
   await (await chooser).setFiles({ name: 'broken-pack.zip', mimeType: 'application/zip', buffer: Buffer.from('not a pack') });
 }
 
-test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず、消せ、元に戻すが押せ、結果は数秒で消える', async ({ page }) => {
+test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず、消せ、元に戻すが押せ、結果は数秒で消える', async ({ page, context }) => {
   const errors = collectPageErrors(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoApp(page);
@@ -177,9 +177,18 @@ test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず�
   await expect(undo).toHaveText('情報ペインを戻す');
   await page.mouse.move(5, 5);
   await expect(undo, '7 秒で消えない(情報ペイン)').toBeHidden({ timeout: 15_000 });
+  /**
+   * ⑦ 🔴 **戻す物の無い知らせ(リンクをコピーしました)では「直前の操作」が消えない**(#2397)。開発版の画面(ミュゼ、1 回)で、
+   *   7 秒の後に残った「元に戻す」がリンクのコピーで消えた。⚠ 右クリックのメニューから(情報ペインは畳んである)。
+   */
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await rows.nth(0).click({ button: 'right' });
+  await clickReal(page, '[data-pkc-region="context-menu"] button[data-pkc-action="copy-entry-link"]');
+  await expect(page.locator(TOAST), '⑦ 前提: コピーの知らせが出ない').toContainText('コピーしました');
+  await page.mouse.move(5, 5);
   const pop6 = await openMessagePopover(page);
   const kept6 = pop6.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
-  await expect(kept6, '「情報ペインを戻す」が「直前の操作」に残っていない').toHaveText('情報ペインを戻す');
+  await expect(kept6, '「情報ペインを戻す」が「直前の操作」に残っていない(⑦ コピーの知らせで消えた)').toHaveText('情報ペインを戻す');
   await clickReal(page, kept6);
   await expect(shell, '「直前の操作」から押しても情報ペインが戻らない').not.toHaveAttribute('data-pkc-hidden-panes', /inspector/);
 

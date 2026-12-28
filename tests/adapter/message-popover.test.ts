@@ -430,6 +430,9 @@ describe('main.ts の配線(原文 pin ── 弱い。`main.ts` はどの test 
     expect(code).toContain('const toastHeld = (): boolean => isToastHeld(regions.status, document.activeElement);');
     expect(code).toContain('isHeld: toastHeld,');
     expect(code).toContain('messageEntry.setKeptActions(keptNow)');
+    // 🔴 新しい知らせで空にするのは、その知らせが押し口を持つ時だけ(#2397。コピーの知らせで控えを消さない)
+    expect(code).toContain('if (snapshotKeptActions(regions.status).length > 0) messageEntry.setKeptActions([]);');
+    expect(code).not.toContain('onNewNotice: () => messageEntry.setKeptActions([])');
     expect(code).toContain('statusNotices?.dismiss();');
     expect(code).toContain('toastDismissal.dismiss({ errorLine, progressLine: progressLine() }, toastShown)');
     expect(code).toContain('toastDismissal.apply(rawParts)');
@@ -579,7 +582,12 @@ describe('直前の操作(消えた浮き札の押し口を簡易履歴に残す
     b.click();
     expect(sent.filter((a) => a.type === 'UNDO_MOVE'), '押しても元の受け手へ届かない').toHaveLength(1);
     expect(ctrl.isOpen(), '押したら別の操作へ進むので簡易履歴は閉じる').toBe(false);
+    // 🔴 押した押し口は控えから外れる(#2397)── 戻す物の無い知らせでは空にしなくなったので、使った「元に戻す」が残らないように
     entry.click();
+    expect(pop.querySelector<HTMLElement>('[data-pkc-field="popover-kept"]')!.hidden, '押した後も「直前の操作」に残った').toBe(true);
+    ctrl.setKeptActions(snapshotKeptActions(regions.status));
+    ctrl.refresh();
+    expect(pop.querySelector<HTMLElement>('[data-pkc-field="popover-kept"]')!.hidden).toBe(false);
     ctrl.setKeptActions([]);
     expect(pop.querySelector<HTMLElement>('[data-pkc-field="popover-kept"]')!.hidden).toBe(true);
   });

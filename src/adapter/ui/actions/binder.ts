@@ -13979,13 +13979,14 @@ const ACTIONS: Record<string, ActionHandler> = {
    * ⚠ 新しい書込経路は作らない ── 動く前の親へ向けた `SET_ENTRY_PARENT` を 1 件ずつ撃つ。
    *   移した後に別の場所へ動かした物は戻さない。編集中などで戻せないときは**黙らない**(`undo-trash` と同じ断り)。
    */
-  'undo-dual-move': (dispatcher) => {
+  'undo-dual-move': (dispatcher, target) => {
     const phase = dispatcher.getState().phase;
     if (phase !== 'ready') {
       dispatcher.dispatch({ type: 'OP_FAILED', error: `${phaseBlockReason(phase)}戻してください` });
       return;
     }
-    const taken = takeDualUndo();
+    // 🔴 「直前の操作」から押された(7 秒の後)なら、控えた中身で戻す(#2397)。移した物は「いま移した先に居るか」を下で見る
+    const taken = takeDualUndo(isKeptPress(target));
     if (taken === null) return;
     /**
      * 🔴 **コピーした直後の「元に戻す」は、作った複製をゴミ箱へ入れる**(台帳 #1852 N1 / 依頼 97-5 A。Gemini 回答 = 推薦どおり)。
@@ -13994,16 +13995,26 @@ const ACTIONS: Record<string, ActionHandler> = {
      */
     if (taken.created.length > 0) {
       const st = dispatcher.getState();
-      const lids = taken.created.filter((l) => st.entryMetas.has(l));
+      const alive = taken.created.filter((l) => st.entryMetas.has(l));
+      /**
+       * 🔴 **後から押された時は、その間に直した複製をゴミ箱へ入れない**(#2397)── 時間で降ろした時の更新日時と比べる。
+       *   ⚠ 7 秒の間に押した時(`stamps` が無い)は今までどおり全部。
+       */
+      const stamps = taken.stamps;
+      const lids = stamps === undefined ? alive : alive.filter((l) => (st.entryMetas.get(l)?.updatedAt ?? null) === (stamps[l] ?? null));
+      const edited = alive.length - lids.length;
       if (lids.length === 0) {
-        dispatcher.dispatch({ type: 'OP_NOTICE', message: '戻せるものがありません(コピーした物がもうありません)' });
+        dispatcher.dispatch({
+          type: 'OP_NOTICE',
+          message: edited > 0 ? '戻せるものがありません(コピーした後に、複製を直しています)' : '戻せるものがありません(コピーした物がもうありません)',
+        });
         return;
       }
       dispatcher.dispatch({ type: 'DELETE_ENTRIES', lids });
       const gone = lids.filter((l) => !dispatcher.getState().entryMetas.has(l)).length;
       const message =
         gone > 0
-          ? `コピーした ${String(gone)} 件をゴミ箱へ入れました(ゴミ箱から戻せます)`
+          ? `コピーした ${String(gone)} 件をゴミ箱へ入れました(ゴミ箱から戻せます)${edited > 0 ? `。コピーした後に直した ${String(edited)} 件はそのままにしました` : ''}`
           : '戻せませんでした(コピーした物をゴミ箱へ入れられませんでした)';
       // 🔴 保存側に断られたら「ゴミ箱へ入れました」を引っ込める(#2319)
       noticeUnlessRefused(dispatcher, gone > 0 ? lids : [], message, () =>
@@ -14918,8 +14929,9 @@ const ACTIONS: Record<string, ActionHandler> = {
    *   動かした後に本文が変わっていたら戻さず、理由を言う(行番号の違う別の行を書き換えない)。
    *   口は画面の下の知らせの隣(`shell.ts` の `status-undo`。出し入れは `status-open.ts`)── `UNDO_MOVE`(塊の移動)とは別物。
    */
-  'schedule-undo-move': (dispatcher, _target, services) => {
-    const result = undoScheduleMove(dispatcher.getState());
+  'schedule-undo-move': (dispatcher, target, services) => {
+    // 🔴 「直前の操作」から押された時は控えた中身で(#2397)。戻す前の確かめは同じ ── その間に直した予定は戻さない
+    const result = undoScheduleMove(dispatcher.getState(), isKeptPress(target));
     if (result === null) return;
     if ('refusal' in result) {
       dispatcher.dispatch({ type: 'OP_FAILED', error: result.refusal });

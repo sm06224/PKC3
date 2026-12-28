@@ -525,6 +525,15 @@ export function installMessagePopover(root: HTMLElement, deps: PopoverDeps = {})
     if (!insidePop(t)) return;
     const act = t.closest('[data-pkc-action]')?.getAttribute('data-pkc-action');
     if (act === undefined) return;
+    /**
+     * 🔴 **「直前の操作」の押し口は、押したら控えから外す**(#2397)── 戻す物の無い知らせでは控えを空にしなくなったので、
+     *   押した後も残ると、もう戻せない「元に戻す」が残る。⚠ ここでは画面を描き直さない(押された button を外すと、
+     *   この後に動く受け手が「直前の操作から押されたか」を読めない)── 次に開いた時に空で描く。
+     */
+    if (t.closest('[data-pkc-field="popover-kept-actions"]') !== null) {
+      kept = [];
+      keptKey = '[]';
+    }
     // 🔴 「既読にする」(その場で結果が見える)と、閉じる(自分で閉じる。焦点を戻す)以外の押し口は、
     //   別の画面・ダイアログへ進むので、簡易履歴は役目を終える(開いた先の画面を覆わない。詳細メッセージ画面・バックアップ・録音の復元)
     if (act !== 'mark-messages-read' && act !== 'close-message-popover') close(false);

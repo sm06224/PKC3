@@ -20,6 +20,7 @@
  * 新しい書込経路は作らない。動いた物 1 件ごとに、動かす前の場所へ向けた `SET_ENTRY_PARENT` を撃つ(`binder.ts` の `undo-dual-move`)。
  * ⚠ 移した後に別の場所へ動かした物は戻さない(いまの場所が「移した先」の物だけ)。
  */
+import { keepOfferActions } from './offer-keep';
 import type { Dispatcher } from '@adapter/state/dispatcher';
 import { withdrawShownNotice } from './notice-withdraw';
 import { noticeUnlessRefused, watchRefusedWrite } from './refusal-watch';
@@ -59,9 +60,19 @@ interface Pending {
   until: number;
   /** 移した物が保存側に断られて戻されたかを見張る購読(#2260)。外すのは `clearDualMoveOffer`。 */
   unwatch?: () => void;
+  /**
+   * 🔴 時間で降ろした時の、コピーで作った物の更新日時(#2397)。「直前の操作」から後で押された時、これと違う物(その間に直した
+   *   複製)はゴミ箱へ入れない。
+   */
+  stamps?: Readonly<Record<string, string | null>>;
 }
 
 let pending: Pending | null = null;
+/**
+ * 🔴 **時間で消えた後の控え**(#2397 / Q-079 の続き)── 時計で降ろす時に、押し口を「直前の操作」へ写し(`keepOfferActions`)、
+ *   中身をここへ移す。「直前の操作」から押された時(`takeDualUndo(true)`)だけ使う。次に出したら捨てる。
+ */
+let expired: Pending | null = null;
 
 /**
  * 持っている物を捨て、知らせがまだ載っていれば降ろす。
@@ -215,6 +226,7 @@ export function offerDualCopyUndo(
 function begin(p: Pending, ms: number): void {
   clearDualMoveOffer();
   pending = p;
+  expired = null;
   p.until = Date.now() + ms;
   p.timer = setTimeout(() => {
     if (pending !== p) return;
@@ -222,7 +234,11 @@ function begin(p: Pending, ms: number): void {
     //    (2 枚目のタブで返事が 10 秒遅れた時など)届くと、直す前は「…しました」だけの札が残った
     const lids = p.moves.length > 0 ? p.moves.map((m) => m.lid) : p.created;
     noticeUnlessRefused(p.dispatcher, lids, p.message, () => {});
+    keepOfferActions();
+    const metas = p.dispatcher.getState().entryMetas;
+    p.stamps = Object.fromEntries(p.created.map((l) => [l, metas.get(l)?.updatedAt ?? null] as const));
     clearDualMoveOffer();
+    expired = p;
   }, ms);
   p.dispatcher.dispatch({ type: 'OP_NOTICE', message: p.message });
 }
@@ -230,10 +246,17 @@ function begin(p: Pending, ms: number): void {
 /**
  * 「元に戻す」の本体。戻す対象(移した物 / コピーで作った物)を返し、持っている物を忘れる(撃つのは呼び側)。無ければ `null`。
  */
-export function takeDualUndo(): {
+export function takeDualUndo(kept = false): {
   readonly moves: readonly DualMove[];
   readonly created: readonly string[];
+  /** 時間で降ろした後に「直前の操作」から押された時だけ在る(コピーの更新日時。#2397)。 */
+  readonly stamps?: Readonly<Record<string, string | null>>;
 } | null {
+  if (pending === null && kept && expired !== null) {
+    const e = expired;
+    expired = null;
+    return { moves: e.moves, created: e.created, ...(e.stamps === undefined ? {} : { stamps: e.stamps }) };
+  }
   const p = pending;
   if (p === null) return null;
   pending = null;

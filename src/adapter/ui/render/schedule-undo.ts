@@ -24,6 +24,7 @@
  * ⚠ 繰り返しの回の移動(1 回だけ / 全部)は出さない: 「この回だけ」は行を 1 本増やすので、
  *   逆向きが日付の書き換え 1 手では書けない(別の戻し方が要る)。
  */
+import { keepOfferActions } from './offer-keep';
 import {
   MOVE_OFFER_MS,
   moveMessage,
@@ -103,6 +104,20 @@ interface Pending {
 }
 
 let pending: Pending | null = null;
+/**
+ * 🔴 **時間で消えた / クリックで降ろした後の控え**(#2397 / Q-079 の続き)── 降ろす時に、押し口を「直前の操作」へ写し
+ *   (`keepOfferActions`)、中身をここへ移す。「直前の操作」から押された時(`undoScheduleMove(state, true)`)だけ使う。
+ *   ⚠ 戻す前の確かめ(`undoVerdict`・書換の行の一致)は今までどおり通る ── その間に直した予定は戻さない。
+ */
+let expired: Pending | null = null;
+
+/** 出した後の知らせを、控えてから降ろす(時間切れ・クリック)。⚠ 書込が届く前(出していない)は控えない。 */
+function retireMoveOffer(p: Pending): void {
+  if (pending !== p) return;
+  if (p.armed) keepOfferActions();
+  clearMoveOffer();
+  if (p.armed) expired = p;
+}
 
 /** いま走査(または一覧)に見えている、動かした行の姿。見つからなければ `undefined`。 */
 function slotNow(
@@ -153,7 +168,7 @@ function arm(p: Pending): void {
   p.unsub = null;
   if (p.timer !== null) clearTimeout(p.timer);
   p.timer = setTimeout(() => {
-    if (pending === p) clearMoveOffer();
+    retireMoveOffer(p);
   }, MOVE_OFFER_MS);
   p.dispatcher.dispatch({ type: 'OP_NOTICE', message: p.message });
   // クリックで降ろす。⚠ スクロール / つまみ / 指でなぞる動きは `click` にならない。押した位置から動かした
@@ -170,7 +185,7 @@ function arm(p: Pending): void {
     if (t?.closest('[data-pkc-action="schedule-undo-move"]') != null) return;
     const me = e as MouseEvent;
     if (down !== null && Math.hypot(me.clientX - down.x, me.clientY - down.y) > DISMISS_SLOP_PX) return;
-    if (pending === p) clearMoveOffer();
+    retireMoveOffer(p);
   };
   // 次の tick から聞く(動かした操作自身の pointerup / click で降ろさない)
   const armTimer = setTimeout(() => {
@@ -204,6 +219,7 @@ export function offerMoveUndo(root: HTMLElement, dispatcher: Dispatcher, offer: 
     stop: null,
   };
   pending = p;
+  expired = null;
   const evaluate = (): void => {
     if (pending !== p || p.armed) return;
     const st = dispatcher.getState();
@@ -251,6 +267,7 @@ export function offerDoneUndo(root: HTMLElement, dispatcher: Dispatcher, done: D
     stop: null,
   };
   pending = p;
+  expired = null;
   const evaluate = (): void => {
     if (pending !== p || p.armed) return;
     const st = dispatcher.getState();
@@ -271,7 +288,12 @@ export function offerDoneUndo(root: HTMLElement, dispatcher: Dispatcher, done: D
 /** `schedule-undo-move` の本体。戻す 1 手を返す(撃つのは呼び側)。戻さないなら理由を返す。 */
 export function undoScheduleMove(
   state: Pick<AppState, 'taskScan' | 'entryMetas'>,
+  kept = false,
 ): { readonly action: UserAction } | { readonly refusal: string } | null {
+  if (pending === null && kept && expired !== null) {
+    pending = expired;
+    expired = null;
+  }
   const p = pending;
   if (p === null || !p.armed) return null;
   if (p.done !== null) {
