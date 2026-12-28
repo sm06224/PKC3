@@ -97,6 +97,19 @@ export function caretPoint(ta: HTMLTextAreaElement, index: number): { x: number;
   return { x, y, h };
 }
 
+/**
+ * 🔴 選んだ行を、下に残る件数の行(`position: sticky`)の上まで送る(#2426 / 外部レビュー Q-096)。
+ * `scrollIntoView({ block: 'nearest' })` は小窓の下端に行を合わせるので、件数の行の下に入って読めなかった。
+ * 隠れた分だけ小窓を送る。上へ送る時は上に何も残らないので、`scrollIntoView` だけで足りる。
+ */
+export function revealAboveNote(list: HTMLElement, sel: Element | null): void {
+  if (sel === null) return;
+  const note = list.querySelector('[data-pkc-field="inline-complete-note"]');
+  if (note === null) return;
+  const hidden = sel.getBoundingClientRect().bottom - note.getBoundingClientRect().top;
+  if (hidden > 0) list.scrollTop += Math.ceil(hidden);
+}
+
 export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps): () => void {
   interface Open {
     ta: HTMLTextAreaElement;
@@ -115,17 +128,30 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
 
   // 🔴 スクロール・サイズ変更の聞き手は、**小窓が開いている間だけ**張る(常時 window に張らない)
   let following = false;
+  // 🔴 欄そのものの大きさの変化も聞く(#2427)── 窓の幅を変えた時や、ペインの境目を動かした時は、
+  //    窓の resize が来ない・来ても欄がまだ動いていないことがあり、小窓が前の位置に残っていた
+  let sizeWatch: { disconnect: () => void } | null = null;
   const detachFollow = (): void => {
     if (!following) return;
     following = false;
     root.ownerDocument.removeEventListener('scroll', onScroll, true);
     root.ownerDocument.defaultView?.removeEventListener('resize', follow);
+    sizeWatch?.disconnect();
+    sizeWatch = null;
   };
-  const attachFollow = (): void => {
+  const attachFollow = (ta: HTMLTextAreaElement): void => {
     if (following) return;
     following = true;
     root.ownerDocument.addEventListener('scroll', onScroll, true);
     root.ownerDocument.defaultView?.addEventListener('resize', follow);
+    const RO = (root.ownerDocument.defaultView as { ResizeObserver?: typeof ResizeObserver } | null)?.ResizeObserver;
+    if (typeof RO === 'function') {
+      const ro = new RO(() => {
+        follow();
+      });
+      ro.observe(ta);
+      sizeWatch = ro;
+    }
   };
 
   const close = (): void => {
@@ -168,6 +194,7 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
     } else o.el.removeAttribute('aria-describedby');
     const sel = o.el.querySelector('[aria-selected="true"]');
     (sel as { scrollIntoView?: (a?: unknown) => void } | null)?.scrollIntoView?.({ block: 'nearest' });
+    revealAboveNote(o.el, sel);
   };
 
   const place = (o: Open): void => {
@@ -248,7 +275,7 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
         trigger.kind === 'slash' ? '記法の候補' : trigger.kind === 'asset' ? '添付の候補' : 'ノートと日付の候補',
       );
       root.append(el);
-      attachFollow();
+      attachFollow(ta);
       open = { ta, trigger, items, index: 0, navigated: false, el };
     } else {
       open.trigger = trigger;
