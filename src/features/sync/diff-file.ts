@@ -286,6 +286,23 @@ function peerBasesOf(v: Record<string, unknown>): Record<string, DiffFingerprint
   return out;
 }
 
+/**
+ * 🔴 **差分ファイルの連番と書き出した時刻だけを読む**(#2359、外部レビュー Q-068)── 平文の同期ファイルでも、取り込む前に
+ *   巻き戻し・差し替えを見分けるため。本体(container)は読まない。読めない形なら `null`(取り込みの側が今までどおり断る)。
+ */
+export async function readDiffStamp(zip: Blob): Promise<{ seq: number; exportedAt: string } | null> {
+  try {
+    const dir = unwrapSingleTopDir(await readZipDirectory(zip)).entries;
+    const hits = dir.filter((e) => e.name === MANIFEST);
+    if (hits.length !== 1) return null;
+    const m = JSON.parse(await readZipText(zip, hits[0]!)) as unknown;
+    if (!isObj(m) || m.format !== DIFF_FORMAT || typeof m.seq !== 'number' || !Number.isInteger(m.seq) || m.seq < 0) return null;
+    return { seq: m.seq, exportedAt: isStr(m.exported_at) ? m.exported_at : '' };
+  } catch {
+    return null;
+  }
+}
+
 /** 差分ファイルを読む。⚠ 形が違えば必ず throw(部分的に読めた気にさせない)。 */
 export async function readDiffZip(zip: Blob): Promise<DiffFile> {
   const dir = unwrapSingleTopDir(await readZipDirectory(zip)).entries;

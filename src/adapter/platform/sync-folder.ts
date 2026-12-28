@@ -31,7 +31,7 @@
  * - 記録には種類(`kind: 'webdav'`)だけ、URL・ユーザー名・パスワードは鍵の保管に置く(S3 と同じ)。同期フォルダ・S3・WebDAV は同時に 1 つ。
  */
 import { errorText } from '@features/error-text';
-import type { DiffManifest } from '@features/sync/diff-file';
+import { readDiffStamp, type DiffManifest } from '@features/sync/diff-file';
 import { E2EError, createKeyMaterial, openDataKey, rewrapKeyring, type E2ECrypto, type OpenedKey } from '@features/sync/e2e-crypto';
 import { KeyringFormatError } from '@features/sync/keyring';
 import type { SyncSetupPayload, SyncSetupTarget } from '@features/sync/sync-transfer';
@@ -374,6 +374,8 @@ export const syncE2EPeerPlainNote = (ds: readonly string[]): string =>
   `暗号化していない端末があります(${shortDevices(ds)})。その端末でも暗号化をオンにしてください`;
 export const syncE2EPeerEncNote = (ds: readonly string[]): string =>
   `暗号化されたファイルを置いている端末があります(${shortDevices(ds)})。この端末でも暗号化をオンにしてください(オンにするまで、その端末のファイルは読めません)`;
+/** 平文の同期ファイルの「同じファイルか」の鍵(#2359)── 書き出した時刻。暗号化の識別子と混ざらないよう頭を付ける。 */
+const plainContentId = (p: { seq: number; exportedAt: string }): string => ['plain', String(p.seq), p.exportedAt].join('|');
 export const syncE2ERollbackNote = (dev: string, kind: 'rollback' | 'replaced'): string =>
   (kind === 'rollback'
     ? `端末 ${dev.slice(0, 8)} のファイルは、取り込み済みのものより古いため取り込みませんでした`
@@ -1716,6 +1718,8 @@ export class SyncFolder {
       this.pending.clear();
       this.reviews.clear();
       let ownUnresolved: string | null = null;
+      /** 平文の相手のファイルの連番と時刻(#2359)。取り込めた後に控える。 */
+      const plainStamp = new Map<string, { seq: number; exportedAt: string }>();
       for (const f of reads) {
         if (gen !== this.generation) return;
         const peer = deviceOfFileName(f.name) as string;
@@ -1723,10 +1727,21 @@ export class SyncFolder {
           const rd = box.readWithMeta !== undefined ? await box.readWithMeta(f.name) : { blob: await box.read(f.name), meta: null };
           if (peer !== self) {
             // 🔴 巻き戻し・差し替えの拒否(段 4b-d)── 取り込まない。同じ中身を無人の回で再読み込みし続けない(変わったら読む)
-            const refuse =
+            /**
+             * 🔴 **平文のファイルも連番を見比べる**(#2359、外部レビュー Q-068)── 直す前は暗号化したファイル(ヘッダに連番がある)だけで、
+             *   平文の相手のファイルがクラウドの「以前の版へ戻す」などで古い物に戻ると、その後に作ったノートを「相手で消えた」と読んで
+             *   両方の端末でゴミ箱へ移した。平文は差分ファイルの概要の連番を読み、同じ連番なら書き出した時刻で同じファイルかを見る
+             *   (書き出すたびに連番は進むので、同じ連番で時刻が違うのは差し戻し・差し替えだけ。更新日時だけ変わった物は断らない)。
+             */
+            const plain = rd.meta === null ? await readDiffStamp(rd.blob) : null;
+            if (plain !== null) plainStamp.set(f.name, plain);
+            const verdict =
               rd.meta !== null
-                ? ((v) => (v === 'ok' ? null : syncE2ERollbackNote(peer, v)))(checkPeerSeq(this.record, peer, rd.meta.seq, f, rd.meta.contentId))
-                : null;
+                ? checkPeerSeq(this.record, peer, rd.meta.seq, f, rd.meta.contentId)
+                : plain !== null
+                  ? checkPeerSeq(this.record, peer, plain.seq, f, plainContentId(plain))
+                  : 'ok';
+            const refuse = verdict === 'ok' ? null : syncE2ERollbackNote(peer, verdict);
             if (refuse !== null) {
               problems.push(refuse);
               this.refused.add(peer);
@@ -1768,6 +1783,10 @@ export class SyncFolder {
             continue;
           }
           if (rd.meta !== null) notePeerSeq(this.record, peer, rd.meta.seq, f, rd.meta.contentId);
+          else {
+            const ps = plainStamp.get(f.name);
+            if (ps !== undefined) notePeerSeq(this.record, peer, ps.seq, f, plainContentId(ps));
+          }
           this.refused.delete(peer);
           imported += outcome.changed;
           conflicts += outcome.conflicts;
