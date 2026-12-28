@@ -168,7 +168,7 @@ export function noticeDate(id: string): string {
  */
 export const NOTICES: readonly Notice[] = [
   {
-    id: 'refused-rollback',
+    id: '2026-12-28-refused-rollback',
     title: '保存を断られた操作は、画面もすぐ元に戻します',
     items: [
       'ゴミ箱へ移す・名前の変更・複製・並べ替えの保存が断られても、画面だけが変わったまま残り、再読み込みすると元に戻っていました。フォルダの移動と同じく、断られたらすぐ元の表示へ戻し、知らせにそう書きます',
