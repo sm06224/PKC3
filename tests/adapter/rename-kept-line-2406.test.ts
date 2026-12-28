@@ -7,10 +7,17 @@ import { renameKeptLinksLine } from '../../src/adapter/state/store-effects';
 
 describe('#2406 知らせの字', () => {
   it('知らせの字: 題名は「」で囲み(メッセージでは伏せる)、長い題名は切る', () => {
-    expect(renameKeptLinksLine('旧題', { notes: 2, reason: 'same-title' })).toBe('同じ題名のノートがほかにあるので、2 件のノートの「[[旧題]]」は書き換えていません');
+    expect(renameKeptLinksLine('旧題', { notes: 2, reason: 'same-title' })).toBe('2 件のノートの「[[旧題]]」は、リンク先が無くなりました(同じ題名のノートがほかにあるので、書き換えていません)');
     expect(renameKeptLinksLine('旧題', undefined)).toBe('');
     expect(renameKeptLinksLine('あ'.repeat(30), { notes: 1, reason: 'unwritable' })).toBe(
-      `新しい題名は [[ ]] の中に書けない字を含むので、1 件のノートの「[[${'あ'.repeat(24)}…]]」は書き換えていません`,
+      `1 件のノートの「[[${'あ'.repeat(24)}…]]」は、リンク先が無くなりました(新しい題名は [[ ]] の中に書けない字を含むので、書き換えていません)`,
     );
+  });
+
+  it('🔴 #2410 前の題名のノートがほかにも在る時は、リンクがそちらを指すと言う(直す前は理由だけで、今どうなったかが無かった)', () => {
+    expect(renameKeptLinksLine('双子', { notes: 1, reason: 'old-title-shared' })).toBe(
+      '1 件のノートの「[[双子]]」は、同じ題名のほかのノートを指します(書き換えていません)',
+    );
+    expect(renameKeptLinksLine('旧題', { notes: 1, reason: 'same-title' })).toContain('リンク先が無くなりました');
   });
 });
