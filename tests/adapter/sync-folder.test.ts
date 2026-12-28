@@ -1015,3 +1015,34 @@ describe('再現: 取り込みを取り消す(Q-061・Q-062)', () => {
     expect(await titles(B.d), '取り消したノートが戻った').not.toContain('送ったメモ');
   });
 });
+
+describe('再現 Q-062 の形を変える', () => {
+  async function paired(): Promise<{ A: Rig; B: Rig }> {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put('n0', '前からのメモ', '本文 0');
+    for (const r of [A, B]) await r.sf.pick();
+    for (let i = 0; i < 2; i++) for (const r of [A, B]) await r.sf.syncNow(false);
+    return { A, B };
+  }
+  it.each([
+    ['3 件書く', 3, false],
+    ['3 件書く・B が取り消す前に自動の同期', 3, true],
+    ['1 件書く・B 自動 2 回', 1, false],
+  ])('Q-062 変形: %s', async (_l, n, preAuto) => {
+    const { A, B } = await paired();
+    await A.d.put('n1', '送ったメモ', '本文 1');
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(true);
+    if (preAuto) await B.sf.syncNow(false);
+    await B.d.undo!.run();
+    expect(await titles(B.d), '前提: B から消えた').not.toContain('送ったメモ');
+    for (let i = 0; i < n; i++) await A.d.put(`m${i}`, `別のメモ ${i}`, `本文 ${i}`);
+    await A.sf.syncNow(false);
+    await B.sf.syncNow(false);
+    await B.sf.syncNow(false);
+    expect(await titles(B.d), '前提: 別のメモは届いた').toContain('別のメモ 0');
+    expect(await titles(B.d), '取り消したノートが戻った').not.toContain('送ったメモ');
+  });
+});
