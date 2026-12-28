@@ -513,6 +513,7 @@ import { resolveRelationTarget } from '@features/relation/target-label';
 import { renameOfferingUndo, takeRenameUndo } from '@adapter/ui/render/rename-undo';
 import { noticeUnlessRefused } from '@adapter/ui/render/refusal-watch';
 import { offerStackClearUndo, takeStackUndo } from '@adapter/ui/render/stack-undo';
+import { offerPaneRestore, paneFoldName, takePaneFoldOffer } from '@adapter/ui/render/pane-fold-offer';
 import { offerJumpBack, restoreScroll, snapshotScroll, takeJumpBack } from '@adapter/ui/render/jump-back';
 import { appPhone } from '@adapter/ui/render/phone-layout';
 import { appKeymap, type KeymapStore } from '@adapter/ui/render/keymap';
@@ -11958,6 +11959,28 @@ const ACTIONS: Record<string, ActionHandler> = {
       if (revealAppendPane(root)) return;
     }
     applyPaneVisibility(root, appPanes.toggle(id));
+    /**
+     * 🔴 **境目の線を押して畳んだ直後は、戻し方を短く知らせる**(#2380 / Q-078)。⚠ 線から来た時だけ ── 「…」の一覧・ショートカットキー・
+     *   「操作を探す」から畳んだ人には足さない。常に出る目印は足さない(user 指示 2026-11-22「目立ちすぎ」)。
+     */
+    if (target.closest('[data-pkc-region="pane-grip"]') !== null && appPanes.getHidden().includes(id)) offerPaneRestore(dispatcher, id);
+  },
+  /**
+   * 🔴 **境目の線で畳んだ直後の「○○を戻す」**(#2380 / Q-078)。⚠ 戻すだけ ── もう出ているペインを畳み直さない(押し口が
+   *   「メッセージ」の「直前の操作」に残っていて、後から押されることがある)。
+   */
+  'restore-pane': (dispatcher, target) => {
+    takePaneFoldOffer();
+    const id = target.getAttribute('data-pkc-pane');
+    if (id === null || !isPaneId(id)) return;
+    if (appPhone.isPhone() && (COLUMN_PANES as readonly string[]).includes(id)) return;
+    const root = target.closest<HTMLElement>('[data-pkc-slot="root"]') ?? target.ownerDocument.body;
+    if (!appPanes.getHidden().includes(id)) {
+      dispatcher.dispatch({ type: 'OP_NOTICE', message: `${paneFoldName(id)}はもう出ています` });
+      return;
+    }
+    applyPaneVisibility(root, appPanes.toggle(id));
+    dispatcher.dispatch({ type: 'OP_NOTICE', message: `${paneFoldName(id)}を戻しました` });
   },
   /**
    * 🔴 **置換の帯を開く・閉じる**(#191)。⚠ 開いたら**探す欄へ focus** ──
