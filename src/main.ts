@@ -158,7 +158,7 @@ import { installAppendAutofold } from '@adapter/ui/render/append-autofold';
 import { appPaneSizes, applyPaneSizes } from '@adapter/ui/render/pane-size';
 import { appGroupFold } from '@adapter/ui/render/group-fold';
 import { installPaneResize } from '@adapter/ui/render/pane-resize';
-import { offerPaneRestore } from '@adapter/ui/render/pane-fold-offer';
+import { offerPaneRestore, setPaneFoldKeeper } from '@adapter/ui/render/pane-fold-offer';
 import { installTooltip } from '@adapter/ui/render/tooltip';
 import { installEditorPrint } from '@adapter/ui/render/print-editing';
 import { installPlaceConnect } from '@adapter/ui/render/place-connect';
@@ -2755,6 +2755,11 @@ export async function startApp(root: HTMLElement): Promise<AppHandle> {
       dispatcher.dispatch({ type: 'NOTICE_EXPIRED', message: text });
     },
     isHeld: toastHeld,
+  });
+  // 🔴 線で畳んだ直後の「○○を戻す」も、時間で消える前に「直前の操作」へ控える(#2384。寿命の口と同じ控え方)
+  setPaneFoldKeeper(() => {
+    const keptNow = snapshotKeptActions(regions.status);
+    if (keptNow.length > 0) messageEntry.setKeptActions(keptNow);
   });
   const showStatus = (text: string, opts?: StatusOptions): void => statusNotices!.show(text, opts);
   // 🔴 断られて取り消した操作の「…しました」を札から取り下げる口(#2317、Q-024 の直し残し)

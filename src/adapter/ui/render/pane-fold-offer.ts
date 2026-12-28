@@ -13,7 +13,7 @@
  * | 場面 | 起きること |
  * |---|---|
  * | 境目の線を押して畳んだ / 線を引いて畳んだ | 知らせと「○○を戻す」を出す |
- * | 数秒経つ(`PANE_FOLD_OFFER_MS`) | 知らせごと降ろす(押し口は「メッセージ」の「直前の操作」に残る) |
+ * | 数秒経つ(`PANE_FOLD_OFFER_MS`) | 押し口を「メッセージ」の「直前の操作」へ控えてから、知らせごと降ろす(`setPaneFoldKeeper`) |
  * | 次の知らせが来た | 字が変わるので押し口だけ畳む(`status-open.ts` の作法) |
  * | 自分で戻した | 押し口は残っていても、押すと「もう出ています」で何もしない(畳み直さない) |
  */
@@ -31,6 +31,19 @@ interface Pending {
 }
 
 let pending: Pending | null = null;
+
+/**
+ * 🔴 **時間で降ろす前に、押し口を「直前の操作」へ控える口**(#2384 / Q-078 の直し残し)。
+ * ⚠ 直す前は、この部品の時計が知らせを直接降ろしていたので、浮き札の寿命の口(`main.ts` の `expire`。控えてから降ろす)を
+ *   通らず、7 秒で消えた「○○を戻す」が「直前の操作」に残らなかった(お知らせの字と違った。開発版の画面で 1 回)。
+ * 控える中身は `main.ts` が持つ(画面の下の押し口を `snapshotKeptActions` で写す)── ここは呼ぶ時だけを決める。
+ */
+let keeper: (() => void) | null = null;
+
+/** `main.ts` が 1 度だけ渡す(test は自分の控えを渡す)。`null` で外す。 */
+export function setPaneFoldKeeper(fn: (() => void) | null): void {
+  keeper = fn;
+}
 
 /** ペインの呼び名(知らせ・押し口の字)。 */
 export function paneFoldName(pane: PaneId): string {
@@ -68,7 +81,14 @@ export function offerPaneRestore(dispatcher: Dispatcher, pane: PaneId): void {
   const p: Pending = { pane, message, dispatcher, timer: null };
   pending = p;
   p.timer = setTimeout(() => {
-    if (pending === p) clearPaneFoldOffer();
+    if (pending !== p) return;
+    // 🔴 降ろす**前**に控える(降ろした後は押し口が畳まれて写せない)。控えに失敗しても降ろすのは止めない
+    try {
+      keeper?.();
+    } catch {
+      /* 控えられなくても、知らせは時間で降ろす */
+    }
+    clearPaneFoldOffer();
   }, PANE_FOLD_OFFER_MS);
   dispatcher.dispatch({ type: 'OP_NOTICE', message });
 }
