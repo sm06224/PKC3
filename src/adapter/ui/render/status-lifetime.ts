@@ -109,6 +109,12 @@ export interface StatusNoticesDeps {
   readonly isHeld?: () => boolean;
   /** 今の時刻(ms)。既定は `Date.now`。test が差し替える(待たされた処理の見分け)。 */
   readonly now?: () => number;
+  /**
+   * 🔴 **新しい知らせが出た**(進行中の字は数えない)── 前の「直前の操作」は役目を終える(#2393 / Q-079)。
+   * ⚠ 直す前は `main.ts` の描画が「画面下に字が出ている間は毎回」消していた。時計で降ろす押し口(ゴミ箱・情報ペイン …)は、
+   *   控えた直後も札に同じ字が残る(札の寿命は 30 秒)ので、控えたそばから消され、「直前の操作」に何も残らなかった(開発版の画面)。
+   */
+  readonly onNewNotice?: () => void;
 }
 
 export interface StatusNotices {
@@ -216,6 +222,7 @@ export function createStatusNotices(deps: StatusNoticesDeps): StatusNotices {
         deps.paintActions();
         return;
       }
+      deps.onNewNotice?.();
       deps.post(text, opts);
       // 🔴 待たされた処理の結果か(#2138 ⑦)── 進行中を長く出した後に届いた結果だけ長く残す
       waited = progressSince !== null && now() - progressSince >= LONG_PROGRESS_MS;

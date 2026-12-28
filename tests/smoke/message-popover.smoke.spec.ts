@@ -151,6 +151,38 @@ test('🔴 常設の帯が無い ── 浮き札が出ても配置が動かず�
   await openMessagePopover(page);
   await page.keyboard.press('Escape');
 
+  /**
+   * ⑤ 🔴 **7 秒で消えた「元に戻す」も「直前の操作」に残り、押すと戻る**(#2393 / 外部レビュー Q-079)。開発版の画面(1 回)で、
+   *   時間で消えた後に「メッセージ」を開いても「直前の操作」が出なかった(部品の test は通っていた)。⚠ × で閉じる道(上)ではなく、
+   *   **時間で消える道**をそのまま通す。⚠ 札にマウスを載せない(載せている間は消えない作り)。
+   */
+  await rows.nth(0).click();
+  await rows.nth(1).click({ modifiers: ['ControlOrMeta'] });
+  await clickReal(page, '[data-pkc-action="delete-selected"]');
+  await expect(rows, '⑤ 前提: 消えていない').toHaveCount(0);
+  await expect(undo, '⑤ 前提: 「元に戻す」が出ていない').toBeVisible();
+  await page.mouse.move(5, 5);
+  await expect(undo, '7 秒で消えない').toBeHidden({ timeout: 15_000 });
+  const pop5 = await openMessagePopover(page);
+  const kept5 = pop5.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
+  await expect(kept5, '7 秒で消えた「元に戻す」が「直前の操作」に残っていない').toHaveText('元に戻す');
+  await clickReal(page, kept5);
+  await expect(rows, '「直前の操作」の「元に戻す」で戻らない').toHaveCount(2);
+  await page.keyboard.press('Escape');
+
+  // ⑥ 🔴 線で畳んだ直後の「情報ペインを戻す」も同じ(#2393)
+  const shell = page.locator('[data-pkc-region="shell"]');
+  await clickReal(page, '[data-pkc-region="pane-grip"][data-pkc-pane="inspector"]');
+  await expect(shell, '⑥ 前提: 線で畳めていない').toHaveAttribute('data-pkc-hidden-panes', /inspector/);
+  await expect(undo).toHaveText('情報ペインを戻す');
+  await page.mouse.move(5, 5);
+  await expect(undo, '7 秒で消えない(情報ペイン)').toBeHidden({ timeout: 15_000 });
+  const pop6 = await openMessagePopover(page);
+  const kept6 = pop6.locator('[data-pkc-field="popover-kept"] [data-pkc-action]');
+  await expect(kept6, '「情報ペインを戻す」が「直前の操作」に残っていない').toHaveText('情報ペインを戻す');
+  await clickReal(page, kept6);
+  await expect(shell, '「直前の操作」から押しても情報ペインが戻らない').not.toHaveAttribute('data-pkc-hidden-panes', /inspector/);
+
   expect(errors, 'pageerror').toEqual([]);
 });
 
@@ -350,3 +382,4 @@ test('🔴 警告・状態は帯が無くても読める ── 編集中は入�
   expect(live.polite).toBe('polite');
   expect(errors).toEqual([]);
 });
+
