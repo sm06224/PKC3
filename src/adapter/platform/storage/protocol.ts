@@ -1552,7 +1552,8 @@ export interface ResultMap {
    * 並びが変わってよい。⚠ 切ったときは `truncated`。
    */
   searchDetail: { rows: SearchDetailRow[]; truncated: boolean };
-  findBacklinks: { lids: string[]; truncated: boolean };
+  /** `titleOnly` = 題名だけで指していて、同じ題名のノートが残る参照元(#2413)。古い worker は返さない。 */
+  findBacklinks: { lids: string[]; truncated: boolean; titleOnly?: string[] };
   findUnlinkedMentions: { items: Array<{ lid: string; count: number }>; truncated: boolean };
   /** ⚠ 書いていなければ `wrote: null`(相手が消えた / もう言及が無い)。 */
   linkMentions: { wrote: { lid: string; body: string; stamps: EntryStamps } | null; links: number };
@@ -1658,6 +1659,7 @@ export interface ResultMap {
      *   (どれを指すか決められない)、`unwritable` = 新しい題名が `[[ ]]` に書けない。⚠ 旧い worker は返さない(知らせが出ないだけ)。
      */
     kept?: { notes: number; reason: 'same-title' | 'old-title-shared' | 'unwritable' };
+    takeover?: { notes: number };
   };
   /** ⚠ 行が無ければ `null`(消えたノートの改名 ack を握り潰さない)。 */
   renameEntry: EntryStamps | null;

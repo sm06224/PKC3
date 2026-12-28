@@ -89,6 +89,7 @@ export function reducePersisted(state: AppState, action: PersistedAction): Reduc
                 lids: action.lids,
                 truncated: action.truncated,
                 ...(action.failed ? { failed: true as const } : {}),
+                ...(action.titleOnly !== undefined && action.titleOnly.length > 0 ? { titleOnly: action.titleOnly } : {}),
               },
             },
             events: [],

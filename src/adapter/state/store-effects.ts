@@ -239,7 +239,7 @@ export interface StorePort {
    * 🔴 このノートを参照しているノート(#348)。⚠ **optional** ── 古い worker が
    * service worker のキャッシュに残っている端末では未知の op になる。
    */
-  findBacklinks?(lid: string): Promise<{ lids: string[]; truncated: boolean }>;
+  findBacklinks?(lid: string): Promise<{ lids: string[]; truncated: boolean; titleOnly?: string[] }>;
   /** 🔴 リンクのない言及(#1966 4-1)。⚠ **optional**(古い worker・test の fake では行ごと出さない)。 */
   findUnlinkedMentions?(lid: string): Promise<{ items: Array<{ lid: string; count: number }>; truncated: boolean }>;
   /** 🔴 前の日の未完了を引き継ぐ(#1966 4-4)。⚠ **optional**。 */
@@ -373,6 +373,7 @@ export interface StorePort {
     links: number;
     /** 🔴 書き換えなかった `[[旧い題名]]` を持つノートの数と理由(#2406)。省略 = 無い(旧い worker も返さない)。 */
     kept?: { notes: number; reason: 'same-title' | 'old-title-shared' | 'unwritable' };
+    takeover?: { notes: number };
   }>;
   persistEntry(
     entry: EntryUpsert,
@@ -2763,12 +2764,14 @@ export function connectStoreEffects(
                 }
               });
               const keptLine = renameKeptLinksLine(ev.oldTitle, r.kept);
-              if (r.wrote.length > 0 || keptLine !== '') {
+              // 🔴 新しい題名の [[ ]] がこれからこのノートを開く数も言う(#2414 / Q-090)── 行き先が知らせなしで入れ替わっていた
+              const takeoverLine = renameTakeoverLine(newTitle, r.takeover);
+              if (r.wrote.length > 0 || keptLine !== '' || takeoverLine !== '') {
                 // 🔴 改名の「元に戻す」を消さない(#2406)── 次の知らせで畳まれる前に「直前の操作」へ控える
                 keepOfferActions();
                 dispatcher.dispatch({
                   type: 'OP_NOTICE',
-                  message: [r.wrote.length > 0 ? `${r.wrote.length} 件のノートのリンクの字も更新しました` : '', keptLine]
+                  message: [r.wrote.length > 0 ? `${r.wrote.length} 件のノートのリンクの字も更新しました` : '', keptLine, takeoverLine]
                     .filter((x) => x !== '')
                     .join('。'),
                 });
@@ -5493,4 +5496,20 @@ export function renameKeptLinksLine(oldTitle: string, kept: { notes: number; rea
   if (kept.reason === 'old-title-shared') return `${head}、同じ題名のほかのノートを指します(書き換えていません)`;
   const why = kept.reason === 'same-title' ? '同じ題名のノートがほかにあるので' : '新しい題名は [[ ]] の中に書けない字を含むので';
   return `${head}、リンク先が無くなりました(${why}、書き換えていません)`;
+}
+
+/** 題名を知らせに入れる時の切り方(「」で囲む。長い題名は `KEPT_TITLE_MAX` 字で切る)。 */
+export function shownLinkTitle(title: string): string {
+  const t = [...title.trim()];
+  return t.length > KEPT_TITLE_MAX ? `${t.slice(0, KEPT_TITLE_MAX).join('')}…` : t.join('');
+}
+
+/**
+ * 🔴 **新しい題名の `[[題名]]` が、これから名前を変えたノートを開く 1 行**(#2414 / 外部レビュー Q-090)。無ければ `''`。
+ * ⚠ 直す前は、同じ題名のノートが既に在る題名へ変え、変えた方が一覧で上に来ると、ほかのノートのリンクの行き先が
+ *   字も見た目も同じまま入れ替わり、何も言わなかった(画面 1 回)。
+ */
+export function renameTakeoverLine(newTitle: string, takeover: { notes: number } | undefined): string {
+  if (takeover === undefined || takeover.notes <= 0) return '';
+  return `${takeover.notes} 件のノートの「[[${shownLinkTitle(newTitle)}]]」は、これからこのノートを開きます(前は同じ題名のほかのノートを開いていました)`;
 }

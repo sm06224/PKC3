@@ -135,3 +135,42 @@ describe('#2407 続けてリンクの字だけを書き換えた時は版をま�
     expect(bodies.map((b) => b?.body)).toEqual(expect.arrayContaining(['一 [[U0]]\n', '二 [[U1]]\n']));
   });
 });
+
+describe('#2414 改名でリンクの行き先が入れ替わる数を返す(Q-090)', () => {
+  it('🔴 新しい題名のノートが既に在り、変えた方が上に来ると、[[新題]] がこれから開く先が変わった数を返す', async () => {
+    await put('x1', '別件', 'X1\n', 30);
+    await put('x2', '行き先', 'X2\n', 31);
+    await put('xk', 'リンク元X', '[[行き先]]\n', 32);
+    const r = await rename('x1', '別件', '行き先');
+    expect(await bodyOf('xk'), '字は書き換えない').toBe('[[行き先]]\n');
+    expect(r.takeover, '直す前は何も返さず、知らせが出なかった').toEqual({ notes: 1 });
+  });
+
+  it('対照: 変えた方が下に来る(前と同じノートを開く)時は返さない', async () => {
+    await put('y1', '行き先Y', 'Y1\n', 40);
+    await put('y2', '別件Y', 'Y2\n', 41);
+    await put('yk', 'リンク元Y', '[[行き先Y]]\n', 42);
+    const r = await rename('y2', '別件Y', '行き先Y');
+    expect(r.takeover).toBeUndefined();
+  });
+});
+
+describe('#2413 ゴミ箱へ移しても同じ題名のほかのノートを開く参照元を返す(Q-091)', () => {
+  it('🔴 題名だけで指していて、同じ題名のノートが残る参照元を titleOnly に入れる(番号で指す物は入れない)', async () => {
+    await put('z1', '双子Z', 'Z1\n', 50);
+    await put('z2', '双子Z', 'Z2\n', 51);
+    await put('zk1', 'リンク元Z1', '[[双子Z]]\n', 52);
+    await put('zk2', 'リンク元Z2', '[双子Z](entry:z1)\n', 53);
+    const r = await request({ op: 'findBacklinks', cid: CID, lid: 'z1' });
+    expect([...r.lids].sort()).toEqual(['zk1', 'zk2']);
+    expect(r.titleOnly, '直す前は見分けを返さず、全部「開けません」と言った').toEqual(['zk1']);
+  });
+
+  it('対照: 同じ題名のノートが残らなければ titleOnly を返さない', async () => {
+    await put('w1', '一人W', 'W1\n', 60);
+    await put('wk', 'リンク元W', '[[一人W]]\n', 61);
+    const r = await request({ op: 'findBacklinks', cid: CID, lid: 'w1' });
+    expect(r.lids).toEqual(['wk']);
+    expect(r.titleOnly).toBeUndefined();
+  });
+});
