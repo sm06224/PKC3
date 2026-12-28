@@ -15,7 +15,8 @@ import { installPaneResize } from '../../src/adapter/ui/render/pane-resize';
 import { AppendBoxRenderer } from '../../src/adapter/ui/render/append-box';
 import { appPanes } from '../../src/adapter/ui/render/pane-visibility';
 import { paintStatusUndo } from '../../src/adapter/ui/render/status-open';
-import { clearPaneFoldOffer, currentPaneFoldOffer, offerPaneRestore, PANE_FOLD_OFFER_MS } from '../../src/adapter/ui/render/pane-fold-offer';
+import { clearPaneFoldOffer, currentPaneFoldOffer, offerPaneRestore, PANE_FOLD_OFFER_MS, setPaneFoldKeeper } from '../../src/adapter/ui/render/pane-fold-offer';
+import { snapshotKeptActions, type KeptAction } from '../../src/adapter/ui/render/message-entry';
 import { blocksFor, decl, stripComments, withoutMedia } from '../helpers/css-blocks';
 
 let detach: (() => void) | null = null;
@@ -65,6 +66,7 @@ afterEach(() => {
   detach = null;
   stopBind = null;
   clearPaneFoldOffer();
+  setPaneFoldKeeper(null);
   vi.useRealTimers();
 });
 
@@ -138,5 +140,61 @@ describe('境目の線で畳んだ直後の「○○を戻す」(#2380 / Q-078)'
     const blocks = blocksFor(css, "[data-pkc-region='pane-grip']:not([data-pkc-axis='y'])::after");
     expect(blocks.length, '規則が見つからない(検査の空振り)').toBeGreaterThan(0);
     expect(blocks.some((b) => decl('content', 'none').test(b)), '左右の境目に常に出る目印が戻った').toBe(true);
+  });
+});
+
+/**
+ * 🔴 **7 秒で消えた「○○を戻す」が「メッセージ」の「直前の操作」に残る**(#2384 / Q-078 の直し残し)。
+ * 開発版の画面(1 回): 消えた後、「直前の操作」にボタンが無かった(お知らせの字と違う)。⚠ 直す前の test は「降ろす」しか見ていなかった。
+ * 見る物: 時間で降ろす**前**に控えが呼ばれ、その時は押し口がまだ画面の下に在る / 控えた押し口を後で押すと戻る。
+ */
+describe('#2384 時間で消えた「○○を戻す」は「直前の操作」に残る', () => {
+  it('🔴 降ろす前に控えが呼ばれ、控えた「情報ペインを戻す」を後で押すと戻る', () => {
+    vi.useFakeTimers();
+    const root = mounted();
+    const status = document.createElement('div');
+    root.append(status);
+    const btn = document.createElement('button');
+    btn.setAttribute('data-pkc-field', 'status-undo');
+    status.append(btn);
+    // main.ts と同じ: 知らせが変わるたびに画面の下の押し口を塗る
+    const paint = (): void => {
+      btn.hidden = !paintStatusUndo(btn, d.getState(), d.getState().notice ?? '');
+    };
+    d.onState(paint);
+    let kept: KeptAction[] = [];
+    let noticeAtKeep: string | null | undefined;
+    setPaneFoldKeeper(() => {
+      noticeAtKeep = d.getState().notice;
+      kept = snapshotKeptActions(status);
+    });
+    grip(root, 'inspector').click();
+    paint();
+    expect(hidden(root), '前提: 畳めていない').toBe('inspector');
+    expect(btn.hidden, '前提: 押し口が出ていない').toBe(false);
+    vi.advanceTimersByTime(PANE_FOLD_OFFER_MS + 1);
+    expect(noticeAtKeep, '控える前に知らせを降ろした(控えが呼ばれない)').toBe('情報ペインを折りたたみました(境目の線を押すと戻ります)');
+    expect(kept.map((k) => k.label), '「直前の操作」に残らない').toEqual(['情報ペインを戻す']);
+    expect(kept[0]!.attrs['data-pkc-action']).toBe('restore-pane');
+    expect(kept[0]!.attrs['data-pkc-pane']).toBe('inspector');
+    expect(d.getState().notice, '降ろしていない').toBeNull();
+    // 「直前の操作」の押し口(属性を写した物)を後で押す
+    const later = document.createElement('button');
+    for (const [k, v] of Object.entries(kept[0]!.attrs)) later.setAttribute(k, v);
+    later.textContent = kept[0]!.label;
+    root.append(later);
+    later.click();
+    expect(hidden(root), '控えた押し口で戻らない').toBe('');
+  });
+
+  it('対照: 戻した後に時間が来ても控えない(押し口が無いので空のまま)', () => {
+    vi.useFakeTimers();
+    const root = mounted();
+    let called = 0;
+    setPaneFoldKeeper(() => void called++);
+    grip(root, 'inspector').click();
+    grip(root, 'inspector').click();
+    vi.advanceTimersByTime(PANE_FOLD_OFFER_MS + 1);
+    expect(called, '戻した後にも控えを呼んだ').toBe(0);
   });
 });
