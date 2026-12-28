@@ -976,3 +976,42 @@ describe('#2363 古い版の端末と混ざったとき(まねた古い端末)',
     noFailures(rs);
   });
 });
+
+/**
+ * 🔴 **#2371(Q-072): フォルダの入れ子を逆にして同期しても、片方がいちばん上へ出ない**。
+ * ⚠ 直す前は、受け取る側が 1 件ずつ 1 回だけ置き場所を変えていたので、外側だったフォルダを先に内側へ入れようとした時に
+ *   「輪になる」と断り、いちばん上へ置いたままにしていた(ID の順しだいで起きる)。それが元の端末にも返った。
+ */
+describe('#2371 フォルダの入れ子を逆にして同期する(Q-072)', () => {
+  const parentOf = async (d: SyncDevice, lid: string): Promise<string | null> => {
+    const rels = await d.request({ op: 'listRelations', cid: d.cid });
+    return rels.find((r) => r.kind === 'structural' && r.to_lid === lid)?.from_lid ?? null;
+  };
+  const roundAll = async (rs: Rig[], times = 2): Promise<void> => {
+    for (let i = 0; i < times; i++) for (const r of rs) await r.sf.syncNow(false);
+  };
+  it.each([
+    ['外側の ID が先', 'a-F', 'b-G'],
+    ['外側の ID が後', 'b-F', 'a-G'],
+  ])('🔴 F の中の G を出してから F を G の中へ入れる → 両方の端末で G の中に F(%s)', async (_l, F, G) => {
+    const folder = new FakeFolder();
+    const A = await rig('A', folder);
+    const B = await rig('B', folder);
+    await A.d.put(F, 'フォルダF', '', { archetype: 'folder', parent: null });
+    await A.d.put(G, 'フォルダG', '', { archetype: 'folder', parent: F });
+    await A.d.put('n1', '中のメモ', '本文', { parent: G });
+    for (const r of [A, B]) await r.sf.pick();
+    await roundAll([A, B]);
+    expect(await parentOf(B.d, G), '前提: B でも F の中に G').toBe(F);
+    // A: G をいちばん上へ出し、同期の前に F を G の中へ
+    await A.d.put(G, 'フォルダG', '', { archetype: 'folder', parent: null });
+    await A.d.put(F, 'フォルダF', '', { archetype: 'folder', parent: G });
+    await roundAll([A, B]);
+    for (const r of [A, B]) {
+      expect(await parentOf(r.d, F), `${r.d.name}: F が G の中に無い`).toBe(G);
+      expect(await parentOf(r.d, G), `${r.d.name}: G がいちばん上に無い`).toBeNull();
+      expect(await parentOf(r.d, 'n1'), `${r.d.name}: 中のメモが動いた`).toBe(G);
+    }
+    expect([...A.says, ...B.says].join('\n'), 'いちばん上へ置いたと知らせた').not.toContain('いちばん上へ置いた');
+  });
+});
