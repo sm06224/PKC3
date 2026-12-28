@@ -47,6 +47,48 @@ export interface KeptAction {
   readonly label: string;
   /** `data-pkc-*` の属性(`data-pkc-action` / `data-pkc-entry` / 日付 …)をそのまま写す。 */
   readonly attrs: Readonly<Record<string, string>>;
+  /** 浮き札のどの押し口だったか(`status-undo` / `status-open` …)。省略 = 分からない(中身を戻す押し口とは数えない)。 */
+  readonly field?: string;
+  /**
+   * 🔴 控えた時の知らせの字(#2399 / Q-083)── 「元に戻す」だけでは何を戻すか分からないので、隣に添える。省略 = 字が無かった。
+   */
+  readonly note?: string;
+}
+
+/**
+ * 🔴 **画面の位置を戻すだけの押し口**(#2399)── 同じ `status-undo` の器でも、ノートの中身や場所は戻さない
+ *   (ペインを戻す・飛ぶ前の位置へ戻る)。「直前の操作」の「元に戻す」を入れ替えない。
+ */
+const VIEW_ONLY_UNDO: ReadonlySet<string> = new Set(['restore-pane', 'undo-jump']);
+
+/** 🔴 ノートの中身や場所を戻す押し口か(#2399)。「直前の操作」に 1 つだけ置く。 */
+export function isContentUndo(k: KeptAction): boolean {
+  return k.field === 'status-undo' && !VIEW_ONLY_UNDO.has(k.attrs['data-pkc-action'] ?? '');
+}
+
+/** 「直前の操作」の中で同じ物と数える鍵。中身を戻す押し口は全部 1 つの鍵(新しい 1 つが前の 1 つと入れ替わる)。 */
+function keptKey(k: KeptAction): string {
+  return isContentUndo(k) ? 'content-undo' : `${k.field ?? ''}|${k.attrs['data-pkc-action'] ?? ''}`;
+}
+
+/** 「直前の操作」に並べる数の上限。⚠ 古い物から落とす。 */
+export const KEPT_ACTIONS_LIMIT = 4;
+
+/**
+ * 🔴 **新しい知らせの押し口と同じ物だけ、前の控えから外す**(#2399 / Q-083)。
+ * ⚠ #2398 は押し口を持つ知らせなら何でも控えを空にしたので、ゴミ箱の「元に戻す」が、情報ペインを畳んだ知らせ
+ *   (「情報ペインを戻す」)や「開く」だけの知らせで消えた(開発版の画面 1 回・部品 1 回)。
+ * 🔑 同じ物を外すのは、同じ受け手の押し口が 2 つ並ぶと、古い方を押しても新しい方の中身が戻るため
+ *   (時計で消える前の受け手は、出ている中身を先に使う)。中身を戻す押し口は 1 つの鍵 = 新しい 1 つで入れ替わる。
+ */
+export function retireKept(prev: readonly KeptAction[], incoming: readonly KeptAction[]): KeptAction[] {
+  const keys = new Set(incoming.map(keptKey));
+  return prev.filter((k) => !keys.has(keptKey(k)));
+}
+
+/** 🔴 控えに足す(#2399)── 新しい物を先頭に、同じ物は新しい方だけ、上限まで。 */
+export function mergeKept(prev: readonly KeptAction[], incoming: readonly KeptAction[]): KeptAction[] {
+  return [...incoming, ...retireKept(prev, incoming)].slice(0, KEPT_ACTIONS_LIMIT);
 }
 
 const KEPT_FIELDS: ReadonlySet<string> = new Set([
@@ -61,11 +103,14 @@ const KEPT_FIELDS: ReadonlySet<string> = new Set([
 /** 浮き札に出ている押し口(閉じる・バックアップ・OK を除く)を控える。⚠ 浮き札が消える**前**に呼ぶ。 */
 export function snapshotKeptActions(status: ParentNode): KeptAction[] {
   const out: KeptAction[] = [];
+  // 🔴 知らせの字を添える(#2399)── 「元に戻す」だけでは何を戻すか分からない
+  const note = (status.querySelector<HTMLElement>('[data-pkc-field="status-text"]')?.textContent ?? '').trim();
   for (const b of Array.from(status.querySelectorAll<HTMLElement>('button[data-pkc-action]'))) {
-    if (b.hidden || !KEPT_FIELDS.has(b.getAttribute('data-pkc-field') ?? '')) continue;
+    const field = b.getAttribute('data-pkc-field') ?? '';
+    if (b.hidden || !KEPT_FIELDS.has(field)) continue;
     const attrs: Record<string, string> = {};
     for (const a of Array.from(b.attributes)) if (a.name.startsWith('data-pkc-') && a.name !== 'data-pkc-field') attrs[a.name] = a.value;
-    out.push({ label: b.textContent ?? '', attrs });
+    out.push({ label: b.textContent ?? '', attrs, field, ...(note === '' ? {} : { note }) });
   }
   return out;
 }
@@ -277,11 +322,22 @@ export function paintMessagePopover(
   if (keptSec !== null && keptActs !== null) {
     keptActs.replaceChildren();
     for (const k of kept) {
+      // 🔴 1 件 = 押し口 + 控えた時の知らせの字(#2399)。⚠ 押し口は `popover-kept-actions` の中に置く(受け手が見分ける)
+      const row = doc.createElement('div');
+      row.setAttribute('data-pkc-field', 'popover-kept-item');
       const b = doc.createElement('button');
       b.type = 'button';
       for (const [n, v] of Object.entries(k.attrs)) b.setAttribute(n, v);
       b.textContent = k.label;
-      keptActs.append(b);
+      row.append(b);
+      if (k.note !== undefined) {
+        b.title = k.note;
+        const n = doc.createElement('span');
+        n.setAttribute('data-pkc-field', 'popover-kept-note');
+        n.textContent = k.note;
+        row.append(n);
+      }
+      keptActs.append(row);
     }
     keptSec.hidden = kept.length === 0;
   }
@@ -326,6 +382,12 @@ export interface MessagePopoverController {
   setModel(model: MessageStatusModel): void;
   /** 消えた浮き札の押し口を「直前の操作」に残す(空 = 消す)。 */
   setKeptActions(list: readonly KeptAction[]): void;
+  /** 🔴 消えた押し口を「直前の操作」に**足す**(#2399。同じ物は新しい方だけ、中身を戻す押し口は 1 つ)。 */
+  keepActions(list: readonly KeptAction[]): void;
+  /** 🔴 新しい知らせの押し口と同じ物だけ「直前の操作」から外す(#2399)。 */
+  retireKeptFor(list: readonly KeptAction[]): void;
+  /** いま「直前の操作」に出している物(test と配線の確かめ用)。 */
+  keptActions(): readonly KeptAction[];
   /** 最近のメッセージが変わった(開いていれば描き直す)。 */
   refresh(): void;
   /** クリックで開く / 閉じる(ホバーで開いていたら固定にする)。 */
@@ -365,7 +427,7 @@ export function installMessagePopover(root: HTMLElement, deps: PopoverDeps = {})
   let model = EMPTY_MODEL;
   let modelKey = '';
   let kept: readonly KeptAction[] = [];
-  let keptKey = '[]';
+  let keptJson = '[]';
   let anchor: HTMLElement | null = null;
   let mode: 'hover' | 'click' = 'click';
   let openTimer: ReturnType<typeof setTimeout> | null = null;
@@ -530,9 +592,15 @@ export function installMessagePopover(root: HTMLElement, deps: PopoverDeps = {})
      *   押した後も残ると、もう戻せない「元に戻す」が残る。⚠ ここでは画面を描き直さない(押された button を外すと、
      *   この後に動く受け手が「直前の操作から押されたか」を読めない)── 次に開いた時に空で描く。
      */
-    if (t.closest('[data-pkc-field="popover-kept-actions"]') !== null) {
-      kept = [];
-      keptKey = '[]';
+    // 🔴 外すのは押した 1 件だけ(#2399)── 並んでいるほかの控えは残す
+    const row = t.closest('[data-pkc-field="popover-kept-item"]');
+    const box = row?.parentElement ?? null;
+    if (row !== null && box !== null && box.getAttribute('data-pkc-field') === 'popover-kept-actions') {
+      const i = Array.from(box.children).indexOf(row);
+      if (i >= 0) {
+        kept = kept.filter((_, j) => j !== i);
+        keptJson = JSON.stringify(kept);
+      }
     }
     // 🔴 「既読にする」(その場で結果が見える)と、閉じる(自分で閉じる。焦点を戻す)以外の押し口は、
     //   別の画面・ダイアログへ進むので、簡易履歴は役目を終える(開いた先の画面を覆わない。詳細メッセージ画面・バックアップ・録音の復元)
@@ -562,10 +630,19 @@ export function installMessagePopover(root: HTMLElement, deps: PopoverDeps = {})
     },
     setKeptActions(list) {
       const key = JSON.stringify(list);
-      if (key === keptKey) return;
-      keptKey = key;
+      if (key === keptJson) return;
+      keptJson = key;
       kept = list;
       if (isOpen()) paintPop();
+    },
+    keepActions(list) {
+      if (list.length > 0) this.setKeptActions(mergeKept(kept, list));
+    },
+    retireKeptFor(list) {
+      if (list.length > 0) this.setKeptActions(retireKept(kept, list));
+    },
+    keptActions() {
+      return kept;
     },
     refresh() {
       if (isOpen()) paintPop();
