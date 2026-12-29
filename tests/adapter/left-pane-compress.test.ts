@@ -81,6 +81,23 @@ describe('③-b 作るボタンの行は 3 点', () => {
     expect(more.title).toMatch(/^その他: /);
   });
 
+  /**
+   * 🔴 **探す欄に打っても、作る帯は動かない**(2026-12-29 実機評価)。⚠ 保存した検索の帯が作る帯の上に在った頃は、
+   *   1 字打つと「この検索を保存」が出て「+ ノート」「今日を開く」が 1 段下へずれた。
+   */
+  it('🔴 保存した検索の帯は作る帯より下(打つと出る行が、常用のボタンを押し下げない)', () => {
+    const { root } = mounted();
+    const sidebar = root.querySelector<HTMLElement>('[data-pkc-region="sidebar"]')!;
+    const order = [...sidebar.children].map((c) => c.getAttribute('data-pkc-region') ?? '');
+    const at = (r: string): number => order.indexOf(r);
+    // 空振り防止: どちらも左のペインの直下に在る
+    expect(at('saved-searches'), '保存した検索の帯が無い').toBeGreaterThan(-1);
+    expect(at('create-bar'), '作る帯が無い').toBeGreaterThan(-1);
+    expect(at('saved-searches')).toBeGreaterThan(at('create-bar'));
+    // 一覧よりは上(絞った一覧のすぐ上で、保存の口が一覧と離れない)
+    expect(at('saved-searches')).toBeLessThan(at('browse-host'));
+  });
+
   it('🔴 絞り込みの札・保存した検索・ピン留めは、下の線ではなく余白で区切る', () => {
     const css = withoutMedia(stripComments(readFileSync(join(__dirname, '../../src/styles/app.css'), 'utf-8')));
     for (const r of ['kind-bar', 'saved-searches', 'note-pins']) {

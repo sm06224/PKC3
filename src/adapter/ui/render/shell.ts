@@ -570,7 +570,11 @@ export function buildShell(root: HTMLElement): ShellRegions {
   kindBar.hidden = true;
 
   /**
-   * 🔴 **保存した検索の帯**(#1038 C1)。種類の札の**すぐ下**に置く(同じ「一覧の絞り方」)。
+   * 🔴 **保存した検索の帯**(#1038 C1)。
+   * 🔴 **作る帯の下に置く**(2026-12-29 実機評価)。⚠ 以前は種類の札のすぐ下(作る帯の上)で、探す欄に 1 字打つと
+   *   「この検索を保存」が出て、**作る帯(「+ ノート」・「今日を開く」)が 1 段ぶん下へずれた** ── 打っている最中に
+   *   常用のボタンが動く形(CLAUDE.md §2-10「同じものが常に同じ場所にある」)。作る帯の下なら、ずれるのは一覧だけ
+   *   (絞った一覧の上に「絞り込み中」の行が出るのと同じ所)。順は `tests/adapter/left-pane-compress.test.ts` が見張る。
    * ⚠ 器だけ置く(`hidden`)── 中身は `saved-searches.ts` が state と端末の記憶から描く。
    *   タブの外に置く理由は種類の札と同じ(面を変えても消えない)。
    */
@@ -961,9 +965,9 @@ export function buildShell(root: HTMLElement): ShellRegions {
     tabs,
     findBar,
     kindBar,
-    savedSearches,
     createBar,
     menu,
+    savedSearches,
     notePins,
     browseHost,
     commandList,
