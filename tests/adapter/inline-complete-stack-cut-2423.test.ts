@@ -61,7 +61,7 @@ describe('#2423 / #2424 候補の材料', () => {
     expect(shown, '前提: 8 件で切っている').toBe(COMPLETE_LIMIT);
     const total = entryPickTotal(metas, order, '報告', null);
     expect(total).toBe(12);
-    expect(completeCutNote(shown, total)).toBe('12 件のうち 8 件を出しています。続けて打つと絞れます');
+    expect(completeCutNote(shown, total)).toBe('候補 12 件のうち 8 件が入っています。続けて打つと絞れます');
     expect(completeCutNote(2, 2), '切っていなければ出さない').toBe('');
   });
 
