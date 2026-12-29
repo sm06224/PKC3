@@ -221,8 +221,14 @@ export function assetTotal(rows: readonly AssetRow[], query: string): number {
  *   9 件目を探している人は「無い」と読み、同じ物をもう一度作る。切っていなければ `''`(何も出さない)。
  * ⚠ 字は「ノートリンクを挿入」の知らせ(`entryPickNote`)と同じ形。
  */
+/**
+ * 🔴 言い方(#2437 / 外部レビュー Q-097)── 数える物の名前(候補)を書き、「出しています」は「入っています」にする。
+ * 「出しています」は「画面に見えている数」とも読め、送らないと全部は見えない箱の行と数え比べて合わないように読めた。
+ * ⚠ 替えるのは打ちながら出る候補(@ ・ / ・ (asset:)だけ。ノートリンクを挿入(`entryPickNote`)・検索などの
+ *    「出しています」は、50 件以上を並べる作りで数え比べる心配が小さいので、そのまま。
+ */
 export function completeCutNote(shown: number, total: number): string {
-  return shown < total ? `${String(total)} 件のうち ${String(shown)} 件を出しています。続けて打つと絞れます` : '';
+  return shown < total ? `候補 ${String(total)} 件のうち ${String(shown)} 件が入っています。続けて打つと絞れます` : '';
 }
 
 /**

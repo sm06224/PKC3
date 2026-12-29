@@ -133,7 +133,7 @@ describe('#2431 件数は出ている候補の行に合わせる', () => {
     const dates = c.filter((x) => x.kind === 'date').length;
     expect(dates, '日付の行が出ている(空振りでない)').toBeGreaterThan(0);
     const note = atCutNote(c, 12);
-    expect(note).toBe(`${String(dates + 12)} 件のうち ${String(c.length)} 件を出しています。続けて打つと絞れます`);
+    expect(note).toBe(`候補 ${String(dates + 12)} 件のうち ${String(c.length)} 件が入っています。続けて打つと絞れます`);
     expect(atCutNote(c, c.length - dates), '切っていなければ出さない').toBe('');
   });
 });
