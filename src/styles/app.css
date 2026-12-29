@@ -14235,15 +14235,19 @@ h3[data-pkc-section] {
 }
 /* 🔴 未完了のタスク行の「日時」ボタン(#2153 段 2)── 普段は薄く、行に触れる・フォーカスで濃くなる。
  *   マウスの無い端末(hover: none)では常に見える濃さにする(押せる物を隠さない)。字の高さに収まる大きさ */
+/* 🔴 **行の高さを変えない**(2026-12-29 実機評価)── 済みにするとボタンが外れるので、ボタンが行の箱を押し広げていると
+ *   済みの行だけ低くなり、下の行が上へ動いた(開発版 1440px で約 4px)。上下の負の余白で行の箱の計算から外し、
+ *   字の中ほどに揃える(見た目の位置はほぼ同じ)。守り: `tests/features/task-schedule-css.test.ts` */
 [data-pkc-task-schedule] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   margin-left: var(--s1);
+  margin-block: -0.5em;
   padding: 0 4px;
   min-height: 0;
   min-width: 0;
-  vertical-align: baseline;
+  vertical-align: middle;
   font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--muted);
