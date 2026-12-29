@@ -2006,3 +2006,42 @@ test('🔴 スマホでは、表の升が押せることが字で出る (#750 I2
 
   expect(errors, `console/pageerror: ${errors.join(' | ')}`).toEqual([]);
 });
+
+/**
+ * 🔴 **日付のノートで目次を開いても、目次の頭(「目次」と「閉じる」)が 2 段目のバーに隠れない**(2026-12-29 の改善ループ)。
+ *
+ * ⚠ 直す前は、上部のバーから下へ開く目次の吹き出しの頭が、日付ノートの 2 段目のバー(「前の日 / 次の日」)の下に潜っていた
+ *   ── 「閉じる」が押せず、「目次」の字も読めない(開発版を幅 500px で触って見つけた)。
+ * 🔑 観測点は `elementFromPoint` ── `toBeVisible()` は覆われていても通る。⚠ 2 段目のバーが出ていることを先に見る
+ *   (日付のノートでなければ 2 段目は無く、直す前でも緑になる)。
+ */
+test('🔴 日付のノートで目次を開いても、「閉じる」が 2 段目のバーに隠れない', async ({ page }) => {
+  const errors = collectPageErrors(page);
+  // ⚠ 全文の textarea を入力の道具に使うので、既定(live)ではなく split を明示する
+  await useSplitEditor(page);
+  await gotoApp(page);
+  await dismissAnnounce(page);
+  await clickReal(page, page.locator(`${REGION('sidebar')} [data-pkc-action="open-today"]`).first());
+  await page.locator('[data-pkc-field="editor-body"]').fill('## やること\n- [ ] 一つ目\n## メモ\n試しの段落\n');
+  await clickReal(page, `${REGION('phone-bar')} [data-pkc-action="commit-edit"]`);
+  await expect(
+    page.locator('[data-pkc-field="detail-day-nav"]').first(),
+    '日付ノートの 2 段目のバーが出ていない(台の前提が崩れた ── 直す前でも緑になる)',
+  ).toBeVisible();
+
+  await clickReal(page, `${REGION('phone-bar')} .pkc-quick-toc-btn`);
+  const close = page.locator(`${REGION('phone-bar')} .pkc-quick-toc-close`);
+  await expect(close, '目次が開かない').toBeVisible();
+  const hit = await close.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return at !== null && (at === el || el.contains(at))
+      ? 'close'
+      : (at?.closest('[data-pkc-field]')?.getAttribute('data-pkc-field') ?? String(at?.tagName));
+  });
+  expect(hit, '目次の「閉じる」が 2 段目のバーの下に隠れている').toBe('close');
+  await clickReal(page, close);
+  await expect(page.locator(`${REGION('phone-bar')} .pkc-quick-toc-popover`), '「閉じる」で閉じない').toBeHidden();
+
+  expect(errors, `console/pageerror: ${errors.join(' | ')}`).toEqual([]);
+});

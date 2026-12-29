@@ -14759,6 +14759,17 @@ li:focus-within > [data-pkc-task-schedule],
   z-index: 1;
 }
 /**
+ * 🔴 **目次を開いている間だけ、上部のバーを本文の面より上へ出す**(2026-12-29 の改善ループ。開発版をスマホ幅で触って見つけた)。
+ * ⚠ 上部のバー(z 1)は、後ろに並ぶ本文の面の中の sticky な 2 段目のバー(日付ノートの「前の日 / 次の日」。`detail-bar-slot` の z 1)と
+ *   同じ重なりの段に居る ── DOM で後ろの 2 段目が上に描かれ、上部のバーから下へ開く目次の吹き出しの頭
+ *   (「目次」の字と「閉じる」)が 2 段目のバーの下に隠れていた。
+ * 🔑 開いている間だけ上げる(常に上げると、ページの帯より上に出るお知らせの全画面〔z 2〕を突き抜ける)。
+ */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar']:has(.pkc-quick-toc-popover:not([hidden])),
+[data-pkc-region='shell'][data-pkc-layout='tablet'] [data-pkc-region='phone-bar']:has(.pkc-quick-toc-popover:not([hidden])) {
+  z-index: 3;
+}
+/**
  * 🔴 **帯のぶんだけ、出ている面の頭を空ける**(重ねた帯が中身を隠さないため)。
  *
  * ⚠ 空けるのは**帯が出るページだけ** ── `pane`(設定・ヘルプ・2 ペイン等)は
