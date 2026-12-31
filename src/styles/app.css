@@ -14989,6 +14989,30 @@ li:focus-within > [data-pkc-task-schedule],
   padding: 0;
   gap: 0;
 }
+/**
+ * 🔴 **スマホの上部のバーでは、目次のボタンも隣のアイコンと同じ地の無い形にする**(2026-12-29 の改善ループ。開発版をスマホ幅で触って見つけた)。
+ * ⚠ 帯に入れた目次の「標準のボタンと同じ形」(user 指示 2026-11-22)は、字のついた標準のボタンが並ぶ PC・タブレットの操作のバーの話。
+ *   スマホの上部のバーは字を隠したアイコン(情報・同期・メッセージ・その他)だけが並ぶので、目次だけ薄い地と枠が付いて浮いていた。
+ * 🔑 地と枠は、重ねた時と開いている間だけ出す(押せる物だと分かる手掛かりは残す)。
+ */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] .pkc-quick-toc[data-pkc-docked] .pkc-quick-toc-btn {
+  background: transparent;
+  border-color: transparent;
+}
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] .pkc-quick-toc[data-pkc-docked] .pkc-quick-toc-btn:hover,
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='phone-bar'] .pkc-quick-toc[data-pkc-docked] .pkc-quick-toc-btn[aria-expanded='true'] {
+  background: var(--surface-hover);
+  border-color: var(--hairline);
+  --muted: var(--pkc-muted-on-mark);
+}
+/**
+ * 🔴 **スマホの本文の左右の余白を 12px にする**(2026-12-29 の改善ループ)。
+ * ⚠ PC と同じ 8px(`--s3`)のままだと、指で持つ細い画面では字が画面の端すれすれに並び、読みにくかった。
+ *   上下は今までどおり(縦の取り分は削らない)。
+ */
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-view-pane='detail'] {
+  padding-inline: var(--s4);
+}
 
 /**
  * 🔴 **スマホ時の設定・フラグ・ヘルプのレイアウト**(#1068)。
