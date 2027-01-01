@@ -551,6 +551,17 @@ test('🔴 お知らせは画面いっぱいに出て、「今後は出さない
     return at?.closest('[data-pkc-region="announce"]') === null;
   });
   expect(underSmall, '畳んだバーなのに本文の真ん中まで覆っている').toBe(true);
+  /**
+   * 🔴 **畳んだバーは「本文ごと探す」の欄も覆わない**(2026-12-29 の改善ループ)。⚠ 直す前は本文のセルの
+   *   上端に重ねていたので、上端に在る探す欄とタブの行が、お知らせを閉じるまで押せなかった。
+   */
+  //   ⚠ 当たった物が**欄そのもの**であることを見る(「お知らせでない」だけだと、一覧の面が隠れていても通る)
+  const findHit = await page.locator('[aria-label="題名と本文から探す"]').first().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return at === el ? 'input' : (at?.closest('[data-pkc-region]')?.getAttribute('data-pkc-region') ?? String(at?.tagName));
+  });
+  expect(findHit, '畳んだお知らせのバーが「本文ごと探す」の欄を覆っている').toBe('input');
   await clickReal(page, `${REGION('announce')} [data-pkc-action="toggle-announce"]`);
   await expect(band.locator('[data-pkc-field="announce-body"]'), '「詳しく見る」で開かない').toBeVisible();
 

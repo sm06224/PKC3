@@ -14837,16 +14837,20 @@ li:focus-within > [data-pkc-task-schedule],
  * ⚠ 帯 3 本(収録 / タイマー / 予定)と状態の行は**覆わない** ── 録音を止める口と
  *   エラーの出口を、お知らせが隠してはいけない。
  */
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='announce'] {
+[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='announce'][data-pkc-announce-expanded='true'] {
   grid-area: detail;
   z-index: 2;
   max-height: none;
   background: var(--surface);
 }
-/* 🔴 **畳んだバーは本文の上端だけを覆う**(#2159 §7)── 「詳しく見る」を開いたときだけ、上の裁定どおり画面いっぱいに出す。 */
-[data-pkc-region='shell'][data-pkc-layout='phone'] [data-pkc-region='announce'][data-pkc-announce-expanded='false'] {
-  align-self: start;
-}
+/*
+ * 🔴 **畳んだバーは何も覆わない**(2026-12-29 の改善ループ。開発版をスマホ幅で触って見つけた)。
+ * ⚠ 直す前は #2159 §7 で「本文の上端だけを覆う」(`grid-area: detail` + `align-self: start`)にしていたが、
+ *   スマホ幅では本文の上端に**タブの行と「本文ごと探す」の欄**が在る ── お知らせを閉じるまで
+ *   探すこともタブを替えることもできなかった。
+ * 🔑 畳んでいる間は版面の `announce` の行(下の端、PC と同じ位置)に置く。「詳しく見る」を開いたときだけ、
+ *   上の裁定どおり本文のセルいっぱいに重ねる。
+ */
 /**
  * ⚠ **左右の掴む帯は出さない**(境目が無いので押しても何も起きない)。
  * 🔴 **横向きの帯(追記欄)は残す** ── 本文と追記欄の境目は縦に残っており、
