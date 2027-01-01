@@ -168,7 +168,7 @@ export function noticeDate(id: string): string {
  */
 export const NOTICES: readonly Notice[] = [
   {
-    id: '2026-12-29-phone-announce-bottom',
+    id: '2027-01-02-phone-announce-bottom',
     title: 'スマホの画面で、お知らせのバーがタブと探す欄を隠さないようにしました',
     items: [
       'スマホの画面では、お知らせのバーが上の端に重なり、タブの行と「本文ごと探す」の欄が隠れていました。お知らせを閉じるまで、探すこともタブを替えることもできませんでした',
@@ -551,7 +551,7 @@ export const NOTICES: readonly Notice[] = [
       '保存側に断られた時は「…しました」をすぐ消し、エラーだけを出すようにしました。',
     ],
   },
-  // ⚠ 2026-12-29(2436): 枠を超えたので
+  // ⚠ 2027-01-02(2436): 枠を超えたので
   //    `2026-12-26-refused-plain-notices` を登記表から落とした ──
   //    **原本は CHANGELOG.md に在る**(2026-12-26 の節)
   // ⚠ 2027-01-01(2442): 枠を超えたので

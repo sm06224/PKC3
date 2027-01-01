@@ -976,8 +976,8 @@ describe('お知らせの文面は固定(#220-7)', () => {
    *   user の明示の指示で、知らせの置き場所の言い方を実物にそろえた。元の字は git の履歴)。digest は `cd62a006` → `4dddd201`。
    */
   const KNOWN: readonly [id: string, digest: string][] = [
-    /** ⚠ **#2436 で足した**(2026-12-29)。枠が満杯だったので、いちばん古い 1 件(`2026-12-26-refused-plain-notices`)を落とした ── 原本は `CHANGELOG.md`(2026-12-26 の節)。 */
-    ['2026-12-29-phone-announce-bottom', 'c572a2ba'],
+    /** ⚠ **#2436 で足した**(2027-01-02)。枠が満杯だったので、いちばん古い 1 件(`2026-12-26-refused-plain-notices`)を落とした ── 原本は `CHANGELOG.md`(2026-12-26 の節)。 */
+    ['2027-01-02-phone-announce-bottom', 'c572a2ba'],
     /** ⚠ **#2442 で足した**(2027-01-01)。枠が満杯だったので、いちばん古い 1 件(`2026-12-26-refused-undo-notices`)を落とした ── 原本は `CHANGELOG.md`(2026-12-26 の節)。 */
     ['2027-01-01-same-title-diverge', '307e4da0'],
     /** ⚠ **#2437 で足した**(2026-12-29)。枠が満杯だったので、いちばん古い 1 件(`2026-12-26-move-refused-toast`)を落とした ── 原本は `CHANGELOG.md`(2026-12-26 の節)。 */
