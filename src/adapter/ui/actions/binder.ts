@@ -635,6 +635,7 @@ import {
 import { closePageSetupPanel, paintPageSetupPanel, pageSetupPanelOf, togglePageSetupPanel } from '../render/page-setup-panel';
 import { applyTextColor, refusalOf, textColorValue } from '@features/markdown/word-format';
 import { bindInlineComplete, withCompleteNote, type CompleteItem } from '../render/inline-complete';
+import { sameTitleDetails } from './same-title-detail';
 import { bindCurrentLine } from '../render/current-line';
 import { appCurrentLine } from '../render/current-line-setting';
 import { appLogOrder, type LogOrder } from '../render/log-order-setting';
@@ -14550,6 +14551,12 @@ const ACTIONS: Record<string, ActionHandler> = {
       const self = st.selectedLid;
       const items = entryPickRows(st.entryMetas, st.order, query, self, undefined, st.relations);
       return { items, note: entryPickNote(items.length, entryPickTotal(st.entryMetas, st.order, query, self)) };
+    }, {
+      // 🔴 同じ題名の行の下に、本文が最初に分かれる所(#2442 / 外部レビュー Q-092 ── `@` の候補と同じ字)
+      details: (items) => {
+        const st = dispatcher.getState();
+        return sameTitleDetails(st.entryMetas, items, st.selectedLid, services.readNoteBody);
+      },
     }).then((lid) => {
       if (lid === null) return;
       // ⚠ 欄は引き直す(開いている間に面が組み直されると、最初の節点は繋がっていない)
@@ -27851,7 +27858,7 @@ export function bindActions(
         const at = atChoices(trigger.query, new Date(), st.entryMetas, st.order, st.selectedLid, st.relations);
         // 🔴 ノートを切った時は「N 件のうち M 件」を小窓の下に(#2424 / 外部レビュー Q-095)。数は出ている候補の行に合わせる(#2431)
         const atNote = atCutNote(at, entryPickTotal(st.entryMetas, st.order, trigger.query, st.selectedLid));
-        return withCompleteNote(at.map(
+        const toItems = (details: ReadonlyMap<string, string>): CompleteItem[] => at.map(
           (c): CompleteItem =>
             c.kind === 'date'
               ? {
@@ -27867,12 +27874,23 @@ export function bindActions(
                   sub: c.sub,
                   // 🔴 同じ題名の見分けの字を足した行は 2 段(#2423 / 外部レビュー Q-094)
                   stacked: c.sameTitle,
+                  // 🔴 その下に、本文が最初に分かれる所(#2442 / 外部レビュー Q-092)
+                  detail: details.get(c.lid),
                   accept: (ta) => {
                     ta.focus();
                     insertText(ta, formatEntryLink(c.title, c.lid));
                   },
                 },
-        ), atNote);
+        );
+        /**
+         * 🔴 同じ題名の行が在る時だけ、仲間の本文を読んで比べる(#2442)。読んだ本文は憶えるので、待つのは初めの 1 回だけ。
+         * ⚠ 読み終わる前に引き金が変わったら、小窓の世代の守りが古い答えを捨てる(`render/inline-complete.ts` の `refresh`)。
+         */
+        const notes = at.flatMap((c) => (c.kind === 'date' ? [] : [c]));
+        const details = sameTitleDetails(st.entryMetas, notes, st.selectedLid, services.readNoteBody);
+        return details instanceof Map
+          ? withCompleteNote(toItems(details), atNote)
+          : details.then((d) => withCompleteNote(toItems(d), atNote));
       },
     }),
   );

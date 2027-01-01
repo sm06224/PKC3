@@ -1192,6 +1192,12 @@ img[data-pkc-action='view-big']:focus-visible {
 [data-pkc-field='inline-complete-item'][data-pkc-stacked] > span:first-child {
   overflow-wrap: anywhere;
 }
+/* 🔴 同じ題名の行の 3 段目 ── 本文が最初に分かれる所(#2442 / 外部レビュー Q-092)。字は折り返す(切ると「…」の無い省きになる) */
+[data-pkc-field='inline-complete-detail'] {
+  color: var(--muted);
+  font-size: var(--btn-fs-sm);
+  overflow-wrap: anywhere;
+}
 /* 🔴 候補を切った時の 1 行(#2424 / 外部レビュー Q-095)── 選べない。送りの箱の外に置くので、候補の行に重ならない(#2429) */
 [data-pkc-field='inline-complete-note'] {
   flex: none;
@@ -14606,7 +14612,8 @@ li:focus-within > [data-pkc-task-schedule],
 }
 [data-pkc-field='palette-why'],
 [data-pkc-field='command-why'],
-[data-pkc-field='entry-pick-kind'] {
+[data-pkc-field='entry-pick-kind'],
+[data-pkc-field='entry-pick-detail'] {
   flex-basis: 100%;
   color: var(--muted);
   font-size: var(--fs-xs);

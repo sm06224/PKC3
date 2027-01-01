@@ -2466,7 +2466,16 @@ export function pickCommandInApp(
 export function pickEntryInApp(
   host: HTMLElement,
   rows: (query: string) => { readonly items: readonly EntryPickRow[]; readonly note: string },
-  opts: { readonly title?: string } = {},
+  opts: {
+    readonly title?: string;
+    /**
+     * 🔴 行の下に添える字(lid → 字)。同じ題名のノートの、本文が最初に分かれる所(#2442 / 外部レビュー Q-092)。
+     * ⚠ 本文を読むので `Promise` でもよい。返ってくる前に打ち直したら(描き直したら)捨てる。
+     */
+    readonly details?: (
+      items: readonly EntryPickRow[],
+    ) => ReadonlyMap<string, string> | Promise<ReadonlyMap<string, string>>;
+  } = {},
 ): Promise<string | null> {
   return enqueue(async () => {
     const f = ensureFrame(host);
@@ -2486,10 +2495,25 @@ export function pickEntryInApp(
 
     let chosen: string | null = null;
     let firstRow: HTMLButtonElement | null = null;
+    /** 描いた回数(添える字を読み終わる前に描き直したら、古い字は捨てる)。 */
+    let drawn = 0;
+
+    /** 添える字を、描いてある行へ入れる(#2442)。 */
+    const putDetails = (got: ReadonlyMap<string, string>): void => {
+      for (const btn of list.querySelectorAll<HTMLElement>('[data-pkc-field="entry-pick-row"]')) {
+        const text = got.get(btn.getAttribute('data-pkc-lid') ?? '');
+        if (text === undefined || text === '') continue;
+        const d = document.createElement('span');
+        d.setAttribute('data-pkc-field', 'entry-pick-detail');
+        d.textContent = text;
+        btn.append(d);
+      }
+    };
 
     const draw = (): void => {
       list.textContent = '';
       firstRow = null;
+      drawn += 1;
       const { items, note: line } = rows(input.value);
       // ⚠ 切ったこと・0 件であることを**必ず字で出す**(黙って空にしない)
       note.textContent = line;
@@ -2518,6 +2542,19 @@ export function pickEntryInApp(
         if (firstRow === null) firstRow = btn;
         list.append(btn);
       }
+      const got = opts.details?.(items);
+      if (got === undefined) return;
+      if (got instanceof Map) {
+        putDetails(got);
+        return;
+      }
+      const at = drawn;
+      void (got as Promise<ReadonlyMap<string, string>>).then(
+        (m) => {
+          if (at === drawn && list.isConnected) putDetails(m);
+        },
+        () => undefined,
+      );
     };
 
     input.addEventListener('input', draw);

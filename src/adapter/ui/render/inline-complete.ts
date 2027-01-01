@@ -32,6 +32,11 @@ export interface CompleteItem {
    */
   readonly stacked?: boolean;
   /**
+   * 🔴 2 段の行の、さらに下に出す 1 行(#2442 / 外部レビュー Q-092 ── 同じ題名のノートの、本文が最初に分かれる所)。
+   *   ⚠ `stacked` の行だけに出す(1 段の行は題名と添え書きが横に並ぶので、3 つ目は置かない)。
+   */
+  readonly detail?: string;
+  /**
    * 選ばれたときに呼ぶ。⚠ 呼ばれる時点で、欄の選択は「引き金の字〜caret」に合わせてある
    * (`insertText` で置き換えれば 1 手で戻せる)。
    */
@@ -175,6 +180,12 @@ export function bindInlineComplete(root: HTMLElement, deps: InlineCompleteDeps):
         s.setAttribute('data-pkc-field', 'inline-complete-sub');
         s.textContent = it.sub;
         row.append(s);
+      }
+      if (it.stacked === true && it.detail !== undefined && it.detail !== '') {
+        const d = root.ownerDocument.createElement('span');
+        d.setAttribute('data-pkc-field', 'inline-complete-detail');
+        d.textContent = it.detail;
+        row.append(d);
       }
       list.append(row);
     });
