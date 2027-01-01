@@ -53,8 +53,10 @@ describe('項 3: 一覧の更新に「今日」', () => {
   it('今日の更新は「今日」、昨日より前は 月/日 のまま', () => {
     expect(formatListUpdated(TODAY_AT, stamp)).toBe('今日');
     const yesterday = new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() - 1, 12, 0, 0);
+    // ⚠ 1 月 1 日に走ると昨日は去年 ── 去年の日付は年つきで出る(下の「去年の同じ月日」と同じ決まり。2027-01-01 に落ちた)
+    const md = `${pad(yesterday.getMonth() + 1)}/${pad(yesterday.getDate())}`;
     expect(formatListUpdated(utc(yesterday), stamp), '昨日まで「今日」と出ている').toBe(
-      `${pad(yesterday.getMonth() + 1)}/${pad(yesterday.getDate())}`,
+      yesterday.getFullYear() === NOW.getFullYear() ? md : `${String(yesterday.getFullYear())}/${md}`,
     );
   });
 
